@@ -24,7 +24,7 @@ npm run build:editor     # 只打包 markdown-editor → desktop/generated/markd
 ```
 
 - `desktop/generated/` 是构建产物，不入库；改动 `desktop/mw/` 或组件后必须重新构建或直接运行带 `pre*` 钩子的脚本。
-- 桌面端使用独立数据目录：默认 `~/Library/Application Support/AgentHubDev`，测试和验收必须用临时 `AGENTHUB_HOME`，不要污染用户真实数据。
+- 桌面端使用独立数据目录：默认 `~/.agenthub`，仍可用 `AGENTHUB_HOME` 覆盖；首次启动检测到旧目录 `~/Library/Application Support/AgentHubDev` 会自动迁移，测试和验收必须用临时 `AGENTHUB_HOME`，不要污染用户真实数据。
 - `npm run test:desktop -- --live-doubao` 会创建真实豆包会话，仅在明确要求真实联调时运行。
 
 ## 代码结构与架构约束
@@ -37,7 +37,7 @@ npm run build:editor     # 只打包 markdown-editor → desktop/generated/markd
 - `desktop/mw/components/`：可复用会话组件（`thread-list`、`thread-composer`、`mention-picker`、`thread-messages`）、共享索引页组件 `index-list`（Agents 列表与规则索引共用头部、统计、文档按钮和行结构）以及 `desktop/components/markdown-editor.*`。
 - `desktop/styles/`：`tokens.css` 设计变量，`base.css` 基础元素，`components.css` 通用组件，`layout.css` 外壳布局，`pages/` 各页面样式；新增样式放进对应层级，避免堆在 `index.html` 内联样式里。
 - `desktop/index.html`：只保留页面骨架和脚本入口，动态内容由 `desktop/mw/` 渲染。
-- `src/`：本机服务与领域逻辑。`daemon.mjs` 入口，`store.mjs`、`manual.mjs`、`doubao.mjs`、`project-root.mjs`、`project-index.mjs` 为支撑模块；`src/mw.mjs` 只做 `openMw` 组装，`src/mw/` 按领域拆分：`database.mjs` 建表、`context.mjs` 共享查询/校验、`spaces.mjs` 项目集与索引、`sessions.mjs` 会话、`requirements.mjs` 需求与拆解、`work.mjs` 派发/交接/验收、`threads.mjs` 线程、`messages.mjs` 消息与收件箱。
+- `src/`：本机服务与领域逻辑。`daemon.mjs` 入口，`store.mjs`、`manual.mjs`、`doubao.mjs`、`data-home.mjs`（默认数据目录与旧目录迁移）、`project-root.mjs`、`project-index.mjs` 为支撑模块；`src/mw.mjs` 只做 `openMw` 组装，`src/mw/` 按领域拆分：`database.mjs` 建表、`context.mjs` 共享查询/校验、`spaces.mjs` 项目集与索引、`sessions.mjs` 会话、`requirements.mjs` 需求与拆解、`work.mjs` 派发/交接/验收、`threads.mjs` 线程、`messages.mjs` 消息与收件箱。
 - `test/`：Node 测试，一个领域/模块一组测试，使用隔离临时目录；`checks/`：桌面冒烟。`checks/desktop-smoke.mjs` 只做场景编排，`checks/smoke/harness.mjs` 管 Electron/CDP 与公共 helper，`checks/smoke/scenario-*.mjs` 按项目集、需求闭环、会话、演练、真实豆包联调拆分。
 
 新增功能时先想清楚属于哪个层级：后端领域逻辑进 `src/mw/` 对应模块并补 `test/`；前端页面逻辑进 `desktop/mw/pages/`，跨页复用的放 `desktop/mw/components/` 或 `desktop/mw/` 共享模块；对应样式放 `desktop/styles/pages/` 或 `components.css`。

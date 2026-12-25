@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { realpath, stat } from 'node:fs/promises';
 import { dirname, resolve, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { resolveDataHome } from '../src/data-home.mjs';
 import { scanProjects } from '../src/project-index.mjs';
 import { projectRoot, readAgents, readIndex, saveAgents, saveIndex } from '../src/project-root.mjs';
 import { openMw } from '../src/mw.mjs';
@@ -12,7 +13,7 @@ import { Fault, required } from '../src/store.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const entry = pathToFileURL(join(here,'index.html')).href;
-const home = resolve(process.env.AGENTHUB_HOME || join(app.getPath('appData'),'AgentHubDev'));
+const home = resolveDataHome();
 app.setPath('userData', join(home,'desktop-profile'));
 let win;
 let store;

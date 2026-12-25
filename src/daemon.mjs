@@ -1,8 +1,8 @@
 import { createServer } from 'node:http';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { homedir } from 'node:os';
 import { pathToFileURL } from 'node:url';
+import { resolveDataHome } from './data-home.mjs';
 import { openMw } from './mw.mjs';
 import { openStore, Fault, required } from './store.mjs';
 
@@ -121,7 +121,7 @@ export function createDaemon({ filename, credentials, now, leaseMs }) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  const home = resolve(process.env.AGENTHUB_HOME || resolve(homedir(), 'Library/Application Support/AgentHubDev'));
+  const home = resolveDataHome();
   process.umask(0o077);
   mkdirSync(home, {recursive:true,mode:0o700});
   const filename = resolve(home,'agenthub.sqlite');
