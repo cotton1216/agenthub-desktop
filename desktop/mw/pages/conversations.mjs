@@ -1,9 +1,11 @@
-import { make, btn, timestamp } from '../dom.mjs';
-import { call, run, notify } from '../api.mjs';
-import { app, session, choices } from '../app-state.mjs';
+import { make, btn } from '../dom.mjs';
+import { call, run } from '../api.mjs';
+import { app, choices } from '../app-state.mjs';
 import { fields } from '../dialog.mjs';
 import { render } from '../router.mjs';
 import { openProjectThread } from '../space-actions.mjs';
+import { createThreadComposer } from '../components/thread-composer.mjs';
+import { createThreadMessages } from '../components/thread-messages.mjs';
 
 export function conversations() {
   const id = app.current.id;
@@ -50,24 +52,6 @@ export function conversations() {
   history.setAttribute('aria-label', '消息历史');
   const status = make('p', '', 'muted');
   status.setAttribute('role', 'status');
-  const composer = make('form', '', 'mw-conversation-form');
-  const area = make('textarea');
-  area.rows = 3;
-  area.maxLength = 3000;
-  area.required = true;
-  area.value = draft.text;
-  area.setAttribute('aria-label', '会话消息');
-  area.placeholder = '输入消息；输入 @ 选择具体会话';
-  const chips = make('div', '', 'mw-mention-chips');
-  const picker = make('div', '', 'mw-mention-picker');
-  picker.hidden = true;
-  const search = make('input');
-  search.placeholder = '搜索 Agent 或会话';
-  search.setAttribute('aria-label', '搜索可提及会话');
-  const choicesList = make('div', '', 'mw-mention-options');
-  picker.append(search, choicesList);
-  const send = make('button', '发送消息');
-  send.type = 'submit';
 
   let payload;
   let older = [];
@@ -75,9 +59,14 @@ export function conversations() {
   let timer;
   let loading = false;
 
-  const mentionButton = btn('@ 提及会话', () => {
-    if (!sending) togglePicker(picker.hidden, true);
+  const messages = createThreadMessages(history);
+  const composer = createThreadComposer({
+    draft,
+    getMembers: () => payload?.members,
+    isSending: () => sending,
   });
+  const { area, send, picker } = composer;
+
   const olderButton = btn('加载更早消息', async () => {
     const before = older.at(-1)?.seq ?? payload?.posts.at(-1)?.seq;
     if (!before) return;
@@ -85,7 +74,7 @@ export function conversations() {
     try {
       const previous = await call('mwThreadRead', { id, thread: key, before });
       older.push(...previous.posts);
-      drawMessages();
+      messages.draw({ older, payload });
       olderButton.hidden = previous.posts.length < 50;
     } catch (error) {
       status.textContent = error.message;
@@ -94,118 +83,7 @@ export function conversations() {
     }
   });
   olderButton.hidden = true;
-  composer.append(chips, area, picker, mentionButton, send);
-  detail.append(title, contextLink, members, olderButton, history, status, composer);
-
-  function drawChips() {
-    chips.replaceChildren(...draft.mentions.map(id => {
-      const person = payload?.members.find(member => member.id === id);
-      const label = person ? person.agent + ' / ' + person.name : '已移除的会话';
-      const chip = btn('@' + label + ' ×', () => {
-        if (sending) return;
-        draft.mentions = draft.mentions.filter(mention => mention !== id);
-        draft.request = null;
-        drawChips();
-        drawPicker();
-      });
-      chip.title = '移除提及';
-      return chip;
-    }));
-  }
-
-  const atTrigger = () => /@[^@\s]{0,80}$/.exec(area.value.slice(0, area.selectionStart));
-
-  function togglePicker(open, focus) {
-    picker.hidden = !open;
-    if (open) {
-      if (focus) search.value = '';
-      drawPicker();
-      if (focus) search.focus();
-    }
-  }
-
-  function drawPicker() {
-    if (picker.hidden) return;
-    const query = search.value.trim().toLowerCase();
-    const available = (payload?.members ?? []).filter(member => !draft.mentions.includes(member.id) &&
-      (member.agent + ' ' + member.name).toLowerCase().includes(query));
-    const groups = new Map();
-    for (const member of available) {
-      if (!groups.has(member.agent)) groups.set(member.agent, []);
-      groups.get(member.agent).push(member);
-    }
-    choicesList.replaceChildren();
-    for (const [agent, sessions] of groups) {
-      choicesList.append(make('strong', agent));
-      for (const member of sessions) {
-        choicesList.append(btn(
-          member.name + ' · ' + (member.kind === 'master' ? '管理会话' : '工作会话') +
-          ' · ' + (member.paired ? '已自注册' : '未确认接入'),
-          () => {
-            if (sending) return;
-            draft.mentions.push(member.id);
-            draft.request = null;
-            const match = atTrigger();
-            if (match) area.setRangeText('', match.index, area.selectionStart, 'end');
-            draft.text = area.value;
-            togglePicker(false);
-            drawChips();
-            area.focus();
-          },
-        ));
-      }
-    }
-    if (!available.length) choicesList.append(make('p', '没有匹配的线程成员。先用「管理参与会话」添加。', 'muted'));
-  }
-
-  area.oninput = () => {
-    draft.text = area.value;
-    draft.request = null;
-    const match = atTrigger();
-    if (match) {
-      search.value = match[0].slice(1);
-      togglePicker(true);
-    } else {
-      togglePicker(false);
-    }
-  };
-  search.oninput = drawPicker;
-  picker.onkeydown = event => {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      togglePicker(false);
-      area.focus();
-    }
-  };
-  area.onkeydown = event => {
-    if (event.key === 'Escape' && !picker.hidden) {
-      event.preventDefault();
-      togglePicker(false);
-    }
-  };
-
-  function drawMessages() {
-    const scrolledToEnd = history.scrollHeight - history.scrollTop - history.clientHeight < 32;
-    const bySeq = new Map([...older, ...(payload?.posts ?? [])].map(post => [post.seq, post]));
-    const allPosts = [...bySeq.values()].sort((a, b) => a.seq - b.seq);
-    history.replaceChildren(...allPosts.map(post => {
-      const item = make('li', '', 'mw-message');
-      item.append(make('small', post.sender_label + ' · ' + timestamp(post.at)), make('p', post.body, 'content'));
-      for (const mention of post.mentions) {
-        const target = make('span', '@' + mention.display_name + ' · ' + (mention.delivered ? 'Agent 已确认收到' : '待收件确认'), 'badge');
-        item.append(target);
-      }
-      if (!post.sender && post.mentions.some(mention => !mention.delivered)) {
-        item.append(btn('复制手动转发', () => run(async () => {
-          await call('mwCopyMessage', payload.thread.title + '\n' + post.body);
-          notify('已复制，尚未获得接收回执。');
-        })));
-      }
-      return item;
-    }));
-    if (!allPosts.length) history.append(make('li', '还没有消息。可先添加参与会话，再用 @ 指定收件人。', 'muted'));
-    if (scrolledToEnd) history.scrollTop = history.scrollHeight;
-  }
+  detail.append(title, contextLink, members, olderButton, history, status, composer.form);
 
   async function refreshThread(initial = false) {
     if (loading) return;
@@ -239,11 +117,13 @@ export function conversations() {
             render();
           }));
         }
-        drawChips();
-        drawPicker();
+        picker.drawChips();
+        picker.drawPicker();
       }
       if (initial) olderButton.hidden = payload.posts.length < 50;
-      if (!previous || JSON.stringify(previous.posts) !== JSON.stringify(payload.posts)) drawMessages();
+      if (!previous || JSON.stringify(previous.posts) !== JSON.stringify(payload.posts)) {
+        messages.draw({ older, payload });
+      }
     } catch (error) {
       if (container.isConnected) status.textContent = error.message;
     } finally {
@@ -251,7 +131,7 @@ export function conversations() {
     }
   }
 
-  composer.onsubmit = async event => {
+  composer.form.onsubmit = async event => {
     event.preventDefault();
     if (sending || !payload) return;
     sending = true;
@@ -264,8 +144,8 @@ export function conversations() {
       draft.mentions = [];
       draft.request = null;
       area.value = '';
-      drawChips();
-      togglePicker(false);
+      picker.drawChips();
+      picker.togglePicker(false);
       status.textContent = '已保存到本机；@ 提及由接入会话主动收取，未确认时不会显示送达。';
       await refreshThread();
       list();
