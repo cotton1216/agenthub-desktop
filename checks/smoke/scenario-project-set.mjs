@@ -1,0 +1,231 @@
+import assert from 'node:assert/strict';
+import { mkdir, readFile, writeFile, realpath } from 'node:fs/promises';
+import { join } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { createDaemon } from '../../src/daemon.mjs';
+
+export async function runProjectSetScenario(ctx) {
+  const { home, run, wait, input, click, mwButton, mwFill, mwText } = ctx;
+
+  assert.equal(await run("document.querySelector('header.app-header #mwNew')?.getBoundingClientRect().width>0 && document.querySelector('#mwSpaces').hidden"), true);
+  await click('#mwNew');
+  const root = await realpath(await mkdir(join(home, 'mw-workspace'), { recursive: true }));
+  const agentsPath = join(root, 'AGENTS.md');
+  Object.assign(ctx, { root, agentsPath });
+  assert.deepEqual(await run('[...document.querySelectorAll(\'#mwForm [name]\')].map(el=>el.name)'), ['name', 'root']);
+  await mwFill({ root, name: 'M/W 项目集样例' });
+  assert.match(await mwText(), /先发布需求/);
+  const spaceControl = () => run("({inHeader:!!document.querySelector('header.app-header #mwSpaces'),visible:!document.querySelector('#mwSpaceSwitch').hidden,selected:document.querySelector('#mwSpaces').selectedOptions[0]?.textContent})");
+  assert.deepEqual(await spaceControl(), { inHeader: true, visible: true, selected: 'M/W 项目集样例' });
+  await click('#openDrill');
+  assert.equal((await spaceControl()).visible, false);
+  assert.equal(await run("document.querySelector('#mwNew').getBoundingClientRect().width"), 0);
+  await click('#openMw');
+  assert.equal((await spaceControl()).visible, true);
+
+  await mwButton('＋ 发布需求');
+  await mwFill({ title: '样例需求', body: '整理并核对虚构记录。' });
+  assert.match(await mwText(), /待委派拆解/);
+  await mwButton('WBS / WP');
+  await mwButton('准备本轮拆解');
+  await wait(() => run("document.querySelector('#mwForm [name=requirements]')!==null"));
+  await click('#mwClose');
+  await mwButton('项目索引');
+  assert.match(await mwText(), /本机项目索引/);
+  assert.doesNotMatch(await run("document.querySelector('#mwTree').innerText"), /编辑项目索引/);
+  const repo = join(root, 'web');
+  await mkdir(join(repo, '.git'), { recursive: true });
+  await mwButton('扫描根目录');
+  await mwFill({});
+  assert.match(await run("document.querySelector('#mwTree').innerText"), /web/);
+  assert.match(await mwText(), /web/);
+  const visibleIndexActions = () => run("[...document.querySelectorAll('.mw-index-row button')].filter(b=>b.checkVisibility({contentVisibilityAuto:true}) && b.getBoundingClientRect().width>0).map(b=>b.textContent)");
+  assert.deepEqual(await visibleIndexActions(), ['AGENTS.md']);
+  await click('.mw-index-more summary');
+  assert.deepEqual(await visibleIndexActions(), ['AGENTS.md', '扫描此索引目录', '更换路径', '移出索引']);
+  await click('.mw-index-more summary');
+
+  await runProjectAgentsEditor(ctx);
+  await runProjectTeamFlow(ctx);
+}
+
+async function runProjectAgentsEditor(ctx) {
+  const { run, wait, input, click, mwButton, mwFill, mwText, agentsPath } = ctx;
+  await click('#mwTree .mw-tree-root > button');
+  await wait(() => run("!document.querySelector('#agentsPage').hidden"));
+  assert.equal(await run("!!document.querySelector('#mwMain #agentsPage') && !document.querySelector('dialog[open]') && !document.querySelector('#mwTree').hidden"), true);
+  assert.equal(await run("document.querySelector('#agentsText').mode"), 'visual');
+  assert.equal(await run(`(()=>{
+    const file=document.querySelector('#agentsTitle');
+    const mode=document.querySelector('#agentsText .markdown-modes').getBoundingClientRect();
+    const title=file.getBoundingClientRect();
+    return file.title===${JSON.stringify(agentsPath)} &&
+      !document.querySelector('#agentsPage').innerText.includes(file.title) &&
+      title.top<mode.bottom && mode.top<title.bottom;
+  })()`), true, '路径只在悬停显示，编辑模式与文件标题同排');
+  const assertEditorScroll = async selector => {
+    assert.equal(await run(`(()=>{
+      const header=document.querySelector('#agentsTitle');
+      const controls=document.querySelector('#agentsText .markdown-modes');
+      const surface=document.querySelector(${JSON.stringify(selector)});
+      const main=document.querySelector('#mwMain');
+      const top=header.getBoundingClientRect().top;
+      const toolsTop=controls.getBoundingClientRect().top;
+      surface.scrollTop=200;
+      return surface.scrollTop>0 && main.scrollHeight===main.clientHeight
+        && header.getBoundingClientRect().top===top && controls.getBoundingClientRect().top===toolsTop;
+    })()`), true, `仅正文应滚动：${selector}`);
+  };
+  await run("document.querySelector('#agentsText').value='规则段落\\n\\n'.repeat(80)");
+  await assertEditorScroll('#agentsText .markdown-visual');
+  await run("document.querySelector('#agentsText').value=''");
+  await run(`{
+    const editor=document.querySelector('#agentsText .ProseMirror');
+    editor.focus();document.execCommand('insertText',false,'项目集规则');
+  }`);
+  await wait(() => run("document.querySelector('#agentsText').value.includes('项目集规则')"));
+  await run("[...document.querySelectorAll('#agentsText button')].find(el=>el.textContent==='一级标题').click()");
+  await wait(() => run("document.querySelector('#agentsText .ProseMirror h1')?.textContent==='项目集规则'"));
+  assert.match(await run("document.querySelector('#agentsText').value"), /^# 项目集规则/);
+  await click('#agentsText .markdown-modes button:nth-child(2)');
+  await input('#agentsText [data-md-source]', '# 项目集规则\n\n从对应工作树实施。');
+  await run("document.querySelector('[data-md-source]').dispatchEvent(new Event('input'))");
+  await click('#agentsText .markdown-modes button:first-child');
+  await wait(() => run("document.querySelector('#agentsText .ProseMirror p')?.textContent==='从对应工作树实施。'"));
+  await click('#agentsSave');
+  await wait(() => run("document.querySelector('#agentsStatus').textContent.includes('已保存')"));
+  assert.match(await readFile(agentsPath, 'utf8'), /对应工作树/);
+  await click('#agentsClose');
+  await mwButton('查看 / 编辑 AGENTS.md');
+  await wait(() => run("!document.querySelector('#agentsPage').hidden"));
+  await writeFile(agentsPath, '# 外部更新');
+  await click('#agentsText .markdown-modes button:nth-child(2)');
+  await input('#agentsText [data-md-source]', '# 本机草稿');
+  await run("document.querySelector('#agentsText [data-md-source]').dispatchEvent(new Event('input'))");
+  await click('#agentsSave');
+  await wait(() => run("document.querySelector('#agentsStatus').textContent.includes('外部修改')"));
+  assert.equal(await readFile(agentsPath, 'utf8'), '# 外部更新');
+  await mwButton('任务看板');
+  assert.equal(await run("!document.querySelector('#agentsPage').hidden"), true);
+  await click('#agentsDiscard');
+  assert.match(await mwText(), /任务看板/);
+  await mwButton('项目索引');
+  const advanced = '# 高级文档\n\n| 项目 | 说明 |\n| --- | --- |\n| 1 | 样例 |\n\n<!-- 保留 -->' + '\n\n规则段落'.repeat(80);
+  await writeFile(agentsPath, advanced);
+  await mwButton('查看 / 编辑 AGENTS.md');
+  await wait(() => run("!document.querySelector('#agentsPage').hidden"));
+  assert.equal(await run("document.querySelector('#agentsText').mode"), 'source');
+  assert.equal(await run("document.querySelector('#agentsText').value"), advanced);
+  assert.equal(await run("document.querySelector('#agentsSave').disabled"), true);
+  await assertEditorScroll('#agentsText textarea');
+  await click('#agentsText .markdown-modes button:last-child');
+  await assertEditorScroll('#agentsText .markdown-preview');
+  assert.equal(await run("document.querySelector('#agentsText .markdown-preview table td').textContent"), '1');
+  assert.equal(await run("document.querySelector('#agentsText').value"), advanced);
+  await click('#agentsClose');
+  assert.equal(await readFile(agentsPath, 'utf8'), advanced);
+  console.log('Markdown 编辑器烟测通过：所见即所得、标题格式、源码切换、落盘、兼容降级和外部冲突保护');
+}
+
+async function runProjectTeamFlow(ctx) {
+  const { home, root, agentsPath, run, wait, input, click, mwButton, mwFill, mwText } = ctx;
+  await mwButton('Agent 团队');
+  assert.match(await mwText(), /暂未登记会话/);
+  for (const [name, agent] of [['实现会话', '豆包工作'], ['接续会话', 'WorkBuddy']]) {
+    await mwButton('＋ 登记 Worker');
+    await mwFill({ name, agent });
+  }
+  for (const [name, agent] of [['计划主会话', 'Codex'], ['Codex 协管', 'Codex'], ['豆包主会话', '豆包工作']]) {
+    await mwButton('＋ 登记项目管理会话');
+    await mwFill({ name, agent });
+  }
+  assert.equal(await run("document.querySelectorAll('.mw-session').length"), 5);
+  assert.equal(await run("document.querySelectorAll('.mw-team').length"), 3);
+  assert.equal(await run("Math.max(...[...document.querySelectorAll('.mw-team .mw-master')].map(el=>el.querySelectorAll('.mw-session').length))"), 2);
+  await run("[...document.querySelectorAll('.mw-node')].find(el=>el.innerText.includes('协管')).querySelectorAll('.mw-node-actions button')[1].click()");
+  assert.equal(await run("document.querySelector('#mwForm [name=name]').value"), 'Codex 协管');
+  await mwFill({ name: 'Codex 研发协调', agent: 'Codex' });
+  assert.match(await mwText(), /Codex 研发协调/);
+  await mwButton('WBS / WP');
+  await mwButton('导入 WBS / WP');
+  await mwFill({ text: JSON.stringify({ wbs: [{ title: '阶段', wp: [{ title: '样例 WP', scope: '整理虚构记录', criteria: '逐项核对' }] }] }) });
+  await mwButton('样例 WP · 待派发');
+  const [space] = (await run('window.agentHub.mwList()')).data;
+  const sessions = (await run(`window.agentHub.mwGet(${JSON.stringify(space.id)})`)).data.sessions;
+  const [master, w1, w2] = ['计划主会话', '实现会话', '接续会话'].map(name => sessions.find(s => s.name === name));
+  await mwButton('派发 WP');
+  await mwFill({ manager: master.id, target: w1.id });
+  assert.match(await mwText(), /执行归属：实现会话/);
+  const key = () => randomBytes(32).toString('base64url');
+  const masterKey = key();
+  const workerKey = key();
+  const otherKey = key();
+  const daemon = createDaemon({
+    filename: join(home, 'agenthub.sqlite'),
+    credentials: { operator: key(), workers: {}, mwSessions: { [master.id]: masterKey, [w1.id]: workerKey, [w2.id]: otherKey } },
+  });
+  await new Promise(resolve => daemon.listen(0, '127.0.0.1', resolve));
+  const request = async (path, token, body, expected = 200) => {
+    const res = await fetch('http://127.0.0.1:' + daemon.address().port + path, {
+      headers: { Authorization: 'Bearer ' + token, ...(body ? { 'content-type': 'application/json' } : {}) },
+      ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
+    });
+    assert.equal(res.status, expected);
+    return res.json();
+  };
+  Object.assign(ctx, { space, sessions, master, w1, w2, masterKey, workerKey, otherKey, daemon, request });
+  const { wp: [assigned], project } = await request('/mw/me', workerKey);
+  assert.equal(project.root, root);
+  assert.equal(project.agentsPath, agentsPath);
+  assert.equal(assigned.title, '样例 WP');
+  await mwButton('向管理会话上报');
+  await mwFill({ recipient: master.id, phase: '进展', body: '第一轮：已核对样例 A' });
+  assert.match((await request('/mw/inbox', masterKey))[0].body, /核对样例 A/);
+  await request('/mw/messages', otherKey, { to: master.id, wp: assigned.id, phase: '阻塞', revision: assigned.revision, body: '非归属上报' }, 409);
+  await request('/mw/messages', workerKey, { to: w2.id, body: '越过 M/W 通道' }, 404);
+  await request('/mw/messages', workerKey, { to: master.id, wp: assigned.id, phase: '阻塞', revision: assigned.revision, body: '第二轮：等待 B' }, 201);
+  await mwButton('任务看板');
+  assert.match(await mwText(), /样例 WP/);
+  await click('.mw-inbox summary');
+  await wait(async () => /第二轮：等待 B/.test(await mwText()));
+  await click('.mw-inbox li:first-child button:last-child');
+  await wait(() => run("document.querySelector('#mwChatHistory').innerText.includes('等待 B')"));
+  await input('#mwChatForm [name=body]', 'Master 反馈：使用样例 B');
+  await click('#mwChatForm button[type=submit]');
+  await wait(() => run("document.querySelector('#mwChatHistory').innerText.includes('使用样例 B')"));
+  const [instruction] = await request('/mw/inbox', workerKey);
+  assert.match(instruction.body, /使用样例 B/);
+  await request('/mw/messages', workerKey, { to: master.id, sender: master.id, body: '收到，继续执行' }, 201);
+  await wait(() => run("document.querySelector('#mwChatHistory').innerText.includes('收到，继续执行')"));
+  const back = (await request('/mw/inbox', masterKey)).at(-1);
+  assert.equal(back.sender, w1.id);
+  assert.deepEqual(await request('/mw/inbox?after=' + back.seq, masterKey), []);
+  assert.deepEqual(await request('/mw/inbox', otherKey), []);
+  await click('#mwChatClose');
+  await mwButton('Agent 团队');
+  await run("[...document.querySelectorAll('.mw-master button')].find(b=>b.textContent==='与我对话').click()");
+  await input('#mwChatForm [name=body]', '我补充一条需求');
+  await click('#mwChatForm button[type=submit]');
+  await wait(() => run("document.querySelector('#mwChatHistory').innerText.includes('我补充一条需求')"));
+  const operatorMessage = (await request('/mw/inbox?after=' + back.seq, masterKey))[0];
+  assert.equal(operatorMessage.sender, null);
+  await request('/mw/messages', masterKey, { to: null, body: 'Master 已确认需求' }, 201);
+  await wait(() => run("document.querySelector('#mwChatHistory').innerText.includes('Master 已确认需求')"));
+  await click('#mwChatClose');
+  console.log('M/W 通信烟测通过：UI 与会话 API 双向通信、两轮上报、进度收件箱、游标及会话隔离');
+
+  await mwButton('WBS / WP');
+  await mwButton('样例 WP · 已分配');
+  await mwButton('交给其他会话');
+  await mwFill({ target: w2.id, note: '继续核对 B' });
+  assert.match(await mwText(), /实现会话 → 接续会话（待确认）/);
+  await mwButton('登记接手');
+  await wait(async () => /执行归属：接续会话/.test(await mwText()));
+  assert.match(await mwText(), /继续核对 B/);
+  await mwButton('登记提交验收');
+  await mwFill({ note: '样例 A、B' });
+  await mwButton('登记验收通过');
+  await mwFill({ note: '核对通过' });
+  assert.match(await mwText(), /样例 WP · 已验收/);
+  console.log('项目集烟测通过：创建、拓扑、导入、派发、跨 Agent 交接、提交、验收和历史');
+}

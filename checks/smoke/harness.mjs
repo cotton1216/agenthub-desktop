@@ -1,0 +1,101 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { once } from 'node:events';
+import electron from 'electron';
+
+export async function createHarness() {
+  const home = await mkdtemp(join(tmpdir(), 'agenthub-desktop-test-'));
+  const app = spawn(electron, ['--remote-debugging-port=0', '.'], {
+    env: { ...process.env, AGENTHUB_HOME: home },
+    stdio: ['ignore', 'ignore', 'inherit'],
+  });
+  let ws;
+  const context = { home, daemon: null };
+
+  async function wait(check) {
+    for (let i = 0; i < (process.argv.includes('--live-doubao') ? 1900 : 100); i++) {
+      const value = await check();
+      if (value) return value;
+      await new Promise(resolve => setTimeout(resolve, 70));
+    }
+    throw Error('等待桌面应用超时');
+  }
+
+  async function boot() {
+    const port = await wait(async () => {
+      try {
+        return (await readFile(join(home, 'desktop-profile', 'DevToolsActivePort'), 'utf8')).split('\n')[0];
+      } catch {
+        return '';
+      }
+    });
+    const [tab] = await wait(async () => {
+      const tabs = await (await fetch('http://127.0.0.1:' + port + '/json/list')).json();
+      const page = tabs.find(item => item.url.endsWith('/desktop/index.html'));
+      return page && [page];
+    });
+    ws = new WebSocket(tab.webSocketDebuggerUrl);
+    await once(ws, 'open');
+    const pending = new Map();
+    let counter = 0;
+    ws.onmessage = event => {
+      const message = JSON.parse(event.data);
+      pending.get(message.id)?.(message);
+      pending.delete(message.id);
+    };
+    const run = async expression => {
+      const id = ++counter;
+      const result = await new Promise(resolve => {
+        pending.set(id, resolve);
+        ws.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression, returnByValue: true, awaitPromise: true } }));
+      });
+      assert.equal(result.error ?? result.result.exceptionDetails, undefined);
+      return result.result.result.value;
+    };
+    const text = () => run("document.querySelector('#state').textContent");
+    const stage = expected => wait(async () => await text() === expected).catch(async error => {
+      throw Error(error.message + '：' + expected + '，实际：' + await text() + '，提示：' + await run("document.querySelector('#notice').textContent"));
+    });
+    const input = (selector, value) => run(`document.querySelector(${JSON.stringify(selector)}).value=${JSON.stringify(value)}`);
+    const click = selector => run(`document.querySelector(${JSON.stringify(selector)}).click()`);
+    const record = async (selector, summary) => {
+      await input('#current [name=summary]', summary);
+      await input('#current [name=evidence]', '隔离样例 A、B');
+      await click(selector);
+    };
+    const mwButton = label => run(`[...document.querySelectorAll('#mwLayout button')].find(b=>b.textContent===${JSON.stringify(label)})?.click()`);
+    const mwFill = async data => {
+      await wait(() => run("document.querySelector('#mwDialog').open"));
+      for (const [name, value] of Object.entries(data)) await input('#mwForm [name=' + name + ']', value);
+      await click('#mwFooter button');
+      await wait(() => run("!document.querySelector('#mwDialog').open")).catch(async error => {
+        throw Error(error.message + '：' + await run("document.querySelector('#mwForm .notice').textContent"));
+      });
+    };
+    const mwText = () => run("document.querySelector('#mwBody').innerText");
+
+    assert.equal(await run('typeof window.agentHub.create'), 'function');
+    assert.equal(await run('typeof window.require'), 'undefined');
+    assert.equal(await run("document.querySelector('#mwLayout').hidden"), false);
+    await wait(() => run("typeof document.querySelector('#mwNew').onclick==='function'"));
+
+    Object.assign(context, { run, wait, text, stage, input, click, record, mwButton, mwFill, mwText });
+    return context;
+  }
+
+  async function close() {
+    ws?.close();
+    if (context.daemon?.listening) await new Promise(resolve => context.daemon.close(resolve));
+    if (app.exitCode === null && app.signalCode === null) {
+      const ended = once(app, 'exit');
+      app.kill();
+      await ended;
+    }
+    await rm(home, { recursive: true, force: true });
+  }
+
+  return { home, boot, close };
+}

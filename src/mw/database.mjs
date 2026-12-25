@@ -1,0 +1,73 @@
+import { DatabaseSync } from 'node:sqlite';
+
+export function openDatabase(filename) {
+  const db = new DatabaseSync(filename);
+  db.exec(`
+    PRAGMA journal_mode=WAL;
+    PRAGMA foreign_keys=ON;
+    PRAGMA busy_timeout=3000;
+    CREATE TABLE IF NOT EXISTS mw_space(id TEXT PRIMARY KEY,name TEXT NOT NULL,goal TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS mw_root(space TEXT PRIMARY KEY REFERENCES mw_space(id),path TEXT NOT NULL UNIQUE);
+    CREATE TABLE IF NOT EXISTS mw_session(
+      id TEXT PRIMARY KEY,space TEXT NOT NULL REFERENCES mw_space(id),kind TEXT NOT NULL CHECK(kind IN ('master','worker')),
+      name TEXT NOT NULL,agent TEXT NOT NULL,UNIQUE(space,name)
+    );
+    DROP INDEX IF EXISTS mw_one_master;
+    CREATE TABLE IF NOT EXISTS mw_directory(space TEXT NOT NULL REFERENCES mw_space(id),path TEXT NOT NULL,PRIMARY KEY(space,path));
+    CREATE TABLE IF NOT EXISTS mw_wbs(
+      id TEXT PRIMARY KEY,space TEXT NOT NULL REFERENCES mw_space(id),parent TEXT REFERENCES mw_wbs(id),title TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS mw_wp(
+      id TEXT PRIMARY KEY,space TEXT NOT NULL REFERENCES mw_space(id),wbs TEXT NOT NULL REFERENCES mw_wbs(id),
+      title TEXT NOT NULL,scope TEXT NOT NULL,criteria TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'planned',
+      owner TEXT REFERENCES mw_session(id),target TEXT REFERENCES mw_session(id),revision INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS mw_invite(
+      digest TEXT PRIMARY KEY,space TEXT NOT NULL REFERENCES mw_space(id),kind TEXT NOT NULL,agent TEXT NOT NULL,expires INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS mw_pair(
+      digest TEXT PRIMARY KEY,session TEXT NOT NULL UNIQUE REFERENCES mw_session(id)
+    );
+    CREATE TABLE IF NOT EXISTS mw_requirement(
+      id TEXT PRIMARY KEY,space TEXT NOT NULL REFERENCES mw_space(id),title TEXT NOT NULL,body TEXT NOT NULL,
+      planner TEXT REFERENCES mw_session(id),plan TEXT, state TEXT NOT NULL DEFAULT 'published',
+      revision INTEGER NOT NULL DEFAULT 0,created INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS mw_requirement_wbs(
+      requirement TEXT NOT NULL REFERENCES mw_requirement(id), wbs TEXT NOT NULL REFERENCES mw_wbs(id),PRIMARY KEY(requirement,wbs)
+    );
+    CREATE TABLE IF NOT EXISTS mw_message(
+      seq INTEGER PRIMARY KEY,space TEXT NOT NULL REFERENCES mw_space(id),
+      sender TEXT REFERENCES mw_session(id),recipient TEXT REFERENCES mw_session(id),
+      wp TEXT REFERENCES mw_wp(id),phase TEXT,body TEXT NOT NULL,at INTEGER NOT NULL,
+      CHECK(sender IS NOT NULL OR recipient IS NOT NULL),
+      CHECK((wp IS NULL AND phase IS NULL) OR (wp IS NOT NULL AND phase IN ('进展','阻塞','里程碑')))
+    );
+    CREATE INDEX IF NOT EXISTS mw_message_space_seq ON mw_message(space,seq);
+    CREATE INDEX IF NOT EXISTS mw_message_wp_seq ON mw_message(wp,seq);
+    CREATE TABLE IF NOT EXISTS mw_thread(
+      id TEXT PRIMARY KEY,space TEXT NOT NULL REFERENCES mw_space(id),
+      kind TEXT NOT NULL CHECK(kind IN ('project','requirement','wp')), context TEXT NOT NULL,title TEXT NOT NULL,
+      created INTEGER NOT NULL, revision INTEGER NOT NULL DEFAULT 0,UNIQUE(space,kind,context)
+    );
+    CREATE TABLE IF NOT EXISTS mw_thread_member(
+      thread TEXT NOT NULL REFERENCES mw_thread(id),session TEXT NOT NULL REFERENCES mw_session(id),
+      PRIMARY KEY(thread,session)
+    );
+    CREATE TABLE IF NOT EXISTS mw_thread_post(
+      seq INTEGER PRIMARY KEY,id TEXT NOT NULL UNIQUE,thread TEXT NOT NULL REFERENCES mw_thread(id),
+      sender TEXT REFERENCES mw_session(id),sender_label TEXT NOT NULL,body TEXT NOT NULL,targets TEXT NOT NULL,at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS mw_thread_posts ON mw_thread_post(thread,seq);
+    CREATE TABLE IF NOT EXISTS mw_thread_delivery(
+      inbox INTEGER PRIMARY KEY REFERENCES mw_message(seq),post INTEGER NOT NULL REFERENCES mw_thread_post(seq),
+      target TEXT NOT NULL REFERENCES mw_session(id),display_name TEXT NOT NULL,delivered INTEGER,UNIQUE(post,target)
+    );
+    CREATE TABLE IF NOT EXISTS mw_event(
+      seq INTEGER PRIMARY KEY,wp TEXT NOT NULL REFERENCES mw_wp(id),action TEXT NOT NULL,actor TEXT NOT NULL REFERENCES mw_session(id),
+      target TEXT REFERENCES mw_session(id),note TEXT NOT NULL,at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS mw_event_wp_action ON mw_event(wp,action,seq);
+  `);
+  return db;
+}

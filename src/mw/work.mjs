@@ -1,0 +1,80 @@
+import { required } from '../store.mjs';
+
+export function createWork(ctx) {
+  const { one, write, tx, space, snapshot, deny, selectWp, requirementWp, sameAgent } = ctx;
+
+  function move(data) {
+    return tx(() => {
+      const { id } = space(data?.id);
+      const task = one(selectWp + ' WHERE w.id=? AND w.space=?', data.wp ?? null, id);
+      const actor = one('SELECT * FROM mw_session WHERE id=? AND space=?', data.actor ?? null, id);
+      if (!task || !actor) throw ctx.missing();
+      if (task.revision !== data.revision) throw deny();
+      const isMaster = actor.kind === 'master';
+      let { state, owner, target } = task;
+      let eventTarget = null;
+      let note = '';
+      const recipient = () => {
+        const session = one('SELECT id FROM mw_session WHERE id=? AND space=?', data.target ?? null, id);
+        if (!session) throw ctx.missing();
+        return session.id;
+      };
+      switch (data.action) {
+        case 'assign':
+          if (!isMaster || state !== 'planned') throw deny();
+          owner = recipient();
+          state = 'active';
+          eventTarget = owner;
+          break;
+        case 'offer':
+          if (owner !== actor.id || state !== 'active') throw deny();
+          target = recipient();
+          if (target === owner) throw deny();
+          note = required(data.note, '进展、接续点与下一步', 3000);
+          state = 'handoff';
+          eventTarget = target;
+          break;
+        case 'accept':
+        case 'return':
+          if (state !== 'handoff' || target !== actor.id) throw deny();
+          eventTarget = owner;
+          if (data.action === 'accept') owner = target;
+          else note = required(data.note, '退回原因', 2000);
+          target = null;
+          state = 'active';
+          break;
+        case 'submit':
+          if (state !== 'active' || owner !== actor.id) throw deny();
+          note = required(data.note, '交付说明及证据', 3000);
+          state = 'review';
+          break;
+        case 'approve':
+        case 'rework':
+          if (state !== 'review' || !isMaster || task.manager !== actor.id) throw deny();
+          note = required(data.note, '验收结论', 2000);
+          state = data.action === 'approve' ? 'done' : 'active';
+          break;
+        default:
+          throw deny();
+      }
+      write('UPDATE mw_wp SET state=?,owner=?,target=?,revision=revision+1 WHERE id=?', state, owner, target, task.id);
+      write('INSERT INTO mw_event(wp,action,actor,target,note,at) VALUES (?,?,?,?,?,?)', task.id, data.action, actor.id, eventTarget, note, Date.now());
+      return snapshot(id);
+    });
+  }
+
+  return {
+    assignFromPlan(user, data) {
+      if (user.kind !== 'master' || !one(`SELECT id FROM mw_wp WHERE id=? AND space=? AND state='planned' AND wbs IN (${requirementWp})`,
+        data.wp ?? null, user.space, user.space, user.id)) throw deny();
+      move({ id: user.space, wp: data.wp, revision: data.revision, actor: user.id, action: 'assign', target: data.target });
+      return true;
+    },
+    executeWp(user, data) {
+      if (!['offer', 'accept', 'return', 'submit'].includes(data.action)) throw deny();
+      move({ id: user.space, wp: data.wp, revision: data.revision, actor: user.id, action: data.action, target: data.target, note: data.note });
+      return true;
+    },
+    move,
+  };
+}
