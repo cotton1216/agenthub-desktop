@@ -19,13 +19,13 @@ header,
 
 header {
   padding: 15px 24px;
-  background: white;
+  background: var(--surface);
   border-bottom: 1px solid var(--line);
 }
 
 header strong { font-size: 19px; margin-right: 8px; }
 header span,
-.muted { color: #576581; }
+.muted { color: var(--muted); }
 
 .layout {
   display: grid;
@@ -41,7 +41,7 @@ main {
 }
 
 aside {
-  background: white;
+  background: var(--surface);
   border-right: 1px solid var(--line);
 }
 
@@ -55,7 +55,7 @@ h2 { font-size: 15px; }
 
 section,
 form#create {
-  background: white;
+  background: var(--surface);
   border: 1px solid var(--line);
   padding: 16px;
   border-radius: 10px;
@@ -78,16 +78,17 @@ form#create {
 }
 
 .notice {
-  border: 1px solid #a9bedc;
-  background: #eaf1ff;
+  border: 1px solid var(--notice-border);
+  background: var(--notice-bg);
+  color: var(--text);
   border-radius: 8px;
   padding: 9px;
 }
 
 .badge {
   padding: 4px 9px;
-  background: #e9efff;
-  color: #2c4585;
+  background: var(--badge-bg);
+  color: var(--badge-text);
   border-radius: 99px;
   font-size: 12px;
   flex-shrink: 0;
@@ -100,32 +101,46 @@ label {
 }
 
 input,
+textarea,
+select {
+  background: var(--surface);
+  color: var(--text);
+}
+
+input,
 textarea {
   display: block;
   width: 100%;
   padding: 8px;
   margin-top: 4px;
-  border: 1px solid #bcc8da;
+  border: 1px solid var(--line-strong);
   border-radius: 7px;
   font: inherit;
 }
+
+input::placeholder,
+textarea::placeholder { color: var(--subtle); }
 textarea { resize: vertical; }
 
 button {
   padding: 8px 12px;
   border-radius: 7px;
   border: 1px solid var(--line);
-  background: white;
-  color: #233457;
+  background: var(--surface);
+  color: var(--text-strong);
   font: inherit;
   cursor: pointer;
 }
 button:hover { border-color: var(--blue); }
 button[type=submit],
 #copy {
-  background: var(--blue);
-  color: white;
+  background: var(--blue-solid);
+  border-color: var(--blue-solid);
+  color: var(--on-accent);
 }
+
+button[type=submit]:hover,
+#copy:hover { border-color: var(--blue-solid-hover); background: var(--blue-solid-hover); }
 button:disabled { opacity: .55; cursor: wait; }
 
 nav button {
@@ -134,8 +149,8 @@ nav button {
   margin-top: 7px;
   overflow-wrap: anywhere;
 }
-nav button[aria-current=true] { background: #e9efff; }
-nav small { display: block; color: #576581; }
+nav button[aria-current=true] { background: var(--surface-active); }
+nav small { display: block; color: var(--muted); }
 
 .actions {
   display: flex;

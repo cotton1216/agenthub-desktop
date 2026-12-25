@@ -47,6 +47,7 @@ npm run build:editor     # 只打包 markdown-editor → desktop/generated/markd
 
 - 侧栏顶部显示当前项目集名称并替换固定文案「项目集空间」；导航组只保留一个「Agents 列表」一级入口，不设侧栏子菜单；根目录与各已索引项目的 `AGENTS.md` 统一在 Agents 列表页面内展示。
 - 「Agent 协作」是唯一的一级入口，页内用横向标签切换「会话」「Agent 团队」「Agent 会话」，不再在侧栏分别占三个菜单；旧 `mw.menuOrder` 中三个旧键合并为 `agent`，保留最早出现的位置；需求/线程深链仍自动切到对应标签。
+- 界面主题：页头「浅色 / 深色 / 系统」由 `desktop/mw/theme.mjs` 管理，偏好存 `localStorage: mw.theme`（默认浅色，`system` 跟随 `prefers-color-scheme`），`desktop/theme-init.js` 在首帧前写入 `html[data-theme]`；所有页面、弹窗、表单控件和 Markdown 编辑器的颜色必须引用 `tokens.css` 的语义变量并同时维护浅/深两套值，不要在组件或页面样式中新增硬编码颜色。
 - 一级菜单支持排序：每个一级菜单项左侧有拖动手柄（`span.mw-menu-drag`，`draggable`、`role=button`、`tabIndex=0`），支持拖动或用 ↑/↓ 键调整顺序，结果保存到 `localStorage: mw.menuOrder`，新菜单自动追加；「Agents 列表」作为普通一级项参与排序。
 - 「规则索引」为独立导航菜单，自动扫描根目录 `index.md` 与 `index/` 下的 Markdown 文档（浅层子目录、跳过隐藏项/符号链接/依赖与构建目录，上限 200 个），展示相对路径、空文件/不可读取状态与文档统计；点击条目复用右侧 Markdown 编辑器查看和保存，后端只允许访问 `index.md` 与 `index/`，并沿用 256 KiB、符号链接及外部修改冲突保护。
 - `AGENTS.md` 状态：`missing` 未创建、`empty` 空文件、`invalid` 不可读取、`ok` 正常。非 `ok` 状态在 Agents 列表页面行按钮上用暖色虚线与状态文字区分；保存后即时更新状态和统计。

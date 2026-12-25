@@ -5,6 +5,7 @@ import { runConversationsScenario } from './smoke/scenario-conversations.mjs';
 import { runScrollBottomScenario } from './smoke/scenario-scroll-bottom.mjs';
 import { runDrillScenario } from './smoke/scenario-drill.mjs';
 import { runLiveDoubaoScenario } from './smoke/scenario-live-doubao.mjs';
+import { runThemeScenario } from './smoke/scenario-theme.mjs';
 
 const harness = await createHarness();
 try {
@@ -15,6 +16,7 @@ try {
   await runScrollBottomScenario(ctx);
   await runDrillScenario(ctx);
   if (process.argv.includes('--live-doubao')) await runLiveDoubaoScenario(ctx);
+  await runThemeScenario(ctx);
 } finally {
   await harness.close();
 }

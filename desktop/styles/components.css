@@ -4,19 +4,20 @@ dialog {
   padding: 0;
   border: 1px solid var(--line);
   border-radius: 12px;
-  color: inherit;
+  background: var(--surface);
+  color: var(--text);
 }
 dialog[open] {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
 }
-dialog::backdrop { background: #14244280; }
+dialog::backdrop { background: var(--backdrop); }
 
 .dialog-content { padding: 14px 20px; overflow: auto; }
 .dialog-content pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  background: #f4f6fa;
+  background: var(--surface-tint);
   padding: 10px;
 }
 dialog footer {
@@ -27,8 +28,9 @@ dialog footer {
 
 #dispatchConfirm,
 #autoDispatch {
-  background: var(--blue);
-  color: white;
+  background: var(--blue-solid);
+  border-color: var(--blue-solid);
+  color: var(--on-accent);
 }
 
 .workspace-field {
@@ -46,8 +48,8 @@ dialog footer {
 .app-nav button[aria-pressed=true],
 .mw-session[aria-pressed=true],
 .mw-wp[aria-pressed=true] {
-  background: #e9efff;
-  border-color: #90a5eb;
+  background: var(--surface-active);
+  border-color: var(--line-focus);
 }
 
 #mwForm select {
@@ -82,7 +84,7 @@ dialog footer {
 }
 
 .mw-inbox {
-  background: #fff;
+  background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 10px;
   padding: 12px 16px;
@@ -91,8 +93,8 @@ dialog footer {
 .mw-inbox summary { cursor: pointer; font-weight: 650; }
 .mw-inbox select { margin-top: 10px; max-width: 100%; font: inherit; }
 
-.mw-message { border-left: 2px solid #c1cef4; padding-left: 10px; }
-.mw-message small { color: #465877; }
+.mw-message { border-left: 2px solid var(--line-accent-soft); padding-left: 10px; }
+.mw-message small { color: var(--text-3); }
 .mw-message button { margin-right: 6px; }
 
 #mwChatForm {
@@ -114,7 +116,7 @@ dialog footer {
   padding: 10px 12px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: #f8faff;
+  background: var(--surface-subtle);
   margin: 10px 0 12px;
 }
 .mw-root .bar { flex-wrap: wrap; }
