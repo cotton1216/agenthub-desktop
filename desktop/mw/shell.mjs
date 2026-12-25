@@ -22,6 +22,42 @@ const PAGES = [
   ['rules', '规则索引', rulesPage],
   ['index', 'Agents 列表', showIndex],
 ];
+const DEFAULT_MENU_ORDER = PAGES.map(page => page[0]);
+const MENU_ORDER_KEY = 'mw.menuOrder';
+
+function loadMenuOrder() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(MENU_ORDER_KEY) || '[]');
+    if (!Array.isArray(saved)) return [...DEFAULT_MENU_ORDER];
+    const known = saved.filter((key, index) => DEFAULT_MENU_ORDER.includes(key) && saved.indexOf(key) === index);
+    return [...known, ...DEFAULT_MENU_ORDER.filter(key => !known.includes(key))];
+  } catch {
+    return [...DEFAULT_MENU_ORDER];
+  }
+}
+
+let menuOrder = loadMenuOrder();
+
+function saveMenuOrder() {
+  try { localStorage.setItem(MENU_ORDER_KEY, JSON.stringify(menuOrder)); }
+  catch {}
+}
+
+function orderedPages() {
+  return menuOrder.map(key => PAGES.find(page => page[0] === key)).filter(Boolean);
+}
+
+function dragHandle(key, label) {
+  const handle = make('span', '⋮⋮', 'mw-menu-drag');
+  handle.draggable = true;
+  handle.tabIndex = 0;
+  handle.setAttribute('role', 'button');
+  handle.setAttribute('aria-label', `调整一级菜单顺序：${label}`);
+  handle.setAttribute('aria-keyshortcuts', 'ArrowUp ArrowDown');
+  handle.title = '拖动或用 ↑/↓ 调整一级菜单顺序';
+  handle.dataset.menuDrag = key;
+  return handle;
+}
 
 let agentsSubmenuOpen = (() => {
   try { return localStorage.getItem('mw.agentsSubmenuOpen') !== '0'; }
@@ -91,7 +127,7 @@ function renderView() {
     );
     return;
   }
-  for (const [key, label] of PAGES) {
+  for (const [key, label] of orderedPages()) {
     const openPage = () => leaveAgents(() => {
       app.page = key;
       app.filter = null;
@@ -99,19 +135,23 @@ function renderView() {
       render();
     });
     if (key !== 'index') {
+      const item = make('div', '', 'mw-menu-item');
+      item.dataset.menuKey = key;
       const button = btn(label, openPage);
       if (key === app.page) button.setAttribute('aria-current', 'true');
-      menu.append(button);
+      item.append(dragHandle(key, label), button);
+      menu.append(item);
       continue;
     }
     const group = make('div', '', 'mw-nav-group');
+    group.dataset.menuKey = key;
     const row = make('div', '', 'mw-nav-row');
     const button = btn(label, openPage);
     if (key === app.page) button.setAttribute('aria-current', 'true');
     const toggle = btn('', toggleAgentsSubmenu);
     toggle.className = 'mw-submenu-toggle';
     toggle.setAttribute('aria-controls', 'mwAgentsSubmenu');
-    row.append(button, toggle);
+    row.append(dragHandle(key, label), button, toggle);
     const submenu = make('div', '', 'mw-agents-submenu');
     submenu.id = 'mwAgentsSubmenu';
     group.append(row, submenu);
@@ -124,7 +164,71 @@ function renderView() {
 
 setRenderer(renderView);
 
+function commitMenuOrder() {
+  const menu = $('mwMenu');
+  const keys = [...menu.children].map(el => el.dataset.menuKey).filter(Boolean);
+  if (!keys.length) return;
+  menuOrder = [...keys, ...DEFAULT_MENU_ORDER.filter(key => !keys.includes(key))];
+  saveMenuOrder();
+}
+
 export function bindShell() {
+  const menu = $('mwMenu');
+  let dragKey = null;
+  menu.addEventListener('dragstart', event => {
+    const handle = event.target.closest?.('.mw-menu-drag');
+    const item = handle?.closest('[data-menu-key]');
+    if (!item) {
+      event.preventDefault();
+      return;
+    }
+    dragKey = item.dataset.menuKey;
+    item.classList.add('is-dragging');
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', dragKey);
+    }
+  });
+  menu.addEventListener('dragover', event => {
+    if (!dragKey) return;
+    const item = event.target.closest?.('[data-menu-key]');
+    if (!item) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+    if (item.dataset.menuKey === dragKey) return;
+    const dragging = menu.querySelector(`[data-menu-key="${dragKey}"]`);
+    if (!dragging) return;
+    const rect = item.getBoundingClientRect();
+    if (event.clientY > rect.top + rect.height / 2) item.after(dragging);
+    else item.before(dragging);
+  });
+  const finishDrag = () => {
+    if (!dragKey) return;
+    menu.querySelector('.is-dragging')?.classList.remove('is-dragging');
+    commitMenuOrder();
+    dragKey = null;
+  };
+  menu.addEventListener('drop', event => {
+    if (!dragKey) return;
+    event.preventDefault();
+    finishDrag();
+  });
+  menu.addEventListener('dragend', finishDrag);
+  menu.addEventListener('keydown', event => {
+    if (!event.target.closest?.('.mw-menu-drag')) return;
+    if (!['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+    event.preventDefault();
+    const key = event.target.closest('[data-menu-key]')?.dataset.menuKey;
+    const index = menuOrder.indexOf(key);
+    const next = event.key === 'ArrowUp' ? index - 1 : index + 1;
+    if (index < 0 || next < 0 || next >= menuOrder.length) return;
+    const order = [...menuOrder];
+    [order[index], order[next]] = [order[next], order[index]];
+    menuOrder = order;
+    saveMenuOrder();
+    render();
+    $('mwMenu').querySelector(`[data-menu-key="${key}"] .mw-menu-drag`)?.focus();
+  });
   $('mwSpaces').onchange = () => {
     const select = $('mwSpaces');
     const target = select.value;

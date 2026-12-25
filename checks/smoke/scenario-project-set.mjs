@@ -35,6 +35,34 @@ export async function runProjectSetScenario(ctx) {
   await click('#openMw');
   assert.equal((await spaceControl()).visible, true);
 
+  const menuOrder = () => run("[...document.querySelectorAll('#mwMenu > [data-menu-key]')].map(el=>el.dataset.menuKey)");
+  const dragMenu = (from, to, after) => run(`(()=>{
+    const menu=document.querySelector('#mwMenu');
+    const handle=menu.querySelector('[data-menu-key="${from}"] .mw-menu-drag');
+    const target=menu.querySelector('[data-menu-key="${to}"]');
+    const dt=new DataTransfer();
+    handle.dispatchEvent(new DragEvent('dragstart',{bubbles:true,cancelable:true,dataTransfer:dt}));
+    const rect=target.getBoundingClientRect();
+    const y=${after} ? rect.bottom-1 : rect.top+1;
+    target.dispatchEvent(new DragEvent('dragover',{bubbles:true,cancelable:true,dataTransfer:dt,clientY:y}));
+    target.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:dt,clientY:y}));
+    handle.dispatchEvent(new DragEvent('dragend',{bubbles:true,cancelable:true,dataTransfer:dt}));
+    return [...menu.children].map(el=>el.dataset.menuKey);
+  })()`);
+  const defaultMenuOrder = ['requests', 'conversations', 'board', 'plan', 'team', 'rules', 'index'];
+  assert.deepEqual(await menuOrder(), defaultMenuOrder);
+  assert.equal(await run("document.querySelectorAll('#mwMenu .mw-menu-drag').length"), 7);
+  assert.equal(await run("[...document.querySelectorAll('#mwMenu .mw-menu-drag')].every(el=>el.draggable && el.getAttribute('role')==='button' && el.tabIndex===0)"), true);
+  assert.deepEqual(await dragMenu('rules', 'requests', false), ['rules', 'requests', 'conversations', 'board', 'plan', 'team', 'index']);
+  assert.deepEqual(await run("JSON.parse(localStorage.getItem('mw.menuOrder'))"), ['rules', 'requests', 'conversations', 'board', 'plan', 'team', 'index']);
+  await mwButton('需求与交付');
+  assert.deepEqual(await menuOrder(), ['rules', 'requests', 'conversations', 'board', 'plan', 'team', 'index']);
+  await run("document.querySelector('[data-menu-key=\"rules\"] .mw-menu-drag').focus(); document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}))");
+  assert.deepEqual(await menuOrder(), ['requests', 'rules', 'conversations', 'board', 'plan', 'team', 'index']);
+  assert.equal(await run("document.activeElement?.closest('[data-menu-key]')?.dataset.menuKey"), 'rules');
+  await dragMenu('rules', 'team', true);
+  assert.deepEqual(await menuOrder(), defaultMenuOrder);
+
   await mwButton('＋ 发布需求');
   await mwFill({ title: '样例需求', body: '整理并核对虚构记录。' });
   assert.match(await mwText(), /待委派拆解/);
