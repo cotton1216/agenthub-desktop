@@ -6,8 +6,9 @@ import { createRequirements } from './mw/requirements.mjs';
 import { createWork } from './mw/work.mjs';
 import { createThreads } from './mw/threads.mjs';
 import { createMessages } from './mw/messages.mjs';
+import { createAgentSessions } from './mw/agent-sessions.mjs';
 
-export function openMw(filename) {
+export function openMw(filename, options = {}) {
   const db = openDatabase(filename);
   const ctx = createContext(db);
   return {
@@ -18,5 +19,6 @@ export function openMw(filename) {
     ...createWork(ctx),
     ...createThreads(ctx),
     ...createMessages(ctx),
+    ...createAgentSessions(ctx, options.agentSessions),
   };
 }

@@ -69,6 +69,20 @@ export function openDatabase(filename) {
       target TEXT REFERENCES mw_session(id),note TEXT NOT NULL,at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS mw_event_wp_action ON mw_event(wp,action,seq);
+    CREATE TABLE IF NOT EXISTS mw_setting(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS mw_agent_session(
+      id TEXT PRIMARY KEY,provider TEXT NOT NULL,external_id TEXT NOT NULL,title TEXT NOT NULL,cwd TEXT,
+      model_provider TEXT,originator TEXT,cli_version TEXT,source_path TEXT NOT NULL,
+      source_mtime INTEGER NOT NULL,source_size INTEGER NOT NULL,started_at INTEGER,updated_at INTEGER,
+      message_count INTEGER NOT NULL DEFAULT 0,synced_at INTEGER NOT NULL,UNIQUE(provider,external_id)
+    );
+    CREATE TABLE IF NOT EXISTS mw_agent_message(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,session TEXT NOT NULL REFERENCES mw_agent_session(id) ON DELETE CASCADE,
+      seq INTEGER NOT NULL,role TEXT NOT NULL CHECK(role IN ('user','assistant')),body TEXT NOT NULL,
+      at INTEGER,external_id TEXT,UNIQUE(session,seq)
+    );
+    CREATE INDEX IF NOT EXISTS mw_agent_message_session_seq ON mw_agent_message(session,seq);
+    CREATE INDEX IF NOT EXISTS mw_agent_session_updated ON mw_agent_session(provider,updated_at);
   `);
   migrate(db);
   return db;

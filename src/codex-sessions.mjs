@@ -1,0 +1,140 @@
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { basename, join } from 'node:path';
+
+export const MAX_CODEX_FILES = 30;
+export const MAX_CODEX_FILE_BYTES = 20 * 1024 * 1024;
+export const MAX_CODEX_MESSAGES = 400;
+export const MAX_CODEX_BODY_CHARS = 20000;
+const MAX_DEPTH = 5;
+const SECRET = '[已隐藏]';
+
+export function defaultCodexSessionsDir(env = process.env, home = homedir()) {
+  if (env.AGENTHUB_CODEX_SESSIONS) return env.AGENTHUB_CODEX_SESSIONS;
+  if (env.CODEX_HOME) return join(env.CODEX_HOME, 'sessions');
+  return join(home, '.codex', 'sessions');
+}
+
+export function redactSecrets(input) {
+  if (typeof input !== 'string' || !input) return '';
+  return input
+    .replace(/\b(bearer\s+)[a-z0-9._~+/=-]{12,}/gi, `$1${SECRET}`)
+    .replace(/\bsk-[a-z0-9_-]{16,}\b/gi, SECRET)
+    .replace(/\b(?:ghp|gho|ghu|ghs|ghr)_[a-z0-9]{20,}\b/gi, SECRET)
+    .replace(/\bgithub_pat_[a-z0-9_]{20,}\b/gi, SECRET)
+    .replace(/\bxox[baprs]-[a-z0-9-]{10,}\b/gi, SECRET)
+    .replace(/([?&](?:token|key|secret|password|access_token)=)[^&\s#]+/gi, `$1${SECRET}`)
+    .replace(/\b((?:api[_-]?key|access[_-]?token|secret|password|passwd|token)\s*[:=]\s*)(?:"[^"]+"|'[^']+'|[^\s,;]+)/gi, `$1${SECRET}`);
+}
+
+export function listCodexSessionFiles(directory, { limit = MAX_CODEX_FILES } = {}) {
+  const files = [];
+  const walk = (dir, depth) => {
+    if (depth > MAX_DEPTH) return;
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.name.startsWith('.') || entry.isSymbolicLink()) continue;
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full, depth + 1);
+        continue;
+      }
+      if (!entry.isFile() || !entry.name.endsWith('.jsonl')) continue;
+      try {
+        const stat = statSync(full);
+        files.push({ path: full, mtime: Math.trunc(stat.mtimeMs), size: stat.size });
+      } catch {}
+    }
+  };
+  walk(directory, 0);
+  files.sort((left, right) => right.mtime - left.mtime || right.path.localeCompare(left.path));
+  const max = Math.max(1, Number(limit) || MAX_CODEX_FILES);
+  return { total: files.length, files: files.slice(0, max), truncated: files.length > max };
+}
+
+function parseTime(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) return value > 1e12 ? Math.trunc(value) : Math.trunc(value * 1000);
+  if (typeof value !== 'string' || !value) return null;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function messageText(payload) {
+  if (!Array.isArray(payload?.content)) return '';
+  return payload.content
+    .map(block => (typeof block === 'string' ? block : typeof block?.text === 'string' ? block.text : ''))
+    .filter(Boolean)
+    .join('\n')
+    .trim();
+}
+
+function titleFrom(messages, fallback) {
+  const first = messages.find(message => message.role === 'user') ?? messages[0];
+  const flat = first?.text?.replace(/\s+/g, ' ').trim();
+  if (!flat) return fallback;
+  return flat.length > 80 ? flat.slice(0, 80) + '…' : flat;
+}
+
+export function parseCodexSessionFile(file, { size, mtime } = {}) {
+  const stat = statSync(file);
+  const fileSize = size ?? stat.size;
+  if (fileSize > MAX_CODEX_FILE_BYTES) throw Error('文件超过大小上限');
+  const fileMtime = mtime ?? Math.trunc(stat.mtimeMs);
+  let raw;
+  try {
+    raw = readFileSync(file, 'utf8');
+  } catch {
+    throw Error('文件无法读取');
+  }
+  let meta = {};
+  let firstMessageAt = null;
+  let latestAt = null;
+  const messages = [];
+  for (const line of raw.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    let record;
+    try {
+      record = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const at = parseTime(record?.timestamp);
+    if (at) latestAt = Math.max(latestAt ?? 0, at);
+    if (record?.type === 'session_meta' && record.payload && typeof record.payload === 'object') {
+      meta = record.payload;
+      continue;
+    }
+    if (record?.type !== 'response_item' || record.payload?.type !== 'message') continue;
+    const role = record.payload.role;
+    if (role !== 'user' && role !== 'assistant') continue;
+    const rawText = messageText(record.payload);
+    if (!rawText) continue;
+    let text = redactSecrets(rawText);
+    if (text.length > MAX_CODEX_BODY_CHARS) text = text.slice(0, MAX_CODEX_BODY_CHARS) + '\n…（内容过长，已截断）';
+    firstMessageAt ??= at;
+    messages.push({ role, text, at, externalId: typeof record.payload.id === 'string' ? record.payload.id : null });
+  }
+  const metaAt = parseTime(meta.timestamp);
+  const externalId = String(meta.id || meta.session_id || basename(file, '.jsonl'));
+  const title = titleFrom(messages, basename(file, '.jsonl'));
+  const startedAt = metaAt ?? firstMessageAt ?? fileMtime;
+  const updatedAt = latestAt ?? fileMtime;
+  const kept = messages.length > MAX_CODEX_MESSAGES ? messages.slice(-MAX_CODEX_MESSAGES) : messages;
+  return {
+    externalId,
+    title,
+    cwd: typeof meta.cwd === 'string' ? meta.cwd : null,
+    modelProvider: typeof meta.model_provider === 'string' ? meta.model_provider : null,
+    originator: typeof meta.originator === 'string' ? meta.originator : null,
+    cliVersion: typeof meta.cli_version === 'string' ? meta.cli_version : null,
+    startedAt,
+    updatedAt,
+    messages: kept,
+    totalMessages: messages.length,
+  };
+}
