@@ -135,6 +135,24 @@ export function graph({ embedded = false } = {}) {
       }));
       retry.className = 'mw-bridge-retry';
       host.append(text, retry);
+      if (/占用写锁|active writer/i.test(row.lastError || '')) {
+        const rebindAuto = btn('改绑 auto 新线程重试', () => run(async () => {
+          const rows = await call('mwCliBindings', { id: app.current.id });
+          const binding = (rows || []).find(item => item.session === sessionId);
+          if (!binding) throw new Error('未找到该会话的 CLI 绑定，请先编辑绑定');
+          // 直接覆盖绑定为 auto（bindCli upsert 保留回执），不用 unbindCli 避免删除失败回执导致 seq<=after 的消息漏发
+          await call('mwBindCli', { id: app.current.id, session: sessionId, adapter: binding.adapter || 'codex', cliSession: 'auto', workdir: binding.workdir });
+          await call('mwBridgeRetry', { id: app.current.id, session: sessionId });
+          notify(bridgeState.running
+            ? '已改绑为 auto 独立线程并重新排入失败消息，稍后自动新建 AH 独立线程收发'
+            : '已改绑 auto 并重新排入失败消息；桥接当前未启动，请点击「启动桥接」');
+          await refreshBridge();
+        }));
+        rebindAuto.type = 'button';
+        rebindAuto.className = 'mw-bridge-rebind-auto';
+        rebindAuto.title = '不解除绑定、不清空回执：直接将该会话绑定改为 auto 新建独立 Codex 线程，并重发本机所有失败回执';
+        host.append(rebindAuto);
+      }
     } else if (running) {
       host.append(make('span', 'CLI 正在处理消息…', 'mw-bridge-receipt-text'));
     } else if (queued) {
@@ -225,7 +243,7 @@ export function graph({ embedded = false } = {}) {
   const bridgeInfo = make('div', '', 'mw-bridge-info');
   bridgeInfo.append(
     make('h3', '本机 CLI 桥接'),
-    make('p', '启动后轮询本机 Hub，把绑定会话收到的新线程消息和点对点消息交给 Codex / 豆包并回写。Codex 默认通过 app-server 收发：auto 新建的会话以「AH · 会话名」自动出现在 Codex 桌面侧边栏，每轮结束自动释放写锁；若手动绑定的旧会话正被 Codex 桌面打开，需先关闭或切走该标签页再重试。仅处理启动后的新消息；同一会话串行执行，可随时停止。', 'muted'),
+    make('p', '启动后轮询本机 Hub，把绑定会话收到的新线程消息和点对点消息交给 Codex / 豆包并回写。Codex 默认通过 app-server 收发：auto 新建的会话以「AH · 会话名」自动出现在 Codex 桌面侧边栏，每轮结束自动释放写锁；若手动绑定的旧会话正被 Codex 桌面打开，仅切走标签页不会释放写锁，需关闭该标签页并稍候几秒再重试，或点失败提示旁的「改绑 auto 新线程重试」直接新建独立线程（请勿用解绑替代，解绑会清空失败回执）。仅处理启动后的新消息；同一会话串行执行，可随时停止。', 'muted'),
   );
   bridgeBadge = make('span', '未启动', 'badge mw-bridge-badge');
   const autoToggleInput = make('input');

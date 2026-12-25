@@ -171,3 +171,4 @@
 .mw-bridge-receipt.is-failed { background: var(--warn-surface-soft); color: var(--warn-text-strong); }
 .mw-bridge-receipt-text { flex: 1 1 140px; min-width: 0; overflow-wrap: anywhere; }
 .mw-bridge-receipt .mw-bridge-retry { font-size: 12px; padding: 4px 8px; flex-shrink: 0; }
+.mw-bridge-receipt .mw-bridge-rebind-auto { font-size: 12px; padding: 4px 8px; flex-shrink: 0; border-color: var(--line-strong); background: var(--surface); color: var(--blue); font-weight: 600; }

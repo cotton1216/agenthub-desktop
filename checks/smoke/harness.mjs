@@ -65,7 +65,12 @@ if (args.includes('app-server')) {
       const p = req.params || {};
       if (process.env.AGENTHUB_FAKE_CLI_LOG) fs.appendFileSync(process.env.AGENTHUB_FAKE_CLI_LOG, JSON.stringify({ args, appServer: true, method: req.method, params: p }) + '\\n');
       if (req.method === 'thread/start') { created += 1; send({ id: req.id, result: { thread: { id: 'smoke-codex-created-' + Date.now() + '-' + created, source: 'vscode' } } }); continue; }
-      if (req.method === 'thread/resume') { send({ id: req.id, result: { thread: { id: p.threadId } } }); continue; }
+      if (req.method === 'thread/resume') {
+        const bf = process.env.AGENTHUB_FAKE_CLI_BUSY_FILE;
+        const busyId = bf && fs.existsSync(bf) ? String(fs.readFileSync(bf, 'utf8') || '').trim() : '';
+        if (busyId && p.threadId === busyId) { send({ id: req.id, error: { code: -32600, message: 'thread ' + p.threadId + ' already has an active writer' } }); continue; }
+        send({ id: req.id, result: { thread: { id: p.threadId } } }); continue;
+      }
       if (req.method === 'turn/start') {
         turnSeq += 1;
         const turnId = 'smoke-turn-' + turnSeq;
@@ -79,7 +84,7 @@ if (args.includes('app-server')) {
             send({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'failed', error: { message: 'smoke bridge failure（退出码 7）' }, items: [] } } });
             return;
           }
-          const body = 'Codex 桥接回复：已收到' + (text.includes('触发桥接失败') ? '重试消息' : text.includes('自动新建独立会话验证') ? '自动新建会话消息' : '消息');
+          const body = (text.includes('写锁冲突测试消息') ? '写锁冲突回复自新线程' + threadId + '：' : '') + 'Codex 桥接回复：已收到' + (text.includes('触发桥接失败') ? '重试消息' : text.includes('自动新建独立会话验证') ? '自动新建会话消息' : '消息');
           send({ method: 'item/completed', params: { threadId, turnId, item: { type: 'agentMessage', text: body } } });
           send({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'completed', items: [{ type: 'agentMessage', text: body }] } } });
         });
@@ -128,7 +133,7 @@ if (args[0] === 'exec') {
     env: {
       ...process.env, AGENTHUB_HOME: home, CODEX_HOME: codexHome, AGENTHUB_CODEX_SESSIONS: codexSessions,
       AGENTHUB_CODEX_CLI: fakeCli, AGENTHUB_DOUBAO_CLI: fakeCli, AGENTHUB_A2A_PORT: '0',
-      AGENTHUB_FAKE_CLI_LOG: bridgeLog, AGENTHUB_FAKE_CLI_FAIL_ONCE: join(home, 'bridge-fail-once'),
+      AGENTHUB_FAKE_CLI_LOG: bridgeLog, AGENTHUB_FAKE_CLI_FAIL_ONCE: join(home, 'bridge-fail-once'), AGENTHUB_FAKE_CLI_BUSY_FILE: join(home, 'fake-codex-busy'),
     },
     stdio: ['ignore', 'ignore', 'inherit'],
   });

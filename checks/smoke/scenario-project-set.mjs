@@ -740,6 +740,28 @@ async function runProjectCliBridgeFlow(ctx, { space, sessions, dispatcher }) {
   const bridgeLogText = await readFile(ctx.bridgeLog, 'utf8');
   assert(bridgeLogText.includes('"method":"thread/resume"'), '烟测确认 Codex 经 app-server thread/resume 调用');
   assert(bridgeLogText.includes('"method":"thread/unsubscribe"'), '烟测确认每轮结束调用 thread/unsubscribe 释放写锁');
+
+  // 写锁冲突：保留回执一键改绑 auto 新线程并重发原失败消息
+  const busyFile = join(ctx.home, 'fake-codex-busy');
+  await writeFile(busyFile, 'codex-busy-smoke-lock');
+  const dispBound = (await run(`window.agentHub.mwGet(${JSON.stringify(space.id)})`)).data.cliBindings.find(b => b.session === dispatcher.id);
+  await run(`window.agentHub.mwBindCli({ id: ${JSON.stringify(space.id)}, session: ${JSON.stringify(dispatcher.id)}, adapter: 'codex', cliSession: 'codex-busy-smoke-lock', workdir: ${JSON.stringify(dispBound.workdir)} }).then(r=>r.data)`);
+  const sentBusy = await run(`window.agentHub.mwMessage({ id: ${JSON.stringify(space.id)}, sender: null, recipient: ${JSON.stringify(dispatcher.id)}, body: '写锁冲突测试消息' })`);
+  assert.equal(sentBusy.error, undefined);
+  await wait(() => run("[...document.querySelectorAll('.mw-bridge-receipt.is-failed')].some(el => el.innerText.includes('占用写锁'))"), true);
+  assert.equal(await run("[...document.querySelectorAll('.mw-bridge-receipt.is-failed')].some(el => el.querySelector('.mw-bridge-rebind-auto'))"), true, '写锁失败提示旁显示一键改绑按钮');
+  if (ctx.screenshot) {
+    await run("[...document.querySelectorAll('.mw-bridge-receipt.is-failed')].find(el => el.innerText.includes('占用写锁'))?.scrollIntoView({ block: 'center' })");
+    await new Promise(r => setTimeout(r, 120));
+    await ctx.screenshot('docs/修复记录/assets/20261225-codex-lock-rebind-auto.png');
+  }
+  await writeFile(busyFile, '');
+  await run("[...document.querySelectorAll('.mw-bridge-rebind-auto')].find(b => b.closest('.mw-bridge-receipt')?.innerText.includes('占用写锁'))?.click()");
+  await wait(() => run(`window.agentHub.mwGet(${JSON.stringify(space.id)}).then(r => { const b=r.data.cliBindings.find(x=>x.session===${JSON.stringify(dispatcher.id)}); return b && b.cliSession.startsWith('smoke-codex-created-'); })`), true);
+  await wait(() => run(`window.agentHub.mwMessages({ id: ${JSON.stringify(space.id)}, a: null, b: ${JSON.stringify(dispatcher.id)} }).then(r => r.data.some(m => m.sender === ${JSON.stringify(dispatcher.id)} && m.body.includes('写锁冲突回复自新线程')))`), true);
+  await wait(() => run("![...document.querySelectorAll('.mw-bridge-receipt.is-failed')].some(el => el.innerText.includes('占用写锁'))"), true);
+  const busyLog = await readFile(ctx.bridgeLog, 'utf8');
+  assert(busyLog.split('\n').some(line => line.includes('"method":"turn/start"') && line.includes('写锁冲突测试消息')), '改绑 auto 后原失败消息被重发到新线程');
   if (ctx.screenshot) await ctx.screenshot('docs/修复记录/assets/20261225-codex-appserver-bridge.png');
   await mwButton('停止桥接');
   await wait(() => run("document.querySelector('.mw-bridge-badge')?.textContent === '未启动'"));

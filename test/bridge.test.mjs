@@ -331,6 +331,36 @@ test('默认绑定全部会话：优先复用本机已有旧会话 ID，不足�
   assert(doubaoList[0].cliSession.startsWith('doubao-old-'));
 });
 
+test('写锁冲突时不解绑直接改绑 auto 保留失败回执并重发原消息到新线程', async t => {
+  const { id, db, dispatcher, workdir, env, logPath, cleanup } = setup(t);
+  db.bindCli({ id, session: dispatcher.id, adapter: 'codex', cliSession: 'codex-busy-lock', workdir });
+  env.FAKE_CODEX_BUSY_ID = 'codex-busy-lock';
+  const bridge = createBridge({ mw: db, env, pollMs: 20, timeoutMs: 8000 });
+  t.after(async () => { await bridge.stop(); cleanup(); });
+  bridge.start();
+  db.message({ id, sender: null, recipient: dispatcher.id, body: '写锁冲突原消息-一键改绑验证' });
+  bridge.wake();
+  await waitFor(() => db.bridgeStatus(id).find(r => r.session === dispatcher.id)?.failed === 1, '写锁冲突失败回执', 12000);
+  assert.match(db.bridgeStatus(id).find(r => r.session === dispatcher.id).lastError, /仅切走标签页不会释放写锁/);
+
+  // 直接覆盖绑定为 auto（非 unbindCli）：失败回执保留，次数不丢
+  db.bindCli({ id, session: dispatcher.id, adapter: 'codex', cliSession: 'auto', workdir });
+  assert.equal(db.bridgeStatus(id).find(r => r.session === dispatcher.id)?.failed, 1, '覆盖绑定不会删除失败回执');
+  db.bridgeRetry({ id, session: dispatcher.id });
+  bridge.wake();
+  await waitFor(() => db.messages({ id, a: null, b: dispatcher.id }).some(m => m.sender === dispatcher.id), '改绑 auto 后新线程回复回写', 10000);
+  await waitFor(() => {
+    const row = db.bridgeStatus(id).find(r => r.session === dispatcher.id);
+    return !row || (!row.failed && !row.running && !row.queued);
+  }, '改绑后失败回执清零', 5000);
+
+  const snap = db.cliBindings(id).find(b => b.session === dispatcher.id);
+  assert(snap.cliSession.startsWith('codex-created-session-'), 'auto 新建真实会话 ID 已回填绑定');
+  const calls = readFileSync(logPath, 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l));
+  assert(calls.every(c => !(c.method === 'turn/start' && c.params.threadId === 'codex-busy-lock')), '不再向被占用旧线程发起模型轮次');
+  assert(calls.some(c => c.method === 'turn/start' && c.params.threadId === snap.cliSession && c.params.input?.[0]?.text?.includes('写锁冲突原消息-一键改绑验证')), '原失败消息正文被重发到新 auto 线程');
+});
+
 test('默认绑定 Codex 优先新建独立线程，写锁冲突给出明确提示且释放订阅', async t => {
   const { id, db, dispatcher, master, workdir, env, logPath, cleanup } = setup(t);
   const worker = db.worker({ id, name: '执行', agent: 'Codex' }).sessions.at(-1);

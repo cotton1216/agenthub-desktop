@@ -16,7 +16,7 @@ function friendlyThreadError(error, threadId) {
   const shortId = String(threadId || '').slice(0, 8);
   const raw = rpcErrorMessage(error);
   if (isActiveWriterError(error)) {
-    return new Fault(409, 'Codex 会话 ' + shortId + ' 正在 Codex 桌面（或其他客户端）中打开并占用写锁。请先在 Codex 桌面关闭或切走该会话标签页，然后点击「重试」；也可解绑后改填 auto 新建独立线程。');
+    return new Fault(409, 'Codex 会话 ' + shortId + ' 正在 Codex 桌面（或其他客户端）中打开并占用写锁（仅切走标签页不会释放写锁）。可在 Codex 桌面关闭该会话标签页、稍候几秒后再点「重试」；或点下方「改绑 auto 新线程重试」直接新建独立线程收发（保留失败回执，请勿点「解绑」以免清空回执导致原失败消息不再重发）。');
   }
   if (isThreadNotFoundError(error)) {
     return new Fault(404, '找不到 Codex 会话 ' + shortId + ' 的本地记录，请解绑后改填 auto 自动新建独立线程。');
