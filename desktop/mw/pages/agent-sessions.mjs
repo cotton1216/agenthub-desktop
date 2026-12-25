@@ -8,6 +8,7 @@ import { renderRichText } from '../components/rich-text.mjs';
 import { agentLogo } from '../agent-logos.mjs';
 import { createHandoffController } from '../components/handoff-composer.mjs';
 import { renderSessionMessage, hasRunningTurn } from '../components/session-message-item.mjs';
+import { typeLabel, typePill } from '../components/agent-type-pill.mjs';
 
 const BASE_TYPES = [
   ['all', '全部'],
@@ -15,17 +16,8 @@ const BASE_TYPES = [
   ['doubao', '豆包'],
   ['workbuddy', 'WorkBuddy'],
 ];
-const TYPE_LABELS = { codex: 'Codex', doubao: '豆包', workbuddy: 'WorkBuddy' };
 const CHATABLE_TYPES = new Set(['codex', 'doubao']);
 
-const typeLabel = type => TYPE_LABELS[type] || type || '未知';
-const typeClass = type => (['codex', 'doubao', 'workbuddy'].includes(type) ? type : 'other');
-const typePill = type => {
-  const pill = make('span', '', `mw-agent-type-pill is-${typeClass(type)}`);
-  pill.dataset.agentType = type || '';
-  pill.append(agentLogo(type, { size: 12 }), document.createTextNode(typeLabel(type)));
-  return pill;
-};
 
 const fmtTime = at => at ? new Date(at).toLocaleString('zh-CN', { hour12: false }) : '—';
 const fmtShort = at => at ? new Date(at).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }) : '—';

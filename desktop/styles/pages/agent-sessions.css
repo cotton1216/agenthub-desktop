@@ -181,14 +181,22 @@
 }
 .mw-agent-message-head {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
+  align-items: center;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 8px;
   margin-bottom: 5px;
   color: var(--muted);
   font-size: 12px;
 }
 .mw-agent-message-head strong { color: var(--text-strong); }
+.mw-agent-message-head time {
+  margin-left: auto;
+  color: var(--muted-2);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.mw-agent-message-subject { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
 .mw-agent-message-body {
   min-width: 0;
   line-height: 1.6;
@@ -442,6 +450,9 @@
 .mw-agent-type-pill.is-doubao { background: var(--pill-doubao-bg); color: var(--pill-doubao-text); border: 1px solid var(--pill-doubao-border); }
 .mw-agent-type-pill.is-workbuddy { background: var(--pill-workbuddy-bg); color: var(--pill-workbuddy-text); border: 1px solid var(--pill-workbuddy-border); }
 .mw-agent-type-pill.is-other { background: var(--pill-other-bg); color: var(--pill-other-text); border: 1px solid var(--pill-other-border); }
+.mw-agent-type-pill.is-user { background: var(--surface-accent-soft); color: var(--blue); border: 1px solid var(--line-accent-soft); }
+.mw-agent-type-pill.is-handoff { background: var(--pill-a2a-bg); color: var(--pill-a2a-text); border: 1px solid var(--pill-a2a-border); }
+.mw-agent-type-pill.is-receipt { background: var(--pill-other-bg); color: var(--pill-other-text); border: 1px solid var(--pill-other-border); }
 
 .mw-agent-transcript { flex: 1; }
 .mw-agent-message.is-pending { opacity: .78; border-style: dashed; }

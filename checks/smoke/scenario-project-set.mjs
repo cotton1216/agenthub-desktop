@@ -418,6 +418,40 @@ async function runAgentSessionsPage(ctx) {
   assert.ok(handoffSourceMsgs.some(m => m.kind === 'handoff'), '来源会话持久化交接卡');
   assert.ok(handoffSourceMsgs.some(m => m.kind === 'receipt' && m.meta?.status === 'completed' && m.body.includes('目标已完成登录方案核对')), '回执准确写回原会话');
 
+  // 每个消息 item 头部统一使用胶囊且左对齐（时间靠右），不再出现名字居中错乱
+  const msgHeadCheck = await run(`(() => {
+    const items = [...document.querySelectorAll('.mw-agent-message')];
+    if (!items.length) return { count: 0 };
+    const heads = items.map(el => el.querySelector('.mw-agent-message-head'));
+    const allowed = new Set(['Codex', '豆包', 'WorkBuddy', '用户', '交接', '回执']);
+    const allHavePill = heads.every(h => { const p = h?.querySelector('.mw-agent-type-pill'); return p && allowed.has(p.textContent); });
+    const justify = [...new Set(heads.map(h => getComputedStyle(h).justifyContent))];
+    const maxLeftOffset = Math.max(...items.map(el => {
+      const p = el.querySelector('.mw-agent-message-head .mw-agent-type-pill');
+      return p.getBoundingClientRect().left - el.getBoundingClientRect().left;
+    }));
+    const timeOnRight = heads.every(h => {
+      const p = h.querySelector('.mw-agent-type-pill').getBoundingClientRect();
+      const t = h.querySelector('time')?.getBoundingClientRect();
+      return !t || t.left > p.right;
+    });
+    return { count: items.length, allHavePill, justify, maxLeftOffset, timeOnRight, buttons: document.querySelectorAll('.mw-agent-message button, .mw-agent-message input, .mw-agent-message textarea').length };
+  })()`);
+  assert.ok(msgHeadCheck.count >= 4 && msgHeadCheck.allHavePill, '会话里每个消息 item 头部都显示胶囊');
+  assert.deepEqual(msgHeadCheck.justify, ['flex-start'], '消息头部左对齐而非 space-between 居中');
+  assert.ok(msgHeadCheck.maxLeftOffset < 26, '胶囊紧贴气泡左侧固定边距，不受气泡宽度影响');
+  assert.equal(msgHeadCheck.timeOnRight, true, '消息时间统一排列在胶囊右侧之后');
+  assert.equal(msgHeadCheck.buttons, 0, '消息 item 内无 button/input/textarea');
+  if (ctx.screenshot) {
+    await run(`(() => {
+      const p = document.querySelector('.mw-agent-session-detail-pane');
+      const target = [...document.querySelectorAll('.mw-agent-message')].find(el => el.innerText.includes('Codex直接对话测试')) || document.querySelector('[data-message-kind="handoff"]');
+      if (p && target) p.scrollTop = Math.max(0, target.getBoundingClientRect().top - p.getBoundingClientRect().top + p.scrollTop - 8);
+    })()`);
+    await new Promise(r => setTimeout(r, 120));
+    await ctx.screenshot('docs/修复记录/assets/20261225-agent-session-message-pills.png');
+  }
+
   if (ctx.screenshot) {
     await run("(() => { const p=document.querySelector('.mw-agent-session-detail-pane'); if(p) p.scrollTop=p.scrollHeight-70; })()");
     await new Promise(r => setTimeout(r, 150));
