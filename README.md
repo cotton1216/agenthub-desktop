@@ -128,6 +128,17 @@ npm run desktop
 当前只有本机数据库与 loopback API；不含账户同步、手机端、远端推送或自动重试策略。
 
 
+## 本机 CLI 桥接（Agent 消息自动回写）
+
+在「Agent 协作 → Agent 团队」中，每个会话卡片可以「绑定 CLI」：选择 CLI 类型（Codex / 豆包）、填写对应的 CLI 会话 ID 或名称，并选择一个实际存在的本机工作目录（不能是文件系统根目录）。绑定信息保存在本机 SQLite（`mw_cli_binding`），不写入仓库或日志；可随时编辑或解除绑定。
+
+- 点击团队页顶部的「启动桥接」后才会运行。桥接引擎运行在桌面端 Electron 主进程内，直接复用同一个本机 Hub 与 SQLite，不另起常驻服务、不新增 token，也不会自动启动或自动唤醒豆包、Codex、WorkBuddy 等客户端。
+- 桥接每约 500ms 轮询本机数据库，并在桌面端通过界面发送线程或点对点消息后立即唤醒。**只处理启动之后的新消息**，启动前的历史消息不会自动补跑；上次异常退出残留的 `running` 回执会标为失败，等待手动重试。同一会话串行执行，不同会话并发执行。
+- 被绑定会话收到的线程消息在 CLI 返回后以该会话自己的身份写回原线程，并确认原投递已收到；点对点消息以该会话身份回复给发件人（操作者发起的直接消息回复给操作者），已有同内容回复时不会重复写入。回写正文上限 3000 字符，超长截断并标注。
+- 失败不会自动重跑：对应会话卡片显示失败原因和「重试」按钮，由用户手动重试；停止桥接或退出应用会中止正在执行的 CLI 并把该消息标为失败。解除绑定会清理该会话的绑定和桥接回执，正在执行的任务不会回写。
+- 默认调用 `codex exec resume --all -o <临时文件> <会话> -`（stdin 传提示词，读取临时输出文件中的最终消息）或 `doubao -C <工作目录> --resume <会话> --permission-mode ask_risky -p - --output-format text`。可用 `AGENTHUB_CODEX_CLI`、`AGENTHUB_DOUBAO_CLI` 覆盖为绝对路径；不经过 shell，失败、超时（默认 10 分钟，可用 `AGENTHUB_BRIDGE_TIMEOUT_MS` 调整）和 256KB 输出上限都会给出可读错误。
+- 桥接执行结果取决于本机 CLI 的安装、登录、权限模式与版本；真实模型回合若因权限提示或网络失败，会保留失败回执，不会声称对方已执行。自动化测试只使用临时假 CLI 脚本，不调用真实 Codex/豆包 CLI。
+
 ## Agent 会话（Codex 本地会话同步）
 
 「Agent 协作 → Agent 会话」提供 Hub 内的只读 Agent 会话列表与对话详情，第一版只接入 Codex 本地会话文件。同步**默认关闭**，需要在页面中显式点击「启用 Codex 同步」后才会读取本机会话文件，可随时「关闭同步」或输入「清空」删除已同步数据；关闭后保留的历史记录仍可查看，清空会同时关闭同步。
@@ -146,5 +157,5 @@ npm run desktop
 - `desktop/mw/components/`：可复用的会话组件：`thread-list.mjs`（会话列表与线程切换）、`thread-composer.mjs`（输入框、提交状态与发送）、`mention-picker.mjs`（@ 提及选择与已选标签）、`thread-messages.mjs`（消息记录、翻页加载与复制转发）、`rich-text.mjs`（只读 Markdown 正文渲染）；共享渲染规则在 `desktop/components/markdown-preview.mjs`（`renderMarkdownPreview` 与保留换行的 `renderMarkdownMessage`）。
 - `desktop/styles/`：`tokens.css` 放设计变量，`base.css` 放基础元素，`components.css` 放通用组件，`layout.css` 放应用外壳，`pages/` 放各页面样式。
 - 源码由 esbuild 打包到 `desktop/generated/mw.js`，`desktop/index.html` 只引用生成物；改动 `desktop/mw/` 后运行 `npm run build:app` 或直接 `npm run desktop`。
-- `src/mw.mjs` 只负责组装 `openMw`，后端领域逻辑在 `src/mw/`：`database.mjs` 建表、`context.mjs` 提供共享查询与校验，`spaces.mjs`、`sessions.mjs`、`requirements.mjs`、`work.mjs`、`threads.mjs`、`messages.mjs`、`agent-sessions.mjs` 各自负责一类业务；`src/codex-sessions.mjs` 负责 Codex 会话文件枚举、解析、脱敏与上限控制。
+- `src/mw.mjs` 只负责组装 `openMw`，后端领域逻辑在 `src/mw/`：`database.mjs` 建表、`context.mjs` 提供共享查询与校验，`spaces.mjs`、`sessions.mjs`、`requirements.mjs`、`work.mjs`、`threads.mjs`、`messages.mjs`、`agent-sessions.mjs`、`cli-bindings.mjs`（CLI 绑定）、`bridge.mjs`（桥接回执与领取/重试/状态）各自负责一类业务；`src/codex-sessions.mjs` 负责 Codex 会话文件枚举、解析、脱敏与上限控制，`src/cli-adapters.mjs` 负责 Codex/豆包 CLI 查找与受控调用，`src/bridge.mjs` 是运行在桌面主进程内的桥接引擎。
 - `checks/desktop-smoke.mjs` 只做场景编排；`checks/smoke/harness.mjs` 管 Electron 与 CDP，`checks/smoke/scenario-*.mjs` 按项目集、需求闭环、会话、演练和真实豆包联调拆分。

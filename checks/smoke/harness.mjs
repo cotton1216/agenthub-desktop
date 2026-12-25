@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, readFile, rm, mkdir, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, rm, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { once } from 'node:events';
@@ -28,12 +28,39 @@ export async function createHarness() {
   stateDb.exec('CREATE TABLE threads(id TEXT,rollout_path TEXT,name TEXT)');
   stateDb.prepare('INSERT INTO threads VALUES (?,?,?)').run('smoke-session-1', sessionPath, 'Codex 列表标题样例');
   stateDb.close();
+  const fakeCli = join(home, 'fake-cli.cjs');
+  const bridgeLog = join(home, 'bridge-cli.log');
+  await writeFile(fakeCli, `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+const input = fs.readFileSync(0, 'utf8');
+if (process.env.AGENTHUB_FAKE_CLI_LOG) fs.appendFileSync(process.env.AGENTHUB_FAKE_CLI_LOG, JSON.stringify({ args, cwd: process.cwd() }) + '\\n');
+const failed = () => {
+  if (!input.includes('触发桥接失败')) return false;
+  const marker = process.env.AGENTHUB_FAKE_CLI_FAIL_ONCE;
+  if (marker && !fs.existsSync(marker)) { fs.writeFileSync(marker, '1'); return true; }
+  return false;
+};
+if (args.includes('exec') && args.includes('resume')) {
+  if (failed()) { process.stderr.write('smoke bridge failure'); process.exit(7); }
+  const out = args[args.indexOf('-o') + 1];
+  fs.writeFileSync(out, 'Codex 桥接回复：已收到' + (input.includes('触发桥接失败') ? '重试消息' : '消息'));
+} else {
+  if (failed()) process.exit(7);
+  process.stdout.write('豆包桥接回复：已收到消息');
+}
+`, { mode: 0o755 });
+  await chmod(fakeCli, 0o755);
   const app = spawn(electron, ['--remote-debugging-port=0', '.'], {
-    env: { ...process.env, AGENTHUB_HOME: home, CODEX_HOME: codexHome, AGENTHUB_CODEX_SESSIONS: codexSessions },
+    env: {
+      ...process.env, AGENTHUB_HOME: home, CODEX_HOME: codexHome, AGENTHUB_CODEX_SESSIONS: codexSessions,
+      AGENTHUB_CODEX_CLI: fakeCli, AGENTHUB_DOUBAO_CLI: fakeCli,
+      AGENTHUB_FAKE_CLI_LOG: bridgeLog, AGENTHUB_FAKE_CLI_FAIL_ONCE: join(home, 'bridge-fail-once'),
+    },
     stdio: ['ignore', 'ignore', 'inherit'],
   });
   let ws;
-  const context = { home, daemon: null, codexSessions };
+  const context = { home, daemon: null, codexSessions, fakeCli, bridgeLog };
 
   async function wait(check) {
     for (let i = 0; i < (process.argv.includes('--live-doubao') ? 1900 : 100); i++) {
@@ -110,13 +137,22 @@ export async function createHarness() {
       })()`);
       await moveMouse(point.x, point.y);
     };
+    const screenshot = async file => {
+      const id = ++counter;
+      const result = await new Promise(resolve => {
+        pending.set(id, resolve);
+        ws.send(JSON.stringify({ id, method: 'Page.captureScreenshot', params: { format: 'png' } }));
+      });
+      assert.equal(result.error, undefined);
+      await writeFile(file, Buffer.from(result.result.data, 'base64'));
+    };
 
     assert.equal(await run('typeof window.agentHub.create'), 'function');
     assert.equal(await run('typeof window.require'), 'undefined');
     assert.equal(await run("document.querySelector('#mwLayout').hidden"), false);
     await wait(() => run("typeof document.querySelector('#mwNew').onclick==='function'"));
 
-    Object.assign(context, { run, wait, text, stage, input, click, record, mwButton, mwFill, mwText, hover, moveMouse });
+    Object.assign(context, { run, wait, text, stage, input, click, record, mwButton, mwFill, mwText, hover, moveMouse, screenshot });
     return context;
   }
 

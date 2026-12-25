@@ -452,6 +452,8 @@ async function runProjectTeamFlow(ctx) {
   await click('#mwChatClose');
   console.log('M/W 通信烟测通过：UI 与会话 API 双向通信、两轮上报、进度收件箱、游标及会话隔离');
 
+  await runProjectCliBridgeFlow(ctx, { space, sessions, dispatcher: sessions.find(s => s.kind === 'dispatcher') });
+
   await mwButton('WBS / WP');
   await mwButton('样例 WP · 已分配');
   await mwButton('交给其他会话');
@@ -466,4 +468,73 @@ async function runProjectTeamFlow(ctx) {
   await mwFill({ note: '核对通过' });
   assert.match(await mwText(), /样例 WP · 已验收/);
   console.log('项目集烟测通过：创建、拓扑、导入、派发、跨 Agent 交接、提交、验收和历史');
+}
+
+
+async function runProjectCliBridgeFlow(ctx, { space, sessions, dispatcher }) {
+  const { run, wait, click, mwButton, mwFill } = ctx;
+  const bean = sessions.find(s => s.name === '豆包主会话');
+  await mwButton('Agent 协作');
+  await mwButton('Agent 团队');
+  await wait(() => run("document.querySelector('.mw-bridge-bar') !== null"));
+  assert.equal(await run("document.querySelector('.mw-bridge-badge')?.textContent"), '未启动');
+  assert.equal(await run("document.querySelector('.mw-bridge-actions button')?.disabled"), false);
+  assert.equal(await run("[...document.querySelectorAll('.mw-bridge-actions button')].find(b=>b.textContent==='停止桥接')?.disabled"), true);
+  assert.equal(await run("[...document.querySelectorAll('.mw-cli-binding-text')].every(el=>el.textContent==='未绑定 CLI 会话')"), true);
+  assert.equal(await run("document.querySelectorAll('.mw-cli-binding').length"), 6);
+
+  const bind = async (name, data) => {
+    await run(`(() => {
+      const node=[...document.querySelectorAll('.mw-node')].find(el=>el.innerText.includes(${JSON.stringify(name)}));
+      node.querySelector('.mw-cli-binding button').click();
+    })()`);
+    await wait(() => run("document.querySelector('#mwDialog').open"));
+    assert.deepEqual(await run("[...document.querySelectorAll('#mwForm [name]')].map(el=>el.name)"), ['adapter', 'cliSession', 'workdir']);
+    assert.equal(await run("document.querySelector('#mwForm [name=adapter]').value"), data.expectedAdapter ?? 'codex');
+    await mwFill(data.values);
+  };
+  await bind('项目总调度', { values: { cliSession: 'codex-smoke-1' } });
+  await bind('豆包主会话', { expectedAdapter: 'codex', values: { adapter: 'doubao', cliSession: 'doubao-smoke-1' } });
+  await wait(() => run("[...document.querySelectorAll('.mw-cli-binding-text')].filter(el=>el.textContent.includes('codex-smoke-1')||el.textContent.includes('doubao-smoke-1')).length === 2"));
+  assert.match(await run("[...document.querySelectorAll('.mw-node')].find(el=>el.innerText.includes('项目总调度')).querySelector('.mw-cli-binding-text').textContent"), /Codex.*codex-smoke-1/);
+  assert.match(await run("[...document.querySelectorAll('.mw-node')].find(el=>el.innerText.includes('豆包主会话')).querySelector('.mw-cli-binding-text').textContent"), /豆包.*doubao-smoke-1/);
+
+  await mwButton('启动桥接');
+  await wait(() => run("document.querySelector('.mw-bridge-badge')?.textContent.startsWith('运行中')"));
+  assert.equal(await run("document.querySelector('.mw-bridge-badge')?.classList.contains('is-on')"), true);
+  assert.equal(await run("[...document.querySelectorAll('.mw-bridge-actions button')].find(b=>b.textContent==='启动桥接')?.disabled"), true);
+
+  const projectThread = (await run(`window.agentHub.mwThreadOpen({id:${JSON.stringify(space.id)},kind:'project'})`)).data;
+  const send = (body, mentions) => run(`window.agentHub.mwThreadSend(${JSON.stringify({ id: space.id, thread: projectThread.id, request: 'bridge-' + Date.now(), body, mentions })})`);
+  const sent = await send('冒烟桥接消息', [dispatcher.id, bean.id]);
+  assert.equal(sent.error, undefined);
+  await wait(() => run(`window.agentHub.mwThreadRead({id:${JSON.stringify(space.id)},thread:${JSON.stringify(projectThread.id)}}).then(r=>r.data.posts.some(p=>p.sender===${JSON.stringify(dispatcher.id)}) && r.data.posts.some(p=>p.sender===${JSON.stringify(bean.id)}))`));
+  const read1 = (await run(`window.agentHub.mwThreadRead({id:${JSON.stringify(space.id)},thread:${JSON.stringify(projectThread.id)}})`)).data;
+  assert.match(read1.posts.find(p => p.sender === dispatcher.id).body, /Codex 桥接回复：已收到消息/);
+  assert.match(read1.posts.find(p => p.sender === bean.id).body, /豆包桥接回复：已收到消息/);
+  assert.equal(read1.posts.find(p => p.body === '冒烟桥接消息').mentions.every(m => m.delivered), true, '桥接回写后确认收件');
+
+  const failed = await send('触发桥接失败', [dispatcher.id]);
+  assert.equal(failed.error, undefined);
+  await wait(() => run("document.querySelector('.mw-bridge-receipt.is-failed') !== null"));
+  assert.match(await run("document.querySelector('.mw-bridge-receipt.is-failed').innerText"), /桥接失败（1）.*退出码 7/);
+  await click('.mw-bridge-receipt.is-failed button');
+  await wait(() => run(`window.agentHub.mwThreadRead({id:${JSON.stringify(space.id)},thread:${JSON.stringify(projectThread.id)}}).then(r=>r.data.posts.some(p=>p.body.includes('已收到重试消息')))`));
+  await wait(() => run("document.querySelector('.mw-bridge-receipt.is-failed') === null"));
+  const read2 = (await run(`window.agentHub.mwThreadRead({id:${JSON.stringify(space.id)},thread:${JSON.stringify(projectThread.id)}})`)).data;
+  assert.equal(read2.posts.filter(p => p.body.includes('已收到重试消息')).length, 1, '重试成功只回写一次');
+  assert.equal(read2.posts.find(p => p.body === '触发桥接失败').mentions.every(m => m.delivered), true, '重试成功后确认收件');
+
+  await mwButton('停止桥接');
+  await wait(() => run("document.querySelector('.mw-bridge-badge')?.textContent === '未启动'"));
+  assert.equal(await run("[...document.querySelectorAll('.mw-bridge-actions button')].find(b=>b.textContent==='启动桥接')?.disabled"), false);
+
+  await run(`(() => {
+    const node=[...document.querySelectorAll('.mw-node')].find(el=>el.innerText.includes('豆包主会话'));
+    [...node.querySelectorAll('.mw-cli-binding button')].find(b=>b.textContent==='解除绑定').click();
+  })()`);
+  await wait(() => run("document.querySelector('#mwDialog').open"));
+  await click('#mwFooter button');
+  await wait(() => run("[...document.querySelectorAll('.mw-node')].find(el=>el.innerText.includes('豆包主会话'))?.querySelector('.mw-cli-binding-text').textContent === '未绑定 CLI 会话'"));
+  console.log('CLI 桥接烟测通过：绑定校验、启动/停止、线程消息回写、失败重试与解除绑定');
 }

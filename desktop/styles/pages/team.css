@@ -111,3 +111,62 @@
 
 .mw-topology .bar { flex-wrap: wrap; }
 .mw-topology .bar h2 { flex-shrink: 0; }
+
+
+.mw-bridge-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  border: 1px solid #c9d9f8;
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: #f6f9ff;
+}
+.mw-bridge-info { min-width: 0; flex: 1 1 320px; }
+.mw-bridge-info h3 { margin: 0 0 4px; font-size: 14px; }
+.mw-bridge-info p { margin: 0; font-size: 12px; line-height: 1.55; }
+.mw-bridge-actions { align-items: center; flex-shrink: 0; }
+.mw-bridge-badge { background: #eef1f6; color: #4a5870; }
+.mw-bridge-badge.is-on { background: #e3f5ea; color: #17603a; }
+.mw-bridge-actions button:disabled { opacity: .45; cursor: not-allowed; }
+
+.mw-cli-binding {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  margin-top: 7px;
+  padding-top: 7px;
+  border-top: 1px dashed var(--line);
+  min-width: 0;
+}
+.mw-cli-binding-text {
+  flex: 1 1 100%;
+  min-width: 0;
+  color: #3e5578;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.mw-cli-binding-text.is-empty { color: #8a96aa; }
+.mw-cli-binding button { font-size: 12px; padding: 4px 8px; }
+
+.mw-bridge-receipt {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: #eef4ff;
+  color: #2c4585;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.mw-bridge-receipt[hidden] { display: none; }
+.mw-bridge-receipt.is-failed { background: #fff1e6; color: #864b0c; }
+.mw-bridge-receipt-text { flex: 1 1 140px; min-width: 0; overflow-wrap: anywhere; }
+.mw-bridge-receipt .mw-bridge-retry { font-size: 12px; padding: 4px 8px; flex-shrink: 0; }

@@ -7,6 +7,7 @@ import { resolveDataHome } from '../src/data-home.mjs';
 import { scanProjects } from '../src/project-index.mjs';
 import { projectRoot, readAgents, readIndex, saveAgents, saveIndex } from '../src/project-root.mjs';
 import { openMw } from '../src/mw.mjs';
+import { createBridge } from '../src/bridge.mjs';
 import { openManual } from '../src/manual.mjs';
 import { doubaoPrompt, findDoubao, runDoubao } from '../src/doubao.mjs';
 import { Fault, required } from '../src/store.mjs';
@@ -18,7 +19,9 @@ app.setPath('userData', join(home,'desktop-profile'));
 let win;
 let store;
 let mw;
+let bridge;
 let activeRun;
+let quitAfterStop = false;
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
@@ -29,6 +32,7 @@ else {
     store = openManual(join(home,'agenthub.sqlite'));
     store.recover();
     mw=openMw(join(home,'agenthub.sqlite'));
+    bridge=createBridge({mw});
     const runRoot = join(home,'doubao-runs');
     const workspacePath = async path => {
       if (path == null) return null;
@@ -127,8 +131,17 @@ else {
         return true;
       },
       mwThreads:id=>mw.threads(id), mwThreadOpen:data=>mw.openThread(data), mwThreadMembers:data=>mw.threadMembers(data),
-      mwThreadRead:data=>mw.threadRead(data), mwThreadSend:data=>mw.threadSend(data),
-      mwMessages:data=>mw.messages(data), mwMessage:data=>mw.message(data), mwProgress:data=>mw.progress(data), mwInbox:data=>mw.inbox(data),
+      mwThreadRead:data=>mw.threadRead(data), mwThreadSend:data=>{const result=mw.threadSend(data);bridge.wake();return result;},
+      mwMessages:data=>mw.messages(data), mwMessage:data=>{const result=mw.message(data);bridge.wake();return result;}, mwProgress:data=>mw.progress(data), mwInbox:data=>mw.inbox(data),
+      mwBindCli:data=>{const result=mw.bindCli(data);bridge.cancel(data.session);return result;},
+      mwUnbindCli:data=>{const result=mw.unbindCli(data);bridge.cancel(data.session);return result;},
+      mwBridgeStart:()=>bridge.start(), mwBridgeStop:()=>bridge.stop(),
+      mwBridgeStatus:data=>{const status=bridge.status();return {...status,receipts:data?.id?mw.bridgeStatus(data.id):[]};},
+      mwBridgeRetry:data=>{mw.bridgeRetry(data);bridge.wake();return true;},
+      mwChooseCliDir:async()=>{
+        const result=await dialog.showOpenDialog(win,{title:'选择 CLI 工作目录',properties:['openDirectory']});
+        return result.canceled?null:workspacePath(result.filePaths[0]);
+      },
       mwAgentSessions:()=>mw.agentSessions(),
       mwAgentSession:data=>mw.agentSession(data),
       mwAgentSessionsToggle:data=>{
@@ -191,6 +204,12 @@ else {
     win.loadFile(join(here,'index.html'));
   }).catch(error=>{console.error(error); app.exit(1);});
   app.on('window-all-closed',()=>app.quit());
-  app.on('before-quit',event=>{if(activeRun) event.preventDefault();});
+  app.on('before-quit',event=>{
+    if(activeRun) return event.preventDefault();
+    if(bridge && !quitAfterStop && (bridge.status().running || bridge.status().active.length)){
+      event.preventDefault(); quitAfterStop=true;
+      bridge.stop().catch(()=>{}).finally(()=>app.quit());
+    }
+  });
   app.on('will-quit',()=>{mw?.close();store?.close();});
 }

@@ -104,6 +104,115 @@ export function graph({ embedded = false } = {}) {
   head.append(make('h2', embedded ? '团队拓扑' : 'Agent 团队'), controls);
   box.append(head, make('p', '项目总调度 → Agent 管理会话 → 工作会话：拆解需求、派发 WP、跨会话交接，并由 WP 负责人验收。', 'muted'));
 
+  let bridgeState = { running: false, active: [], receipts: [] };
+  const receiptHosts = new Map();
+  const receiptSignatures = new Map();
+  let bridgeBadge;
+  let bridgeStart;
+  let bridgeStop;
+  let refreshBridge = async () => {};
+
+  const renderReceipt = (sessionId, host) => {
+    const row = bridgeState.receipts?.find(item => item.session === sessionId);
+    const failed = Number(row?.failed || 0);
+    const running = Number(row?.running || 0);
+    const queued = Number(row?.queued || 0);
+    const signature = [failed, running, queued, row?.lastError || ''].join('|');
+    if (receiptSignatures.get(sessionId) === signature) return;
+    receiptSignatures.set(sessionId, signature);
+    host.replaceChildren();
+    host.hidden = !(failed || running || queued);
+    host.classList.toggle('is-failed', failed > 0);
+    if (failed) {
+      const text = make('span', '桥接失败（' + failed + '）：' + (row.lastError || 'CLI 执行失败'), 'mw-bridge-receipt-text');
+      text.title = row.lastError || '';
+      const retry = btn('重试', () => run(async () => {
+        await call('mwBridgeRetry', { id: app.current.id, session: sessionId });
+        notify('已重新排入桥接队列，等待处理');
+        await refreshBridge();
+      }));
+      retry.className = 'mw-bridge-retry';
+      host.append(text, retry);
+    } else if (running) {
+      host.append(make('span', 'CLI 正在处理消息…', 'mw-bridge-receipt-text'));
+    } else if (queued) {
+      host.append(make('span', '等待桥接处理 ' + queued + ' 条消息', 'mw-bridge-receipt-text'));
+    }
+  };
+
+  const applyBridgeState = next => {
+    bridgeState = next ?? { running: false, active: [], receipts: [] };
+    const activeCount = bridgeState.active?.length || 0;
+    if (bridgeBadge) {
+      bridgeBadge.textContent = bridgeState.running
+        ? (activeCount ? '运行中 · 处理 ' + activeCount + ' 个会话' : '运行中')
+        : '未启动';
+      bridgeBadge.classList.toggle('is-on', Boolean(bridgeState.running));
+    }
+    if (bridgeStart) bridgeStart.disabled = Boolean(bridgeState.running);
+    if (bridgeStop) bridgeStop.disabled = !bridgeState.running;
+    for (const [sessionId, host] of receiptHosts) renderReceipt(sessionId, host);
+  };
+
+  refreshBridge = async () => {
+    try {
+      const next = await call('mwBridgeStatus', { id: app.current.id });
+      if (box.isConnected) applyBridgeState(next);
+    } catch {}
+  };
+
+  const bindDialog = (member, binding) => fields('绑定 CLI 会话 · ' + member.name, [
+    ['adapter', 'CLI 类型', [['codex', 'Codex'], ['doubao', '豆包']]],
+    ['cliSession', 'CLI 会话 ID 或名称'],
+    ['workdir', 'CLI 工作目录', 'dir'],
+  ], async data => {
+    await update('mwBindCli', { session: member.id, ...data });
+    notify('已绑定 ' + member.name + ' 的 CLI 会话');
+  }, {
+    values: {
+      adapter: binding?.adapter ?? 'codex',
+      cliSession: binding?.cliSession ?? '',
+      workdir: binding?.workdir ?? app.current.root ?? '',
+    },
+    submitLabel: '保存绑定',
+  });
+
+  const bridgeInfo = make('div', '', 'mw-bridge-info');
+  bridgeInfo.append(
+    make('h3', '本机 CLI 桥接'),
+    make('p', '启动后轮询本机 Hub，把绑定会话收到的新线程消息和点对点消息交给 Codex / 豆包 CLI 续接，再以该会话身份回写。仅处理启动后的新消息，启动前的历史消息不会自动补跑；同一会话串行执行，可随时停止。', 'muted'),
+  );
+  bridgeBadge = make('span', '未启动', 'badge mw-bridge-badge');
+  bridgeStart = btn('启动桥接', () => run(async () => {
+    applyBridgeState(await call('mwBridgeStart'));
+    notify('CLI 桥接已启动，仅处理启动后的新消息。');
+    await refreshBridge();
+  }));
+  bridgeStop = btn('停止桥接', () => run(async () => {
+    applyBridgeState(await call('mwBridgeStop'));
+    notify('CLI 桥接已停止。');
+    await refreshBridge();
+  }));
+  bridgeStop.disabled = true;
+  const bridgeActions = make('div', '', 'actions mw-bridge-actions');
+  bridgeActions.append(bridgeBadge, bridgeStart, bridgeStop);
+  const bridgeBar = make('section', '', 'mw-bridge-bar');
+  bridgeBar.setAttribute('aria-label', '本机 CLI 桥接');
+  bridgeBar.append(bridgeInfo, bridgeActions);
+  box.append(bridgeBar);
+
+  queueMicrotask(() => {
+    if (!box.isConnected) return;
+    refreshBridge();
+    const timer = setInterval(() => {
+      if (!box.isConnected) {
+        clearInterval(timer);
+        return;
+      }
+      refreshBridge();
+    }, 1500);
+  });
+
   if (!app.current.sessions.length) {
     box.append(make('p', '暂未登记会话。可以先邀请或登记项目总调度，再为各 Agent 配置管理会话和工作会话。', 'muted'));
   }
@@ -148,7 +257,22 @@ export function graph({ embedded = false } = {}) {
     if (app.current.paired.includes(member.id)) {
       actions.append(btn('断开 Agent 接入', () => fields('撤销 ' + member.name + ' 的自注册凭据', [], () => update('mwRevokePair', { session: member.id }), { submitLabel: '撤销凭据' })));
     }
-    node.append(button, actions);
+
+    const binding = (app.current.cliBindings ?? []).find(item => item.session === member.id);
+    const bindingRow = make('div', '', 'mw-cli-binding');
+    bindingRow.dataset.session = member.id;
+    if (binding) {
+      bindingRow.append(make('span', 'CLI：' + (binding.adapter === 'codex' ? 'Codex' : '豆包') + ' · 会话 ' + binding.cliSession + ' · 目录 ' + binding.workdir, 'mw-cli-binding-text'));
+      bindingRow.append(btn('编辑绑定', () => bindDialog(member, binding)));
+      bindingRow.append(btn('解除绑定', () => fields('解除 ' + member.name + ' 的 CLI 绑定', [], () => update('mwUnbindCli', { session: member.id }), { submitLabel: '解除绑定' })));
+    } else {
+      bindingRow.append(make('span', '未绑定 CLI 会话', 'mw-cli-binding-text is-empty'));
+      bindingRow.append(btn('绑定 CLI', () => bindDialog(member)));
+    }
+    const receiptHost = make('div', '', 'mw-bridge-receipt');
+    receiptHost.hidden = true;
+    receiptHosts.set(member.id, receiptHost);
+    node.append(button, actions, bindingRow, receiptHost);
     return node;
   };
 

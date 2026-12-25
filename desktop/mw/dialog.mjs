@@ -34,7 +34,7 @@ export function fields(title, definitions, submit, { values = {}, submitLabel = 
       continue;
     }
 
-    const field = make('label', label, ['long', 'root', 'markdown', 'readonly', 'prompt'].includes(options) ? 'mw-long' : '');
+    const field = make('label', label, ['long', 'root', 'dir', 'markdown', 'readonly', 'prompt'].includes(options) ? 'mw-long' : '');
     let control;
     if (Array.isArray(options)) {
       control = make('select');
@@ -57,6 +57,10 @@ export function fields(title, definitions, submit, { values = {}, submitLabel = 
       control = make('input');
       control.readOnly = true;
       control.placeholder = '尚未选择根目录';
+    } else if (options === 'dir') {
+      control = make('input');
+      control.maxLength = 1024;
+      control.placeholder = '本机绝对路径';
     } else {
       control = make('input');
       control.maxLength = 120;
@@ -69,6 +73,17 @@ export function fields(title, definitions, submit, { values = {}, submitLabel = 
       field.append(btn('选择根目录…', async () => {
         try {
           const path = await call('mwChooseRoot');
+          if (path) control.value = path;
+        } catch (error) {
+          feedback.hidden = false;
+          feedback.textContent = error.message;
+        }
+      }));
+    }
+    if (options === 'dir') {
+      field.append(btn('选择目录…', async () => {
+        try {
+          const path = await call('mwChooseCliDir');
           if (path) control.value = path;
         } catch (error) {
           feedback.hidden = false;

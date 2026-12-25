@@ -85,6 +85,7 @@ export function createContext(db) {
       indexFiles: index.files,
       indexDirectory: index.directory,
       sessions: all("SELECT * FROM mw_session WHERE space=? ORDER BY kind,rowid", id),
+      cliBindings: all('SELECT b.session,b.adapter,b.cli_session AS cliSession,b.workdir,b.updated FROM mw_cli_binding b JOIN mw_session s ON s.id=b.session WHERE s.space=? ORDER BY b.rowid', id),
       requirements: all('SELECT id,title,body,planner,state,revision,created FROM mw_requirement WHERE space=? ORDER BY created DESC,rowid DESC', id),
       paired: all('SELECT p.session FROM mw_pair p JOIN mw_session s ON s.id=p.session WHERE s.space=?', id).map(row => row.session),
       wbs: all('SELECT * FROM mw_wbs WHERE space=? ORDER BY rowid', id),

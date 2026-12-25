@@ -38,7 +38,7 @@ npm run build:editor     # 只打包 markdown-editor → desktop/generated/markd
 - `desktop/mw/components/`：可复用会话组件（`thread-list`、`thread-composer`、`mention-picker`、`thread-messages`、`rich-text`）、共享索引页组件 `index-list`（Agents 列表与规则索引共用头部、统计、文档按钮和行结构）以及 `desktop/components/markdown-editor.*` 与 `markdown-preview.mjs`（只读 Markdown 预览规则）。
 - `desktop/styles/`：`tokens.css` 设计变量，`base.css` 基础元素，`components.css` 通用组件，`layout.css` 外壳布局，`pages/` 各页面样式；新增样式放进对应层级，避免堆在 `index.html` 内联样式里。
 - `desktop/index.html`：只保留页面骨架和脚本入口，动态内容由 `desktop/mw/` 渲染。
-- `src/`：本机服务与领域逻辑。`daemon.mjs` 入口，`store.mjs`、`manual.mjs`、`doubao.mjs`、`data-home.mjs`（默认数据目录与旧目录迁移）、`project-root.mjs`、`project-index.mjs`、`codex-sessions.mjs`（Codex 会话枚举、解析与脱敏）为支撑模块；`src/mw.mjs` 只做 `openMw` 组装，`src/mw/` 按领域拆分：`database.mjs` 建表、`context.mjs` 共享查询/校验、`spaces.mjs` 项目集与索引、`sessions.mjs` 会话、`requirements.mjs` 需求与拆解、`work.mjs` 派发/交接/验收、`threads.mjs` 线程、`messages.mjs` 消息与收件箱、`agent-sessions.mjs` Agent 会话同步设置与只读存取。
+- `src/`：本机服务与领域逻辑。`daemon.mjs` 入口，`store.mjs`、`manual.mjs`、`doubao.mjs`、`data-home.mjs`（默认数据目录与旧目录迁移）、`project-root.mjs`、`project-index.mjs`、`codex-sessions.mjs`（Codex 会话枚举、解析与脱敏）为支撑模块；`src/mw.mjs` 只做 `openMw` 组装，`src/mw/` 按领域拆分：`database.mjs` 建表、`context.mjs` 共享查询/校验、`spaces.mjs` 项目集与索引、`sessions.mjs` 会话、`requirements.mjs` 需求与拆解、`work.mjs` 派发/交接/验收、`threads.mjs` 线程、`messages.mjs` 消息与收件箱、`agent-sessions.mjs` Agent 会话同步设置与只读存取、`cli-bindings.mjs` CLI 会话绑定校验与快照、`bridge.mjs` 桥接回执/领取/重试/状态；`src/cli-adapters.mjs` 负责 Codex/豆包 CLI 查找与受控调用，`src/bridge.mjs` 是运行在 Electron 主进程内的桥接引擎。
 - `test/`：Node 测试，一个领域/模块一组测试，使用隔离临时目录；`checks/`：桌面冒烟。`checks/desktop-smoke.mjs` 只做场景编排，`checks/smoke/harness.mjs` 管 Electron/CDP 与公共 helper，`checks/smoke/scenario-*.mjs` 按项目集、需求闭环、会话、演练、真实豆包联调拆分。
 
 新增功能时先想清楚属于哪个层级：后端领域逻辑进 `src/mw/` 对应模块并补 `test/`；前端页面逻辑进 `desktop/mw/pages/`，跨页复用的放 `desktop/mw/components/` 或 `desktop/mw/` 共享模块；对应样式放 `desktop/styles/pages/` 或 `components.css`。
@@ -66,7 +66,8 @@ npm run build:editor     # 只打包 markdown-editor → desktop/generated/markd
 - 交接只切换 WP 当前 owner：任何角色只要是当前 owner 就可发起 `offer`，目标会话可 `accept` 或 `return`；交接不自动改 manager、不自动改变其他 WP。`assign` 仅总调度/管理会话可执行，`approve`/`rework` 仅 WP manager 可执行。
 - 上报路径：Worker 可向同 Agent 管理会话或当前 WP 负责人（总调度/管理会话）上报阶段进度；Worker 之间不能直接消息；总调度与管理会话可对话全部会话。拓扑页顶部固定展示项目总调度，下方按 Agent 分组展示管理会话与工作会话；`.mw-team` 只统计 Agent 分组。
 - 会话线程默认参与与通知：未手动管理成员（`revision=0`）的线程在创建、读取、列表和发送时自动补齐默认成员——`project` 为总调度 + 各管理会话，`requirement` 再加拆解负责人，`wp` 再加验收 manager、当前 owner 与待接手 target；手动 `threadMembers` 保存后（`revision>0`）不得再自动补回。操作员未 @ 时的默认收件人：`project` 为总调度（无总调度回退所有管理会话），`requirement` 为总调度 + 拆解负责人，`wp` 为总调度 + 验收 manager + 当前 owner + 待接手 target，且只保留当前线程成员；没有任何默认收件人时拒绝静默发送并提示用 @。Agent API 回复 `mentions=[]` 仍只写线程、不广播；会话输入框需显示「发送后通知」对象，「Agent 协作」的「Agent 团队」标签提供「复制收件指令」生成 `/mw/inbox` 轮询与线程回写指令，但仍然不自动唤醒第三方客户端。
-- 数据库变更需兼容旧库：`mw_session.kind` 检查约束、`mw_wp.manager` 列与 `mw_invite.sessions` 列通过 `database.mjs` 的迁移补齐；旧 WP 无 manager 时仍回退到首次 `assign` 事件 actor；Agent 会话同步表（`mw_setting`、`mw_agent_session`、`mw_agent_message`）使用 `CREATE TABLE IF NOT EXISTS` 兼容旧库。
+- 本机 CLI 桥接：不自动启动，必须由用户在「Agent 协作 → Agent 团队」显式点击「启动桥接」；引擎运行在 Electron 主进程，复用同一个 `openMw` 和 SQLite，不新增独立进程或 token，不自动唤醒第三方客户端。`mw_cli_binding` 只允许把已有会话绑定到 `codex`/`doubao` 的 CLI 会话，工作目录必须是真实存在的绝对路径且不能是文件系统根目录；绑定/解除绑定要中止该会话当前执行任务，解除绑定同时清理该会话回执。`mw_bridge_receipt` 按 inbox 消息记录 `queued`/`running`/`done`/`failed`、`attempts` 与 `error`；失败不自动重跑，只能手动重试；同一会话串行、多会话并发；启动时记录 `bridgeMaxInboxSeq()` 只处理启动后的新消息，并把残留 `running` 标为失败，历史消息不补跑。线程回写用 `request='bridge-<inbox>'` 幂等并 `acknowledgeThread`，点对点回复按已有同内容去重。CLI 调用必须无 shell `spawn`、cwd 为绑定工作目录、stdin 传提示词、超时/中止杀进程组并限制输出大小；测试用 `AGENTHUB_CODEX_CLI`/`AGENTHUB_DOUBAO_CLI` 指向临时假脚本，禁止调用真实 CLI 或读取真实 Codex 会话。
+- 数据库变更需兼容旧库：`mw_session.kind` 检查约束、`mw_wp.manager` 列与 `mw_invite.sessions` 列通过 `database.mjs` 的迁移补齐；旧 WP 无 manager 时仍回退到首次 `assign` 事件 actor；Agent 会话同步表（`mw_setting`、`mw_agent_session`、`mw_agent_message`）与 CLI 桥接表（`mw_cli_binding`、`mw_bridge_receipt`）使用 `CREATE TABLE IF NOT EXISTS` 兼容旧库。
 
 ## 项目集与后端行为约束
 
@@ -88,7 +89,7 @@ npm run build:editor     # 只打包 markdown-editor → desktop/generated/markd
 ## 测试与验收
 
 - 单元测试：`npm test`，覆盖 `test/` 下 daemon / 演练 / Markdown 编辑器 / 项目集 / 线程 / 项目索引 / 项目根逻辑。
-- 桌面冒烟：`npm run test:desktop`，使用独立临时 SQLite 与 Electron 实例；会通过 CDP 验证真实布局、IPC、按钮、悬停状态和流程。测试中不得写系统剪贴板、不得访问厂商客户端或真实仓库。
+- 桌面冒烟：`npm run test:desktop`，使用独立临时 SQLite 与 Electron 实例；会通过 CDP 验证真实布局、IPC、按钮、悬停状态和流程。测试中不得写系统剪贴板、不得访问厂商客户端或真实仓库；CLI 桥接烟测使用临时假 CLI（`AGENTHUB_CODEX_CLI` / `AGENTHUB_DOUBAO_CLI`），不调用真实 Codex 或豆包。
 - UI 改动必须验证真实渲染效果：标题/统计/刷新是否同排、固定头部滚动行为、长列表滚动、悬停/聚焦高亮、斑马线、空状态样式、窄屏是否溢出。必要时在独立 `AGENTHUB_HOME` 下截图目视检查。
 - 截图放 `docs/修复记录/assets/日期-简短名称.png`，文件名与修复记录对应；截图应使用临时虚构数据，不包含真实客户/仓库路径。
 - 涉及真实豆包联调时只在用户明确要求下运行 `npm run test:desktop -- --live-doubao`，默认测试不联网、不启动豆包。

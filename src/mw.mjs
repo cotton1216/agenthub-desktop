@@ -7,6 +7,8 @@ import { createWork } from './mw/work.mjs';
 import { createThreads } from './mw/threads.mjs';
 import { createMessages } from './mw/messages.mjs';
 import { createAgentSessions } from './mw/agent-sessions.mjs';
+import { createCliBindings } from './mw/cli-bindings.mjs';
+import { createBridgeStore } from './mw/bridge.mjs';
 
 export function openMw(filename, options = {}) {
   const db = openDatabase(filename);
@@ -19,6 +21,8 @@ export function openMw(filename, options = {}) {
     ...createWork(ctx),
     ...createThreads(ctx),
     ...createMessages(ctx),
+    ...createBridgeStore(ctx),
+    ...createCliBindings(ctx),
     ...createAgentSessions(ctx, options.agentSessions),
   };
 }

@@ -83,6 +83,22 @@ export function openDatabase(filename) {
     );
     CREATE INDEX IF NOT EXISTS mw_agent_message_session_seq ON mw_agent_message(session,seq);
     CREATE INDEX IF NOT EXISTS mw_agent_session_updated ON mw_agent_session(provider,updated_at);
+    CREATE TABLE IF NOT EXISTS mw_cli_binding(
+      session TEXT PRIMARY KEY REFERENCES mw_session(id) ON DELETE CASCADE,
+      adapter TEXT NOT NULL CHECK(adapter IN ('codex','doubao')),
+      cli_session TEXT NOT NULL,
+      workdir TEXT NOT NULL,
+      updated INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS mw_bridge_receipt(
+      inbox INTEGER PRIMARY KEY REFERENCES mw_message(seq) ON DELETE CASCADE,
+      session TEXT NOT NULL REFERENCES mw_session(id) ON DELETE CASCADE,
+      status TEXT NOT NULL CHECK(status IN ('queued','running','done','failed')),
+      attempts INTEGER NOT NULL DEFAULT 0,
+      error TEXT,
+      updated INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS mw_bridge_receipt_session_status ON mw_bridge_receipt(session,status,updated);
   `);
   migrate(db);
   return db;
