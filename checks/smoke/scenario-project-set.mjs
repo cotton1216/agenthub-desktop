@@ -169,8 +169,13 @@ async function runRulesIndexPage(ctx) {
   await run("[...document.querySelectorAll('.mw-rule-row')].find(row=>row.children[0].textContent==='index/repos.md').querySelector('button').click()");
   await wait(() => run("!document.querySelector('#agentsPage').hidden"));
   assert.equal(await run("document.querySelector('#agentsTitle').textContent"), 'index/repos.md');
+  assert.equal(await run("document.querySelector('#agentsText').mode"), 'preview');
+  assert.equal(await run("document.querySelector('#agentsText .markdown-preview table th').textContent"), '仓库');
+  assert.equal(await run("document.querySelector('#agentsText [data-md-mode=preview]').getAttribute('aria-pressed')"), 'true');
+  assert.equal(await run("document.querySelector('#agentsText [data-md-mode=visual]').getAttribute('aria-pressed')"), 'false');
+  await click('#agentsText .markdown-modes button[data-md-mode=visual]');
+  await wait(() => run("document.querySelector('#agentsText .ProseMirror table th')?.textContent === '仓库'"));
   assert.equal(await run("document.querySelector('#agentsText').mode"), 'visual');
-  assert.equal(await run("document.querySelector('#agentsText .ProseMirror table th').textContent"), '仓库');
   assert.match(await run("document.querySelector('#agentsText').value"), /\| web \| 样例 \|/);
   await click('#agentsText .markdown-modes button[data-md-mode=source]');
   await input('#agentsText [data-md-source]', '# 仓库索引\n\n更新后的规则说明\n');
@@ -193,8 +198,9 @@ async function runProjectAgentsEditor(ctx) {
   await click('#mwAgentsSubmenu > button:first-child');
   await wait(() => run("!document.querySelector('#agentsPage').hidden"));
   assert.equal(await run("!!document.querySelector('#mwMain #agentsPage') && !document.querySelector('dialog[open]') && !document.querySelector('#mwAgentsSubmenu').hidden"), true);
-  assert.equal(await run("document.querySelector('#agentsText').mode"), 'visual');
+  assert.equal(await run("document.querySelector('#agentsText').mode"), 'preview');
   assert.equal(await run("[...document.querySelectorAll('#agentsText .markdown-modes button')].map(b=>b.textContent).join('|')"), '只读预览|可视化|Markdown 源码');
+  assert.equal(await run("document.querySelector('#agentsText [data-md-mode=preview]').getAttribute('aria-pressed')"), 'true');
   assert.equal(await run(`(()=>{
     const file=document.querySelector('#agentsTitle');
     const mode=document.querySelector('#agentsText .markdown-modes').getBoundingClientRect();
@@ -217,8 +223,14 @@ async function runProjectAgentsEditor(ctx) {
     })()`), true, `仅正文应滚动：${selector}`);
   };
   await run("document.querySelector('#agentsText').value='规则段落\\n\\n'.repeat(80)");
+  assert.equal(await run("document.querySelector('#agentsText').mode"), 'preview');
+  await assertEditorScroll('#agentsText .markdown-preview');
+  await click('#agentsText .markdown-modes button[data-md-mode=visual]');
+  await wait(() => run("document.querySelector('#agentsText .ProseMirror p') !== null"));
   await assertEditorScroll('#agentsText .markdown-visual');
   await run("document.querySelector('#agentsText').value=''");
+  await click('#agentsText .markdown-modes button[data-md-mode=visual]');
+  await wait(() => run("document.querySelector('#agentsText .ProseMirror') !== null"));
   await run(`{
     const editor=document.querySelector('#agentsText .ProseMirror');
     editor.focus();document.execCommand('insertText',false,'项目集规则');
@@ -228,6 +240,9 @@ async function runProjectAgentsEditor(ctx) {
   await wait(() => run("document.querySelector('#agentsText .ProseMirror h1')?.textContent==='项目集规则'"));
   assert.match(await run("document.querySelector('#agentsText').value"), /^# 项目集规则/);
   await run("document.querySelector('#agentsText').value='# 表格样例\\n\\n| 左 | 右 |\\n| :--- | ---: |\\n| a<br>b | **粗** |'");
+  await wait(() => run("document.querySelector('#agentsText .markdown-preview table th')?.textContent==='左'"));
+  assert.equal(await run("document.querySelector('#agentsText').mode"), 'preview');
+  await click('#agentsText .markdown-modes button[data-md-mode=visual]');
   await wait(() => run("document.querySelector('#agentsText .ProseMirror table th')?.textContent==='左'"));
   assert.equal(await run("document.querySelector('#agentsText').mode"), 'visual');
   assert.equal(await run("document.querySelectorAll('#agentsText .ProseMirror table th').length"), 2);
@@ -265,13 +280,17 @@ async function runProjectAgentsEditor(ctx) {
   await writeFile(agentsPath, advanced);
   await run("document.querySelector('.mw-index-root button[data-agents-root]').click()");
   await wait(() => run("!document.querySelector('#agentsPage').hidden"));
-  assert.equal(await run("document.querySelector('#agentsText').mode"), 'source');
+  assert.equal(await run("document.querySelector('#agentsText').mode"), 'preview');
   assert.equal(await run("document.querySelector('#agentsText').value"), advanced);
   assert.equal(await run("document.querySelector('#agentsSave').disabled"), true);
+  assert.equal(await run("document.querySelector('#agentsText .markdown-preview table td').textContent"), '1');
+  await assertEditorScroll('#agentsText .markdown-preview');
+  await click('#agentsText .markdown-modes button[data-md-mode=source]');
+  assert.equal(await run("document.querySelector('#agentsText').mode"), 'source');
+  assert.equal(await run("document.querySelector('#agentsText').value"), advanced);
   await assertEditorScroll('#agentsText textarea');
   await click('#agentsText .markdown-modes button[data-md-mode=preview]');
   await assertEditorScroll('#agentsText .markdown-preview');
-  assert.equal(await run("document.querySelector('#agentsText .markdown-preview table td').textContent"), '1');
   assert.equal(await run("document.querySelector('#agentsText').value"), advanced);
   await click('#agentsClose');
   assert.equal(await readFile(agentsPath, 'utf8'), advanced);

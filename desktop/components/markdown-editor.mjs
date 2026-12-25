@@ -41,12 +41,7 @@ class MarkdownEditor extends HTMLElement {
       this.#previewButton=elt('button',{type:'button','data-md-mode':'preview'},'只读预览');
       this.#previewButton.onclick=()=>{
         if(this.#readOnly||this.#mode==='preview')return;
-        this.#base=this.value;
-        this.#destroyView();
-        this.#preview.innerHTML=renderMarkdownPreview(this.#base);
-        this.#status.textContent='只读预览，不打开链接、不加载图片，也不执行 HTML。';
-        this.#setMode('preview');
-        this.#preview.focus();
+        this.#showPreview(this.value,true);
       };
       const modes=elt('div',{class:'markdown-modes',role:'group','aria-label':'编辑模式'});
       modes.append(this.#previewButton,this.#visualButton,this.#sourceButton);
@@ -63,7 +58,7 @@ class MarkdownEditor extends HTMLElement {
       controls.append(modes,this.#toolbar);
       this.append(controls,this.#status,this.#host,this.#source,this.#preview);
     }
-    this.#showVisual(this.#value);
+    this.#showPreview(this.#value);
   }
   disconnectedCallback() {
     this.#value=this.value;
@@ -82,7 +77,7 @@ class MarkdownEditor extends HTMLElement {
   set value(text){
     if(typeof text!=='string')throw new TypeError('Markdown value 必须是字符串');
     this.#value=text;
-    if(this.isConnected && this.#source)this.#showVisual(text);
+    if(this.isConnected && this.#source)this.#showPreview(text);
   }
   get readOnly(){return this.#readOnly;}
   set readOnly(value){this.#readOnly=Boolean(value);this.#syncControls();}
@@ -105,6 +100,15 @@ class MarkdownEditor extends HTMLElement {
     this.#source.hidden=mode!=='source';
     this.dataset.mode=mode;
     this.#syncControls();
+  }
+  #showPreview(text,focus=false){
+    if(focus&&this.#mode==='preview')return;
+    this.#destroyView();
+    this.#base=text;
+    this.#preview.innerHTML=renderMarkdownPreview(text);
+    this.#status.textContent='只读预览，不打开链接、不加载图片，也不执行 HTML。';
+    this.#setMode('preview');
+    if(focus)this.#preview.focus();
   }
   #showSource(text,reason){
     if(this.#mode==='source' && !reason)return;

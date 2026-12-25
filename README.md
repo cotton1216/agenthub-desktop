@@ -84,7 +84,7 @@ npm run desktop
 
 ### 复用 Markdown 编辑器
 
-`AGENTS.md` 已接入 `<markdown-editor>`。默认可视化编辑常用 Markdown（标题、粗斜体、列表、引用、代码、表格及单元格内 `<br>` 换行），支持表格对齐与单元格内格式；模式切换顺序为「只读预览 / 可视化 / Markdown 源码」。包含任务清单、引用式链接、图片、HTML/注释（`<br>` 除外）或文档头等不支持可视化往返的结构时，默认进入源码模式，不篡改原文。预览不执行原始 HTML、不打开链接或加载图片。
+`AGENTS.md` 已接入 `<markdown-editor>`。打开文件默认选中「只读预览」，点击「可视化」编辑常用 Markdown（标题、粗斜体、列表、引用、代码、表格及单元格内 `<br>` 换行），支持表格对齐与单元格内格式；模式切换顺序为「只读预览 / 可视化 / Markdown 源码」。包含任务清单、引用式链接、图片、HTML/注释（`<br>` 除外）或文档头等不支持可视化往返的结构时，点击可视化会留在源码模式，不篡改原文。预览不执行原始 HTML、不打开链接或加载图片。
 
 - 组件入口：`desktop/components/markdown-editor.mjs`；样式：`desktop/components/markdown-editor.css`。桌面页面引入 `desktop/generated/markdown-editor.js` 和组件样式，使用 `<markdown-editor editor-label="文档标题"></markdown-editor>`。
 - 接口：通过 `element.value` 传入并获取 Markdown 字符串，监听冒泡 `input` 更新业务状态；`element.readOnly` 控制编辑锁。组件不依赖 AgentHub IPC、文件名、文件路径或保存接口；业务页面负责文件读写、冲突处理与退出确认。
