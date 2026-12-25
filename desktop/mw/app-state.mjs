@@ -3,7 +3,6 @@ export const app = {
   filter: null,
   selected: null,
   page: 'requests',
-  agentTab: 'team',
   agentSessionType: 'all',
   chatThread: null,
   chatDrafts: new Map(),

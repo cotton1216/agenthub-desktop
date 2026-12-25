@@ -6,18 +6,20 @@ import { loadSpace } from './space-actions.mjs';
 import { setRenderer, render } from './router.mjs';
 import { leaveAgents } from './agents.mjs';
 import { requirements } from './pages/requirements.mjs';
-import { agentWorkspace } from './pages/agent-workspace.mjs';
+import { graph } from './pages/team.mjs';
+import { agentSessionsPage } from './pages/agent-sessions.mjs';
 import { board } from './pages/board.mjs';
 import { plan } from './pages/plan.mjs';
 import { showIndex } from './pages/index.mjs';
 import { rulesPage } from './pages/rules.mjs';
 import { noticesPage } from './pages/notices.mjs';
 import { closeThreadDialog } from './thread-dialog.mjs';
-import { DEFAULT_MENU_ORDER, AGENT_PAGE_KEYS, normalizeMenuOrder } from './menu-order.mjs';
+import { DEFAULT_MENU_ORDER, normalizeMenuOrder } from './menu-order.mjs';
 
 const PAGES = [
   ['requests', '需求与交付', requirements],
-  ['agent', 'Agent 协作', agentWorkspace],
+  ['team', 'Agent 团队', () => graph()],
+  ['agentSessions', 'Agent 会话', () => agentSessionsPage({ title: 'Agent 会话' })],
   ['notices', '消息', noticesPage],
   ['board', '任务看板', board],
   ['plan', 'WBS / WP', plan],
@@ -82,7 +84,6 @@ function createSpace() {
     app.selected = null;
     app.chatThread = null;
     app.page = 'requests';
-    app.agentTab = 'team';
     await refresh();
   });
 }
@@ -90,13 +91,7 @@ function createSpace() {
 function renderView() {
   const body = $('mwBody');
   const menu = $('mwMenu');
-  if (AGENT_PAGE_KEYS.includes(app.page)) {
-    app.agentTab = app.page;
-    app.page = 'agent';
-  } else if (app.page === 'conversations') {
-    app.agentTab = 'team';
-    app.page = 'agent';
-  }
+  if (app.page === 'agent' || app.page === 'conversations') app.page = 'team';
   const spaceTitle = $('mwSpaceTitle');
   spaceTitle.textContent = app.current?.name ?? '项目集空间';
   spaceTitle.title = app.current?.name ?? '';
@@ -225,7 +220,6 @@ export function bindShell() {
       app.filter = null;
       app.selected = null;
       app.page = 'requests';
-      app.agentTab = 'team';
       app.chatThread = null;
       app.current = next;
       select.value = next.id;

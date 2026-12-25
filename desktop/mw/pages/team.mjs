@@ -7,7 +7,7 @@ import { update, refreshButton } from '../space-actions.mjs';
 import { render } from '../router.mjs';
 import { openChat } from '../chat.mjs';
 
-export function graph({ embedded = false } = {}) {
+export function graph() {
   const box = make('section', '', 'mw-topology');
   const head = make('div', '', 'bar');
 
@@ -101,7 +101,7 @@ export function graph({ embedded = false } = {}) {
     btn('＋ 登记 Worker', () => register('worker')),
     refreshButton(),
   );
-  head.append(make('h2', embedded ? '团队拓扑' : 'Agent 团队'), controls);
+  head.append(make('h2', 'Agent 团队'), controls);
   box.append(head, make('p', '项目总调度 → Agent 管理会话 → 工作会话：拆解需求、派发 WP、跨会话交接，并由 WP 负责人验收。', 'muted'));
 
   let bridgeState = { running: false, active: [], receipts: [] };

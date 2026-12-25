@@ -38,7 +38,6 @@ export async function runScrollBottomScenario(ctx) {
   await wait(() => run("(() => { const h=document.querySelector('.mw-conversation-history'); return document.querySelector('#mwThreadDialog')?.open && h && h.children.length>=50 && h.scrollHeight-h.scrollTop-h.clientHeight < 2; })()"));
   await click('#mwThreadDialogClose');
   await wait(() => run("!document.querySelector('#mwThreadDialog').open"));
-  await mwButton('Agent 协作');
   await mwButton('Agent 团队');
   await wait(() => run("document.querySelector('.mw-topology') !== null"));
 

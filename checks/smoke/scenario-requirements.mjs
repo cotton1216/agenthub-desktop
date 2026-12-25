@@ -46,7 +46,6 @@ export async function runRequirementsScenario(ctx) {
   await mwButton('刷新');
   await mwButton('任务看板');
   assert.match(await mwText(), /Agent 派发样例/);
-  await mwButton('Agent 协作');
   await mwButton('Agent 团队');
   await run("[...document.querySelectorAll('.mw-node')].find(e=>e.innerText.includes('自注册拆解会话')).querySelectorAll('button')[4].click()");
   await mwFill({});
