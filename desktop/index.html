@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
-  <title>AgentHub Desktop</title><link rel="stylesheet" href="style.css"><script src="renderer.js" defer></script>
+  <title>AgentHub Desktop</title><link rel="stylesheet" href="style.css"><script src="renderer.js" defer></script><script src="mw.js" defer></script>
 </head>
 <body>
-  <header><div><strong>AgentHub</strong> <span>本机协作控制台</span></div><span class="badge">豆包 CLI / 手动 · WorkBuddy 手动</span></header>
-  <div class="layout">
+  <header><div><strong>AgentHub</strong> <span>本机协作控制台</span></div><nav class="app-nav" aria-label="模块"><button id="openMw" type="button" aria-pressed="true">项目集空间</button><button id="openDrill" type="button" aria-pressed="false">接入演练</button></nav></header>
+  <div class="layout" id="drillLayout" hidden>
     <aside><div class="bar"><h2>接入演练</h2><button id="new" type="button">＋ 新建</button></div><nav id="tasks" aria-label="演练任务"></nav></aside>
     <main>
       <div class="bar"><div><p class="muted">豆包工作执行 → WorkBuddy 独立验收</p><h1 id="title">新建演练任务</h1></div><span id="state" class="badge" hidden></span></div>
@@ -31,6 +31,25 @@
       </section>
     </main>
   </div>
+<div class="layout" id="mwLayout">
+  <aside><div class="bar"><h2>项目集空间</h2><button id="mwNew" type="button">＋ 新建</button></div><nav id="mwSpaces" aria-label="项目集列表"></nav></aside>
+  <main id="mwMain"><p id="mwStatus" class="notice" role="status" hidden></p><div id="mwBody"></div></main>
+</div>
+<dialog id="mwChat" aria-labelledby="mwChatTitle">
+  <header><strong id="mwChatTitle"></strong><button id="mwChatClose" type="button">关闭</button></header>
+  <div class="dialog-content">
+    <p class="muted">保存在 Hub。已接入的会话可以主动读取；未接入时可复制转发。保存不等于对方已读。</p>
+    <button id="mwChatOlder" type="button" hidden>加载更早消息</button>
+    <ol id="mwChatHistory"></ol>
+  </div>
+  <footer><form id="mwChatForm">
+    <label>发送方<select name="sender"></select></label>
+    <label>消息内容<textarea name="body" maxlength="3000" rows="2" required></textarea></label>
+    <button type="submit">保存消息</button>
+    <p id="mwChatStatus" role="status" hidden></p>
+  </form></footer>
+</dialog>
+<dialog id="mwDialog" aria-labelledby="mwDialogTitle"><header><strong id="mwDialogTitle"></strong><button id="mwClose" type="button">关闭</button></header><form id="mwForm" class="dialog-content"></form><footer id="mwFooter"></footer></dialog>
 <dialog id="dispatch" aria-labelledby="dispatchTitle">
   <header><strong id="dispatchTitle">确认自动派发给豆包</strong><button id="dispatchCancel" type="button">取消</button></header>
   <div class="dialog-content">

@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { realpath, stat } from 'node:fs/promises';
 import { dirname, resolve, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { openMw } from '../src/mw.mjs';
 import { openManual } from '../src/manual.mjs';
 import { doubaoPrompt, findDoubao, runDoubao } from '../src/doubao.mjs';
 import { Fault } from '../src/store.mjs';
@@ -13,6 +14,7 @@ const home = resolve(process.env.AGENTHUB_HOME || join(app.getPath('appData'),'A
 app.setPath('userData', join(home,'desktop-profile'));
 let win;
 let store;
+let mw;
 let activeRun;
 
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -23,6 +25,7 @@ else {
     mkdirSync(home,{recursive:true,mode:0o700});
     store = openManual(join(home,'agenthub.sqlite'));
     store.recover();
+    mw=openMw(join(home,'agenthub.sqlite'));
     const runRoot = join(home,'doubao-runs');
     const workspacePath = async path => {
       if (path == null) return null;
@@ -39,6 +42,41 @@ else {
       return {id, revision:task.revision, workspace:task.workspace, runRoot, prompt:doubaoPrompt(store.card(id,false))};
     };
     const actions = {
+      mwCopyBrief:id=>{
+        const item=mw.get(id);
+        clipboard.writeText([
+          '# 项目集需求拆解｜'+item.name,'目标：'+item.goal,
+          '请分析需求并拆成多层 WBS 与可派发的 WP，明确每个 WP 的范围与可独立验收标准。仅返回 JSON；不要执行任务或修改仓库。',
+          '格式：{"wbs":[{"title":"WBS 名称","children":[],"wp":[{"title":"WP 标题","scope":"工作范围","criteria":"验收标准"}]}]}'
+        ].join('\n'));
+        return true;
+      },
+      mwCopyTask:data=>{
+        const item=mw.get(data.id);
+        const wp=item.wp.find(w=>w.id===data.wp);
+        if(!wp) throw new Fault(404,'工作包不存在');
+        if(wp.revision!==data.revision || !['active','handoff'].includes(wp.state))
+          throw new Fault(409,'工作包状态已变化，请刷新核对');
+        const recipient=item.sessions.find(s=>s.id===(wp.target??wp.owner));
+        const handoff=item.events.find(e=>e.wp===wp.id && e.action==='offer');
+        const note=wp.target?handoff?.note:null;
+        clipboard.writeText([
+          '# '+item.name+'｜'+wp.title, 'WP：'+wp.id,'接收会话：'+recipient.name+' · '+recipient.agent,
+          wp.target?'类型：接手邀请，请先确认接手；复制不等于完成交接。':'类型：执行任务卡；请回传进展、结果和验收证据。',
+          '工作范围：'+wp.scope,'验收标准：'+wp.criteria,
+          ...(note?['交接说明：'+note]:[])
+        ].join('\n'));
+        return true;
+      },
+      mwMessages:data=>mw.messages(data), mwMessage:data=>mw.message(data), mwProgress:data=>mw.progress(data), mwInbox:data=>mw.inbox(data),
+      mwCopyMessage:body=>{if(typeof body!=='string' || body.length>5000) throw new Fault(400,'无效的转发内容');clipboard.writeText(body);return true;},
+      mwList:()=>mw.list(), mwGet:id=>mw.get(id), mwCreate:data=>mw.create(data),
+      mwWorker:data=>mw.worker(data), mwWbs:data=>mw.wbs(data), mwWp:data=>mw.wp(data),
+      mwImport:data=>mw.importPlan(data), mwMove:data=>mw.move(data),
+      mwDirectory:async data=>{
+        if (!data?.path) throw new Fault(400,'请选择目录');
+        return mw.directory(data.id,await workspacePath(data.path));
+      },
       list:()=>store.list(), get:id=>store.get(id),
       create:async data=>store.create({...data,workspace:await workspacePath(data?.workspace)}),
       chooseWorkspace:async ()=>{
@@ -83,5 +121,5 @@ else {
   }).catch(error=>{console.error(error); app.exit(1);});
   app.on('window-all-closed',()=>app.quit());
   app.on('before-quit',event=>{if(activeRun) event.preventDefault();});
-  app.on('will-quit',()=>store?.close());
+  app.on('will-quit',()=>{mw?.close();store?.close();});
 }

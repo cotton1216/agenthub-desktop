@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { pathToFileURL } from 'node:url';
+import { openMw } from './mw.mjs';
 import { openStore, Fault, required } from './store.mjs';
 
 async function json(req) {
@@ -20,16 +21,21 @@ async function json(req) {
 }
 
 export function createDaemon({ filename, credentials, now, leaseMs }) {
-  const { operator, workers } = credentials;
+  const { operator, workers, mwSessions={} } = credentials;
   if (!workers || typeof workers !== 'object' || Array.isArray(workers)) throw new Error('缺少 Worker 凭据');
   const entries = Object.entries(workers);
-  const secrets = [operator, ...entries.map(([,token]) => token)];
+  if(!mwSessions || typeof mwSessions!=='object' || Array.isArray(mwSessions)) throw new Error('M/W 会话配置无效');
+  const mwEntries=Object.entries(mwSessions);
+  if(mwEntries.some(([id])=>!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id))) throw new Error('M/W 会话 ID 无效');
+  const secrets = [operator, ...entries.map(([,token]) => token), ...mwEntries.map(([,token])=>token)];
   if (secrets.some(token => typeof token !== 'string' || !/^[a-zA-Z0-9_-]{32,256}$/.test(token)) ||
       new Set(secrets).size !== secrets.length ||
       entries.some(([name]) => !/^[\w-]{1,64}$/.test(name))) throw new Error('凭据配置无效');
   const tokens = new Map(entries.map(([name, token]) => [token,name]));
   const agents = new Set(entries.map(([name]) => name));
   const store = openStore(filename, { now, leaseMs });
+  const mwTokens=new Map(mwEntries.map(([id,token])=>[token,id]));
+  const mw=mwTokens.size?openMw(filename):null;
   const server = createServer({ requestTimeout: 10_000 }, async (req,res) => {
     const reply = (status, body) => {
       res.writeHead(status, {'content-type':'application/json; charset=utf-8','cache-control':'no-store'});
@@ -39,10 +45,27 @@ export function createDaemon({ filename, credentials, now, leaseMs }) {
       if (req.headers.host !== '127.0.0.1:' + server.address().port || req.headers.origin)
         throw new Fault(403,'仅接受本机非浏览器请求');
       const token = req.headers.authorization?.match(/^Bearer (\S+)$/)?.[1];
+      const url = new URL(req.url,'http://127.0.0.1');
+      if(url.pathname.startsWith('/mw/')){
+        const id=mwTokens.get(token);
+        if(!id) throw new Fault(401,'无效的 M/W 会话凭据');
+        const identity=mw.identity(id);
+        if(url.pathname==='/mw/me' && req.method==='GET') return reply(200,identity);
+        if(url.pathname==='/mw/inbox' && req.method==='GET'){
+          const after=url.searchParams.get('after')??'0';
+          if(!/^\d+$/.test(after))throw new Fault(400,'无效的消息游标');
+          return reply(200,mw.mailbox(identity.user,Number(after)));
+        }
+        if(url.pathname==='/mw/messages' && req.method==='POST'){
+          const data=await json(req);
+          return reply(201,mw.sessionMessage(identity,data));
+        }
+        throw new Fault(404,'接口不存在');
+      }
       const admin = token === operator;
       const actor = tokens.get(token);
       if (!admin && !actor) throw new Fault(401,'无效凭据');
-      const path = new URL(req.url,'http://127.0.0.1').pathname;
+      const path = url.pathname;
       const method = req.method;
       if (path === '/tasks' && method === 'POST' && admin) {
         const {title,assignee,participants=[]} = await json(req);
@@ -71,7 +94,7 @@ export function createDaemon({ filename, credentials, now, leaseMs }) {
       reply(error.status || 500,{error:error.status ? error.message : '内部错误'});
     }
   });
-  server.once('close', () => store.close());
+  server.once('close', () => {mw?.close();store.close();});
   return server;
 }
 

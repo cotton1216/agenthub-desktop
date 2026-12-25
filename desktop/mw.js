@@ -1,0 +1,328 @@
+(() => {
+  const $=id=>document.getElementById(id);
+  const api=window.agentHub;
+  const ui=$('mwDialog');
+  const form=$('mwForm');
+  let current, filter, selected, busy=false, thread;
+  const chat=$('mwChat');
+  const chatForm=$('mwChatForm');
+  const sessionName=id=>id?session(id)?.name??'未知会话':'我（本机操作者）';
+  const timestamp=at=>new Date(at).toLocaleString();
+  const msgLabel=m=>m.phase?'【'+m.phase+'｜'+(current.wp.find(w=>w.id===m.wp)?.title??'WP')+'】':'';
+  function chatStatus(text){
+    $('mwChatStatus').hidden=!text;$('mwChatStatus').textContent=text;
+  }
+  function messageRow(m,copy=false) {
+    const label=sessionName(m.sender)+' → '+sessionName(m.recipient)+' · '+timestamp(m.at);
+    const row=make('li','','mw-message');
+    row.append(make('small',label),make('p',msgLabel(m)+m.body,'content'));
+    if(copy) row.append(btn('复制转发',async()=>{
+      try {await call('mwCopyMessage',label+'\n'+msgLabel(m)+m.body);chatStatus('已复制。尚未发送给真实会话。');}
+      catch(e){chatStatus(e.message);}
+    }));
+    return row;
+  }
+  async function loadThread(target,before) {
+    const rows=await call('mwMessages',{id:target.id,a:target.a,b:target.b,before});
+    if(thread!==target || !chat.open) return;
+    const list=$('mwChatHistory');
+    if(!before){list.replaceChildren();target.latest=rows[0]?.seq??0;}
+    list.prepend(...rows.slice().reverse().map(m=>messageRow(m,true)));
+    if(!rows.length && !before)list.append(make('li','暂无消息，可从任一端记录第一条。','muted'));
+    target.before=rows.at(-1)?.seq;
+    $('mwChatOlder').hidden=rows.length<50;
+    if(!before)list.parentElement.scrollTop=list.parentElement.scrollHeight;
+  }
+  function openChat(a,b) {
+    const target=thread={id:current.id,a,b};
+    $('mwChatTitle').textContent=sessionName(a)+' ↔ '+sessionName(b);
+    const select=chatForm.elements.sender;
+    select.replaceChildren();
+    for(const id of [a,b]){
+      const opt=make('option',sessionName(id));opt.value=id??'';select.append(opt);
+    }
+    chatForm.elements.body.value='';
+    $('mwChatHistory').replaceChildren();
+    $('mwChatOlder').hidden=true;
+    chatStatus('');
+    chat.showModal();
+    loadThread(target).catch(e=>chatStatus(e.message));
+  }
+  let chatPolling=false;
+  setInterval(async()=>{
+    const target=thread;
+    if(!chat.open || !target || chatPolling)return;
+    chatPolling=true;
+    try {
+      const rows=await call('mwMessages',{id:target.id,a:target.a,b:target.b});
+      if(target===thread && chat.open && rows[0]?.seq>(target.latest??0)){
+        const list=$('mwChatHistory');
+        if(!target.latest)list.replaceChildren();
+        list.append(...rows.filter(m=>m.seq>(target.latest??0)).reverse().map(m=>messageRow(m,true)));
+        if(!target.before){
+          target.before=rows.at(-1)?.seq;
+          $('mwChatOlder').hidden=rows.length<50;
+        }
+        target.latest=rows[0].seq;
+      }
+    }catch{}finally{chatPolling=false;}
+  },2000);
+  $('mwChatClose').onclick=()=>chat.close();
+  $('mwChatOlder').onclick=async()=>{
+    const button=$('mwChatOlder'),target=thread,before=target.before;
+    button.disabled=true;
+    try{if(before)await loadThread(target,before);}catch(e){chatStatus(e.message);}finally{button.disabled=false;}
+  };
+  chatForm.onsubmit=async event=>{
+    event.preventDefault();
+    const button=chatForm.querySelector('button[type=submit]');
+    if(button.disabled)return;
+    const target=thread,sender=chatForm.elements.sender.value||null,body=chatForm.elements.body.value;
+    button.disabled=true;
+    try {
+      await call('mwMessage',{id:target.id,sender,recipient:sender===target.a?target.b:target.a,body});
+      if(target===thread && chat.open){
+        chatForm.elements.body.value='';
+        chatStatus('已保存；已接入的会话可主动读取。');
+        await loadThread(target);
+      }
+    } catch(e){if(target===thread && chat.open)chatStatus(e.message);}
+    finally{button.disabled=false;}
+  };
+
+  const state={planned:'待派发',active:'已分配',handoff:'待接手',review:'待验收',done:'已验收'};
+  const eventNames={assign:'派发',offer:'发起交接',accept:'接受交接',return:'退回交接',submit:'提交验收',approve:'验收通过',rework:'退回整改'};
+  const make=(tag,text,cls)=>{const n=document.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n;};
+  const btn=(text,fn)=>{const b=make('button',text);b.type='button';b.onclick=fn;return b;};
+  async function call(name,arg) {const r=await api[name](arg);if(r.error)throw Error(r.error);return r.data;}
+  function notify(message){$('mwStatus').hidden=!message;$('mwStatus').textContent=message;}
+  async function run(fn) {if(busy)return;busy=true;notify('');try{await fn();}catch(e){notify(e.message);}finally{busy=false;}}
+  const session=id=>current.sessions.find(s=>s.id===id);
+  const master=()=>current.sessions.find(s=>s.kind==='master');
+  function fields(title,definitions,submit) {
+    $('mwDialogTitle').textContent=title;
+    const feedback=make('p','','notice');feedback.hidden=true;feedback.setAttribute('role','status');
+    form.replaceChildren(feedback);
+    for(const [name,label,options] of definitions) {
+      const field=make('label',label,options==='long'?'mw-long':'');
+      let control;
+      if(Array.isArray(options)){
+        control=make('select');
+        for(const [v,t] of options){const op=make('option',t);op.value=v;control.append(op);}
+      }else if(options==='long') {
+        control=make('textarea');control.rows=4;control.maxLength=name==='text'?80000:3000;
+      }else{control=make('input');control.maxLength=120;}
+      control.name=name;control.required=!Array.isArray(options);
+      field.append(control);form.append(field);
+    }
+    const save=make('button','确认');save.type='submit';$('mwFooter').replaceChildren(save);save.setAttribute('form','mwForm');
+    form.onsubmit=async event=>{
+      event.preventDefault();
+      if(busy)return;
+      busy=true;feedback.hidden=true;save.disabled=true;
+      try {await submit(Object.fromEntries(new FormData(form)));ui.close();}
+      catch(e){feedback.hidden=false;feedback.textContent=e.message;}
+      finally{busy=false;save.disabled=false;}
+    };
+    ui.showModal();
+  }
+  async function refresh() {
+    const spaces=await call('mwList');
+    $('mwSpaces').replaceChildren(...spaces.map(s=>{
+      const b=btn(s.name,()=>run(async()=>{filter=null;selected=null;current=await call('mwGet',s.id);await refresh();}));
+      if(s.id===current?.id)b.setAttribute('aria-current','true');
+      return b;
+    }));
+    render();
+  }
+  function createSpace() {
+    fields('新建项目集空间',[['name','项目集名称'],['goal','需求与目标','long'],['master','Master 主会话名'],['agent','Master 所用 Agent（如 Codex）']],async data=>{
+      current=await call('mwCreate',data);filter=null;selected=null;await refresh();
+    });
+  }
+  async function update(name,data) {
+    current=await call(name,{id:current.id,...data});
+    render();
+  }
+  function move(w,actor,action,target,note) {
+    return update('mwMove',{wp:w.id,revision:w.revision,actor,action,target,note});
+  }
+  function graph() {
+    const box=make('section','','mw-topology');
+    const head=make('div','','bar');
+    head.append(make('h2','Master / Worker 拓扑'),btn('＋ 登记 Worker',()=>fields('登记 Worker 工作会话',[
+      ['name','工作会话名'],['agent','所用 Agent（如 豆包工作、WorkBuddy、Codex）']
+    ],data=>update('mwWorker',data))));
+    box.append(head);
+    const card=s=>{
+      const count=current.wp.filter(w=>w.owner===s.id && w.state!=='done').length;
+      const pending=current.wp.filter(w=>w.target===s.id && w.state==='handoff').length;
+      const b=btn((s.kind==='master'?'Master · ':'Worker · ')+s.name,()=>{
+        filter=filter===s.id?null:s.id;selected=null;render();
+      });
+      b.className='mw-session';
+      b.setAttribute('aria-pressed',String(filter===s.id));
+      b.append(make('small',s.agent+' · '+count+' 项在手'+(pending?' · '+pending+' 项待接手':'')));
+      const node=make('div','','mw-node');
+      const actions=make('div','','actions mw-node-actions');
+      actions.append(btn('与我对话',()=>openChat(null,s.id)));
+      actions.append(btn('复制会话 ID',()=>run(async()=>{
+        await call('mwCopyMessage',s.id);notify('已复制会话 ID（不是凭据）。');
+      })));
+      if(s.kind==='worker')actions.append(btn('与 Master 对话',()=>openChat(s.id,master().id)));
+      node.append(b,actions);
+      return node;
+    };
+    const primary=make('div','','mw-master');primary.append(card(master()));box.append(primary);
+    box.append(make('p','↓  Master 派发与协调 · Worker 可交给其他已登记会话  ↓','mw-flow'));
+    const workers=make('div','','mw-workers');
+    workers.append(...current.sessions.filter(s=>s.kind==='worker').map(card));
+    if(!workers.children.length) workers.append(make('p','暂无 Worker。Master 也可以自己执行 WP。','muted'));
+    box.append(workers);
+    const handoffs=current.wp.filter(w=>w.state==='handoff');
+    if(handoffs.length){
+      const links=make('div','','actions mw-handoffs');
+      links.append(make('span','待接手'));
+      for(const w of handoffs) links.append(btn(
+        session(w.owner).name+' → '+session(w.target).name+' · '+w.title,
+        ()=>{filter=null;selected=w.id;render();}
+      ));
+      box.append(links);
+    }
+    return box;
+  }
+  function inbox() {
+    const box=make('details','','mw-inbox');
+    box.append(make('summary','Master 进度收件箱'));
+    const list=make('ol');
+    box.append(list);
+    box.ontoggle=async()=>{
+      if(!box.open)return;
+      list.replaceChildren(make('li','正在读取……','muted'));
+      try{
+        const rows=await call('mwInbox',{id:current.id});
+        list.replaceChildren(...rows.map(m=>{
+          const row=messageRow(m);
+          row.append(btn('查看 WP',()=>{filter=null;selected=m.wp;render();$('mwBody').querySelector('.mw-detail')?.scrollIntoView({block:'nearest'});}),
+            btn('打开对话',()=>openChat(m.recipient,m.sender)));
+          return row;
+        }));
+        if(!rows.length)list.append(make('li','暂无 Worker 上报。','muted'));
+      }catch(e){list.replaceChildren(make('li',e.message));}
+    };
+    return box;
+  }
+  function taskDetail(w) {
+    const box=make('section','','mw-detail');box.append(make('h2',w.title+' · '+state[w.state]));
+    const from=session(w.owner),to=session(w.target);
+    box.append(make('p','执行归属：'+(from?.name||'未分配')+(to?' → '+to.name+'（待确认）':''),'muted'),
+      make('p','工作范围：'+w.scope,'content'),make('p','验收标准：'+w.criteria,'content'));
+    const actions=make('div','','actions');
+    const options=current.sessions.map(s=>[s.id,s.name+' · '+s.agent]);
+    if(w.state==='planned') actions.append(btn('派发 WP',()=>fields('Master 派发 WP',[
+      ['target','执行会话（可选 Master 自己）',options]
+    ],data=>move(w,master().id,'assign',data.target))));
+    if(w.state==='active') {
+      if(from.kind==='worker')actions.append(btn('向 Master 上报',()=>fields('上报阶段进度 · '+from.name,[
+        ['phase','上报类型',[['进展','进展'],['阻塞','阻塞'],['里程碑','里程碑']]],
+        ['body','本轮已完成、下一步、风险或证据','long']
+      ],async data=>{
+        await call('mwMessage',{id:current.id,wp:w.id,revision:w.revision,sender:from.id,recipient:master().id,...data});
+        render();
+        notify('上报已保存：Master 进度收件箱可见；已接入的 Master 可主动读取。');
+      })));
+      const receivers=options.filter(([id])=>id!==w.owner);
+      if(receivers.length) actions.append(btn('交给其他会话',()=>fields(from.name+' 发起交接',[
+        ['target','接手会话',receivers],['note','已完成 / 待完成 / 风险 / 分支和 SHA 或证据','long']
+      ],data=>move(w,w.owner,'offer',data.target,data.note))));
+      actions.append(btn('登记提交验收',()=>fields(from.name+' 提交验收',[
+        ['note','交付说明及可核对的证据','long']
+      ],data=>move(w,w.owner,'submit',null,data.note))));
+    }
+    if(w.state==='handoff'){
+      actions.append(btn('登记接手',()=>run(()=>move(w,w.target,'accept'))),
+        btn('登记退回',()=>fields(to.name+' 退回交接',[['note','退回原因','long']],data=>move(w,w.target,'return',null,data.note))));
+    }
+    if(w.state==='review') for(const [action,label] of [['approve','登记验收通过'],['rework','登记退回整改']])
+      actions.append(btn(label,()=>fields('由操作者记录 Master 验收结论',[['note','核对结论与依据','long']],data=>move(w,master().id,action,null,data.note))));
+    if(['active','handoff'].includes(w.state)) actions.append(btn(w.target?'复制交接卡':'复制任务卡',()=>run(async()=>{
+      await call('mwCopyTask',{id:current.id,wp:w.id,revision:w.revision});
+      notify('已复制，请核对内容后发给对应会话。Hub 未自动发送。');
+    })));
+    if(w.state==='review' && w.owner===master().id)
+      box.append(make('p','这是 Master 自办的 WP；此处仅登记 Master 自验，不代表独立验收。','muted'));
+    box.append(actions);
+    const progress=make('ol');
+    box.append(make('h2','阶段进度'),progress);
+    call('mwProgress',{id:current.id,wp:w.id}).then(rows=>{
+      progress.replaceChildren(...rows.map(m=>messageRow(m)));
+      if(!rows.length)progress.append(make('li','尚无进度上报。','muted'));
+    }).catch(e=>progress.replaceChildren(make('li',e.message)));
+    const history=make('ol');
+    for(const e of current.events.filter(e=>e.wp===w.id)) {
+      history.append(make('li',session(e.actor)?.name+' · '+eventNames[e.action]+
+        (e.target?' → '+session(e.target)?.name:'')+' · '+new Date(e.at).toLocaleString()+(e.note?'\n'+e.note:''),'content'));
+    }
+    box.append(make('h2','流转记录'),history);
+    return box;
+  }
+  function plan() {
+    const area=make('div','','mw-plan');
+    const box=make('section');
+    const header=make('div','','bar');
+    const scope=make('h2','WBS / WP '+(filter?' · '+session(filter).name:''));
+    header.append(scope,btn('全部 WP',()=>{filter=null;render();}));
+    box.append(header);
+    const controls=make('div','','actions');
+    controls.append(
+      btn('＋ WBS',()=>fields('新建 WBS',[['title','WBS 名称'],['parent','上级 WBS',[['','顶层'],...current.wbs.map(w=>[w.id,w.title])]]],data=>update('mwWbs',data))),
+      btn('导入 WBS / WP',()=>fields('粘贴 Master 提供的 JSON 方案',[['text','JSON 方案','long']],data=>update('mwImport',data))),
+      btn('复制拆解指令',()=>run(async()=>{
+        await call('mwCopyBrief',current.id);notify('已复制，可交给 Master 分析。不会自动启动会话。');
+      }))
+    );
+    if(current.wbs.length)controls.append(btn('＋ WP',()=>fields('新建工作包',[['wbs','所属 WBS',current.wbs.map(w=>[w.id,w.title])],
+      ['title','WP 标题'],['scope','工作范围','long'],['criteria','验收标准','long']],data=>update('mwWp',data))));
+    box.append(controls);
+    const wpNodes=current.wp.filter(w=>!filter||w.owner===filter||w.target===filter);
+    const seen=new Set();
+    function branch(parent){
+      const list=make('ul','','mw-tree');
+      for(const wbs of current.wbs.filter(w=>w.parent===parent)){
+        if(seen.has(wbs.id))continue;seen.add(wbs.id);
+        const item=make('li');
+        item.append(make('strong',wbs.title));
+        for(const w of wpNodes.filter(w=>w.wbs===wbs.id)){
+          const b=btn(w.title+' · '+state[w.state],()=>{selected=w.id;render();});
+          b.className='mw-wp';b.setAttribute('aria-pressed',String(selected===w.id));item.append(b);
+        }
+        const sub=branch(wbs.id);if(sub.children.length)item.append(sub);
+        list.append(item);
+      }
+      return list;
+    }
+    if(!current.wbs.length)box.append(make('p','尚无 WBS。可把需求交给 Master 分析，再导入拆解结果。','muted'));
+    box.append(branch(null));area.append(box);
+    const active=current.wp.find(w=>w.id===selected);
+    if(active)area.append(taskDetail(active));
+    else area.append(make('section','选择一个 WP，查看范围、验收标准、交接和历史。','muted'));
+    return area;
+  }
+  function render() {
+    const body=$('mwBody');
+    if(!current){body.replaceChildren(make('h1','项目集空间'),make('p','一个项目集只有一位 Master；Master 和 Worker 均可执行 WP。'),btn('新建项目集空间',createSpace));return;}
+    const head=make('div','','bar');
+    head.append(make('h1',current.name),make('span','本机记录 · 人工确认','badge'));
+    const intro=make('section');intro.append(make('p',current.goal,'content'));
+    intro.append(make('h2','关联的本机项目目录'),make('p',current.directories.join('\n')||'尚未关联目录','content muted'),
+      btn('添加项目目录',()=>run(async()=>{const path=await call('chooseWorkspace');if(path)await update('mwDirectory',{path});})));
+    body.replaceChildren(head,intro,graph(),inbox(),plan());
+  }
+  $('mwNew').onclick=createSpace;
+  $('mwClose').onclick=()=>ui.close();
+  for (const [button,show] of [['openMw',true],['openDrill',false]]) $(button).onclick=()=>{
+    $('mwLayout').hidden=!show;$('drillLayout').hidden=show;
+    $('openMw').setAttribute('aria-pressed',String(show));$('openDrill').setAttribute('aria-pressed',String(!show));
+  };
+  run(async()=>{const [first]=await call('mwList');if(first)current=await call('mwGet',first.id);await refresh();});
+})();

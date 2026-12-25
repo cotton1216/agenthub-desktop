@@ -5,12 +5,14 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { once } from 'node:events';
 import electron from 'electron';
+import { randomBytes } from 'node:crypto';
+import { createDaemon } from '../src/daemon.mjs';
 
 const home = await mkdtemp(join(tmpdir(),'agenthub-desktop-test-'));
 const app = spawn(electron,['--remote-debugging-port=0','.'],{
   env:{...process.env,AGENTHUB_HOME:home},stdio:['ignore','ignore','inherit']
 });
-let ws;
+let ws, daemon;
 async function wait(check) {
   for(let i=0;i<(process.argv.includes("--live-doubao") ? 1900 : 100);i++) {
     const value = await check();
@@ -55,6 +57,94 @@ try {
   };
   assert.equal(await run("typeof window.agentHub.create"),'function');
   assert.equal(await run("typeof window.require"),'undefined');
+  const mwButton=label=>run(`[...document.querySelectorAll('#mwLayout button')].find(b=>b.textContent===${JSON.stringify(label)})?.click()`);
+  const mwFill=async data=>{
+    await wait(()=>run("document.querySelector('#mwDialog').open"));
+    for(const [name,value] of Object.entries(data)) await input('#mwForm [name='+name+']',value);
+    await click('#mwFooter button');
+    await wait(()=>run("!document.querySelector('#mwDialog').open")).catch(async e=>{
+      throw Error(e.message+'：'+await run("document.querySelector('#mwForm .notice').textContent"));
+    });
+  };
+  const mwText=()=>run("document.querySelector('#mwBody').innerText");
+  assert.equal(await run("document.querySelector('#mwLayout').hidden"),false);
+  await click('#mwNew');
+  await mwFill({name:'M/W 项目集样例',goal:'拆解虚构需求',master:'计划主会话',agent:'Codex'});
+  for(const [name,agent] of [['实现会话','豆包工作'],['接续会话','WorkBuddy']]) {
+    await mwButton('＋ 登记 Worker');
+    await mwFill({name,agent});
+  }
+  assert.equal(await run("document.querySelectorAll('.mw-session').length"),3);
+  await mwButton('导入 WBS / WP');
+  await mwFill({text:JSON.stringify({wbs:[{title:'阶段',wp:[{title:'样例 WP',scope:'整理虚构记录',criteria:'逐项核对'}]}]})});
+  await mwButton('样例 WP · 待派发');
+  const [space]= (await run('window.agentHub.mwList()')).data;
+  const [master,w1,w2]= (await run(`window.agentHub.mwGet(${JSON.stringify(space.id)})`)).data.sessions;
+  await mwButton('派发 WP');
+  await mwFill({target:w1.id});
+  assert.match(await mwText(),/执行归属：实现会话/);
+  const key=()=>randomBytes(32).toString('base64url');
+  const masterKey=key(),workerKey=key(),otherKey=key();
+  daemon=createDaemon({filename:join(home,'agenthub.sqlite'),credentials:{
+    operator:key(),workers:{},mwSessions:{[master.id]:masterKey,[w1.id]:workerKey,[w2.id]:otherKey}
+  }});
+  await new Promise(resolve=>daemon.listen(0,'127.0.0.1',resolve));
+  const request=async (path,token,body,expected=200)=>{
+    const res=await fetch('http://127.0.0.1:'+daemon.address().port+path,{
+      headers:{Authorization:'Bearer '+token,...(body?{'content-type':'application/json'}:{})},
+      ...(body?{method:'POST',body:JSON.stringify(body)}:{})
+    });
+    assert.equal(res.status,expected);
+    return res.json();
+  };
+  const {wp:[assigned]}=await request('/mw/me',workerKey);
+  assert.equal(assigned.title,'样例 WP');
+  await mwButton('向 Master 上报');
+  await mwFill({phase:'进展',body:'第一轮：已核对样例 A'});
+  assert.match((await request('/mw/inbox',masterKey))[0].body,/核对样例 A/);
+  await request('/mw/messages',otherKey,{to:master.id,wp:assigned.id,phase:'阻塞',revision:assigned.revision,body:'非归属上报'},409);
+  await request('/mw/messages',workerKey,{to:w2.id,body:'越过 M/W 通道'},404);
+  await request('/mw/messages',workerKey,{to:master.id,wp:assigned.id,phase:'阻塞',revision:assigned.revision,body:'第二轮：等待 B'},201);
+  await click('.mw-inbox summary');
+  await wait(async()=>/第二轮：等待 B/.test(await mwText()));
+  await click('.mw-inbox li:first-child button:last-child');
+  await wait(()=>run("document.querySelector('#mwChatHistory').innerText.includes('等待 B')"));
+  await input('#mwChatForm [name=body]','Master 反馈：使用样例 B');
+  await click('#mwChatForm button[type=submit]');
+  await wait(()=>run("document.querySelector('#mwChatHistory').innerText.includes('使用样例 B')"));
+  const [instruction]=await request('/mw/inbox',workerKey);
+  assert.match(instruction.body,/使用样例 B/);
+  await request('/mw/messages',workerKey,{to:master.id,sender:master.id,body:'收到，继续执行'},201);
+  await wait(()=>run("document.querySelector('#mwChatHistory').innerText.includes('收到，继续执行')"));
+  const back=(await request('/mw/inbox',masterKey)).at(-1);
+  assert.equal(back.sender,w1.id);
+  assert.deepEqual(await request('/mw/inbox?after='+back.seq,masterKey),[]);
+  assert.deepEqual(await request('/mw/inbox',otherKey),[]);
+  await click('#mwChatClose');
+  await run("[...document.querySelectorAll('.mw-master button')].find(b=>b.textContent==='与我对话').click()");
+  await input('#mwChatForm [name=body]','我补充一条需求');
+  await click('#mwChatForm button[type=submit]');
+  await wait(()=>run("document.querySelector('#mwChatHistory').innerText.includes('我补充一条需求')"));
+  const operatorMessage=(await request('/mw/inbox?after='+back.seq,masterKey))[0];
+  assert.equal(operatorMessage.sender,null);
+  await request('/mw/messages',masterKey,{to:null,body:'Master 已确认需求'},201);
+  await wait(()=>run("document.querySelector('#mwChatHistory').innerText.includes('Master 已确认需求')"));
+  await click('#mwChatClose');
+  console.log('M/W 通信烟测通过：UI 与会话 API 双向通信、两轮上报、进度收件箱、游标及会话隔离');
+  await mwButton('交给其他会话');
+  await mwFill({target:w2.id,note:'继续核对 B'});
+  assert.match(await mwText(),/实现会话 → 接续会话 · 样例 WP/);
+  await mwButton('登记接手');
+  await wait(async()=>/执行归属：接续会话/.test(await mwText()));
+  assert.match(await mwText(),/继续核对 B/);
+  await mwButton('登记提交验收');
+  await mwFill({note:'样例 A、B'});
+  await mwButton('登记验收通过');
+  await mwFill({note:'核对通过'});
+  assert.match(await mwText(),/样例 WP · 已验收/);
+  console.log('项目集烟测通过：创建、拓扑、导入、派发、跨 Agent 交接、提交、验收和历史');
+  await click('#openDrill');
+  assert.equal(await run("document.querySelector('#drillLayout').hidden"),false);
   await wait(()=>run("!document.querySelector('#create').hidden"));
   await input('#create [name=title]','两客户端演练');
   await input('#create [name=scope]','虚构样例');
@@ -108,6 +198,7 @@ try {
 
 } finally {
   ws?.close();
+  if(daemon?.listening) await new Promise(resolve=>daemon.close(resolve));
   if (app.exitCode === null && app.signalCode === null) {
     const ended=once(app,'exit');
     app.kill();
