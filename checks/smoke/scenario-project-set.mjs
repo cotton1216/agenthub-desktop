@@ -693,6 +693,35 @@ async function runAgentSessionsPage(ctx) {
   await run("document.querySelector('.mw-agent-type-tab[data-agent-type=all]').click()");
   await wait(() => run("document.querySelectorAll('.mw-agent-session-row').length >= 3"));
 
+  async function syncAndOpenSessionWith(text) {
+    // 先排空在途同步，再重查本地表；已激活的类型标签重复点击会被前端短路，先切豆包再切回 Codex 强制 loadLocalSessions
+    await run("window.agentHub.mwAgentSessionsSync()");
+    for (let i = 0; i < 6; i++) {
+      const syncRes = await run("window.agentHub.mwAgentSessionsSync()");
+      if (syncRes?.error) throw new Error('mwAgentSessionsSync 返回错误: ' + syncRes.error);
+      await run("document.querySelector('.mw-agent-type-tab[data-agent-type=\"doubao\"]')?.click()");
+      await wait(() => run("document.querySelector('.mw-agent-type-tab[data-agent-type=\"doubao\"]')?.getAttribute('aria-selected') === 'true'"), true);
+      await run("document.querySelector('.mw-agent-type-tab[data-agent-type=\"codex\"]')?.click()");
+      try {
+        await wait(() => run(`[...document.querySelectorAll('.mw-agent-session-row')].some(r => r.textContent.includes(${JSON.stringify(text)}))`), true);
+      } catch {
+        await new Promise(r => setTimeout(r, 300));
+        continue;
+      }
+      const clicked = await run(`(() => {
+        const rows = [...document.querySelectorAll('.mw-agent-session-row')];
+        const row = rows.find(r => r.textContent.includes(${JSON.stringify(text)}));
+        if (row) { row.click(); return true; }
+        return false;
+      })()`);
+      if (clicked) {
+        await wait(() => run(`document.querySelector('.mw-agent-session-detail-pane')?.innerText.includes(${JSON.stringify(text)})`), true);
+        return;
+      }
+    }
+    throw new Error('同步并打开会话失败: ' + text);
+  }
+
   // 会话图片显示：input_image 同步保留为 meta.images 画廊 + Markdown 本地路径图片经安全加载器转 data: 显示 + 点击放大
   {
     const sampleB64 = 'iVBORw0KGgoAAAANSUhEUgAAAUAAAAC0CAIAAABqhmJGAAACcUlEQVR42u3TQQ2AQAxFwdXCCRFYwApKkIAhnHAiOFhEkNB2Mz9PQdNp83pKKlpzAglgSQBLAlgCWFJBwNfTJSUMYAlgSQBLAlgCGGAJYEkASwJYAlgSwJIAlgAGWAJYEsCSAJYABlgCWBLAkgCWAJYEsCSAJYABlgCWBLAkgCWAJQEsCWBJAEsASwJYEsASwABLAEsCWBLAEsCSAJYEsAQwwBLAkgCWBLAEMMDSCIC7maUcwGYAmxnAZgawGcAAmwFsZgCbGcBmAJsZwGYGsBnAAJsBbGYAmxnAZgADbAawmQFsZn8AnvZNUX38iftYFBXAAhhggAEWwAJYAAtggAEGGGCAAQZYAAtgASyAAQYYYIABBhhgASyAAQYYYIABBhhgASyABbAABhhggAEGGGCABbAAFsACGGCAAQYYYIABFsACGGCAAQYYYIABFsACWAALYIABBhhggAEGWAALYAEsgAEGGGCQAAYJYAEsgAEGGGCAAQYYYAEsgAWwAAYYYIABBhhggAWwAAYYYIABBhhggAWwABbAAhhggAEGGGCAARbAAlgAC2CAAQYYYIABBlgAC2CAAQYYYIABBlgAC2ABLIABBhhggAEGGGABLIAFsAAGGGCAAQYYYIAFsAAGGGCAAQYYYIAFsAAWwAIYYIABBhhggAEWwAJYAAtggAEGWAALYAEsgAEGGGCAAQYYYAEsgAWwAAYYYIABBtjMAgawGcBmBrCZAWwGMMBmAJsZwGYGsBnAZgawmQFsBjDAZgCbGcBmBrAZwACbAWxmAJsZwGYAmxnAZgawGcAAm40HWFKVAJYAlgSwJIAlgCWl7wV5OBKydszZngAAAABJRU5ErkJggg==';
@@ -708,10 +737,7 @@ async function runAgentSessionsPage(ctx) {
       l('2026-12-25T11:00:01.000Z', { id: 'msg-img-u1', type: 'message', role: 'user', content: [{ type: 'input_text', text: '请核对这张界面截图附件' }, { type: 'input_image', image_url: dataUrl }] }),
       l('2026-12-25T11:00:02.000Z', { id: 'msg-img-a1', type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '收到，Markdown 引用本地图片：\n\n![界面验收截图](' + localPng + ')\n\n![不存在的临时图](' + join(sampleDir, 'deleted-tmp.png') + ')' }] }),
     ].join('\n') + '\n');
-    await run("window.agentHub.mwAgentSessionsSync().then(r=>r.data)");
-    await run("document.querySelector('.mw-agent-type-tab[data-agent-type=codex]').click()");
-    await wait(() => run("[...document.querySelectorAll('.mw-agent-session-row')].some(r => r.innerText.includes('请核对这张界面截图'))"), true);
-    await run("[...document.querySelectorAll('.mw-agent-session-row')].find(r => r.innerText.includes('请核对这张界面截图'))?.click()");
+    await syncAndOpenSessionWith('请核对这张界面截图');
     await wait(() => run("document.querySelector('.mw-message-image-gallery .mw-md-image') !== null"), true);
     await wait(() => run("[...document.querySelectorAll('.mw-agent-message-body img.mw-md-image')].some(im => im.src.startsWith('data:image/png;base64,') && im.complete && im.naturalWidth > 0)"), true);
     await wait(() => run("document.querySelectorAll('.mw-md-image-error').length === 1"), true);
@@ -740,15 +766,7 @@ async function runAgentSessionsPage(ctx) {
       l3('2026-12-25T11:10:01.000Z', { type: 'message', role: 'user', content: [{ type: 'input_text', text: '重画 山水图' }] }),
       l3('2026-12-25T11:10:02.000Z', { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: svgPathText }] }),
     ].join('\n') + '\n');
-    await run("document.querySelector('.mw-agent-type-tab[data-agent-type=codex]').click()");
-    for (let attempt = 0; attempt < 15; attempt++) {
-      await run("window.agentHub.mwAgentSessionsSync().then(r=>r.data)");
-      await run("document.querySelector('.mw-agent-type-tab[data-agent-type=codex]').click()");
-      if (await run("[...document.querySelectorAll('.mw-agent-session-row')].some(r => r.innerText.includes('重画 山水图'))")) break;
-      await new Promise(r => setTimeout(r, 200));
-    }
-    await wait(() => run("[...document.querySelectorAll('.mw-agent-session-row')].some(r => r.innerText.includes('重画 山水图'))"), true);
-    await run("[...document.querySelectorAll('.mw-agent-session-row')].find(r => r.innerText.includes('重画 山水图'))?.click()");
+    await syncAndOpenSessionWith('重画 山水图');
     await wait(() => run("[...document.querySelectorAll('.mw-path-image-gallery img.mw-md-image')].some(im => im.src.startsWith('data:image/svg+xml;base64,') && im.complete && im.naturalWidth > 0)"), true);
     assert.equal(await run("document.querySelectorAll('.mw-path-image-gallery img.mw-md-image').length"), 1, '同一 SVG 多处路径提及只显示一张预览');
     assert.equal(await run("document.querySelectorAll('.mw-path-image-gallery .mw-md-image-error').length"), 0, '独立裸文件名找不到时不产生报错占位');
@@ -758,6 +776,40 @@ async function runAgentSessionsPage(ctx) {
     if (ctx.screenshot) {
       await run("(() => { const p=document.querySelector('.mw-agent-session-detail-pane'); if(p) p.scrollTop=p.scrollHeight; })()");
       await ctx.screenshot('docs/修复记录/assets/20261225-session-svg-path-preview.png');
+    }
+  }
+
+  // Markdown 图片链接 [Image](https://...png~tplv-...) 自动渲染为图片（本机临时回环 HTTP 提供图片字节）
+  {
+    const { createServer } = await import('node:http');
+    const pngBytes = await readFile(join(ctx.home, 'sample-shots', 'ui-check.png'));
+    let hits = 0;
+    const srv = createServer((req, res) => {
+      hits += 1;
+      res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': pngBytes.length });
+      res.end(pngBytes);
+    });
+    await new Promise(resolve => srv.listen(0, '127.0.0.1', resolve));
+    try {
+      const port = srv.address().port;
+      const imgUrl = `http://127.0.0.1:${port}/tos-cn-i-a9rns2rl98/rc_gen_image/abc123.png~tplv-a9rns2rl98-cgen_dwm3.png?lk3s=smoke&x-expires=2113555780`;
+      const l4 = (ts, payload) => JSON.stringify({ timestamp: ts, type: 'response_item', payload });
+      const linkRollout = join(ctx.home, 'codex-home-fixture', 'sessions', '2026', '12', '25', 'rollout-smoke-img-link.jsonl');
+      await writeFile(linkRollout, [
+        JSON.stringify({ timestamp: '2026-12-25T11:20:00.000Z', type: 'session_meta', payload: { id: 'smoke-img-link-session', session_id: 'smoke-img-link-session', cwd: ctx.home } }),
+        l4('2026-12-25T11:20:01.000Z', { type: 'message', role: 'user', content: [{ type: 'input_text', text: '画一张图 有风有雨有山有水' }] }),
+        l4('2026-12-25T11:20:02.000Z', { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '为你画了一张水墨风雨山水：\n\n[Image](' + imgUrl + ')' }] }),
+      ].join('\n') + '\n');
+      await syncAndOpenSessionWith('画一张图 有风有雨');
+      await wait(() => run("[...document.querySelectorAll('.mw-agent-message-body img.mw-md-image')].some(im => im.src.startsWith('data:image/png;base64,') && im.complete && im.naturalWidth === 320)"), true);
+      assert.equal(await run("[...document.querySelectorAll('.mw-agent-message-body .markdown-preview-link')].some(el => el.textContent.trim() === 'Image')"), false, 'Image 链接文字已替换为真实图片预览');
+      assert.ok(hits >= 1, '主进程通过回环 HTTP 拉取了链接目标图片');
+      if (ctx.screenshot) {
+        await run("(() => { const p=document.querySelector('.mw-agent-session-detail-pane'); if(p) p.scrollTop=p.scrollHeight; })()");
+        await ctx.screenshot('docs/修复记录/assets/20261225-image-link-preview.png');
+      }
+    } finally {
+      await new Promise(resolve => srv.close(resolve));
     }
   }
 

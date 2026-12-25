@@ -61,11 +61,12 @@ export function hydrateMarkdownImages(container, sessionId) {
         if (!SAFE_DATA_IMG.test(dataUrl)) throw new Error('图片数据无效');
         wrap.replaceWith(makeZoomableImg(dataUrl, alt || src));
       })
-      .catch(() => {
+      .catch(err => {
         wrap.className = 'mw-md-image-error';
+        wrap.dataset.errorReason = String(err?.message || err || '');
         const shortName = src.split('/').pop() || src.slice(0, 40);
         wrap.textContent = `图片未显示：${shortName.length > 32 ? shortName.slice(0, 32) + '…' : shortName}（文件已清理或不可读取）`;
-        wrap.title = src;
+        wrap.title = String(err?.message || err || '') + '\n' + src;
       });
   }
 }

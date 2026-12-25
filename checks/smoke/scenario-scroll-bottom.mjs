@@ -74,7 +74,7 @@ export async function runScrollBottomScenario(ctx) {
   await mwButton('Agent 会话');
   await wait(() => run("document.querySelector('.mw-agent-sessions-page') !== null"));
   await run("(() => { const b=[...document.querySelectorAll('.mw-agent-sessions-page button')].find(b=>b.textContent==='立即同步'||b.textContent==='启用 Codex 同步'); b?.click(); })()");
-  await wait(() => run("document.querySelectorAll('.mw-agent-session-row').length >= 5"));
+  await wait(() => run("(() => { const rows = [...document.querySelectorAll('.mw-agent-session-row')]; return rows.some(b => b.textContent.includes('会话甲')) && rows.some(b => b.textContent.includes('会话乙')); })()"));
 
   const selectTag = async tag => {
     await run(`[...document.querySelectorAll('.mw-agent-session-row')].find(b=>b.textContent.includes(${JSON.stringify('会话' + tag)})).click()`);

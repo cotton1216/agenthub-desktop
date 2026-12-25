@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { checkVisual, documentToMarkdown, markdownToDocument, renderMarkdownPreview, sourceValue } from '../desktop/components/markdown-format.mjs';
-import { renderMarkdownMessage } from '../desktop/components/markdown-preview.mjs';
+import { isImageLinkSource, renderMarkdownMessage } from '../desktop/components/markdown-preview.mjs';
 
 test('常用 Markdown 以结构编辑并序列化为等价 Markdown',()=>{
   const original='# 项目规范\n\n使用 **粗体** 与 *斜体*。\n\n- 第一项\n- 第二项\n\n> 注意\n\n```sh\necho example\n```';
@@ -60,4 +60,20 @@ test('会话消息富文本保留换行，同时禁用活动链接、图片与�
   assert.match(html,/data-image-src="https:\/\/example\.com\/p\.png"/);
   assert.doesNotMatch(html,/<(?:a|img|script)\b/);
   assert.doesNotMatch(renderMarkdownPreview('![图](https://example.com/p.png)'),/mw-md-image-slot/);
+});
+
+test('会话消息里指向图片的 Markdown 链接渲染为图片预览槽，普通链接与编辑器预览不变', () => {
+  const realUrl = 'https://p3-flow-imagex-sign.byteimg.com/tos-cn-i-a9rns2rl98/rc_gen_image/316ba55db5974d1c93a3ad5b259a739a.png~tplv-a9rns2rl98-cgen_dwm3.png?lk3s=8e244e95&rcl=123&x-expires=2113555780';
+  assert.equal(isImageLinkSource(realUrl), true);
+  assert.equal(isImageLinkSource('/tmp/图%20片.png'), true);
+  assert.equal(isImageLinkSource('https://example.com/a.svg?x=1'), true);
+  assert.equal(isImageLinkSource('https://example.com/page.html'), false);
+  assert.equal(isImageLinkSource('javascript:alert(1)'), false);
+  const html = renderMarkdownMessage('为你画图：\n\n[Image](' + realUrl + ')');
+  assert.ok(html.includes('class="mw-md-image-slot"') && html.includes('data-image-src="https://p3-flow-imagex-sign.byteimg.com/'), '图片链接输出预览槽');
+  assert.ok(html.includes('图片：Image</span>') && !html.includes('markdown-preview-link'), '链接文字变成预览 alt');
+  assert.doesNotMatch(html, /<img\b/);
+  const normal = renderMarkdownMessage('请看 [文档](https://example.com/page.html)');
+  assert.ok(normal.includes('markdown-preview-link') && !normal.includes('mw-md-image-slot'));
+  assert.ok(!renderMarkdownPreview('[Image](' + realUrl + ')').includes('mw-md-image-slot'), '编辑器预览不渲染图片');
 });
