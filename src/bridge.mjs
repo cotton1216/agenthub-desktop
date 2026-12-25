@@ -82,6 +82,7 @@ export function createBridge({
         // 解除绑定后旧任务不应再留下失败回执。
         if (mw.cliBinding({ session: task.recipient })) {
           mw.bridgeFail({ inbox: task.inbox, session: task.recipient, error: message });
+          if (!controller.signal.aborted) mw.addNotice?.({ kind: 'error', source: 'bridge', title: 'CLI 桥接消息执行失败', body: message });
         }
       } catch {}
     }

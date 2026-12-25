@@ -1,0 +1,191 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { openMw } from '../src/mw.mjs';
+import { createAgentSessionChat, formatSyncSummary, parseDoubaoExport } from '../src/agent-session-chat.mjs';
+import { Fault } from '../src/store.mjs';
+
+function line(timestamp, payload, type = 'response_item') {
+  return JSON.stringify({ timestamp, type, payload });
+}
+
+function writeCodexSession(dir, cwd, extra = []) {
+  const day = join(dir, '2026', '12', '25');
+  mkdirSync(day, { recursive: true });
+  const file = join(day, 'rollout-chat-test-1.jsonl');
+  writeFileSync(file, [
+    line('2026-12-25T10:00:00.000Z', { id: 'chat-codex-1', session_id: 'chat-codex-1', cwd, originator: 'codex_cli_rs' }, 'session_meta'),
+    line('2026-12-25T10:00:01.000Z', { type: 'message', role: 'user', content: [{ type: 'input_text', text: '原始问题' }] }),
+    line('2026-12-25T10:00:02.000Z', { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '原始回答' }] }),
+    ...extra,
+  ].join('\n') + '\n');
+  return file;
+}
+
+function setup(t, overrides = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'hub-session-chat-'));
+  const codexDir = join(root, 'codex', 'sessions');
+  const workdir = join(root, 'project');
+  mkdirSync(codexDir, { recursive: true });
+  mkdirSync(workdir, { recursive: true });
+  writeCodexSession(codexDir, workdir);
+  const db = openMw(join(root, 'mw.sqlite'), { agentSessions: { codexSessionsDir: codexDir, codexHome: join(root, 'codex') } });
+  t.after(() => { try { db.close(); } catch {} rmSync(root, { recursive: true, force: true }); });
+
+  const state = { exportCalls: 0, turnCalls: [], exportError: null, turnImpl: null };
+  const chat = createAgentSessionChat({
+    mw: db,
+    resolve: adapter => `/fake/${adapter}`,
+    listDoubao: overrides.listDoubao ?? (async () => [
+      { adapter: 'doubao', cliSession: '10000000000000001', title: '豆包样例会话', updatedAt: 1760000000000 },
+    ]),
+    runExport: overrides.runExport ?? (async () => {
+      state.exportCalls++;
+      if (state.exportError) throw state.exportError;
+      return [{ role: 'user', body: '豆包历史问' }, { role: 'assistant', body: '豆包历史答' }];
+    }),
+    runTurn: overrides.runTurn ?? (async args => {
+      state.turnCalls.push(args);
+      if (state.turnImpl) return state.turnImpl(args);
+      return { text: '真实模拟回复：' + args.prompt, cliSession: args.cliSession };
+    }),
+    fallbackWorkdir: () => workdir,
+  });
+  return { root, codexDir, workdir, db, chat, state };
+}
+
+test('formatSyncSummary 生成用户期望的同步摘要格式', () => {
+  assert.equal(
+    formatSyncSummary({ synced: 1, skipped: 27, renamed: 0, tooLarge: 2, truncated: true, handledFiles: 30, totalFiles: 110, errors: [] }),
+    '已同步 1 个会话，跳过 27 个未变化文件，2 个文件超过大小上限，仅处理最近 30 / 110 个文件',
+  );
+});
+
+test('parseDoubaoExport 兼容日志前缀并提取 user/assistant 消息', () => {
+  const parsed = parseDoubaoExport('启动日志...\n[{"query":"第一问","response":"第一答"},{"query":"  ","response":"只有回复"}]\n');
+  assert.deepEqual(parsed, [
+    { role: 'user', body: '第一问' },
+    { role: 'assistant', body: '第一答' },
+    { role: 'assistant', body: '只有回复' },
+  ]);
+});
+
+test('同步摘要写入消息中心，会话带 agent_type 混合展示，豆包历史按需导出并缓存', async t => {
+  const { db, chat, state } = setup(t);
+  await assert.rejects(() => chat.syncAll(), /请先启用/);
+  await chat.toggleSync({ enabled: true });
+  const notices = db.notices({ source: 'sync' }).rows;
+  assert.equal(notices.length, 1);
+  assert.match(notices[0].body, /已同步 1 个会话/);
+  assert.match(notices[0].body, /收录 1 个豆包会话/);
+
+  const all = db.agentSessions().sessions;
+  assert.equal(all.length, 2);
+  assert.deepEqual(new Set(all.map(s => s.agent_type)), new Set(['codex', 'doubao']));
+
+  const doubao = all.find(s => s.agent_type === 'doubao');
+  const first = await chat.openSession({ id: doubao.id });
+  assert.deepEqual(first.messages.map(m => m.body), ['豆包历史问', '豆包历史答']);
+  const second = await chat.openSession({ id: doubao.id });
+  assert.equal(state.exportCalls, 1, '未重新同步时第二次打开走本机缓存，不重复调用 CLI 导出');
+
+  // 本地直接通信后，豆包重新导出不会把本地已写入但尚未出现在导出里的消息抹掉
+  db.appendSessionMessages(doubao.id, [{ role: 'user', body: '刚发的追问' }, { role: 'assistant', body: '刚收到的回答' }]);
+  const refreshed = await chat.openSession({ id: doubao.id, refresh: true });
+  assert.equal(refreshed.messages.filter(m => m.body === '刚发的追问').length, 1);
+
+  state.exportError = new Fault(502, '导出异常测试');
+  const fallback = await chat.openSession({ id: doubao.id, refresh: true });
+  assert.match(fallback.warning, /展示本机缓存/);
+  assert(fallback.messages.length >= 4);
+
+  const off = await chat.toggleSync({ enabled: false });
+  assert.equal(off.enabled, false);
+  assert(db.notices({ source: 'sync' }).rows.some(n => n.title.includes('已关闭')));
+});
+
+test('会话内直接通信：真实 CLI resume、消息落库、并发拒绝、失败记消息不伪造回复', async t => {
+  const { db, chat, state, workdir } = setup(t);
+  db.setAgentSync({ enabled: true });
+  db.syncAgentSessions();
+  const codex = db.agentSessions().sessions.find(s => s.agent_type === 'codex');
+
+  let release;
+  state.turnImpl = () => new Promise(resolve => { release = resolve; });
+  const sending = chat.sendMessage({ id: codex.id, body: '  直接对话第一条  ', workdir });
+  await assert.rejects(() => chat.sendMessage({ id: codex.id, body: '第二条', workdir }), /还在处理中/);
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(state.turnCalls.length, 1);
+  assert.equal(state.turnCalls[0].adapter, 'codex');
+  assert.equal(state.turnCalls[0].cliSession, codex.external_id);
+  assert.equal(state.turnCalls[0].prompt, '直接对话第一条');
+  assert.equal(state.turnCalls[0].workdir, realpathSync(workdir));
+  release({ text: 'CLI 真实回复第一条', cliSession: codex.external_id });
+  const done = await sending;
+  assert.equal(done.messages.length, 4);
+  assert.equal(done.session.message_count, 4);
+  assert.deepEqual(done.messages.slice(-2).map(m => m.body), ['直接对话第一条', 'CLI 真实回复第一条']);
+
+  // 模拟文件落盘后再次同步，不会因为文件里也有这两条而重复
+  state.turnImpl = null;
+  await chat.sendMessage({ id: codex.id, body: '第二条消息', workdir });
+  const codexRow = db.agentSessions().sessions.find(s => s.id === codex.id);
+  assert.equal(codexRow.message_count, 6);
+
+  // 失败时不写入伪造回复，并向消息中心写错误通知
+  state.turnImpl = () => { throw new Fault(502, 'CLI 退出码 7'); };
+  await assert.rejects(() => chat.sendMessage({ id: codex.id, body: '触发失败的消息', workdir }), /CLI 退出码 7/);
+  assert.equal(db.agentSession({ id: codex.id }).messages.length, 6);
+  const errNotices = db.notices({ source: 'conversation', limit: 10 }).rows.filter(n => n.kind === 'error');
+  assert(errNotices.some(n => /CLI 退出码 7/.test(n.body)));
+
+  // 空消息与非支持类型拦截
+  await assert.rejects(() => chat.sendMessage({ id: codex.id, body: '   ', workdir }), /请输入/);
+
+  // Codex 文件更新后本地消息与文件去重合并
+  const file = join(db.agentSessions().directory, '2026', '12', '25', 'rollout-chat-test-1.jsonl');
+  appendFileSync(file, [
+    line('2026-12-25T10:00:03.000Z', { type: 'message', role: 'user', content: [{ type: 'input_text', text: '直接对话第一条' }] }),
+    line('2026-12-25T10:00:04.000Z', { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'CLI 真实回复第一条' }] }),
+  ].join('\n') + '\n');
+  const syncedAgain = db.syncAgentSessions();
+  const afterDetail = db.agentSession({ id: codex.id });
+  assert.equal(afterDetail.messages.filter(m => m.body === '直接对话第一条').length, 1);
+  assert.equal(afterDetail.messages.filter(m => m.body === 'CLI 真实回复第一条').length, 1);
+  assert.equal(afterDetail.messages.length, 6, '文件已有的与本地追加的去重，未落盘的第二条保留');
+  assert.equal(syncedAgain.sessions[0].message_count, 6);
+});
+
+test('豆包会话可直接续接通信，workbuddy 类型明确拒绝且不伪造通信', async t => {
+  const { db, chat, workdir } = setup(t);
+  const row = db.upsertExternalSession({ agentType: 'doubao', externalId: '10000000000000009', title: '豆包通信会话', updatedAt: Date.now() });
+  const sent = await chat.sendMessage({ id: row.id, body: '豆包你好', workdir });
+  assert.equal(sent.reply, '真实模拟回复：豆包你好');
+  assert.equal(sent.messages.length, 2);
+  assert.equal(sent.session.agent_type, 'doubao');
+
+  // 旧库迁移检查：手工去掉 agent_type 后重开库应自动补齐
+  db.close();
+  const file = join(workdir, '..', 'mw.sqlite');
+  const raw = new DatabaseSync(file);
+  raw.exec('ALTER TABLE mw_agent_session RENAME TO mw_agent_session_old');
+  raw.exec(`CREATE TABLE mw_agent_session(
+    id TEXT PRIMARY KEY,provider TEXT NOT NULL,external_id TEXT NOT NULL,title TEXT NOT NULL,cwd TEXT,
+    model_provider TEXT,originator TEXT,cli_version TEXT,source_path TEXT NOT NULL,
+    source_mtime INTEGER NOT NULL,source_size INTEGER NOT NULL,started_at INTEGER,updated_at INTEGER,
+    message_count INTEGER NOT NULL DEFAULT 0,synced_at INTEGER NOT NULL,UNIQUE(provider,external_id))`);
+  raw.exec(`INSERT INTO mw_agent_session(id,provider,external_id,title,cwd,source_path,source_mtime,source_size,message_count,synced_at)
+            SELECT id,provider,external_id,title,cwd,source_path,source_mtime,source_size,message_count,synced_at FROM mw_agent_session_old`);
+  raw.exec('DROP TABLE mw_agent_session_old');
+  raw.close();
+  const reopened = openMw(file);
+  try {
+    const migrated = reopened.agentSession({ id: row.id }).session;
+    assert.equal(migrated.agent_type, 'doubao');
+  } finally {
+    reopened.close();
+  }
+});

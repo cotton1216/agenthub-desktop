@@ -76,6 +76,11 @@ export function openDatabase(filename) {
       source_mtime INTEGER NOT NULL,source_size INTEGER NOT NULL,started_at INTEGER,updated_at INTEGER,
       message_count INTEGER NOT NULL DEFAULT 0,synced_at INTEGER NOT NULL,UNIQUE(provider,external_id)
     );
+    CREATE TABLE IF NOT EXISTS mw_notice(
+      id TEXT PRIMARY KEY,kind TEXT NOT NULL DEFAULT 'info',source TEXT NOT NULL DEFAULT 'system',
+      title TEXT NOT NULL,body TEXT NOT NULL DEFAULT '',created_at INTEGER NOT NULL,read_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS mw_notice_created ON mw_notice(created_at DESC);
     CREATE TABLE IF NOT EXISTS mw_agent_message(
       id INTEGER PRIMARY KEY AUTOINCREMENT,session TEXT NOT NULL REFERENCES mw_agent_session(id) ON DELETE CASCADE,
       seq INTEGER NOT NULL,role TEXT NOT NULL CHECK(role IN ('user','assistant')),body TEXT NOT NULL,
@@ -132,6 +137,11 @@ function migrate(db) {
   if (!wpColumns.some(column => column.name === 'manager')) {
     db.exec('ALTER TABLE mw_wp ADD COLUMN manager TEXT REFERENCES mw_session(id)');
   }
+  const agentSessionColumns = db.prepare('PRAGMA table_info(mw_agent_session)').all();
+  if (!agentSessionColumns.some(column => column.name === 'agent_type')) {
+    db.exec("ALTER TABLE mw_agent_session ADD COLUMN agent_type TEXT NOT NULL DEFAULT 'codex'");
+  }
+  db.exec('UPDATE mw_agent_session SET agent_type=provider');
   const inviteColumns = db.prepare('PRAGMA table_info(mw_invite)').all();
   if (!inviteColumns.some(column => column.name === 'sessions')) {
     db.exec('ALTER TABLE mw_invite ADD COLUMN sessions TEXT');

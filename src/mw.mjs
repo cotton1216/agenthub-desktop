@@ -7,6 +7,7 @@ import { createWork } from './mw/work.mjs';
 import { createThreads } from './mw/threads.mjs';
 import { createMessages } from './mw/messages.mjs';
 import { createAgentSessions } from './mw/agent-sessions.mjs';
+import { createNotices } from './mw/notices.mjs';
 import { createCliBindings } from './mw/cli-bindings.mjs';
 import { createBridgeStore } from './mw/bridge.mjs';
 
@@ -24,5 +25,6 @@ export function openMw(filename, options = {}) {
     ...createBridgeStore(ctx),
     ...createCliBindings(ctx),
     ...createAgentSessions(ctx, options.agentSessions),
+    ...createNotices(ctx),
   };
 }

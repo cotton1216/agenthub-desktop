@@ -8,6 +8,7 @@ import { scanProjects } from '../src/project-index.mjs';
 import { projectRoot, readAgents, readIndex, saveAgents, saveIndex } from '../src/project-root.mjs';
 import { openMw } from '../src/mw.mjs';
 import { createBridge } from '../src/bridge.mjs';
+import { createAgentSessionChat } from '../src/agent-session-chat.mjs';
 import { listCliSessions } from '../src/cli-sessions.mjs';
 import { openManual } from '../src/manual.mjs';
 import { doubaoPrompt, findDoubao, runDoubao } from '../src/doubao.mjs';
@@ -21,6 +22,7 @@ let win;
 let store;
 let mw;
 let bridge;
+let agentChat;
 let activeRun;
 let quitAfterStop = false;
 
@@ -34,6 +36,7 @@ else {
     store.recover();
     mw=openMw(join(home,'agenthub.sqlite'));
     bridge=createBridge({mw});
+    agentChat=createAgentSessionChat({mw,fallbackWorkdir:()=>{try{return mw.list().find(space=>space.root)?.root||'';}catch{return '';}}});
     const runRoot = join(home,'doubao-runs');
     const workspacePath = async path => {
       if (path == null) return null;
@@ -154,7 +157,21 @@ else {
         return listCliSessions({adapter});
       },
       mwUnbindCli:data=>{const result=mw.unbindCli(data);bridge.cancel(data.session);return result;},
-      mwBridgeStart:()=>bridge.start(), mwBridgeStop:()=>bridge.stop(),
+      mwBridgeStart:async()=>{
+        try {
+          const result=await bridge.start();
+          mw.addNotice({kind:'info',source:'bridge',title:'本机 CLI 桥接已启动',body:'已按绑定配置处理启动后的新收件消息，回复会自动写回 Hub。'});
+          return result;
+        } catch (error) {
+          mw.addNotice({kind:'error',source:'bridge',title:'CLI 桥接启动失败',body:error instanceof Fault?error.message:'启动异常'});
+          throw error;
+        }
+      },
+      mwBridgeStop:async()=>{
+        const result=await bridge.stop();
+        mw.addNotice({kind:'info',source:'bridge',title:'本机 CLI 桥接已停止',body:'停止轮询新消息；进行中的任务已中止。'});
+        return result;
+      },
       mwBridgeStatus:data=>{const status=bridge.status();return {...status,receipts:data?.id?mw.bridgeStatus(data.id):[]};},
       mwBridgeRetry:data=>{mw.bridgeRetry(data);bridge.wake();return true;},
       mwChooseCliDir:async()=>{
@@ -163,15 +180,15 @@ else {
       },
       mwAgentSessions:()=>mw.agentSessions(),
       mwAgentSession:data=>mw.agentSession(data),
-      mwAgentSessionsToggle:data=>{
-        const enabled=Boolean(data?.enabled);
-        mw.setAgentSync({enabled});
-        if(!enabled) return mw.agentSessions();
-        try { return mw.syncAgentSessions(); }
-        catch(error) { mw.setAgentSync({enabled:false}); throw error; }
-      },
-      mwAgentSessionsSync:()=>mw.syncAgentSessions(),
+      mwAgentSessionsToggle:data=>agentChat.toggleSync(data),
+      mwAgentSessionsSync:()=>agentChat.syncAll(),
+      mwAgentSessionOpen:data=>agentChat.openSession(data),
+      mwAgentSessionSend:data=>agentChat.sendMessage(data),
       mwAgentSessionsClear:()=>mw.clearAgentSessions(),
+      mwNotices:data=>mw.notices(data),
+      mwNoticeSummary:()=>mw.noticeSummary(),
+      mwNoticeRead:data=>mw.markNoticesRead(data),
+      mwNoticeClear:()=>mw.clearNotices(),
       mwCopyMessage:body=>{if(typeof body!=='string' || body.length>5000) throw new Fault(400,'无效的转发内容');clipboard.writeText(body);return true;},
       mwList:()=>mw.list(), mwGet:id=>mw.get(id), mwCreate:data=>mw.create(data),
       mwDispatcher:data=>mw.dispatcher(data), mwManager:data=>mw.manager(data), mwWorker:data=>mw.worker(data), mwEditSession:data=>mw.editSession(data), mwWbs:data=>mw.wbs(data), mwWp:data=>mw.wp(data),

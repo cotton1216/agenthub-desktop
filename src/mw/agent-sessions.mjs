@@ -1,6 +1,25 @@
+import { randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
 import { Fault } from '../store.mjs';
+
+const LOCAL_EXTERNAL_PREFIX = 'local:';
+function localRemainder(existingLocal, incoming) {
+  const bodyOf = m => String(m.body ?? m.text ?? '');
+  const counts = new Map();
+  for (const m of incoming) {
+    const key = m.role + '\u0000' + bodyOf(m);
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  const kept = [];
+  for (const m of existingLocal) {
+    const key = m.role + '\u0000' + bodyOf(m);
+    const count = counts.get(key) || 0;
+    if (count > 0) counts.set(key, count - 1);
+    else kept.push(m);
+  }
+  return kept;
+}
 import {
   defaultCodexHome,
   defaultCodexSessionsDir,
@@ -14,7 +33,7 @@ import {
 const PROVIDER = 'codex';
 const ENABLED_KEY = 'agent_sync:codex:enabled';
 const LAST_SYNC_KEY = 'agent_sync:codex:last_sync';
-const SESSION_COLUMNS = 'id,provider,external_id,title,cwd,model_provider,originator,cli_version,started_at,updated_at,message_count,synced_at';
+const SESSION_COLUMNS = 'id,agent_type,provider,external_id,title,cwd,model_provider,originator,cli_version,started_at,updated_at,message_count,synced_at';
 
 export function createAgentSessions(ctx, { codexSessionsDir, codexHome } = {}) {
   const { all, one, write, tx } = ctx;
@@ -30,8 +49,15 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome } = {}) {
     try { return statSync(directory()).isDirectory(); } catch { return false; }
   };
 
+  function detailOf(id) {
+    const session = one(`SELECT ${SESSION_COLUMNS} FROM mw_agent_session WHERE id=?`, id);
+    if (!session) throw new Fault(404, 'Agent 会话不存在或已清空');
+    const messages = all('SELECT seq,role,body,at,external_id FROM mw_agent_message WHERE session=? ORDER BY seq', id);
+    return { session, messages };
+  }
+
   function state() {
-    const sessions = all(`SELECT ${SESSION_COLUMNS} FROM mw_agent_session WHERE provider=? ORDER BY updated_at DESC, id DESC`, PROVIDER);
+    const sessions = all(`SELECT ${SESSION_COLUMNS} FROM mw_agent_session ORDER BY updated_at DESC, id DESC`);
     return {
       enabled: enabled(),
       directory: directory(),
@@ -49,13 +75,7 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome } = {}) {
     agentSession(data) {
       const id = typeof data === 'string' ? data : data?.id;
       if (typeof id !== 'string' || !id || id.length > 200) throw new Fault(400, '无效的会话 ID');
-      const session = one(`SELECT ${SESSION_COLUMNS} FROM mw_agent_session WHERE provider=? AND id=?`, PROVIDER, id);
-      if (!session) throw new Fault(404, 'Agent 会话不存在或已清空');
-      const messages = all(
-        'SELECT seq,role,body,at FROM mw_agent_message WHERE session=? ORDER BY seq',
-        id,
-      );
-      return { session, messages };
+      return detailOf(id);
     },
 
     setAgentSync(data) {
@@ -110,35 +130,121 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome } = {}) {
           continue;
         }
         const id = `${PROVIDER}:${parsed.externalId}`;
+        const localRows = all(`SELECT role,body,at FROM mw_agent_message WHERE session=? AND external_id LIKE ? ORDER BY seq`, id, LOCAL_EXTERNAL_PREFIX + '%');
         const title = codexTitle || parsed.title;
         tx(() => {
           write(
             `INSERT INTO mw_agent_session(
-              id,provider,external_id,title,cwd,model_provider,originator,cli_version,source_path,
+              id,agent_type,provider,external_id,title,cwd,model_provider,originator,cli_version,source_path,
               source_mtime,source_size,started_at,updated_at,message_count,synced_at
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             ON CONFLICT(id) DO UPDATE SET
-              provider=excluded.provider,external_id=excluded.external_id,title=excluded.title,cwd=excluded.cwd,
+              agent_type=excluded.agent_type,provider=excluded.provider,external_id=excluded.external_id,title=excluded.title,cwd=excluded.cwd,
               model_provider=excluded.model_provider,originator=excluded.originator,cli_version=excluded.cli_version,
               source_path=excluded.source_path,source_mtime=excluded.source_mtime,source_size=excluded.source_size,
               started_at=excluded.started_at,updated_at=excluded.updated_at,message_count=excluded.message_count,
               synced_at=excluded.synced_at`,
-            id, PROVIDER, parsed.externalId, title, parsed.cwd, parsed.modelProvider, parsed.originator,
+            id, PROVIDER, PROVIDER, parsed.externalId, title, parsed.cwd, parsed.modelProvider, parsed.originator,
             parsed.cliVersion, file.path, file.mtime, file.size, parsed.startedAt, parsed.updatedAt,
             parsed.messages.length, now,
           );
           write('DELETE FROM mw_agent_message WHERE session=?', id);
-          parsed.messages.forEach((message, index) => {
+          let seq = 0;
+          parsed.messages.forEach(message => {
+            seq += 1;
             write(
               'INSERT INTO mw_agent_message(session,seq,role,body,at,external_id) VALUES (?,?,?,?,?,?)',
-              id, index + 1, message.role, message.text, message.at, message.externalId,
+              id, seq, message.role, message.text, message.at, message.externalId,
             );
           });
+          const keptLocal = localRemainder(localRows, parsed.messages);
+          keptLocal.forEach(message => {
+            seq += 1;
+            write(
+              'INSERT INTO mw_agent_message(session,seq,role,body,at,external_id) VALUES (?,?,?,?,?,?)',
+              id, seq, message.role, message.body, message.at || now, LOCAL_EXTERNAL_PREFIX + randomUUID(),
+            );
+          });
+          write('UPDATE mw_agent_session SET message_count=?,updated_at=MAX(COALESCE(updated_at,0),?) WHERE id=?', seq, parsed.updatedAt || now, id);
         });
         result.synced++;
       }
       setSetting(LAST_SYNC_KEY, now);
       return { ...state(), sync: result };
+    },
+
+    upsertExternalSession({ agentType, externalId, title, updatedAt }) {
+      if (!['codex', 'doubao'].includes(agentType)) throw new Fault(400, '不支持的 agent_type');
+      if (typeof externalId !== 'string' || !externalId.trim() || externalId.length > 200) throw new Fault(400, '无效的会话 ID');
+      const id = `${agentType}:${externalId.trim()}`;
+      const now = Date.now();
+      const safeTitle = String(title || '').trim().slice(0, 300) || `${agentType} 会话 ${externalId.trim().slice(0, 8)}`;
+      tx(() => {
+        const countRow = one('SELECT COUNT(*) AS count FROM mw_agent_message WHERE session=?', id);
+        write(
+          `INSERT INTO mw_agent_session(
+            id,agent_type,provider,external_id,title,cwd,model_provider,originator,cli_version,source_path,
+            source_mtime,source_size,started_at,updated_at,message_count,synced_at
+          ) VALUES (?,?,?,?,?,NULL,NULL,NULL,NULL,?,?,0,NULL,?,?,?)
+          ON CONFLICT(id) DO UPDATE SET
+            agent_type=excluded.agent_type,title=excluded.title,source_mtime=excluded.source_mtime,
+            updated_at=MAX(COALESCE(mw_agent_session.updated_at,0),excluded.updated_at),synced_at=excluded.synced_at`,
+          id, agentType, agentType, externalId.trim(), safeTitle, `${agentType}://${externalId.trim()}`,
+          Number(updatedAt) || now, Number(updatedAt) || now, Number(countRow?.count || 0), now,
+        );
+      });
+      return one(`SELECT ${SESSION_COLUMNS} FROM mw_agent_session WHERE id=?`, id);
+    },
+
+    replaceSessionMessages(id, messages, { touchUpdated = false } = {}) {
+      const now = Date.now();
+      const localRows = all(`SELECT role,body,at FROM mw_agent_message WHERE session=? AND external_id LIKE ? ORDER BY seq`, id, LOCAL_EXTERNAL_PREFIX + '%');
+      const clean = (Array.isArray(messages) ? messages : []).filter(m => m && (m.role === 'user' || m.role === 'assistant') && String(m.body ?? '').trim());
+      const keptLocal = localRemainder(localRows, clean);
+      tx(() => {
+        write('DELETE FROM mw_agent_message WHERE session=?', id);
+        let seq = 0;
+        for (const m of clean) {
+          seq += 1;
+          write(
+            'INSERT INTO mw_agent_message(session,seq,role,body,at,external_id) VALUES (?,?,?,?,?,?)',
+            id, seq, m.role, String(m.body), m.at ? Number(m.at) : now, m.externalId ? String(m.externalId) : `export:${seq}`,
+          );
+        }
+        for (const m of keptLocal) {
+          seq += 1;
+          write(
+            'INSERT INTO mw_agent_message(session,seq,role,body,at,external_id) VALUES (?,?,?,?,?,?)',
+            id, seq, m.role, m.body, m.at || now, LOCAL_EXTERNAL_PREFIX + randomUUID(),
+          );
+        }
+        write('UPDATE mw_agent_session SET message_count=?,synced_at=?,updated_at=CASE WHEN ? THEN ? ELSE updated_at END WHERE id=?', seq, now, touchUpdated ? 1 : 0, now, id);
+      });
+      return detailOf(id);
+    },
+
+    appendSessionMessages(id, items) {
+      const now = Date.now();
+      const clean = (Array.isArray(items) ? items : []).filter(m => m && (m.role === 'user' || m.role === 'assistant') && String(m.body ?? '').trim());
+      tx(() => {
+        let seq = Number(one('SELECT COALESCE(MAX(seq),0) AS maxSeq FROM mw_agent_message WHERE session=?', id)?.maxSeq || 0);
+        for (const m of clean) {
+          seq += 1;
+          write(
+            'INSERT INTO mw_agent_message(session,seq,role,body,at,external_id) VALUES (?,?,?,?,?,?)',
+            id, seq, m.role, String(m.body), Number(m.at) || now, LOCAL_EXTERNAL_PREFIX + randomUUID(),
+          );
+        }
+        write('UPDATE mw_agent_session SET message_count=?,updated_at=? WHERE id=?', seq, now, id);
+      });
+      return detailOf(id);
+    },
+
+    getAgentSetting(key) {
+      return setting(String(key));
+    },
+    setAgentSetting(key, value) {
+      setSetting(String(key), value);
     },
 
     clearAgentSessions() {
