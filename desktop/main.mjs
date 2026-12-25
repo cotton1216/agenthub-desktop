@@ -244,6 +244,7 @@ else {
       mwAgentHandoffStart:data=>agentHandoff.start(data),
       mwAgentHandoffs:data=>agentHandoff.list(data||{}),
       mwAgentHandoffCancel:data=>agentHandoff.cancel(data||{}),
+      mwAgentHandoffRetry:data=>agentHandoff.retry(data||{}),
       mwAgentLogo:async data=>{
         const r=await logoCache.getLogo({type:data?.type||'other',url:data?.url||''});
         return r;

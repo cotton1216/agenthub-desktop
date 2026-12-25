@@ -245,7 +245,7 @@ export function createAgentHandoff({
       }
     } catch (error) {
       const status = controller.signal.aborted || error?.status === 499 ? 'canceled' : 'failed';
-      const message = error?.message || '交接执行失败';
+      const message = status === 'canceled' ? '已取消交接，本轮执行已中止' : (error?.message || '交接执行失败');
       mw.updateHandoffRecord(handoff.id, { status, error: message });
       // 失败/取消也回写失败回执到原会话（只写本地 Hub 记录，不额外唤醒模型避免循环）
       if (handoff.need_receipt || status === 'failed') {
@@ -346,10 +346,41 @@ export function createAgentHandoff({
   }
 
   function cancel({ id } = {}) {
-    const controller = controllers.get(String(id || ''));
-    if (!controller) return { canceled: false, id };
-    controller.abort('已取消交接');
-    return { canceled: true, id };
+    const key = String(id || '');
+    const controller = controllers.get(key);
+    if (controller) {
+      controller.abort('已取消交接');
+      return { canceled: true, id: key };
+    }
+    // 兜底：重启后残留的 running 记录没有活动控制器时直接落库取消状态
+    try {
+      const row = mw.getHandoff(key);
+      if (row && row.status === 'running') {
+        mw.updateHandoffRecord(key, { status: 'canceled', error: '已取消交接，本轮执行已中止' });
+        emit({ reason: 'handoff-cancel', sessionId: row.from_session, handoffId: key });
+        return { canceled: true, id: key };
+      }
+    } catch {}
+    return { canceled: false, id: key };
+  }
+
+  async function retry({ id } = {}) {
+    const handoff = mw.getHandoff(String(id || ''));
+    if (!handoff) throw new Fault(404, '交接记录不存在');
+    if (handoff.status === 'running' && controllers.has(handoff.id)) throw new Fault(409, '该交接仍在执行中，无需重复重试');
+    return start({
+      sourceSessionId: handoff.from_session,
+      body: handoff.body,
+      targets: [{
+        kind: handoff.target_kind, ref: handoff.target_ref, label: handoff.target_label,
+        agentType: handoff.target_agent_type || undefined, sessionId: handoff.target_session || undefined,
+      }],
+      workdir: handoff.workdir || undefined,
+      docPaths: handoff.doc_paths || [],
+      includeContext: handoff.include_context !== false,
+      needReceipt: handoff.need_receipt !== false,
+      injectCli: Boolean(handoff.inject_cli),
+    });
   }
 
   /**
@@ -371,7 +402,7 @@ export function createAgentHandoff({
   }
 
   return {
-    targets, start, cancel, list: ({ sessionId, limit } = {}) => mw.listHandoffs({ sessionId, limit }),
+    targets, start, cancel, retry, list: ({ sessionId, limit } = {}) => mw.listHandoffs({ sessionId, limit }),
     executeInboundTask, compressHistory,
   };
 }

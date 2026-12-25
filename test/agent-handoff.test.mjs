@@ -35,10 +35,19 @@ function setup(t) {
 
   let newSeq = 0;
   const turnCalls = [];
+  let flakyLockCount = 0;
   const runTurn = async opts => {
     turnCalls.push(opts);
     const { prompt, cliSession, signal } = opts;
     const ms = prompt.includes('SLOW_TARGET_TASK') ? 260 : prompt.includes('FAST_TARGET_TASK') ? 30 : 10;
+    if (prompt.includes('LOCK_TASK')) {
+      throw new Fault(409, 'Codex 会话 01a2ac42 正在 Codex 桌面（或其他客户端）中打开并占用写锁（仅切走标签页不会释放写锁）。可在 Codex 桌面关闭该会话标签页、稍候几秒后再点「重试」；或点下方「改绑 auto 新线程重试」直接新建独立线程收发（保留失败回执，请勿点「解绑」）。');
+    }
+    if (prompt.includes('FLAKY_WRITER_BUSY')) {
+      flakyLockCount += 1;
+      if (flakyLockCount === 1) throw new Fault(409, 'Codex 会话 01a2ac42 正在 Codex 桌面占用写锁。或点下方「改绑 auto 新线程重试」，请勿点「解绑」。');
+      return { text: '锁释放后重试成功回复', cliSession };
+    }
     await new Promise((resolve, reject) => {
       const timer = setTimeout(resolve, ms);
       signal?.addEventListener('abort', () => { clearTimeout(timer); reject(new Fault(499, '已被手动打断')); }, { once: true });
@@ -179,4 +188,51 @@ test('交接编排校验：自交接拒绝、目标过滤与历史压缩预算',
   const summary = compressHistory(Array.from({ length: 80 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', body: `第 ${i} 轮讨论，修改 /src/module/file_${i}.mjs 和逻辑` })), { budgetChars: 1200 });
   assert.ok(summary.length <= 1200);
   assert.match(summary, /用户目标线索|近期对话摘要/);
+});
+
+test('Codex 写锁 409 在直聊与交接回执中给出场景化文案（不含解绑误导），支持取消运行中交接与重试交接', async t => {
+  const { mw, srcA, makeSession, handoff } = setup(t);
+  const tgtSlow = makeSession('tgt-cancel-1', '慢任务目标会话');
+  const tgtFlaky = makeSession('tgt-flaky-1', '写锁波动目标会话');
+
+  // 1. 运行中的交接可取消
+  const running = await handoff.start({
+    sourceSessionId: srcA.id, body: 'SLOW_TARGET_TASK 待取消的任务',
+    targets: [{ kind: 'session', ref: tgtSlow.id, label: tgtSlow.title }],
+    needReceipt: true, injectCli: false,
+  });
+  const runningId = running.handoffs[0].id;
+  assert.equal(mw.getHandoff(runningId).status, 'running');
+  assert.equal(handoff.cancel({ id: runningId }).canceled, true);
+  for (let i = 0; i < 40 && mw.getHandoff(runningId).status === 'running'; i++) await sleep(25);
+  assert.equal(mw.getHandoff(runningId).status, 'canceled');
+  const cancelReceipt = mw.agentSession({ id: srcA.id }).messages.find(m => m.kind === 'receipt' && m.meta?.handoffId === runningId);
+  assert.ok(cancelReceipt && cancelReceipt.body.includes('已取消交接'), '取消后写回已取消回执');
+
+  // 无活动控制器但 DB 残留 running 的兜底取消
+  mw.updateHandoffRecord(runningId, { status: 'running' });
+  assert.equal(handoff.cancel({ id: runningId }).canceled, true);
+  assert.equal(mw.getHandoff(runningId).status, 'canceled');
+
+  // 2. 写锁 409 回执文案改为直聊/交接指引，不出现桥接专属「解绑 / 改绑 auto 按钮」话术；解锁后一键重试成功
+  await handoff.start({
+    sourceSessionId: srcA.id, body: 'FLAKY_WRITER_BUSY 首次写锁失败后重试',
+    targets: [{ kind: 'session', ref: tgtFlaky.id, label: tgtFlaky.title }],
+    needReceipt: true, injectCli: false, wait: true,
+  });
+  const failedRow = mw.listHandoffs({ sessionId: srcA.id }).find(h => h.status === 'failed' && h.target_session === tgtFlaky.id);
+  assert.ok(failedRow, '首次写锁失败记录为 failed');
+  const failedReceipt = mw.agentSession({ id: srcA.id }).messages.find(m => m.kind === 'receipt' && m.meta?.handoffId === failedRow.id);
+  assert.ok(failedReceipt.body.includes('关闭该会话标签页') && failedReceipt.body.includes('重试交接'));
+  assert.ok(!failedReceipt.body.includes('解绑'), '交接回执不得出现桥接专属的解绑提示');
+  assert.ok(!failedReceipt.body.includes('改绑 auto 新线程重试'), '交接回执不得引用不存在的改绑按钮文案');
+
+  const retried = await handoff.retry({ id: failedRow.id });
+  const newId = retried.handoffs[0].id;
+  assert.notEqual(newId, failedRow.id, '重试生成新交接记录且保留原失败回执');
+  for (let i = 0; i < 60 && mw.getHandoff(newId).status === 'running'; i++) await sleep(25);
+  assert.equal(mw.getHandoff(newId).status, 'completed');
+  assert.match(mw.getHandoff(newId).reply, /锁释放后重试成功回复/);
+  assert.ok(mw.agentSession({ id: srcA.id }).messages.some(m => m.kind === 'receipt' && m.meta?.handoffId === newId && m.meta.status === 'completed'));
+  await assert.rejects(() => handoff.retry({ id: 'not-exist-id' }), err => err.status === 404);
 });

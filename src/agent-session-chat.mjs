@@ -344,11 +344,15 @@ export function createAgentSessionChat({
       const timedOut = !aborted && error?.status === 504;
       const rawMsg = error instanceof Fault ? error.message : `${label} CLI 通信异常，请稍后重试`;
       const snap = tracker.state ? streamStateSnapshot(tracker.state) : { currentText: '', steps: [] };
-      const note = aborted
+      let note = aborted
         ? '已被手动打断，本轮已停止'
         : timedOut
           ? `${label} ${useCodexBus(adapter) ? 'app-server' : usedDoubaoCliFallback ? 'CLI' : viaDoubaoAcp ? 'ACP' : 'CLI'} 超时已自动停止，可检查后重试或继续发送`
           : rawMsg;
+      if (!aborted && !timedOut && error?.status === 409 && /正在 Codex 桌面|active writer|占用写锁/.test(rawMsg)) {
+        const shortId = String(session.external_id || '').slice(0, 8);
+        note = `Codex 会话 ${shortId} 正在 Codex 桌面（或其他客户端）中打开并占用写锁（仅切走标签页不会释放写锁）。请先在 Codex 桌面关闭该会话标签页、稍候几秒后重新发送；交接失败可在下方点「重试交接」。若需立即绕过桌面占用，可通过「@ 智能体交接」选择「新建 Codex 会话」派发到独立新线程执行（新线程与桌面原会话不共享后续消息）。`;
+      }
       const partial = String(snap.currentText || '').trim();
       const finalBody = partial ? `${partial}\n\n> ⚠️ ${note}` : `> ⚠️ ${note}`;
       await tracker.finish(finalBody, { status: aborted ? 'interrupted' : 'failed', error: note, partial: Boolean(partial), durationMs: Date.now() - startedAt });
