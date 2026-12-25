@@ -10,8 +10,8 @@ export function createWork(ctx) {
       const actor = one('SELECT * FROM mw_session WHERE id=? AND space=?', data.actor ?? null, id);
       if (!task || !actor) throw ctx.missing();
       if (task.revision !== data.revision) throw deny();
-      const isMaster = actor.kind === 'master';
-      let { state, owner, target } = task;
+      const canManage = actor.kind === 'master' || actor.kind === 'dispatcher';
+      let { state, owner, target, manager } = task;
       let eventTarget = null;
       let note = '';
       const recipient = () => {
@@ -21,8 +21,14 @@ export function createWork(ctx) {
       };
       switch (data.action) {
         case 'assign':
-          if (!isMaster || state !== 'planned') throw deny();
+          if (!canManage || state !== 'planned') throw deny();
           owner = recipient();
+          manager = actor.id;
+          if (data.manager !== undefined && data.manager !== null && data.manager !== actor.id) {
+            const delegate = one("SELECT id FROM mw_session WHERE id=? AND space=? AND kind IN ('dispatcher','master')", data.manager, id);
+            if (!delegate) throw deny();
+            manager = delegate.id;
+          }
           state = 'active';
           eventTarget = owner;
           break;
@@ -50,14 +56,14 @@ export function createWork(ctx) {
           break;
         case 'approve':
         case 'rework':
-          if (state !== 'review' || !isMaster || task.manager !== actor.id) throw deny();
+          if (state !== 'review' || !canManage || task.manager !== actor.id) throw deny();
           note = required(data.note, '验收结论', 2000);
           state = data.action === 'approve' ? 'done' : 'active';
           break;
         default:
           throw deny();
       }
-      write('UPDATE mw_wp SET state=?,owner=?,target=?,revision=revision+1 WHERE id=?', state, owner, target, task.id);
+      write('UPDATE mw_wp SET state=?,owner=?,target=?,manager=?,revision=revision+1 WHERE id=?', state, owner, target, manager, task.id);
       write('INSERT INTO mw_event(wp,action,actor,target,note,at) VALUES (?,?,?,?,?,?)', task.id, data.action, actor.id, eventTarget, note, Date.now());
       return snapshot(id);
     });
@@ -65,9 +71,9 @@ export function createWork(ctx) {
 
   return {
     assignFromPlan(user, data) {
-      if (user.kind !== 'master' || !one(`SELECT id FROM mw_wp WHERE id=? AND space=? AND state='planned' AND wbs IN (${requirementWp})`,
+      if (!['dispatcher','master'].includes(user.kind) || !one(`SELECT id FROM mw_wp WHERE id=? AND space=? AND state='planned' AND wbs IN (${requirementWp})`,
         data.wp ?? null, user.space, user.space, user.id)) throw deny();
-      move({ id: user.space, wp: data.wp, revision: data.revision, actor: user.id, action: 'assign', target: data.target });
+      move({ id: user.space, wp: data.wp, revision: data.revision, actor: user.id, action: 'assign', target: data.target, manager: data.manager });
       return true;
     },
     executeWp(user, data) {

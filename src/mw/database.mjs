@@ -9,7 +9,7 @@ export function openDatabase(filename) {
     CREATE TABLE IF NOT EXISTS mw_space(id TEXT PRIMARY KEY,name TEXT NOT NULL,goal TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS mw_root(space TEXT PRIMARY KEY REFERENCES mw_space(id),path TEXT NOT NULL UNIQUE);
     CREATE TABLE IF NOT EXISTS mw_session(
-      id TEXT PRIMARY KEY,space TEXT NOT NULL REFERENCES mw_space(id),kind TEXT NOT NULL CHECK(kind IN ('master','worker')),
+      id TEXT PRIMARY KEY,space TEXT NOT NULL REFERENCES mw_space(id),kind TEXT NOT NULL CHECK(kind IN ('dispatcher','master','worker')),
       name TEXT NOT NULL,agent TEXT NOT NULL,UNIQUE(space,name)
     );
     DROP INDEX IF EXISTS mw_one_master;
@@ -21,10 +21,10 @@ export function openDatabase(filename) {
     CREATE TABLE IF NOT EXISTS mw_wp(
       id TEXT PRIMARY KEY,space TEXT NOT NULL REFERENCES mw_space(id),wbs TEXT NOT NULL REFERENCES mw_wbs(id),
       title TEXT NOT NULL,scope TEXT NOT NULL,criteria TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'planned',
-      owner TEXT REFERENCES mw_session(id),target TEXT REFERENCES mw_session(id),revision INTEGER NOT NULL DEFAULT 0
+      owner TEXT REFERENCES mw_session(id),target TEXT REFERENCES mw_session(id),manager TEXT REFERENCES mw_session(id),revision INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS mw_invite(
-      digest TEXT PRIMARY KEY,space TEXT NOT NULL REFERENCES mw_space(id),kind TEXT NOT NULL,agent TEXT NOT NULL,expires INTEGER NOT NULL
+      digest TEXT PRIMARY KEY,space TEXT NOT NULL REFERENCES mw_space(id),kind TEXT NOT NULL,agent TEXT NOT NULL,expires INTEGER NOT NULL,sessions TEXT
     );
     CREATE TABLE IF NOT EXISTS mw_pair(
       digest TEXT PRIMARY KEY,session TEXT NOT NULL UNIQUE REFERENCES mw_session(id)
@@ -70,5 +70,41 @@ export function openDatabase(filename) {
     );
     CREATE INDEX IF NOT EXISTS mw_event_wp_action ON mw_event(wp,action,seq);
   `);
+  migrate(db);
   return db;
+}
+
+function migrate(db) {
+  const sessionSql = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='mw_session'").get()?.sql ?? '';
+  if (!sessionSql.includes("'dispatcher'")) {
+    db.exec('PRAGMA foreign_keys=OFF');
+    try {
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        db.exec(`CREATE TABLE mw_session_new(
+          id TEXT PRIMARY KEY,space TEXT NOT NULL REFERENCES mw_space(id),
+          kind TEXT NOT NULL CHECK(kind IN ('dispatcher','master','worker')),
+          name TEXT NOT NULL,agent TEXT NOT NULL,UNIQUE(space,name)
+        )`);
+        db.exec('INSERT INTO mw_session_new(id,space,kind,name,agent) SELECT id,space,kind,name,agent FROM mw_session');
+        db.exec('DROP TABLE mw_session');
+        db.exec('ALTER TABLE mw_session_new RENAME TO mw_session');
+        db.exec('COMMIT');
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
+    } finally {
+      db.exec('PRAGMA foreign_keys=ON');
+    }
+  }
+  const wpColumns = db.prepare('PRAGMA table_info(mw_wp)').all();
+  if (!wpColumns.some(column => column.name === 'manager')) {
+    db.exec('ALTER TABLE mw_wp ADD COLUMN manager TEXT REFERENCES mw_session(id)');
+  }
+  const inviteColumns = db.prepare('PRAGMA table_info(mw_invite)').all();
+  if (!inviteColumns.some(column => column.name === 'sessions')) {
+    db.exec('ALTER TABLE mw_invite ADD COLUMN sessions TEXT');
+  }
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS mw_one_dispatcher ON mw_session(space) WHERE kind='dispatcher'");
 }

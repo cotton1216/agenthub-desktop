@@ -19,7 +19,7 @@ export function createMessages(ctx) {
         const task = one(selectWp + ' WHERE w.id=? AND w.space=?', wp, id);
         if (!task) throw missing();
         if (!['进展', '阻塞', '里程碑'].includes(phase)) throw new Fault(400, '请选择有效的上报类型');
-        if (sender?.kind !== 'worker' || recipient?.kind !== 'master' ||
+        if (sender?.kind !== 'worker' || !['master','dispatcher'].includes(recipient?.kind) ||
           task.owner !== a || task.state !== 'active' || task.revision !== data.revision ||
           (task.manager !== b && !sameAgent(sender, recipient))) throw deny();
       } else if (phase !== null) {
@@ -66,7 +66,7 @@ export function createMessages(ctx) {
     inbox(data) {
       const { id } = space(data?.id);
       const recipient = data.recipient ?? null;
-      if (recipient && !one("SELECT id FROM mw_session WHERE space=? AND id=? AND kind='master'", id, recipient)) throw missing();
+      if (recipient && !one("SELECT id FROM mw_session WHERE space=? AND id=? AND kind IN ('master','dispatcher')", id, recipient)) throw missing();
       return all('SELECT * FROM mw_message WHERE space=? AND phase IS NOT NULL AND (? IS NULL OR recipient=?) ORDER BY seq DESC LIMIT 30', id, recipient, recipient);
     },
     progress(data) {

@@ -42,16 +42,22 @@ export function createContext(db) {
       required(entry?.title, 'WP 标题'), required(entry?.scope, '工作范围', 3000), required(entry?.criteria, '验收标准', 3000));
   };
 
-  // 派发事件就是 WP 的管理归属；既有任务无需重写数据。
-  const selectWp = `SELECT w.*,(SELECT actor FROM mw_event WHERE wp=w.id AND action='assign' ORDER BY seq LIMIT 1) AS manager FROM mw_wp w`;
+  // 新派发写入 manager 列；旧任务仍回退到首次 assign 事件的 actor。
+  const selectWp = `SELECT w.id,w.space,w.wbs,w.title,w.scope,w.criteria,w.state,w.owner,w.target,w.revision,
+    COALESCE(w.manager,(SELECT actor FROM mw_event WHERE wp=w.id AND action='assign' ORDER BY seq LIMIT 1)) AS manager
+    FROM mw_wp w`;
   const agentKey = agent => agent.trim().normalize('NFKC').toLowerCase();
   const sameAgent = (a, b) => agentKey(a.agent) === agentKey(b.agent);
 
   function sessionDetails(id, kind, name, agent, except = null) {
-    name = required(name, kind === 'master' ? '管理会话名称' : '工作会话名称');
+    const role = { dispatcher: '总调度', master: '管理会话', worker: '工作会话' }[kind] ?? '会话';
+    name = required(name, role + '名称');
     agent = required(agent, 'Agent', 60);
     if (one('SELECT id FROM mw_session WHERE space=? AND name=? AND id IS NOT ?', id, name, except)) {
       throw new Fault(409, '当前项目集已存在同名会话');
+    }
+    if (kind === 'dispatcher' && one("SELECT id FROM mw_session WHERE space=? AND kind='dispatcher' AND id IS NOT ?", id, except)) {
+      throw new Fault(409, '当前项目集已有总调度会话');
     }
     const existing = all('SELECT DISTINCT agent FROM mw_session WHERE space=? ORDER BY rowid', id)
       .find(item => sameAgent(item, { agent }));

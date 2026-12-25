@@ -68,7 +68,7 @@ export function createRequirements(ctx) {
         const { id } = space(data?.id);
         const row = requirement(id, data.requirement);
         if (!['published', 'delegated'].includes(row.state) || data.revision !== row.revision) throw deny();
-        if (!one("SELECT id FROM mw_session WHERE id=? AND space=? AND kind='master'", data.planner ?? null, id)) throw ctx.missing();
+        if (!one("SELECT id FROM mw_session WHERE id=? AND space=? AND kind IN ('dispatcher','master')", data.planner ?? null, id)) throw ctx.missing();
         write("UPDATE mw_requirement SET state='delegated',planner=?,revision=revision+1 WHERE id=?", data.planner, row.id);
         return snapshot(id);
       });
@@ -76,7 +76,7 @@ export function createRequirements(ctx) {
     submitPlan(user, data) {
       return tx(() => {
         const row = requirement(user.space, data.requirement);
-        if (user.kind !== 'master' || user.id !== row.planner || row.state !== 'delegated' || data.revision !== row.revision) throw deny();
+        if (!['dispatcher','master'].includes(user.kind) || user.id !== row.planner || row.state !== 'delegated' || data.revision !== row.revision) throw deny();
         plan(user.space, data.text, false);
         write("UPDATE mw_requirement SET state='review',plan=?,revision=revision+1 WHERE id=?", data.text, row.id);
         return true;
