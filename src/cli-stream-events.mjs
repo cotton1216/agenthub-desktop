@@ -66,6 +66,10 @@ export function ingestTurnLine(state, adapter, line) {
     if (item && typeof item === 'object' && item.type) {
       const key = item.id || `item-${state.steps.length}`;
       const isDone = ev.type === 'item.completed' || item.status === 'completed';
+      if (ev.type === 'item.delta' && item.type === 'agent_message' && typeof ev.delta === 'string') {
+        state.textBlocks.set(key, (state.textBlocks.get(key) || '') + ev.delta);
+        return;
+      }
       if (item.type === 'agent_message' && typeof item.text === 'string') {
         state.textBlocks.set(key, item.text);
         if (isDone) state.textBlocks.set(key, item.text);

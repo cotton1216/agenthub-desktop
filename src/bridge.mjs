@@ -14,10 +14,13 @@ function clipReply(text) {
 export function createBridge({
   mw, env = process.env, runTurn = null, resolve = resolveCli,
   codexRunTurn = null,
+  codexBus = null,
   pollMs = DEFAULT_POLL_MS,
   timeoutMs = Number(env.AGENTHUB_BRIDGE_TIMEOUT_MS) > 0 ? Number(env.AGENTHUB_BRIDGE_TIMEOUT_MS) : 10 * 60_000,
 }) {
   let defaultCodexRunner = null;
+  let bridgeLeaseRelease = null;
+  let offBusIdle = null;
   const codexRunnerTurn = () => {
     if (codexRunTurn) return codexRunTurn;
     if (!defaultCodexRunner) defaultCodexRunner = createCodexBridgeRunner({ env });
@@ -25,7 +28,10 @@ export function createBridge({
   };
   const runnerFor = adapter => {
     if (runTurn) return runTurn;
-    if (adapter === 'codex' && env.AGENTHUB_CODEX_TRANSPORT !== 'exec') return codexRunnerTurn();
+    if (adapter === 'codex' && env.AGENTHUB_CODEX_TRANSPORT !== 'exec') {
+      if (codexBus) return args => codexBus.runTurn({ ...args, source: 'bridge', label: args.threadTitle || '' });
+      return codexRunnerTurn();
+    }
     return runCliTurn;
   };
   let running = false;
@@ -125,6 +131,8 @@ export function createBridge({
     try {
       for (const binding of mw.cliBindings()) {
         if (!running || active.has(binding.session)) continue;
+        // 直聊占用同一 Codex 线程时暂缓 claim（不计失败、不标 running），待直聊释放后 wake 立即续投
+        if (binding.adapter === 'codex' && codexBus && env.AGENTHUB_CODEX_TRANSPORT !== 'exec' && codexBus.isThreadBusy(binding.cliSession)) continue;
         let task;
         try { task = mw.bridgeClaim({ session: binding.session, after }); }
         catch (error) { console.error('无法领取 CLI 桥接消息', error); continue; }
@@ -151,6 +159,10 @@ export function createBridge({
     mw.bridgeRecoverStale();
     after = mw.bridgeMaxInboxSeq();
     running = true;
+    if (codexBus) {
+      if (!bridgeLeaseRelease) bridgeLeaseRelease = codexBus.acquireBridgeLease();
+      if (!offBusIdle) offBusIdle = codexBus.onThreadIdle(() => { if (running) wake(); });
+    }
     wake();
     return status();
   }
@@ -163,6 +175,8 @@ export function createBridge({
     const jobs = [...active.values()];
     for (const job of jobs) job.controller.abort('桥接已停止，执行被中断');
     if (jobs.length) await Promise.allSettled(jobs.map(job => job.promise));
+    bridgeLeaseRelease?.(); bridgeLeaseRelease = null;
+    offBusIdle?.(); offBusIdle = null;
     if (defaultCodexRunner) {
       const runner = defaultCodexRunner;
       defaultCodexRunner = null;

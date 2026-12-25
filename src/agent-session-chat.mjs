@@ -125,6 +125,7 @@ export function createAgentSessionChat({
   mw,
   env = process.env,
   runTurn = runCliTurn,
+  codexBus = null,
   resolve = resolveCli,
   listDoubao = listDoubaoCliSessions,
   runExport = exportDoubaoHistory,
@@ -139,6 +140,7 @@ export function createAgentSessionChat({
 }) {
   const inFlight = new Set();
   const runningTurns = new Map();
+  const useCodexBus = adapter => adapter === 'codex' && Boolean(codexBus) && env.AGENTHUB_CODEX_TRANSPORT !== 'exec';
   const emitChanged = payload => { try { onChanged?.(payload); } catch {} };
   const record = data => { try { mw.addNotice?.(data); } catch {} };
 
@@ -251,6 +253,12 @@ export function createAgentSessionChat({
       throw new Fault(400, `${AGENT_TYPE_LABELS[adapter] || adapter} 类型会话暂不支持直接 CLI 通信（当前支持 Codex 与豆包）`);
     }
     if (inFlight.has(session.id)) throw new Fault(409, '该会话上一条消息还在处理中，请稍候');
+    const viaCodexBus = useCodexBus(adapter);
+    const targetCliSession = cliSessionOverride || session.external_id;
+    if (viaCodexBus) {
+      const busy = codexBus.isThreadBusy(targetCliSession);
+      if (busy) throw codexBus.busyError(targetCliSession, busy);
+    }
     const targetDir = validWorkdir([workdir, session.cwd, fallbackWorkdir, homedir()]);
     if (!targetDir) throw new Fault(400, '找不到可用的工作目录来续接该 CLI 会话');
     const label = AGENT_TYPE_LABELS[adapter];
@@ -281,7 +289,10 @@ export function createAgentSessionChat({
     });
 
     try {
-      const result = await runTurn({
+      const invokeTurn = viaCodexBus
+        ? args => codexBus.runTurn({ ...args, source: 'chat', label: session.title })
+        : runTurn;
+      const result = await invokeTurn({
         adapter,
         bin,
         cliSession: cliSessionOverride || session.external_id,
@@ -310,7 +321,7 @@ export function createAgentSessionChat({
       const note = aborted
         ? '已被手动打断，本轮已停止'
         : timedOut
-          ? `${label} CLI 超时已自动停止，可检查后重试或继续发送`
+          ? `${label} ${useCodexBus(adapter) ? 'app-server' : 'CLI'} 超时已自动停止，可检查后重试或继续发送`
           : rawMsg;
       const partial = String(snap.currentText || '').trim();
       const finalBody = partial ? `${partial}\n\n> ⚠️ ${note}` : `> ⚠️ ${note}`;
@@ -343,8 +354,12 @@ export function createAgentSessionChat({
     const startedAt = Date.now();
     const tracker = createLiveTurnTracker({ adapter, intervalMs: liveIntervalMs, onUpdate: () => {} });
     try {
-      const result = await runTurn({
+      const invokeTurn = useCodexBus(adapter)
+        ? args => codexBus.runTurn({ ...args, source: 'chat', label: String(title || text).slice(0, 60) })
+        : runTurn;
+      const result = await invokeTurn({
         adapter, bin, cliSession: 'auto', workdir: targetDir, prompt: text, env,
+        threadTitle: String(title || text).slice(0, 60),
         timeoutMs, idleTimeoutMs,
         permissionMode: adapter === 'doubao' ? doubaoPermissionMode : undefined,
         outputFormat: adapter === 'doubao' ? 'stream-json' : undefined,

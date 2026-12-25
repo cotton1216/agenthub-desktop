@@ -1,6 +1,7 @@
 import { Fault } from './store.mjs';
 import { AUTO_CLI_SESSION } from './cli-adapters.mjs';
 import { createCodexAppServerClient, rpcErrorMessage } from './codex-app-server.mjs';
+import { appServerNotificationToTurnLine } from './codex-app-server-events.mjs';
 
 const DEFAULT_TIMEOUT_MS = 10 * 60_000;
 const RESUME_RETRY_TIMES = 4;
@@ -66,10 +67,11 @@ export function createCodexBridgeRunner({ env = process.env, clientFactory = nul
   }
 
   async function runCodexTurn({
-    bin, cliSession, workdir, prompt, threadTitle, timeoutMs = DEFAULT_TIMEOUT_MS, signal,
+    bin, cliSession, workdir, prompt, threadTitle, timeoutMs = DEFAULT_TIMEOUT_MS,
+    idleTimeoutMs = 0, timeoutStatus = 502, onEvent = null, signal,
   }) {
     if (!bin || typeof bin !== 'string') throw new Fault(400, '未找到 Codex CLI');
-    if (signal?.aborted) throw new Fault(502, signal.reason || '执行已中止');
+    if (signal?.aborted) throw new Fault(499, String(signal.reason || '执行已中止'));
     const activeClient = getClient(bin, workdir);
     await activeClient.ensureReady();
 
@@ -97,6 +99,12 @@ export function createCodexBridgeRunner({ env = process.env, clientFactory = nul
     let completedTurn = null;
     let serverFailure = null;
     let wakeWaiter = null;
+    let lastActivityAt = Date.now();
+    const idleMs = Number(idleTimeoutMs) > 0 ? Number(idleTimeoutMs) : 0;
+    const emitLine = obj => {
+      if (!onEvent || !obj) return;
+      try { onEvent(JSON.stringify(obj)); } catch {}
+    };
     const notifyWake = () => { const fn = wakeWaiter; wakeWaiter = null; fn?.(); };
     const off = activeClient.onNotification(msg => {
       if (msg?.method === '__codexAppServerClosed') {
@@ -106,6 +114,8 @@ export function createCodexBridgeRunner({ env = process.env, clientFactory = nul
       }
       const params = msg?.params;
       if (!params || params.threadId !== threadId) return;
+      lastActivityAt = Date.now();
+      emitLine(appServerNotificationToTurnLine(msg.method, params));
       if (msg.method === 'item/completed' && params.item?.type === 'agentMessage' && typeof params.item.text === 'string') {
         completedMessages.push({ turnId: params.turnId || params.item.turnId || null, text: params.item.text.trim() });
       }
@@ -115,9 +125,19 @@ export function createCodexBridgeRunner({ env = process.env, clientFactory = nul
       }
     });
 
+    emitLine({ type: 'thread.started', thread_id: threadId });
     const startedAt = Date.now();
     const budgetMs = Math.max(1000, timeoutMs || DEFAULT_TIMEOUT_MS);
     let turnId = null;
+    let interruptPromise = null;
+    let onAbort = null;
+    const sendInterrupt = () => {
+      if (!turnId) return Promise.resolve();
+      if (!interruptPromise) {
+        interruptPromise = activeClient.call('turn/interrupt', { threadId, turnId }, { timeoutMs: 5000 }).catch(() => {});
+      }
+      return interruptPromise;
+    };
     try {
       const turnStart = await activeClient.call('turn/start', {
         threadId,
@@ -128,10 +148,18 @@ export function createCodexBridgeRunner({ env = process.env, clientFactory = nul
       }, { timeoutMs: 60_000 });
       turnId = turnStart?.turn?.id;
       if (!turnId) throw new Fault(502, 'Codex turn/start 未返回轮次 ID');
+      onAbort = () => { sendInterrupt(); notifyWake(); };
+      if (signal) {
+        if (signal.aborted) onAbort();
+        else signal.addEventListener('abort', onAbort, { once: true });
+      }
 
       while (Date.now() - startedAt < budgetMs) {
         if (serverFailure) throw serverFailure;
-        if (signal?.aborted) throw new Fault(502, signal.reason || '执行已中止');
+        if (signal?.aborted) throw new Fault(499, String(signal.reason || '执行已中止'));
+        if (idleMs && Date.now() - lastActivityAt > idleMs) {
+          throw new Fault(timeoutStatus, 'Codex 会话空闲超时（超过 ' + Math.round(idleMs / 1000) + ' 秒无新进展），已尝试中断');
+        }
         const matched = completedTurn?.id === turnId ? completedTurn : null;
         if (matched) {
           if (matched.status !== 'completed') {
@@ -152,15 +180,15 @@ export function createCodexBridgeRunner({ env = process.env, clientFactory = nul
           t.unref?.();
         });
       }
-      throw new Fault(502, 'Codex 会话执行超时（' + Math.round(budgetMs / 1000) + ' 秒），已尝试中断');
+      throw new Fault(timeoutStatus, 'Codex 会话执行超时（' + Math.round(budgetMs / 1000) + ' 秒），已尝试中断');
     } catch (error) {
-      if (turnId && (signal?.aborted || /超时/.test(error?.message || ''))) {
-        await activeClient.call('turn/interrupt', { threadId, turnId }, { timeoutMs: 5000 }).catch(() => {});
-      }
+      if (turnId && (signal?.aborted || /超时/.test(error?.message || ''))) await sendInterrupt();
+      if (signal?.aborted) throw new Fault(499, String(signal.reason || '执行已中止'));
       if (error instanceof Fault) throw error;
       throw new Fault(502, 'Codex app-server 执行异常：' + rpcErrorMessage(error));
     } finally {
       off();
+      if (signal && onAbort) signal.removeEventListener('abort', onAbort);
       // 释放本会话写锁，让用户可以在 Codex 桌面直接打开并阅读/继续对话。
       await activeClient.call('thread/unsubscribe', { threadId }, { timeoutMs: 8000 }).catch(() => {});
     }
