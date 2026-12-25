@@ -402,6 +402,34 @@ async function runAgentSessionsPage(ctx) {
     assert.ok(!entries.some(e => !e.acp && !e.appServer && Array.isArray(e.args) && e.args.includes('-p')), '豆包直聊未回退到旧 -p 单次进程通道');
   }
 
+  // 云端/跨设备豆包会话不在本机 ACP 索引（session/load -32002）时自动回退 --resume，且后续轮次负缓存不再重复探测
+  const cloudRow = await run("window.agentHub.mwAgentSessions({ agentType: 'doubao' }).then(r=>r.data.sessions.find(x=>x.title==='豆包历史会话二'))");
+  assert.ok(cloudRow, '找到模拟云端会话记录');
+  await run(`(() => { const r=[...document.querySelectorAll('.mw-agent-session-row')].find(el=>el.innerText.includes('豆包历史会话二')); r?.click(); })()`);
+  await wait(() => run("document.querySelector('.mw-agent-session-detail-title')?.textContent.includes('豆包历史会话二')"));
+  for (let n = 0; n < 2; n++) {
+    await run("(() => { const input=document.querySelector('.mw-agent-session-input'); input.value='豆包云端会话回退测试'; input.dispatchEvent(new Event('input')); })()");
+    await run("document.querySelector('.mw-agent-session-send').click()");
+    await wait(() => run(`window.agentHub.mwAgentSession({ id: ${JSON.stringify(cloudRow.id)} }).then(r=>r.data.messages.filter(m=>m.role==='assistant'&&m.body.includes('豆包CLI回退回复：云端会话已收到')).length >= ${n + 1})`));
+    await wait(() => run("document.querySelector('.mw-agent-session-interrupt') === null"), true);
+  }
+  const cloudDetail = await run(`window.agentHub.mwAgentSession({ id: ${JSON.stringify(cloudRow.id)} }).then(r=>r.data)`);
+  assert.ok(cloudDetail.messages.some(m => m.meta?.steps?.some(st => String(st.title || '').includes('自动改用 CLI'))), '回退消息步骤标注自动改用 CLI');
+  {
+    const rawLog = await readFile(ctx.bridgeLog, 'utf8').catch(() => '');
+    const entries = rawLog.trim().split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+    const cloudLoads = entries.filter(e => e.acp && e.method === 'session/load' && String(e.params?.sessionId || '').includes('doubao-smoke-old-2'));
+    assert.equal(cloudLoads.length, 1, '云端会话首轮 404 后写入负缓存，第二轮不再重复探测 ACP');
+    const cliResumeCalls = entries.filter(e => !e.acp && !e.appServer && Array.isArray(e.args) && e.args.includes('-p') && e.args.includes('--resume') && e.args.includes('doubao-smoke-old-2'));
+    assert.equal(cliResumeCalls.length, 2, '云端会话两轮都通过旧 --resume 通道完成发送');
+  }
+  if (ctx.screenshot) {
+    await run("(() => { document.querySelectorAll('.mw-agent-session-pane details, .mw-agent-session-detail-pane details, details').forEach(d => { if (d.innerText.includes('执行过程记录')) d.open = true; }); })()");
+    await run("(() => { const pane=document.querySelector('.mw-agent-session-messages') || document.querySelector('.mw-agent-session-detail-body'); if(pane) pane.scrollTop=pane.scrollHeight; })()");
+    await new Promise(r => setTimeout(r, 150));
+    await ctx.screenshot('docs/修复记录/assets/20261225-doubao-acp-cli-fallback.png');
+  }
+
   // WorkBuddy 筛选 tab 显示空态而不伪造会话
   await run("document.querySelector('.mw-agent-type-tab[data-agent-type=workbuddy]').click()");
   await wait(() => run("document.querySelectorAll('.mw-agent-session-row').length === 0 && document.querySelector('.mw-agent-session-empty')?.textContent.includes('WorkBuddy')"));

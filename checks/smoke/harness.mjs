@@ -164,7 +164,6 @@ if (args[0] === 'acp') {
       if (msg.method === 'session/list') {
         send({ id: msg.id, result: { sessions: [
           { sessionId: 'conversation-doubao-smoke-old-1', cwd: '/tmp', title: '豆包历史会话一' },
-          { sessionId: 'conversation-doubao-smoke-old-2', cwd: '/tmp', title: '豆包历史会话二' },
         ] } });
         continue;
       }
@@ -175,6 +174,7 @@ if (args[0] === 'acp') {
       }
       if (msg.method === 'session/load') {
         if (!p.cwd || !p.cwd.startsWith('/') || !Array.isArray(p.mcpServers)) { send({ id: msg.id, error: { code: -32602, message: 'invalid load params' } }); continue; }
+        if (p.sessionId !== 'conversation-doubao-smoke-old-1' && !String(p.sessionId).startsWith('doubao-acp-smoke-')) { send({ id: msg.id, error: { code: -32002, message: 'Resource not found', data: { sessionId: p.sessionId } } }); continue; }
         chunk(p.sessionId, 'replay-a', '烟测历史重放OLD_MARKER_一');
         chunk(p.sessionId, 'replay-b', '烟测历史重放OLD_MARKER_二');
         send({ id: msg.id, result: { modes: { currentModeId: 'auto', availableModes: [{ id: 'default' }, { id: 'auto' }, { id: 'bypass_permissions' }] } } });
@@ -246,7 +246,7 @@ if (args[0] === 'exec') {
   if (failed()) { process.exit(7); }
   const idx = args.indexOf('--resume');
   const sid = idx >= 0 ? args[idx + 1] : 'doubao-smoke-created-' + Date.now();
-  process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, session_id: sid, result: { type: 'text', content: input.includes('豆包直接对话测试') ? '豆包会话内回复：已收到直接消息' : input.includes('自动新建独立会话验证') ? '自动新建会话消息' : '豆包桥接回复：已收到消息' } }));
+  process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, session_id: sid, result: { type: 'text', content: input.includes('豆包云端会话回退测试') ? '豆包CLI回退回复：云端会话已收到' : input.includes('豆包直接对话测试') ? '豆包会话内回复：已收到直接消息' : input.includes('自动新建独立会话验证') ? '自动新建会话消息' : '豆包桥接回复：已收到消息' } }));
 }
 `, { mode: 0o755 });
   await chmod(fakeCli, 0o755);
