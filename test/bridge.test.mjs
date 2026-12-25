@@ -11,6 +11,64 @@ import { listCodexCliSessions, listDoubaoCliSessions } from '../src/cli-sessions
 const FAKE_CLI = `#!/usr/bin/env node
 const fs = require('node:fs');
 const args = process.argv.slice(2);
+const log = entry => { if (process.env.FAKE_CLI_LOG) fs.appendFileSync(process.env.FAKE_CLI_LOG, JSON.stringify(entry) + '\\n'); };
+if (args.includes('app-server')) {
+  let createdCount = 0;
+  let turnCount = 0;
+  const send = obj => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...obj }) + '\\n');
+  let buf = '';
+  process.stdin.on('data', chunk => {
+    buf += chunk.toString('utf8');
+    let idx;
+    while ((idx = buf.indexOf('\\n')) >= 0) {
+      const line = buf.slice(0, idx); buf = buf.slice(idx + 1);
+      if (!line.trim()) continue;
+      const req = JSON.parse(line);
+      if (req.method === 'initialize') { send({ id: req.id, result: { userAgent: 'fake' } }); continue; }
+      if (!req.id) continue;
+      const p = req.params || {};
+      log({ appServer: true, args, method: req.method, params: p, cwd: process.cwd(), input: req.method === 'turn/start' ? (p.input?.[0]?.text || '') : '' });
+      if (req.method === 'thread/start') {
+        createdCount += 1;
+        send({ id: req.id, result: { thread: { id: createdCount === 1 ? 'codex-created-session-9' : 'codex-created-session-9-' + createdCount, source: 'vscode' } } });
+        continue;
+      }
+      if (req.method === 'thread/resume') {
+        if (process.env.FAKE_CODEX_BUSY_ID && p.threadId === process.env.FAKE_CODEX_BUSY_ID) {
+          send({ id: req.id, error: { code: -32600, message: 'thread ' + p.threadId + ' already has an active writer' } });
+        } else send({ id: req.id, result: { thread: { id: p.threadId } } });
+        continue;
+      }
+      if (req.method === 'thread/unsubscribe') {
+        send({ id: req.id, result: { status: 'unsubscribed' } });
+        continue;
+      }
+      if (req.method === 'turn/start') {
+        turnCount += 1;
+        const turnId = 'turn-' + turnCount;
+        const text = p.input?.[0]?.text || '';
+        const threadId = p.threadId;
+        const reply = () => 'Codex 回复：已核对 ' + (text.includes('失败用例') ? '失败重试用例' : text.includes('自动新建标记') ? '自动新建消息' : '新消息');
+        send({ id: req.id, result: { turn: { id: turnId } } });
+        setImmediate(() => {
+          const failOnce = process.env.FAKE_CLI_FAIL_ONCE;
+          if (text.includes('失败用例') && failOnce && fs.existsSync(failOnce)) {
+            fs.unlinkSync(failOnce);
+            send({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'failed', error: { message: '模拟 Codex 模型失败' }, items: [] } } });
+            return;
+          }
+          const body = reply();
+          send({ method: 'item/completed', params: { threadId, turnId, item: { id: 'item-' + turnId, type: 'agentMessage', text: body } } });
+          send({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'completed', items: [{ type: 'agentMessage', text: body }] } } });
+        });
+      } else {
+        send({ id: req.id, result: {} });
+      }
+    }
+  });
+  process.stdin.resume();
+  return;
+}
 if (args.includes('--list')) {
   process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: { type: 'session_list', count: 2, sessions: [
     { session_id: 'doubao-old-1', title: '豆包主会话旧对话', updated_at: '2026-12-25T10:00:00+08:00' },
@@ -129,15 +187,16 @@ test('桥接只处理启动后的新消息，按会话并发调用 CLI 并幂等
   assert.equal(posts.some(p => p.body === '启动前的历史消息' && p.sender !== null), false, '历史消息没有产生回复');
 
   const calls = readFileSync(logPath, 'utf8').trim().split('\n').map(line => JSON.parse(line));
-  assert.equal(calls.length, 2);
-  const codexCall = calls.find(call => call.args.includes('exec'));
-  const rest = [...codexCall.args];
-  rest.splice(rest.indexOf('-o'), 2);
-  assert.deepEqual(rest, ['exec', 'resume', '--all', '--skip-git-repo-check', 'codex-thread-1', '-']);
-  assert.equal(codexCall.cwd, workdir);
-  assert.match(codexCall.input, /上下文：项目集会话/);
-  assert.match(codexCall.input, /消息正文：\n请核对本轮虚构记录/);
-  const doubaoCall = calls.find(call => call.args.includes('--output-format'));
+  const codexResume = calls.find(c => c.appServer && c.method === 'thread/resume');
+  assert(codexResume, 'Codex 默认通过 app-server thread/resume 续接');
+  assert.equal(codexResume.params.threadId, 'codex-thread-1');
+  assert.equal(codexResume.cwd, workdir);
+  const codexTurn = calls.find(c => c.appServer && c.method === 'turn/start');
+  assert(codexTurn, '存在 app-server turn/start 调用');
+  assert.match(codexTurn.input, /上下文：项目集会话/);
+  assert.match(codexTurn.input, /消息正文：\n请核对本轮虚构记录/);
+  assert(calls.some(c => c.appServer && c.method === 'thread/unsubscribe' && c.params.threadId === 'codex-thread-1'), '轮次结束后 unsubscribe 释放写锁');
+  const doubaoCall = calls.find(call => !call.appServer && call.args.includes('--output-format'));
   assert.deepEqual(doubaoCall.args.slice(0, 8), ['-C', workdir, '--resume', 'doubao-session-1', '--permission-mode', 'ask_risky', '-p', '-']);
   assert.match(doubaoCall.input, /请核对本轮虚构记录/);
 
@@ -153,7 +212,7 @@ test('桥接只处理启动后的新消息，按会话并发调用 CLI 并幂等
   bridge.wake();
   await waitFor(() => db.bridgeStatus(id).some(row => row.session === dispatcher.id && row.failed === 1), '失败回执');
   const failed = db.bridgeStatus(id).find(row => row.session === dispatcher.id);
-  assert.match(failed.lastError, /Codex CLI 执行失败/);
+  assert.match(failed.lastError, /模拟 Codex 模型失败/);
   const failedPost = db.threadRead({ id, thread: project.id }).posts.find(p => p.id === 'fail-then-retry');
   assert.equal(failedPost.mentions[0].delivered, null, '失败不标记已收到');
   assert.equal(db.threadRead({ id, thread: project.id }).posts.some(p => p.sender === dispatcher.id && p.body.includes('失败重试用例')), false);
@@ -182,9 +241,9 @@ test('CLI 适配器输出解析、自动新建会话 ID 提取、空输出与可
   const emptyRes = await runCliTurn({ adapter: 'codex', bin: empty, cliSession: 's', workdir, prompt: 'p', env, timeoutMs: 2000 });
   assert.equal(emptyRes.text, '');
   const broken = join(home, 'broken-cli.cjs');
-  writeFileSync(broken, `#!/usr/bin/env node\nconst fs=require('node:fs');fs.readFileSync(0,'utf8');process.exit(7);\n`, { mode: 0o755 });
+  writeFileSync(broken, `#!/usr/bin/env node\nconst fs=require('node:fs');fs.readFileSync(0,'utf8');process.stderr.write('真实原因：令牌已过期\\n');process.exit(7);\n`, { mode: 0o755 });
   chmodSync(broken, 0o755);
-  await assert.rejects(() => runCliTurn({ adapter: 'doubao', bin: broken, cliSession: 's', workdir, prompt: 'p', env, timeoutMs: 2000 }), /退出码 7/);
+  await assert.rejects(() => runCliTurn({ adapter: 'doubao', bin: broken, cliSession: 's', workdir, prompt: 'p', env, timeoutMs: 2000 }), /退出码 7.*令牌已过期/);
   const slow = join(home, 'slow-cli.cjs');
   writeFileSync(slow, `#!/usr/bin/env node\nconst fs=require('node:fs');fs.readFileSync(0,'utf8');setTimeout(()=>{},5000);\n`, { mode: 0o755 });
   chmodSync(slow, 0o755);
@@ -265,7 +324,45 @@ test('默认绑定全部会话：优先复用本机已有旧会话 ID，不足�
   db.message({ id, sender: null, recipient: autoWorker.id, body: '第二条自动消息' });
   bridge.wake();
   await waitFor(() => db.messages({ id, a: null, b: autoWorker.id }).filter(m => m.sender === autoWorker.id).length === 2, '第二次回复');
-  const calls = readFileSync(logPath, 'utf8').trim().split('\n').map(line => JSON.parse(line)).filter(c => c.input.includes('自动'));
-  assert(calls.some(c => c.args.includes('resume') && c.args.includes('codex-created-session-9')), '第二次调用续接新建的真实会话 ID');
+  const calls = readFileSync(logPath, 'utf8').trim().split('\n').map(line => JSON.parse(line)).filter(c => c.appServer && c.method === 'thread/resume');
+  assert(calls.some(c => c.params.threadId === 'codex-created-session-9'), '第二次调用通过 thread/resume 续接新建的真实会话 ID');
+  const names = readFileSync(logPath, 'utf8').trim().split('\n').map(line => JSON.parse(line)).filter(c => c.appServer && c.method === 'thread/name/set');
+  assert(names.some(c => c.params.name.startsWith('AH · ')), '新建线程设置了 AH 前缀标题');
   assert(doubaoList[0].cliSession.startsWith('doubao-old-'));
+});
+
+test('默认绑定 Codex 优先新建独立线程，写锁冲突给出明确提示且释放订阅', async t => {
+  const { id, db, dispatcher, master, workdir, env, logPath, cleanup } = setup(t);
+  const worker = db.worker({ id, name: '执行', agent: 'Codex' }).sessions.at(-1);
+  const candidates = [
+    { adapter: 'codex', cliSession: 'codex-old-x', title: '执行', workdir, updatedAt: 999 },
+    { adapter: 'doubao', cliSession: 'doubao-old-x', title: '豆包', workdir, updatedAt: 999 },
+  ];
+  db.bindCli({ id, session: dispatcher.id, adapter: 'codex', cliSession: 'codex-busy-thread', workdir });
+  const preferNew = db.bindAllCli({ id, adapter: 'auto', mode: 'fill', workdir, candidates, preferNewCodex: true });
+  const map = new Map(preferNew.cliBindings.map(b => [b.session, b]));
+  assert.equal(map.get(dispatcher.id).cliSession, 'codex-busy-thread', '已绑定会话保持不动');
+  assert.equal(map.get(worker.id).cliSession, 'auto', 'Codex 未绑定会话在 preferNewCodex 下直接 auto');
+  assert.equal(map.get(master.id).adapter, 'doubao');
+
+  env.FAKE_CODEX_BUSY_ID = 'codex-busy-thread';
+  const bridge = createBridge({ mw: db, env, pollMs: 20, timeoutMs: 8000 });
+  t.after(async () => { await bridge.stop(); cleanup(); });
+  bridge.start();
+  db.message({ id, sender: null, recipient: dispatcher.id, body: '给被占用会话发消息' });
+  bridge.wake();
+  await waitFor(() => db.bridgeStatus(id).find(r => r.session === dispatcher.id)?.failed === 1, '写锁冲突失败回执', 10000);
+  const row = db.bridgeStatus(id).find(r => r.session === dispatcher.id);
+  assert.match(row.lastError, /占用写锁/);
+  assert.match(row.lastError, /重试/);
+  const calls = existsSync(logPath) ? readFileSync(logPath, 'utf8').trim().split('\n').map(l => JSON.parse(l)) : [];
+  assert(calls.every(c => !(c.method === 'turn/start' && c.params.threadId === 'codex-busy-thread')), '写锁冲突时不会进入模型轮次');
+
+  db.bindCli({ id, session: worker.id, adapter: 'codex', cliSession: 'codex-free-thread', workdir });
+  await bridge.stop();
+  bridge.start();
+  db.message({ id, sender: null, recipient: worker.id, body: '给空闲会话发消息' });
+  bridge.wake();
+  await waitFor(() => db.messages({ id, a: null, b: worker.id }).some(m => m.sender === worker.id), '空闲会话正常回复', 8000);
+  assert(db.bridgeStatus(id).find(r => r.session === dispatcher.id)?.failed === 1, '失败回执保留等待手动重试，不自动重跑');
 });

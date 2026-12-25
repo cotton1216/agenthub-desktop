@@ -182,7 +182,7 @@ export function graph({ embedded = false } = {}) {
       input.after(list);
     }
     input.setAttribute('list', 'mwCliSessionOptions');
-    input.placeholder = 'auto 自动新建，或下拉选择本机已有会话';
+    input.placeholder = 'auto 自动新建（推荐），或填未在 Codex 桌面打开的旧会话 ID';
     const fill = async kind => {
       list.replaceChildren();
       list.append(Object.assign(make('option', '自动新建独立会话（首条消息后写入真实 ID）'), { value: 'auto' }));
@@ -225,7 +225,7 @@ export function graph({ embedded = false } = {}) {
   const bridgeInfo = make('div', '', 'mw-bridge-info');
   bridgeInfo.append(
     make('h3', '本机 CLI 桥接'),
-    make('p', '启动后轮询本机 Hub，把绑定会话收到的新线程消息和点对点消息交给 Codex / 豆包 CLI 续接并回写。默认自动绑定全部会话：优先匹配本机已有的 Codex / 豆包旧会话 ID（互不重复），没有可分配的旧会话时自动新建独立会话。仅处理启动后的新消息；同一会话串行执行，可随时停止。', 'muted'),
+    make('p', '启动后轮询本机 Hub，把绑定会话收到的新线程消息和点对点消息交给 Codex / 豆包并回写。Codex 默认通过 app-server 收发：auto 新建的会话以「AH · 会话名」自动出现在 Codex 桌面侧边栏，每轮结束自动释放写锁；若手动绑定的旧会话正被 Codex 桌面打开，需先关闭或切走该标签页再重试。仅处理启动后的新消息；同一会话串行执行，可随时停止。', 'muted'),
   );
   bridgeBadge = make('span', '未启动', 'badge mw-bridge-badge');
   const autoToggleInput = make('input');
@@ -237,7 +237,7 @@ export function graph({ embedded = false } = {}) {
   });
   bridgeStart = btn('启动桥接', () => run(async () => {
     if (autoToggleInput.checked) {
-      app.current = await call('mwBindAllCli', { id: app.current.id, adapter: 'auto', mode: 'fill', workdir: app.current.root || undefined });
+      app.current = await call('mwBindAllCli', { id: app.current.id, adapter: 'auto', mode: 'fill', workdir: app.current.root || undefined, preferNewCodex: true });
     }
     applyBridgeState(await call('mwBridgeStart'));
     notify('CLI 桥接已启动，仅处理启动后的新消息。');
@@ -253,18 +253,19 @@ export function graph({ embedded = false } = {}) {
     fields('默认绑定全部会话', [
       ['adapter', 'CLI 类型匹配', [['auto', '跟随会话 Agent（豆包用豆包，其余用 Codex）'], ['codex', '全部 Codex'], ['doubao', '全部豆包']]],
       ['mode', '绑定范围', [['fill', '只补齐未绑定会话'], ['overwrite', '覆盖并重新匹配全部会话']]],
+      ['preferNewCodex', 'Codex 会话来源', [['1', '优先新建独立线程（推荐，显示在 Codex 桌面侧边栏）'], ['0', '优先匹配本机旧会话（需未在 Codex 桌面打开）']]],
       ['workdir', 'CLI 工作目录', 'dir'],
     ], async data => {
-      app.current = await call('mwBindAllCli', { id: app.current.id, ...data });
+      app.current = await call('mwBindAllCli', { id: app.current.id, ...data, preferNewCodex: data.preferNewCodex === '1' });
       render();
-      notify('已更新全部会话的 CLI 绑定：优先使用本机已有旧会话 ID，未匹配到的将自动新建独立会话。');
+      notify('已更新全部会话的 CLI 绑定；Codex 新线程将在首次收发后以「AH · 会话名」显示在 Codex 桌面。');
     }, {
-      values: { adapter: 'auto', mode: 'fill', workdir: app.current.root ?? '' },
+      values: { adapter: 'auto', mode: 'fill', preferNewCodex: '1', workdir: app.current.root ?? '' },
       submitLabel: '默认绑定全部会话',
     });
   });
   const autoToggle = make('label', '启动时默认绑定全部', 'mw-bridge-auto-toggle');
-  autoToggle.title = '启动桥接前自动补齐未绑定会话（优先复用本机已有旧会话 ID）';
+  autoToggle.title = '启动桥接前自动补齐未绑定会话（Codex 默认新建独立线程，豆包优先匹配旧会话）';
   autoToggle.prepend(autoToggleInput);
   const bridgeActions = make('div', '', 'actions mw-bridge-actions');
   bridgeActions.append(bridgeBadge, bridgeStart, bridgeStop, bridgeBindAll, autoToggle);

@@ -102,6 +102,8 @@ function spawnTurn({ command, args, cwd, env, label, prompt, outFile, timeoutMs,
     let killer;
     let bytes = 0;
     const chunks = [];
+    const errChunks = [];
+    let errBytes = 0;
     const grouped = process.platform !== 'win32';
     const child = spawn(command, args, {
       cwd,
@@ -136,7 +138,10 @@ function spawnTurn({ command, args, cwd, env, label, prompt, outFile, timeoutMs,
       if (bytes > MAX_OUTPUT_BYTES) fail(label + ' CLI 输出超限，已停止调用');
       else if (!failure) chunks.push(chunk);
     });
-    child.stderr.resume();
+    child.stderr.on('data', chunk => {
+      errBytes += chunk.length;
+      if (errBytes <= 64_000) errChunks.push(chunk);
+    });
     child.stdin.on('error', () => {});
     child.once('error', error => {
       if (failure) return;
@@ -151,7 +156,8 @@ function spawnTurn({ command, args, cwd, env, label, prompt, outFile, timeoutMs,
       settled = true;
       if (failure) return reject(failure);
       if (code !== 0) {
-        return reject(new Fault(502, label + ' CLI 执行失败（退出码 ' + code + '）；请检查登录、网络或权限提示'));
+        const stderrText = Buffer.concat(errChunks).toString('utf8').replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').trim().split('\n').filter(Boolean).slice(-3).join('；').slice(0, 300);
+        return reject(new Fault(502, label + ' CLI 执行失败（退出码 ' + code + '）' + (stderrText ? '：' + stderrText : '；请检查登录、网络或权限提示')));
       }
       try {
         let lastMessage = '';

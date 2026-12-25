@@ -46,6 +46,49 @@ if (args.includes('--export')) {
   ]));
   process.exit(0);
 }
+if (args.includes('app-server')) {
+  let created = 0;
+  let turnSeq = 0;
+  const send = obj => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...obj }) + '\\n');
+  let buf = '';
+  process.stdin.on('data', chunk => {
+    buf += chunk.toString('utf8');
+    let i;
+    while ((i = buf.indexOf('\\n')) >= 0) {
+      const line = buf.slice(0, i); buf = buf.slice(i + 1);
+      if (!line.trim()) continue;
+      const req = JSON.parse(line);
+      if (req.method === 'initialize') { send({ id: req.id, result: { userAgent: 'smoke' } }); continue; }
+      if (!req.id) continue;
+      const p = req.params || {};
+      if (process.env.AGENTHUB_FAKE_CLI_LOG) fs.appendFileSync(process.env.AGENTHUB_FAKE_CLI_LOG, JSON.stringify({ args, appServer: true, method: req.method, params: p }) + '\\n');
+      if (req.method === 'thread/start') { created += 1; send({ id: req.id, result: { thread: { id: 'smoke-codex-created-' + Date.now() + '-' + created, source: 'vscode' } } }); continue; }
+      if (req.method === 'thread/resume') { send({ id: req.id, result: { thread: { id: p.threadId } } }); continue; }
+      if (req.method === 'turn/start') {
+        turnSeq += 1;
+        const turnId = 'smoke-turn-' + turnSeq;
+        const text = p.input?.[0]?.text || '';
+        const threadId = p.threadId;
+        send({ id: req.id, result: { turn: { id: turnId } } });
+        setImmediate(() => {
+          const marker = process.env.AGENTHUB_FAKE_CLI_FAIL_ONCE;
+          if (text.includes('触发桥接失败') && marker && !fs.existsSync(marker)) {
+            fs.writeFileSync(marker, '1');
+            send({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'failed', error: { message: 'smoke bridge failure（退出码 7）' }, items: [] } } });
+            return;
+          }
+          const body = 'Codex 桥接回复：已收到' + (text.includes('触发桥接失败') ? '重试消息' : text.includes('自动新建独立会话验证') ? '自动新建会话消息' : '消息');
+          send({ method: 'item/completed', params: { threadId, turnId, item: { type: 'agentMessage', text: body } } });
+          send({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'completed', items: [{ type: 'agentMessage', text: body }] } } });
+        });
+        continue;
+      }
+      send({ id: req.id, result: {} });
+    }
+  });
+  process.stdin.resume();
+  return;
+}
 const input = fs.readFileSync(0, 'utf8');
 if (process.env.AGENTHUB_FAKE_CLI_LOG) fs.appendFileSync(process.env.AGENTHUB_FAKE_CLI_LOG, JSON.stringify({ args, cwd: process.cwd() }) + '\\n');
 const failed = () => {

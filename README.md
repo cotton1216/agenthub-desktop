@@ -131,7 +131,7 @@ ain
 
 ## 本机 CLI 桥接（Agent 消息自动回写）
 
-在「Agent 协作 → Agent 团队」中默认绑定全部会话：桥接栏提供「默认绑定全部会话」按钮，且「启动时默认绑定全部」默认勾选，点击「启动桥接」时会先自动补齐未绑定会话再启动，不再因未绑定而报错。自动匹配规则：豆包名称的会话默认走豆包 CLI、其余默认走 Codex（也可统一指定），优先分配本机已有旧会话 ID——Codex 读取本机 sessions 目录最近会话的 `session_meta` 与只读标题（仅在你点击绑定或打开下拉时读取，不在启动软件时自动读取），豆包通过只读命令 `doubao --list --limit 100 --json` 获取。旧会话按名称、工作目录和最近更新时间排序，一对一分配互不重复，避免多个角色串进同一段 CLI 上下文；没有剩余旧会话可分时标记为 `auto`，在首次收到消息时自动新建该会话专属的独立 CLI 会话并把真实 ID 写回绑定，后续消息自动续接。已手动绑定过的会话默认保留，也可在弹窗里选择「覆盖并重新匹配全部会话」。
+在「Agent 协作 → Agent 团队」中默认绑定全部会话：桥接栏提供「默认绑定全部会话」按钮，且「启动时默认绑定全部」默认勾选，点击「启动桥接」时会先自动补齐未绑定会话再启动，不再因未绑定而报错。默认匹配规则：豆包名称的会话默认走豆包 CLI、其余默认走 Codex（也可统一指定）。Codex 新绑定默认勾选「优先新建独立线程」（可改为「优先匹配本机旧会话」），避免绑定到 Codex 桌面正打开并占用写锁的会话；豆包优先按名称、工作目录和最近更新时间一对一分配本机已有旧会话（通过只读 `doubao --list --limit 100 --json` 获取，互不重复），不足时标记为 `auto`。`auto` 在首次收到消息时自动新建专属会话并把真实 ID 写回绑定，后续消息自动续接。已手动绑定过的会话默认保留，也可在弹窗里选择「覆盖并重新匹配全部会话」。
 
 每个会话卡片仍可单独「绑定 CLI」或「编辑绑定」：CLI 会话 ID 输入框支持下拉选择本机旧会话或填 `auto` 自动新建，并选择一个实际存在的本机工作目录（不能是文件系统根目录）。绑定信息保存在本机 SQLite（`mw_cli_binding`），不写入仓库或日志；可随时编辑或解除绑定。
 
@@ -139,7 +139,7 @@ ain
 - 桥接每约 500ms 轮询本机数据库，并在桌面端通过界面发送线程或点对点消息后立即唤醒。**只处理启动之后的新消息**，启动前的历史消息不会自动补跑；上次异常退出残留的 `running` 回执会标为失败，等待手动重试。同一会话串行执行，不同会话并发执行。
 - 被绑定会话收到的线程消息在 CLI 返回后以该会话自己的身份写回原线程，并确认原投递已收到；点对点消息以该会话身份回复给发件人（操作者发起的直接消息回复给操作者），已有同内容回复时不会重复写入。回写正文上限 3000 字符，超长截断并标注。
 - 失败不会自动重跑：对应会话卡片显示失败原因和「重试」按钮，由用户手动重试；停止桥接或退出应用会中止正在执行的 CLI 并把该消息标为失败。解除绑定会清理该会话的绑定和桥接回执，正在执行的任务不会回写。
-- 默认调用 `codex exec resume --all -o <临时文件> <会话> -`（stdin 传提示词，读取临时输出文件中的最终消息）或 `doubao -C <工作目录> --resume <会话> --permission-mode ask_risky -p - --output-format text`。可用 `AGENTHUB_CODEX_CLI`、`AGENTHUB_DOUBAO_CLI` 覆盖为绝对路径；不经过 shell，失败、超时（默认 10 分钟，可用 `AGENTHUB_BRIDGE_TIMEOUT_MS` 调整）和 256KB 输出上限都会给出可读错误。
+- 默认调用 Codex `app-server`（JSON-RPC over stdio）或 `doubao -C <工作目录> --resume <会话> --permission-mode ask_risky -p - --output-format json`。Codex 通过常驻 `codex app-server -c thread_unload_delay_secs=0` 子进程执行 `thread/start`（或 `thread/resume`）→ `thread/name/set`（新线程命名为 `AH · <会话名>`）→ `turn/start` → 订阅 `item/completed` / `turn/completed` 取最终答复 → 每轮结束 `thread/unsubscribe` 释放写锁（这样用户可在 Codex 桌面直接打开该线程查看/对话；`AH ·` 线程会进入 Codex 桌面侧边栏目录）。手动绑定旧 Codex 会话时，若该会话正被 Codex 桌面打开（报 `already has an active writer`），回执会明确提示先关闭或切走桌面标签页再点「重试」。设置 `AGENTHUB_CODEX_TRANSPORT=exec` 可临时回退旧版无头 `codex exec` 方式（注意：exec 会话不进桌面侧边栏，且同样受单写者锁限制）。可用 `AGENTHUB_CODEX_CLI`、`AGENTHUB_DOUBAO_CLI` 覆盖可执行文件绝对路径；不经过 shell，超时（默认 10 分钟，可用 `AGENTHUB_BRIDGE_TIMEOUT_MS` 调整）会请求 `turn/interrupt` 并释放写锁。豆包与旧版 exec 失败会附带 stderr 摘要。停止桥接会关闭 Codex app-server 子进程。
 - 桥接执行结果取决于本机 CLI 的安装、登录、权限模式与版本；真实模型回合若因权限提示或网络失败，会保留失败回执，不会声称对方已执行。自动化测试只使用临时假 CLI 脚本，不调用真实 Codex/豆包 CLI。
 
 ## Agent 会话（多来源 agent_type 与直接通信）
@@ -176,5 +176,5 @@ ain
 - `desktop/styles/`：`tokens.css` 放设计变量（含浅色与深色主题），`base.css` 放基础元素，`components.css` 放通用组件，`layout.css` 放应用外壳，`pages/` 放各页面样式。
 ain
 - 源码由 esbuild 打包到 `desktop/generated/mw.js`，`desktop/index.html` 只引用生成物；改动 `desktop/mw/` 后运行 `npm run build:app` 或直接 `npm run desktop`。
-- `src/mw.mjs` 只负责组装 `openMw`，后端领域逻辑在 `src/mw/`：`database.mjs` 建表、`context.mjs` 提供共享查询与校验，`spaces.mjs`、`sessions.mjs`、`requirements.mjs`、`work.mjs`、`threads.mjs`、`messages.mjs`、`agent-sessions.mjs`、`notices.mjs`（消息中心持久化）、`cli-bindings.mjs`（CLI 绑定）、`bridge.mjs`（桥接回执与领取/重试/状态）各自负责一类业务；`src/agent-session-chat.mjs` 组合同步摘要通知、豆包会话收录/历史导出与 Codex/豆包会话内 CLI 直接通信；`src/codex-sessions.mjs` 负责 Codex 会话文件枚举、解析、脱敏与上限控制，`src/cli-adapters.mjs` 负责 Codex/豆包 CLI 查找与受控调用，`src/bridge.mjs` 是运行在桌面主进程内的桥接引擎。
+- `src/mw.mjs` 只负责组装 `openMw`，后端领域逻辑在 `src/mw/`：`database.mjs` 建表、`context.mjs` 提供共享查询与校验，`spaces.mjs`、`sessions.mjs`、`requirements.mjs`、`work.mjs`、`threads.mjs`、`messages.mjs`、`agent-sessions.mjs`、`notices.mjs`（消息中心持久化）、`cli-bindings.mjs`（CLI 绑定）、`bridge.mjs`（桥接回执与领取/重试/状态）各自负责一类业务；`src/agent-session-chat.mjs` 组合同步摘要通知、豆包会话收录/历史导出与 Codex/豆包会话内 CLI 直接通信；`src/codex-sessions.mjs` 负责 Codex 会话文件枚举、解析、脱敏与上限控制，`src/cli-adapters.mjs` 负责 Codex/豆包 CLI 查找、受控调用与 stderr 错误摘要，`src/codex-app-server.mjs` 负责 Codex app-server JSON-RPC 进程与协议通信，`src/codex-bridge-runner.mjs` 负责 app-server 桥接轮次调度与写锁释放，`src/bridge.mjs` 是运行在桌面主进程内的桥接引擎。
 - `checks/desktop-smoke.mjs` 只做场景编排；`checks/smoke/harness.mjs` 管 Electron 与 CDP，`checks/smoke/scenario-*.mjs` 按项目集、需求闭环、会话、演练和真实豆包联调拆分。

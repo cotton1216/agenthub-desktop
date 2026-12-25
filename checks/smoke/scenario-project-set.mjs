@@ -613,7 +613,10 @@ async function runProjectCliBridgeFlow(ctx, { space, sessions, dispatcher }) {
   const resolvedAuto = afterAutoSnapshot.cliBindings.find(x => x.session === autoRow.session);
   assert(resolvedAuto.cliSession.startsWith('smoke-codex-created-') || resolvedAuto.cliSession.startsWith('doubao-smoke-created-'), '自动新建后界面/快照已显示真实会话 ID');
   await wait(() => run(`document.querySelector('.mw-cli-binding[data-session="${autoRow.session}"] .mw-cli-binding-text')?.textContent.includes(${JSON.stringify(resolvedAuto.cliSession)})`));
-  if (ctx.screenshot) await ctx.screenshot('docs/修复记录/assets/20261225-cli-default-bind-all.png');
+  const bridgeLogText = await readFile(ctx.bridgeLog, 'utf8');
+  assert(bridgeLogText.includes('"method":"thread/resume"'), '烟测确认 Codex 经 app-server thread/resume 调用');
+  assert(bridgeLogText.includes('"method":"thread/unsubscribe"'), '烟测确认每轮结束调用 thread/unsubscribe 释放写锁');
+  if (ctx.screenshot) await ctx.screenshot('docs/修复记录/assets/20261225-codex-appserver-bridge.png');
   await mwButton('停止桥接');
   await wait(() => run("document.querySelector('.mw-bridge-badge')?.textContent === '未启动'"));
   console.log('CLI 桥接烟测通过：绑定校验、旧会话下拉、默认绑定全部、自动新建续接、启动/停止、回写、重试与解绑');

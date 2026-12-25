@@ -22,10 +22,10 @@ function validWorkdir(path) {
 
 export function createCliBindings(ctx) {
   const { all, one, write, tx, space, missing, snapshot } = ctx;
-  const assignmentsFor = (id, adapter, workdir, overwrite, candidates) => {
+  const assignmentsFor = (id, adapter, workdir, overwrite, candidates, preferNewCodex) => {
     const sessions = all('SELECT id,name,agent FROM mw_session WHERE space=? ORDER BY rowid', id);
     const existing = all('SELECT b.session,b.cli_session AS cliSession FROM mw_cli_binding b JOIN mw_session s ON s.id=b.session WHERE s.space=?', id);
-    return matchDefaultBindings({ sessions, existing, candidates, adapter, workdir, overwrite });
+    return matchDefaultBindings({ sessions, existing, candidates, adapter, workdir, overwrite, preferNewCodex });
   };
   const selectBinding = `SELECT b.session,b.adapter,b.cli_session AS cliSession,b.workdir,b.updated,
       s.space,s.name,s.agent,s.kind
@@ -53,7 +53,8 @@ export function createCliBindings(ctx) {
         const adapter = data?.adapter ?? 'auto';
         if (!['auto', ...ADAPTERS].includes(adapter)) throw new Fault(400, '请选择有效的 CLI 类型');
         const workdir = validWorkdir(data?.workdir || item.root || '');
-        const assignments = assignmentsFor(item.id, adapter, workdir, data?.mode === 'overwrite' || data?.overwrite === true, data?.candidates ?? []);
+        const preferNewCodex = data?.preferNewCodex === true || data?.preferNewCodex === '1';
+        const assignments = assignmentsFor(item.id, adapter, workdir, data?.mode === 'overwrite' || data?.overwrite === true, data?.candidates ?? [], preferNewCodex);
         for (const entry of assignments) {
           write(`INSERT INTO mw_cli_binding(session,adapter,cli_session,workdir,updated) VALUES (?,?,?,?,?)
             ON CONFLICT(session) DO UPDATE SET adapter=excluded.adapter,cli_session=excluded.cli_session,

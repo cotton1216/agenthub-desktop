@@ -1,5 +1,6 @@
 import { Fault } from './store.mjs';
 import { AUTO_CLI_SESSION, bridgePrompt, resolveCli, runCliTurn } from './cli-adapters.mjs';
+import { createCodexBridgeRunner } from './codex-bridge-runner.mjs';
 
 const MAX_REPLY_LENGTH = 3000;
 const DEFAULT_POLL_MS = 500;
@@ -11,10 +12,22 @@ function clipReply(text) {
 }
 
 export function createBridge({
-  mw, env = process.env, runTurn = runCliTurn, resolve = resolveCli,
+  mw, env = process.env, runTurn = null, resolve = resolveCli,
+  codexRunTurn = null,
   pollMs = DEFAULT_POLL_MS,
   timeoutMs = Number(env.AGENTHUB_BRIDGE_TIMEOUT_MS) > 0 ? Number(env.AGENTHUB_BRIDGE_TIMEOUT_MS) : 10 * 60_000,
 }) {
+  let defaultCodexRunner = null;
+  const codexRunnerTurn = () => {
+    if (codexRunTurn) return codexRunTurn;
+    if (!defaultCodexRunner) defaultCodexRunner = createCodexBridgeRunner({ env });
+    return defaultCodexRunner.runCodexTurn;
+  };
+  const runnerFor = adapter => {
+    if (runTurn) return runTurn;
+    if (adapter === 'codex' && env.AGENTHUB_CODEX_TRANSPORT !== 'exec') return codexRunnerTurn();
+    return runCliTurn;
+  };
   let running = false;
   let timer = null;
   let after = 0;
@@ -30,12 +43,14 @@ export function createBridge({
   async function execute(task, controller) {
     try {
       const bin = resolve(task.binding.adapter, env);
-      const result = await runTurn({
+      const runner = runnerFor(task.binding.adapter);
+      const result = await runner({
         adapter: task.binding.adapter,
         bin,
         cliSession: task.binding.cliSession,
         workdir: task.binding.workdir,
         prompt: bridgePrompt(task),
+        threadTitle: 'AH · ' + (task.binding.name || '会话'),
         env,
         timeoutMs,
         signal: controller.signal,
@@ -141,14 +156,18 @@ export function createBridge({
   }
 
   async function stop() {
-    if (!running && !active.size) return status();
     running = false;
     clearTimeout(timer);
     timer = null;
     pendingWake = false;
     const jobs = [...active.values()];
     for (const job of jobs) job.controller.abort('桥接已停止，执行被中断');
-    await Promise.allSettled(jobs.map(job => job.promise));
+    if (jobs.length) await Promise.allSettled(jobs.map(job => job.promise));
+    if (defaultCodexRunner) {
+      const runner = defaultCodexRunner;
+      defaultCodexRunner = null;
+      await runner.close();
+    }
     return status();
   }
 

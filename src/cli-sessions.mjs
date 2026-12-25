@@ -128,7 +128,7 @@ export function adapterForAgent(agent) {
 }
 
 export function matchDefaultBindings({
-  sessions = [], existing = [], candidates = [], adapter = 'auto', workdir, overwrite = false,
+  sessions = [], existing = [], candidates = [], adapter = 'auto', workdir, overwrite = false, preferNewCodex = false,
 }) {
   const targetIds = new Set((overwrite ? sessions : sessions.filter(s => !existing.some(b => b.session === s.id))).map(s => s.id));
   const used = new Set();
@@ -141,7 +141,7 @@ export function matchDefaultBindings({
   for (const session of sessions) {
     if (!targetIds.has(session.id)) continue;
     const targetAdapter = adapter === 'codex' || adapter === 'doubao' ? adapter : adapterForAgent(session.agent);
-    const pool = candidates
+    const pool = preferNewCodex && targetAdapter === 'codex' ? [] : candidates
       .filter(c => c.adapter === targetAdapter && SESSION_ID_RE.test(String(c.cliSession || '')) && !used.has(c.cliSession))
       .map(c => {
         const cwd = c.workdir || '';
