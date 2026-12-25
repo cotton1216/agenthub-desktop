@@ -467,6 +467,30 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     }
   }
 
+  async function cancelHandoff(handoffId) {
+    if (!handoffId) return;
+    try {
+      await call('mwAgentHandoffCancel', { id: handoffId });
+      await refreshLive({ forceBottom: true });
+    } catch (error) {
+      errors.set(selectedId, error.message || '取消交接失败');
+      drawBody();
+    }
+  }
+
+  async function retryHandoff(handoffId) {
+    if (!handoffId || handoffCtrl.isBusy()) return;
+    errors.delete(selectedId);
+    try {
+      await call('mwAgentHandoffRetry', { id: handoffId });
+      if (selectedId) await loadHandoffs(selectedId);
+      drawBody(true);
+    } catch (error) {
+      errors.set(selectedId, error.message || '重试交接失败');
+      drawBody();
+    }
+  }
+
   async function sendHandoffMessage(sessionId, text) {
     if (handoffCtrl.isBusy()) return;
     errors.delete(sessionId);
@@ -521,11 +545,14 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
         if (input.value[pos - 1] === '@' && (pos === 1 || /\s/.test(input.value[pos - 2]))) {
           const draft = handoffCtrl.getDraft(session.id);
           draft.pickerOpen = true;
+          draft._activeIndex = 0;
+          draft._targetsAt = 0;
           drawBody();
         }
       }
     });
     input.addEventListener('keydown', event => {
+      if (handoffCtrl.handleTextareaKeydown(event, session.id)) return;
       if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
         event.preventDefault();
         if (handoffCtrl.targetCount(session.id) > 0) void sendHandoffMessage(session.id, input.value.trim());
@@ -599,6 +626,8 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
       transcript.append(renderSessionMessage({
         message, session, typeLabel, fmtTime, handoffMap,
         onOpenSession: targetId => selectSession(targetId),
+        onCancelHandoff: cancelHandoff,
+        onRetryHandoff: retryHandoff,
       }));
     }
     if (!messages.length) {

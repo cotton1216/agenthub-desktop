@@ -35,6 +35,7 @@
 .mw-mention-options { max-height: 160px; overflow: auto; }
 .mw-mention-options strong,
 .mw-mention-options button { display: block; margin-top: 4px; }
+.mw-mention-options .mw-mention-option.is-active { background: var(--surface-active); outline: 1px solid var(--line-accent); border-radius: 4px; }
 
 @media (max-width: 800px) {
   .mw-conversations { grid-template-columns: 1fr; }

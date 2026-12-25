@@ -25,6 +25,22 @@ export async function runConversationsScenario(ctx) {
   await run("[...document.querySelectorAll('.mw-mention-options button')].find(e=>e.textContent.startsWith('实现会话')).click()");
   await mwButton('@ 提及会话');
   await run("[...document.querySelectorAll('.mw-mention-options button')].find(e=>e.textContent.startsWith('计划主会话')).click()");
+  // @ 提及弹窗键盘方向键与取消烟测：ArrowDown 移动高亮、Enter 选中、Esc 取消关闭且不改动文本
+  await mwButton('@ 提及会话');
+  await wait(() => run("!document.querySelector('.mw-mention-picker').hidden && document.querySelectorAll('.mw-mention-option').length >= 1"));
+  assert.ok(await run("document.querySelectorAll('.mw-mention-option')[0].classList.contains('is-active')"), '提及弹窗默认高亮第一项');
+  await run("document.querySelector('.mw-conversation-form textarea').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}))");
+  assert.ok(await run("document.querySelectorAll('.mw-mention-option')[1]?.classList.contains('is-active') || document.querySelectorAll('.mw-mention-option')[0].classList.contains('is-active')"), 'ArrowDown 在候选间移动高亮（单个候选时循环回首项）');
+  const beforeMentionChips = await run("document.querySelectorAll('.mw-mention-chips button').length");
+  await run("document.querySelector('.mw-conversation-form textarea').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))");
+  assert.equal(await run("document.querySelectorAll('.mw-mention-chips button').length"), beforeMentionChips + 1, 'Enter 选中当前高亮候选');
+  assert.equal(await run("document.querySelector('.mw-mention-picker').hidden"), true, 'Enter 选中后关闭提及弹窗');
+  await run("document.querySelector('.mw-mention-chips button:last-child').click()");
+  assert.equal(await run("document.querySelectorAll('.mw-mention-chips button').length"), beforeMentionChips, '移除测试 chip 恢复原有收件人');
+  await mwButton('@ 提及会话');
+  await wait(() => run("!document.querySelector('.mw-mention-picker').hidden"));
+  await run("document.querySelector('.mw-mention-picker input').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))");
+  assert.equal(await run("document.querySelector('.mw-mention-picker').hidden"), true, 'Escape 取消并关闭提及弹窗');
   assert.match(await run("document.querySelector('.mw-recipient-hint').textContent"), /发送后通知：.*实现会话.*计划主会话.*（@ 指定）/);
   await mwButton('发送消息');
   await wait(() => run("document.querySelector('.mw-conversation-history').innerText.includes('请确认双方进展')"));

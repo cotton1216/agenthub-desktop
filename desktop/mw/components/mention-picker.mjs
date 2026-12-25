@@ -9,6 +9,7 @@ export function createMentionPicker({ textarea, draft, getMembers, isSending, on
   search.setAttribute('aria-label', '搜索可提及会话');
   const choicesList = make('div', '', 'mw-mention-options');
   picker.append(search, choicesList);
+  let activeIndex = 0;
 
   function drawChips() {
     chips.replaceChildren(...draft.mentions.map(id => {
@@ -32,10 +33,23 @@ export function createMentionPicker({ textarea, draft, getMembers, isSending, on
   function togglePicker(open, focus) {
     picker.hidden = !open;
     if (open) {
+      activeIndex = 0;
       if (focus) search.value = '';
       drawPicker();
       if (focus) search.focus();
     }
+  }
+
+  function optionButtons() {
+    return [...choicesList.querySelectorAll('.mw-mention-option')];
+  }
+
+  function applyHighlight(scroll = false) {
+    const opts = optionButtons();
+    if (!opts.length) return;
+    activeIndex = Math.max(0, Math.min(activeIndex, opts.length - 1));
+    opts.forEach((el, i) => el.classList.toggle('is-active', i === activeIndex));
+    if (scroll) opts[activeIndex]?.scrollIntoView?.({ block: 'nearest' });
   }
 
   function drawPicker() {
@@ -52,7 +66,7 @@ export function createMentionPicker({ textarea, draft, getMembers, isSending, on
     for (const [agent, sessions] of groups) {
       choicesList.append(make('strong', agent));
       for (const member of sessions) {
-        choicesList.append(btn(
+        const option = btn(
           member.name + ' · ' + ({ dispatcher: '总调度', master: '管理会话', worker: '工作会话' }[member.kind] ?? member.kind) +
           ' · ' + (member.paired ? '已自注册' : '未确认接入'),
           () => {
@@ -67,10 +81,15 @@ export function createMentionPicker({ textarea, draft, getMembers, isSending, on
             onChange?.();
             textarea.focus();
           },
-        ));
+        );
+        option.type = 'button';
+        option.tabIndex = -1;
+        option.classList.add('mw-mention-option');
+        choicesList.append(option);
       }
     }
     if (!available.length) choicesList.append(make('p', '没有匹配的线程成员。先用「管理参与会话」添加。', 'muted'));
+    applyHighlight();
   }
 
   textarea.oninput = () => {
@@ -79,25 +98,49 @@ export function createMentionPicker({ textarea, draft, getMembers, isSending, on
     const match = atTrigger();
     if (match) {
       search.value = match[0].slice(1);
+      activeIndex = 0;
       togglePicker(true);
     } else {
       togglePicker(false);
     }
   };
-  search.oninput = drawPicker;
-  picker.onkeydown = event => {
+  search.oninput = () => { activeIndex = 0; drawPicker(); };
+
+  const onKeydown = event => {
+    if (picker.hidden) return;
     if (event.key === 'Escape') {
       event.preventDefault();
+      event.stopPropagation();
       togglePicker(false);
       textarea.focus();
+      return;
     }
-  };
-  textarea.onkeydown = event => {
-    if (event.key === 'Escape' && !picker.hidden) {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      const opts = optionButtons();
+      if (!opts.length) return;
       event.preventDefault();
-      togglePicker(false);
+      const delta = event.key === 'ArrowDown' ? 1 : -1;
+      activeIndex = ((activeIndex + delta) % opts.length + opts.length) % opts.length;
+      applyHighlight(true);
+      return;
+    }
+    if (event.key === 'Enter') {
+      const opts = optionButtons();
+      if (!opts.length) return;
+      event.preventDefault();
+      opts[Math.max(0, Math.min(activeIndex, opts.length - 1))]?.click();
     }
   };
+  textarea.onkeydown = onKeydown;
+  picker.onkeydown = onKeydown;
+
+  const onDocClick = event => {
+    if (!textarea.isConnected) { document.removeEventListener('click', onDocClick); return; }
+    if (picker.hidden) return;
+    if (event.target === textarea || picker.contains(event.target) || event.target?.closest?.('.mw-conversation-form > button')) return;
+    togglePicker(false);
+  };
+  document.addEventListener('click', onDocClick);
 
   return { chips, picker, drawChips, drawPicker, togglePicker };
 }

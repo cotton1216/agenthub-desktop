@@ -26,7 +26,16 @@ function renderStepsDetails(steps) {
   return details;
 }
 
-export function renderSessionMessage({ message, session, typeLabel, fmtTime, handoffMap, onOpenSession }) {
+function actionLink(text, cls, onClick) {
+  const el = make('span', text, 'mw-agent-action-btn ' + cls);
+  el.setAttribute('role', 'button');
+  el.setAttribute('tabindex', '0');
+  el.addEventListener('click', event => { event.preventDefault(); event.stopPropagation(); onClick?.(); });
+  el.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); onClick?.(); } });
+  return el;
+}
+
+export function renderSessionMessage({ message, session, typeLabel, fmtTime, handoffMap, onOpenSession, onCancelHandoff, onRetryHandoff }) {
   const kind = message.kind || 'chat';
   const meta = message.meta || {};
   const item = make('li', '', `mw-agent-message is-${message.role} is-kind-${kind}`);
@@ -56,6 +65,14 @@ export function renderSessionMessage({ message, session, typeLabel, fmtTime, han
       jump.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpenSession(targetSessionId); } });
       foot.append(jump);
     }
+    const hId = handoffRow?.id || meta.handoffId;
+    const hStatus = handoffRow?.status || meta.status || 'running';
+    if (hId && hStatus === 'running' && onCancelHandoff) {
+      foot.append(actionLink('取消交接', 'mw-agent-cancel-handoff-btn', () => onCancelHandoff(hId)));
+    }
+    if (hId && (hStatus === 'failed' || hStatus === 'canceled') && onRetryHandoff) {
+      foot.append(actionLink('重试交接', 'mw-agent-retry-handoff-btn', () => onRetryHandoff(hId)));
+    }
     if (foot.children.length) item.append(foot);
     return item;
   }
@@ -66,6 +83,11 @@ export function renderSessionMessage({ message, session, typeLabel, fmtTime, han
     metaLine.append(statusBadge(meta.status || 'completed'));
     if (message.at) metaLine.append(make('time', fmtTime(message.at)));
     item.append(metaLine, renderRichText(message.body, 'mw-agent-message-body'));
+    if (meta.handoffId && (meta.status === 'failed' || meta.status === 'canceled') && onRetryHandoff) {
+      const foot = make('div', '', 'mw-agent-handoff-card-foot');
+      foot.append(actionLink('重试交接', 'mw-agent-retry-handoff-btn', () => onRetryHandoff(meta.handoffId)));
+      item.append(foot);
+    }
     return item;
   }
 

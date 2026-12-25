@@ -537,6 +537,37 @@ async function runAgentSessionsPage(ctx) {
   assert.equal(await run("document.querySelectorAll('.mw-handoff-chip').length"), 1, '选择目标后生成 chip');
   assert.ok(await run("document.querySelector('.mw-handoff-options') !== null"), '选中交接目标后显示交接选项面板');
 
+  // @ 智能体交接弹层键盘方向键、取消按钮、Esc 与点击外部取消烟测
+  assert.ok(await run("document.querySelectorAll('.mw-handoff-target-option.is-highlighted').length === 1"), '弹层始终只有一个键盘高亮项');
+  const hiBefore = await run("[...document.querySelectorAll('.mw-handoff-target-option')].findIndex(el=>el.classList.contains('is-highlighted'))");
+  await run("document.querySelector('.mw-handoff-picker-search').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}))");
+  const hiAfter = await run("[...document.querySelectorAll('.mw-handoff-target-option')].findIndex(el=>el.classList.contains('is-highlighted'))");
+  assert.notEqual(hiAfter, hiBefore, 'ArrowDown 移动高亮位置');
+  await run("document.querySelector('.mw-handoff-picker-search').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp',bubbles:true,cancelable:true}))");
+  assert.equal(await run("[...document.querySelectorAll('.mw-handoff-target-option')].findIndex(el=>el.classList.contains('is-highlighted'))"), hiBefore, 'ArrowUp 移回上一高亮项');
+  await run("(() => { const t=document.querySelector('.mw-agent-session-input'); t.value='保留草稿正文'; t.dispatchEvent(new Event('input')); t.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true})); })()");
+  assert.equal(await run("document.querySelector('.mw-handoff-picker') === null"), true, 'Esc 在输入框上也能关闭交接弹层');
+  assert.equal(await run("document.querySelectorAll('.mw-handoff-chip').length"), 1, 'Esc 取消弹层保留已选目标 chip');
+  assert.equal(await run("document.querySelector('.mw-agent-session-input').value"), '保留草稿正文', 'Esc 取消不丢失已输入草稿');
+  if (ctx.screenshot) {
+    await run("document.querySelector('.mw-handoff-mention-btn').click()");
+    await wait(() => run("document.querySelectorAll('.mw-handoff-target-option').length >= 4"));
+    await run("document.querySelector('.mw-handoff-picker-search').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}))");
+    await run("document.querySelector('.mw-handoff-picker')?.scrollIntoView({ block: 'center' })");
+    await ctx.screenshot('docs/修复记录/assets/20261225-handoff-picker-keyboard.png');
+    await run("document.querySelector('.mw-handoff-picker-cancel').click()");
+    assert.equal(await run("document.querySelector('.mw-handoff-picker') === null"), true, '取消按钮关闭弹层');
+  } else {
+    await run("document.querySelector('.mw-handoff-mention-btn').click()");
+    await wait(() => run("document.querySelector('.mw-handoff-picker-cancel') !== null"));
+    await run("document.querySelector('.mw-handoff-picker-cancel').click()");
+  }
+  await run("document.querySelector('.mw-handoff-mention-btn').click()");
+  await wait(() => run("document.querySelector('.mw-handoff-picker') !== null"));
+  await run("document.querySelector('.mw-agent-session-detail-head').click()");
+  assert.equal(await run("document.querySelector('.mw-handoff-picker') === null"), true, '点击弹层外部自动关闭弹层');
+  await run("(() => { const t=document.querySelector('.mw-agent-session-input'); t.value=''; t.dispatchEvent(new Event('input')); })()");
+
   const sourceSessionId = await run("document.querySelector('.mw-handoff-bar')?.dataset.sessionId");
   assert.ok(sourceSessionId, '获取交接来源会话 ID');
   await run("(() => { const t=document.querySelector('.mw-agent-session-input'); t.value='HANDOFF_SMOKE 请协助核对登录方案'; t.dispatchEvent(new Event('input')); })()");
@@ -547,6 +578,51 @@ async function runAgentSessionsPage(ctx) {
   const handoffSourceMsgs = await run(`window.agentHub.mwAgentSession({ id: ${JSON.stringify(sourceSessionId)} }).then(r=>r.data.messages)`);
   assert.ok(handoffSourceMsgs.some(m => m.kind === 'handoff'), '来源会话持久化交接卡');
   assert.ok(handoffSourceMsgs.some(m => m.kind === 'receipt' && m.meta?.status === 'completed' && m.body.includes('目标已完成登录方案核对')), '回执准确写回原会话');
+
+  // 交接写锁失败：回执文案场景化且带「重试交接」按钮，清除桌面写锁后一键重试成功；运行中交接支持「取消交接」
+  {
+    const allCodexRes = await run("window.agentHub.mwAgentSessions({ agentType: 'codex' }).then(r=>r.data)");
+    const targetCodex = allCodexRes.sessions.find(s => s.id !== sourceSessionId && !s.external_id.startsWith('smoke-codex'));
+    const secondCodex = allCodexRes.sessions.find(s => s.id !== sourceSessionId);
+    const lockTarget = targetCodex || secondCodex;
+    assert.ok(lockTarget, '存在可作为交接目标的第二个 Codex 会话');
+    const handoffBusyFile = join(ctx.home, 'fake-codex-busy');
+    await writeFile(handoffBusyFile, lockTarget.external_id);
+    await run("document.querySelector('.mw-handoff-mention-btn').click()");
+    await wait(() => run(`[...document.querySelectorAll('.mw-handoff-target-option[data-kind="session"]')].some(el => el.dataset.ref === ${JSON.stringify(lockTarget.id)})`));
+    await run(`[...document.querySelectorAll('.mw-handoff-target-option[data-kind="session"]')].find(el => el.dataset.ref === ${JSON.stringify(lockTarget.id)})?.click()`);
+    await run("document.querySelector('.mw-handoff-picker-cancel')?.click()");
+    await run("(() => { const t=document.querySelector('.mw-agent-session-input'); t.value='HANDOFF_LOCK_UI 写锁交接测试'; t.dispatchEvent(new Event('input')); })()");
+    await run("document.querySelector('.mw-agent-session-send').click()");
+    await wait(() => run("[...document.querySelectorAll('[data-message-kind=\"receipt\"]')].some(el => el.innerText.includes('占用写锁'))"), true);
+    assert.equal(await run("[...document.querySelectorAll('[data-message-kind=\"receipt\"]')].some(el => el.innerText.includes('解绑') || el.innerText.includes('改绑 auto 新线程重试'))"), false, '交接写锁回执不含桥接解绑/改绑误导文案');
+    assert.ok(await run("[...document.querySelectorAll('[data-message-kind=\"receipt\"]')].some(el => el.innerText.includes('重试交接') && el.querySelector('.mw-agent-retry-handoff-btn'))"), '失败回执提供重试交接入口');
+    if (ctx.screenshot) {
+      await run("(() => { const el=[...document.querySelectorAll('[data-message-kind=\"receipt\"]')].filter(el => el.innerText.includes('重试交接')).pop(); el?.scrollIntoView({ block: 'start' }); el?.closest('.mw-agent-session-scroll, .mw-agent-session-stream, .mw-agent-session-detail, body'); window.scrollBy(0, -40); })()");
+      await ctx.screenshot('docs/修复记录/assets/20261225-handoff-lock-retry.png');
+    }
+    await writeFile(handoffBusyFile, '');
+    await run("[...document.querySelectorAll('.mw-agent-retry-handoff-btn')].pop()?.click()");
+    await wait(() => run(`window.agentHub.mwAgentHandoffs({ sessionId: ${JSON.stringify(sourceSessionId)}, limit: 30 }).then(r => (Array.isArray(r.data)?r.data:r.data?.handoffs||[]).filter(h => h.target_session === ${JSON.stringify(lockTarget.id)} && h.status === 'completed').length >= 1)`), true);
+
+    // 运行中的交接卡片提供「取消交接」并真正中止
+    await run("document.querySelector('.mw-handoff-mention-btn').click()");
+    await wait(() => run("document.querySelector('.mw-handoff-target-option[data-kind=\"new\"][data-ref=\"new:codex\"]') !== null"));
+    await run("document.querySelector('.mw-handoff-target-option[data-kind=\"new\"][data-ref=\"new:codex\"]').click()");
+    await run("document.querySelector('.mw-handoff-picker-cancel')?.click()");
+    await run("(() => { const t=document.querySelector('.mw-agent-session-input'); t.value='SMOKE_LONG_RUNNING 慢速交接取消测试'; t.dispatchEvent(new Event('input')); })()");
+    await run("document.querySelector('.mw-agent-session-send').click()");
+    await wait(() => run("[...document.querySelectorAll('[data-message-kind=\"handoff\"]')].some(el => el.innerText.includes('SMOKE_LONG_RUNNING') && el.querySelector('.mw-agent-cancel-handoff-btn'))"), true);
+    const slowCanceled = () => run(`window.agentHub.mwAgentHandoffs({ sessionId: ${JSON.stringify(sourceSessionId)}, limit: 30 }).then(r => { const list=Array.isArray(r.data)?r.data:r.data?.handoffs||[]; return list.some(h => h.body.includes('SMOKE_LONG_RUNNING') && h.status === 'canceled'); })`);
+    for (let attempt = 0; attempt < 4; attempt++) {
+      await run("[...document.querySelectorAll('[data-message-kind=\"handoff\"]')].find(el => el.innerText.includes('SMOKE_LONG_RUNNING'))?.querySelector('.mw-agent-cancel-handoff-btn')?.click()");
+      let ok = false;
+      for (let tick = 0; tick < 20 && !ok; tick++) { ok = await slowCanceled(); if (!ok) await new Promise(r => setTimeout(r, 100)); }
+      if (ok) break;
+    }
+    await wait(() => run(`window.agentHub.mwAgentHandoffs({ sessionId: ${JSON.stringify(sourceSessionId)}, limit: 30 }).then(r => { const list=Array.isArray(r.data)?r.data:r.data?.handoffs||[]; return list.some(h => h.body.includes('SMOKE_LONG_RUNNING') && h.status === 'canceled'); })`), true);
+    await wait(() => run("[...document.querySelectorAll('[data-message-kind=\"receipt\"]')].some(el => el.innerText.includes('已取消交接'))"), true);
+  }
 
   // 每个消息 item 头部统一使用胶囊且左对齐（时间靠右），不再出现名字居中错乱
   const msgHeadCheck = await run(`(() => {

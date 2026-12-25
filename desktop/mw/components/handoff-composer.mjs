@@ -14,7 +14,7 @@ export function createHandoffController({ onDone, onError } = {}) {
       drafts.set(sessionId, {
         targets: [], workdir: '', docPathsText: '',
         includeContext: true, needReceipt: true, injectCli: false,
-        pickerOpen: false, query: '', a2aUrl: '', a2aBusy: false,
+        pickerOpen: false, query: '', a2aUrl: '', a2aBusy: false, _activeIndex: 0,
       });
     }
     return drafts.get(sessionId);
@@ -43,9 +43,110 @@ export function createHandoffController({ onDone, onError } = {}) {
   async function loadTargets(sourceSessionId, draft, { force = false } = {}) {
     const cacheKey = `${sourceSessionId}|${draft.query}`;
     if (!force && targetsCache.has(cacheKey)) return targetsCache.get(cacheKey);
-    const res = await call('mwAgentHandoffTargets', { sourceSessionId, query: draft.query });
-    targetsCache.set(cacheKey, res);
-    return res;
+    draft._targetsInflight ||= new Map();
+    if (draft._targetsInflight.has(cacheKey)) return draft._targetsInflight.get(cacheKey);
+    const task = call('mwAgentHandoffTargets', { sourceSessionId, query: draft.query }).then(res => {
+      targetsCache.set(cacheKey, res);
+      draft._targetsAt = Date.now();
+      return res;
+    }).finally(() => { draft._targetsInflight.delete(cacheKey); });
+    draft._targetsInflight.set(cacheKey, task);
+    return task;
+  }
+
+  function fetchTargetsThenRender(sessionId, draft, { force = false } = {}) {
+    loadTargets(sessionId, draft, { force })
+      .then(() => { if (draft.pickerOpen && draft._rerender) draft._rerender(); })
+      .catch(e => onError?.(e.message));
+  }
+
+  function flatTargets(draft) {
+    const cached = targetsCache.get(`${draft._sourceSessionId}|${draft.query}`);
+    if (!cached) return [];
+    return [...(cached.sessions || []), ...(cached.newOptions || []), ...(cached.a2aAgents || [])];
+  }
+
+  function applyHighlight(panel, { scroll = false } = {}) {
+    if (!panel) return;
+    const opts = [...panel.querySelectorAll('.mw-handoff-target-option')];
+    if (!opts.length) return;
+    const draft = getDraft(panel.dataset.sessionId);
+    const maxIdx = opts.length - 1;
+    draft._activeIndex = Math.max(0, Math.min(Number(draft._activeIndex) || 0, maxIdx));
+    opts.forEach((el, i) => el.classList.toggle('is-highlighted', i === draft._activeIndex));
+    if (scroll) opts[draft._activeIndex]?.scrollIntoView?.({ block: 'nearest' });
+  }
+
+  function liveBarSelector(sessionId) {
+    return `.mw-handoff-bar[data-session-id="${CSS.escape(sessionId)}"]`;
+  }
+
+  function moveActive(draft, delta) {
+    const panel = document.querySelector(`${liveBarSelector(draft._sourceSessionId)} .mw-handoff-picker`);
+    const count = panel ? panel.querySelectorAll('.mw-handoff-target-option').length : flatTargets(draft).length;
+    if (!count) return;
+    draft._activeIndex = (((Number(draft._activeIndex) || 0) + delta) % count + count) % count;
+    if (panel) applyHighlight(panel, { scroll: true });
+  }
+
+  function selectActive(draft) {
+    const list = flatTargets(draft);
+    if (!list.length) return;
+    const idx = Math.max(0, Math.min(Number(draft._activeIndex) || 0, list.length - 1));
+    if (toggleTarget(draft, list[idx])) draft._rerender?.();
+  }
+
+  function closePicker(draft, { focusComposer = false } = {}) {
+    if (!draft.pickerOpen) return;
+    draft.pickerOpen = false;
+    draft._activeIndex = 0;
+    clearTimeout(draft._searchTimer);
+    draft._rerender?.();
+    if (focusComposer && draft._sourceSessionId) {
+      document.querySelector(`.mw-agent-session-composer[data-session-id="${CSS.escape(draft._sourceSessionId)}"] .mw-agent-session-input`)?.focus();
+    }
+  }
+
+  function onPickerKeydown(event, draft, a2aInput) {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      moveActive(draft, event.key === 'ArrowDown' ? 1 : -1);
+      return;
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closePicker(draft, { focusComposer: true });
+      return;
+    }
+    if (event.key === 'Enter' && !event.metaKey && !event.ctrlKey) {
+      // A2A 地址输入框的 Enter 仍用于添加外部 A2A；其余位置 Enter 勾选/取消当前高亮目标
+      if (a2aInput && (event.target === a2aInput || event.target?.closest?.('.mw-handoff-a2a-row'))) return;
+      event.preventDefault();
+      selectActive(draft);
+    }
+  }
+
+  function handleTextareaKeydown(event, sessionId) {
+    const draft = getDraft(sessionId);
+    if (!draft.pickerOpen) return false;
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      moveActive(draft, event.key === 'ArrowDown' ? 1 : -1);
+      return true;
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closePicker(draft, { focusComposer: true });
+      return true;
+    }
+    if (event.key === 'Enter' && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
+      event.preventDefault();
+      selectActive(draft);
+      return true;
+    }
+    return false;
   }
 
   function optionRow(target, draft, sessionId, rerender) {
@@ -53,6 +154,7 @@ export function createHandoffController({ onDone, onError } = {}) {
       if (toggleTarget(draft, target)) rerender();
     });
     row.type = 'button';
+    row.tabIndex = -1;
     row.className = 'mw-handoff-target-option';
     row.dataset.kind = target.kind;
     row.dataset.ref = target.ref;
@@ -91,18 +193,34 @@ export function createHandoffController({ onDone, onError } = {}) {
   function renderBar(session, { rerender, onSubmitHandoff }) {
     const draft = getDraft(session.id);
     draft._sourceSessionId = session.id;
+    draft._rerender = rerender;
     const wrap = make('div', '', 'mw-handoff-bar');
     wrap.dataset.sessionId = session.id;
+
+    // 点击弹层、@ 按钮、输入框或交接选项区以外的地方时，在冒泡阶段关闭弹层（不影响被点击按钮自身的 click）
+    draft._outsideAc?.abort();
+    const outsideAc = new AbortController();
+    draft._outsideAc = outsideAc;
+    document.addEventListener('click', event => {
+      if (!draft.pickerOpen) return;
+      if (!wrap.isConnected) { outsideAc.abort(); return; }
+      const target = event.target;
+      if (target?.closest?.('.mw-handoff-picker, .mw-handoff-mention-btn, .mw-agent-session-input, .mw-handoff-options')) return;
+      closePicker(draft);
+    }, { signal: outsideAc.signal });
 
     const topRow = make('div', '', 'mw-handoff-bar-top');
     const mentionBtn = btn('@ 智能体交接', () => {
       draft.pickerOpen = !draft.pickerOpen;
       if (draft.pickerOpen) {
+        draft._activeIndex = 0;
+        draft._targetsAt = 0;
         rerender();
-        loadTargets(session.id, draft).then(() => { if (draft.pickerOpen) rerender(); }).catch(e => onError?.(e.message));
+        document.querySelector(`${liveBarSelector(session.id)} .mw-handoff-picker-search`)?.focus();
         return;
       }
       rerender();
+      document.querySelector(`.mw-agent-session-composer[data-session-id="${CSS.escape(session.id)}"] .mw-agent-session-input`)?.focus();
     });
     mentionBtn.type = 'button';
     mentionBtn.className = 'mw-handoff-mention-btn' + (draft.pickerOpen ? ' is-active' : '');
@@ -128,7 +246,10 @@ export function createHandoffController({ onDone, onError } = {}) {
     wrap.append(topRow);
 
     if (draft.pickerOpen) {
+      let a2aInput = null;
       const panel = make('div', '', 'mw-handoff-picker');
+      panel.dataset.sessionId = session.id;
+      panel.addEventListener('keydown', event => onPickerKeydown(event, draft, a2aInput));
       panel.addEventListener('mousedown', event => {
         // 防止点选项时输入框失焦闪烁，但普通点击与输入框交互保留
         if (event.target?.tagName !== 'INPUT') event.preventDefault();
@@ -142,9 +263,23 @@ export function createHandoffController({ onDone, onError } = {}) {
         draft.query = search.value;
         clearTimeout(draft._searchTimer);
         draft._searchTimer = setTimeout(() => {
-          loadTargets(session.id, draft).then(() => { if (draft.pickerOpen) rerender(); }).catch(e => onError?.(e.message));
+          fetchTargetsThenRender(session.id, draft, { force: true });
         }, 200);
       });
+      const toolRow = make('div', '', 'mw-handoff-picker-toolbar');
+      toolRow.append(make('span', '↑↓ 移动 · Enter 勾选/取消 · Esc 取消', 'muted mw-handoff-picker-hint'));
+      const toolBtns = make('span', '', 'mw-handoff-picker-tool-btns');
+      const clearBtn = btn('清空已选', () => { draft.targets = []; rerender(); });
+      clearBtn.type = 'button';
+      clearBtn.className = 'mw-handoff-picker-clear';
+      clearBtn.disabled = draft.targets.length === 0;
+      const cancelBtn = btn('取消', () => closePicker(draft, { focusComposer: true }));
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'mw-handoff-picker-cancel';
+      cancelBtn.title = '关闭选择器（Esc 同效），保留已选目标与输入内容';
+      toolBtns.append(clearBtn, cancelBtn);
+      toolRow.append(toolBtns);
+      panel.append(toolRow);
       panel.append(search);
 
       const groupsHost = make('div', '', 'mw-handoff-picker-groups');
@@ -168,12 +303,15 @@ export function createHandoffController({ onDone, onError } = {}) {
         if (!renderedAny) groupsHost.append(make('p', '没有匹配的交接目标，可尝试清空搜索词或添加外部 A2A 智能体。', 'muted'));
       } else {
         groupsHost.append(make('p', '正在读取可选智能体与会话…', 'muted'));
-        loadTargets(session.id, draft).then(() => { if (draft.pickerOpen) rerender(); }).catch(e => onError?.(e.message));
+        fetchTargetsThenRender(session.id, draft, { force: true });
+      }
+      if (!cached || Date.now() - (draft._targetsAt || 0) > 3000) {
+        fetchTargetsThenRender(session.id, draft, { force: true });
       }
       panel.append(groupsHost);
 
       const a2aRow = make('div', '', 'mw-handoff-a2a-row');
-      const a2aInput = make('input');
+      a2aInput = make('input');
       a2aInput.type = 'url';
       a2aInput.placeholder = '添加外部 A2A 智能体地址（Agent Card 或 RPC URL）';
       a2aInput.className = 'mw-handoff-a2a-url-input';
@@ -203,6 +341,7 @@ export function createHandoffController({ onDone, onError } = {}) {
       copySelfBtn.className = 'mw-handoff-copy-a2a';
       statusRow.append(selfLabel, copySelfBtn);
       panel.append(statusRow);
+      applyHighlight(panel);
 
       wrap.append(panel);
     }
@@ -276,5 +415,5 @@ export function createHandoffController({ onDone, onError } = {}) {
     }
   }
 
-  return { getDraft, isBusy, targetCount, renderBar, startHandoff };
+  return { getDraft, isBusy, targetCount, renderBar, startHandoff, handleTextareaKeydown, closePicker };
 }
