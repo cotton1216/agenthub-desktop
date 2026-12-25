@@ -208,9 +208,9 @@ function renderView() {
     button.setAttribute('aria-label', label);
     if (key === app.page) button.setAttribute('aria-current', 'true');
     item.append(dragHandle(key, label), button);
-    if (key === 'notices') {
+    if (key === 'notices' || key === 'agentSessions') {
       const badge = make('span', '', 'mw-menu-unread');
-      badge.dataset.menuBadge = 'notices';
+      badge.dataset.menuBadge = key;
       badge.hidden = true;
       item.append(badge);
     }
@@ -218,6 +218,7 @@ function renderView() {
   }
   body.replaceChildren(PAGES.find(page => page[0] === app.page)[2]());
   refreshNoticesBadge();
+  refreshAgentSessionsBadge();
 }
 
 export async function refreshNoticesBadge() {
@@ -231,9 +232,31 @@ export async function refreshNoticesBadge() {
   } catch {}
 }
 
+export async function refreshAgentSessionsBadge() {
+  const badge = document.querySelector('[data-menu-badge="agentSessions"]');
+  if (!badge) return;
+  try {
+    const summary = await call('mwAgentSessionUnread');
+    if (!badge.isConnected) return;
+    const count = Number(summary?.unreadMessages || 0);
+    badge.hidden = !(count > 0);
+    badge.textContent = count > 99 ? '99+' : String(count || '');
+    badge.title = `${Number(summary?.unreadSessions || 0)} 个会话有未读回复`;
+  } catch {}
+}
+
 if (typeof window !== 'undefined') {
   window.addEventListener('mw-notices-changed', refreshNoticesBadge);
-  setInterval(refreshNoticesBadge, 10000);
+  window.addEventListener('mw-agent-unread-changed', refreshAgentSessionsBadge);
+  setInterval(() => { refreshNoticesBadge(); refreshAgentSessionsBadge(); }, 10000);
+  let agentBadgePushTimer = null;
+  window.agentHub?.onAgentSessionsChanged?.(() => {
+    if (agentBadgePushTimer) return;
+    agentBadgePushTimer = setTimeout(() => {
+      agentBadgePushTimer = null;
+      refreshAgentSessionsBadge();
+    }, 250);
+  });
 }
 
 setRenderer(renderView);

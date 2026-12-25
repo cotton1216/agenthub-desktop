@@ -1,4 +1,4 @@
-.mw-menu-item[data-menu-key="notices"] { position: relative; }
+.mw-menu-item[data-menu-key="notices"], .mw-menu-item[data-menu-key="agentSessions"] { position: relative; }
 #mwLayout.is-sidebar-collapsed .mw-menu-unread {
   top: 3px;
   right: 0;

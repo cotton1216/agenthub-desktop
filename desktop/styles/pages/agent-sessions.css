@@ -623,7 +623,7 @@
   padding: 2px 8px;
   font-size: 11px;
 }
-.mw-agent-session-pinned-filter {
+.mw-agent-session-pinned-filter, .mw-agent-session-unread-filter {
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
@@ -782,3 +782,37 @@ dialog.mw-image-lightbox::backdrop { background: var(--backdrop); }
 .mw-image-lightbox-img { display: block; max-width: 88vw; max-height: 80vh; object-fit: contain; margin: 0 auto; border-radius: 8px; background: var(--surface-2); }
 
 .mw-path-image-gallery:empty { display: none; }
+
+/* 未读角标 */
+.mw-agent-unread-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--unread-dot-bg);
+  color: var(--unread-dot-text);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  flex-shrink: 0;
+}
+.mw-agent-unread-pill[hidden] { display: none; }
+.mw-agent-session-row.is-unread .mw-agent-session-title { font-weight: 700; }
+.mw-agent-session-meta-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.mw-agent-session-meta-line .mw-agent-session-time { flex: 1; min-width: 0; }
+.mw-agent-session-unread-filter { font-size: 11px; min-height: 20px; }
+.mw-agent-pane-tools { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; }
+.mw-agent-read-all-btn {
+  padding: 1px 6px;
+  border: 1px solid var(--line-accent-strong);
+  border-radius: 99px;
+  background: var(--badge-bg);
+  color: var(--badge-text);
+  font-size: 11px;
+  line-height: 16px;
+  cursor: pointer;
+}
+

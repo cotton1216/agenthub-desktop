@@ -55,21 +55,39 @@ function pinButton(session, onTogglePin, extraClass = '') {
   return pin;
 }
 
+function unreadPill(count = 0, extraClass = '') {
+  const n = Number(count || 0);
+  const el = make('span', n > 0 ? (n > 99 ? '99+' : String(n)) : '', ('mw-agent-unread-pill ' + extraClass).trim());
+  el.hidden = !(n > 0);
+  return el;
+}
+
 function sessionRow(session, active, onSelect, onTogglePin) {
+  const unread = Number(session.unread || 0);
   const row = btn('', () => onSelect(session.id));
   row.classList.add('mw-agent-session-row');
   row.classList.toggle('is-pinned', Boolean(session.pinned));
+  row.classList.toggle('is-unread', unread > 0);
   row.dataset.agentType = session.agent_type || 'codex';
+  row.dataset.sessionId = session.id;
   row.dataset.pinned = session.pinned ? '1' : '0';
+  if (unread > 0) row.setAttribute('data-unread', String(unread));
   if (active) row.setAttribute('aria-current', 'true');
   const top = make('div', '', 'mw-agent-session-row-top');
   top.append(typePill(session.agent_type), make('span', session.title, 'mw-agent-session-title'), pinButton(session, onTogglePin));
   const cwd = make('span', '工作目录：' + baseName(session.cwd), 'mw-agent-session-cwd');
   cwd.title = session.cwd || '';
   const meta = make('span', `${session.message_count} 条 · ${fmtShort(session.updated_at)}`, 'mw-agent-session-time');
+  const metaLine = make('div', '', 'mw-agent-session-meta-line');
+  metaLine.append(meta);
+  if (unread > 0) {
+    const pill = unreadPill(unread);
+    pill.title = `${unread} 条未读回复`;
+    metaLine.append(pill);
+  }
   row.append(top, cwd);
   if (session.snippet) row.append(make('span', '匹配内容：' + session.snippet, 'mw-agent-session-snippet'));
-  row.append(meta);
+  row.append(metaLine);
   return row;
 }
 
@@ -117,6 +135,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
   const openingDetail = new Map();
   let query = '';
   let pinnedOnly = false;
+  let unreadOnly = false;
   let searchTimer = null;
   let pollTimer = null;
   let unsubscribePush = null;
@@ -142,6 +161,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
   pinFilterCheck.type = 'checkbox';
   pinFilterCheck.className = 'mw-agent-session-pinned-only';
   pinFilterLabel.append(pinFilterCheck, document.createTextNode(' 只看置顶'));
+
   const autoSyncSelect = make('select', '', 'mw-agent-session-autosync');
   autoSyncSelect.setAttribute('aria-label', '本地会话表自动更新频率');
   for (const [value, label] of [[60000, '自动更新：每 1 分钟'], [300000, '自动更新：每 5 分钟'], [0, '自动更新：已暂停']]) {
@@ -152,6 +172,11 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
   typeTabs.setAttribute('role', 'tablist');
   typeTabs.setAttribute('aria-label', 'Agent 类型筛选');
   toolbar.append(typeTabs, searchInput, pinFilterLabel, autoSyncSelect);
+  const unreadFilterLabel = make('label', '', 'mw-agent-session-unread-filter');
+  const unreadFilterCheck = make('input');
+  unreadFilterCheck.type = 'checkbox';
+  unreadFilterCheck.className = 'mw-agent-session-unread-only';
+  unreadFilterLabel.append(unreadFilterCheck, document.createTextNode(' 只看未读'));
   headerHost.append(headSlot, toolbar);
   const noteHost = make('p', '', 'mw-agent-sessions-note');
   const body = make('div', '', 'mw-agent-sessions-body');
@@ -179,12 +204,12 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     return state?.sessions || [];
   }
 
-  const filterArgs = () => ({ query, agentType: activeType, pinnedOnly });
+  const filterArgs = () => ({ query, agentType: activeType, pinnedOnly, unreadOnly });
 
   function stateSignature(s) {
     if (!s) return '';
     return [s.enabled, s.lastSyncAt, s.lastAutoSyncAt, s.totalSessions,
-      ...s.sessions.map(x => `${x.id}:${x.message_count}:${x.pinned}:${x.title}:${x.updated_at}`)].join('|');
+      ...s.sessions.map(x => `${x.id}:${x.message_count}:${x.pinned}:${x.title}:${x.updated_at}:${x.unread || 0}`)].join('|');
   }
 
   async function loadLocalSessions({ reopenDetail = false } = {}) {
@@ -227,6 +252,10 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     pinnedOnly = pinFilterCheck.checked;
     await loadLocalSessions();
   });
+  unreadFilterCheck.addEventListener('change', async () => {
+    unreadOnly = unreadFilterCheck.checked;
+    await loadLocalSessions();
+  });
   autoSyncSelect.addEventListener('change', async () => {
     await run(async () => {
       const next = await call('mwAgentSessionAutoSync', { intervalMs: Number(autoSyncSelect.value) });
@@ -245,6 +274,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
       detailWarning = result.warning || '';
       state = await call('mwAgentSessions', filterArgs());
       draw();
+      await markViewedRead(selectedId);
       const pane = body.querySelector('.mw-agent-session-detail-pane');
       if (pane) scrollToBottom(pane);
     } catch (error) {
@@ -285,6 +315,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
         detail = { session: result.session, messages: result.messages };
         detailWarning = result.warning || '';
         await loadHandoffs(id);
+        await markViewedRead(id);
       } catch (error) {
         if (!page.isConnected || selectedId !== id) return;
         detail = { error: error.message };
@@ -295,6 +326,35 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     })();
     openingDetail.set(id, task);
     return task.finally(() => { if (openingDetail.get(id) === task) openingDetail.delete(id); });
+  }
+
+  function applyUnreadSummary(summary) {
+    if (state && summary) state.unreadSummary = summary;
+    window.dispatchEvent(new Event('mw-agent-unread-changed'));
+  }
+
+  async function markViewedRead(id) {
+    if (!id || (typeof document !== 'undefined' && document.visibilityState === 'hidden')) return;
+    try {
+      const summary = await call('mwAgentSessionMarkRead', { id });
+      if (!page.isConnected) return;
+      const item = state?.sessions?.find(s => s.id === id);
+      if (item) item.unread = 0;
+      if (detail?.session?.id === id) detail.session.unread = 0;
+      applyUnreadSummary(summary);
+    } catch {}
+  }
+
+  async function markAllRead() {
+    try {
+      const summary = await call('mwAgentSessionMarkRead', { all: true });
+      if (!page.isConnected) return;
+      for (const s of state?.sessions || []) s.unread = 0;
+      if (detail?.session) detail.session.unread = 0;
+      applyUnreadSummary(summary);
+      draw();
+      drawBody();
+    } catch {}
   }
 
   function selectSession(id) {
@@ -355,7 +415,8 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
   function liveSignature() {
     const msgs = (detail?.messages || []).map(m => `${m.seq}:${m.kind}:${m.body.length}:${m.body.slice(-48)}:${m.meta?.status || ''}`).join('|');
     const hos = [...handoffMap.values()].map(h => `${h.id}:${h.status}`).join('|');
-    return `${selectedId}|${msgs}|${hos}|${errors.get(selectedId || '') || ''}`;
+    const unreadSig = (state?.sessions || []).map(x => `${x.id}:${x.unread || 0}`).join(',');
+    return `${selectedId}|${msgs}|${hos}|${errors.get(selectedId || '') || ''}|${unreadSig}`;
   }
 
   async function refreshLive({ forceBottom = false } = {}) {
@@ -372,6 +433,9 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
         if (!page.isConnected || selectedId !== target || !nextDetail) return;
         detail = { session: nextDetail.session, messages: nextDetail.messages };
         await loadHandoffs(target);
+        if (Number(nextDetail.session?.unread || state.sessions.find(s => s.id === target)?.unread || 0) > 0) {
+          await markViewedRead(target);
+        }
       }
       const sig = liveSignature();
       if (sig !== lastLiveSignature || forceBottom) {
@@ -683,15 +747,24 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     const layout = make('div', '', 'mw-agent-sessions-layout');
     const listPane = make('div', '', 'mw-agent-session-list-pane');
     const listTitle = make('div', '', 'mw-agent-session-pane-head');
-    listTitle.append(make('strong', activeType === 'all' ? '全部会话' : typeLabel(activeType) + ' 会话'), make('span', query || pinnedOnly ? `${visible.length} / ${state.totalSessions} 个` : `${visible.length} 个`, 'mw-agent-session-count'));
+    listTitle.append(make('strong', activeType === 'all' ? '全部会话' : typeLabel(activeType) + ' 会话'));
+    unreadFilterCheck.checked = unreadOnly;
+    const listTools = make('div', '', 'mw-agent-pane-tools');
+    if ((state.unreadSummary?.unreadMessages || 0) > 0) {
+      const readAllBtn = btn('全部已读', markAllRead);
+      readAllBtn.className = 'mw-agent-read-all-btn';
+      listTools.append(readAllBtn);
+    }
+    listTools.append(unreadFilterLabel, make('span', query || pinnedOnly || unreadOnly ? `${visible.length} / ${state.totalSessions} 个` : `${visible.length} 个`, 'mw-agent-session-count'));
+    listTitle.append(listTools);
     listPane.append(listTitle);
     if (visible.length) {
       const list = make('div', '', 'mw-agent-session-list');
       for (const session of visible) list.append(sessionRow(session, session.id === selectedId, selectSession, togglePin));
       listPane.append(list);
     } else {
-      const empty = query || pinnedOnly
-        ? `没有匹配当前搜索/筛选条件的会话（本地会话表共 ${state.totalSessions} 条）。`
+      const empty = query || pinnedOnly || unreadOnly
+        ? `没有匹配当前搜索/筛选条件的会话（本地会话表共 ${state.totalSessions} 条；未读筛选${unreadOnly ? '已开启' : '未开启'}）。`
         : activeType !== 'all'
         ? `暂无 ${typeLabel(activeType)} 类型的会话记录。`
         : (state.enabled && !state.directoryExists ? '未找到 Codex 会话目录，请检查目录后重新同步。' : '还没有可展示的会话，点击“立即同步”读取最新记录。');
@@ -785,6 +858,8 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
               try { detail = await call('mwAgentSession', { id: selectedId }); detailWarning = ''; await loadHandoffs(selectedId); } catch {}
             }
           }
+          const selectedRow = state.sessions.find(s => s.id === selectedId);
+          if (selectedRow && Number(selectedRow.unread || 0) > 0) await markViewedRead(selectedId);
           drawBody();
         } catch {}
       }, 4000);

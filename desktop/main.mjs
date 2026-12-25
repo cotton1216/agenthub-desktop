@@ -275,6 +275,8 @@ else {
       mwAgentSessionSend:data=>agentChat.sendMessage(data).catch(error=>{if(error?.status===499)return{interrupted:true,...mw.agentSession({id:data?.id})};throw error;}),
       mwAgentSessionInterrupt:data=>agentChat.interrupt(data),
       mwAgentSessionPin:data=>mw.setAgentSessionPin(data),
+      mwAgentSessionMarkRead:data=>mw.markAgentSessionRead(data),
+      mwAgentSessionUnread:()=>mw.agentSessionUnread(),
       mwAgentHandoffTargets:data=>agentHandoff.targets(data),
       mwAgentHandoffStart:data=>agentHandoff.start(data),
       mwAgentHandoffs:data=>agentHandoff.list(data||{}),
