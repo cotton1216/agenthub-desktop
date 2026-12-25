@@ -38,11 +38,26 @@ dialog footer{padding:12px 20px;text-align:right;border-top:1px solid var(--line
 .mw-root{padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:#f8faff;margin:10px 0 12px}
 .mw-root .bar{flex-wrap:wrap}.mw-root button{margin-bottom:5px}
 #mwForm input[name=root]{margin-bottom:6px}
-#agentsPage textarea{font-family:ui-monospace,monospace;min-height:240px}
-#agentsPage .ProseMirror{min-height:clamp(240px,51vh,560px)}
-#agentsPage .agents-actions{margin:10px 0 12px}
+#mwMain:has(#agentsPage:not([hidden])){display:flex;flex-direction:column;overflow:hidden}
+#agentsPage{flex:1;min-height:0;display:flex;flex-direction:column;gap:6px;padding:10px 12px;margin:0}
+.agents-header{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+#agentsTitle{margin:0;font-size:16px}
+#agentsPath{flex:1;min-width:0;margin:0;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.agents-actions{display:flex;gap:5px;margin-left:auto}
+#agentsPage button{padding:3px 7px;font-size:12px;white-space:nowrap}
+#agentsStatus,#agentsPage .markdown-help{margin:0;font-size:12px}
+#agentsStatus{padding:4px 8px}
+#agentsPage markdown-editor{flex:1;min-height:0;display:flex;flex-direction:column;gap:6px}
+#agentsPage .markdown-controls{display:flex;align-items:flex-start;flex-wrap:wrap;gap:4px 10px}
+#agentsPage :is(.markdown-modes,.markdown-toolbar){gap:4px;margin:0}
+#agentsPage .markdown-modes{flex:none}
+#agentsPage markdown-editor[data-mode=visual] .markdown-help{display:none}
+#agentsPage :is(.markdown-visual,textarea,.markdown-preview){flex:1;min-height:0;overflow:auto;margin:0}
+#agentsPage textarea{resize:none}
+#agentsPage .ProseMirror{min-height:100%}
+@media(max-width:760px){#agentsPath{order:1;flex-basis:100%}}
 #mwTree button[aria-current=true]{background:#e9efff;border-color:#90a5eb}
-#agentsSave{background:var(--blue);color:white;margin-left:8px}
+#agentsSave{background:var(--blue);color:white}
 .mw-team{margin-top:12px;border:1px solid var(--line);border-radius:9px;padding:12px}
 .mw-team h3{margin:0 0 8px;font-size:15px}
 .mw-team .mw-master{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:8px;padding:0}

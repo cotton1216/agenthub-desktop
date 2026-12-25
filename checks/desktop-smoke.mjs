@@ -103,6 +103,22 @@ try {
   await wait(()=>run("!document.querySelector('#agentsPage').hidden"));
   assert.equal(await run("!!document.querySelector('#mwMain #agentsPage') && !document.querySelector('dialog[open]') && !document.querySelector('#mwTree').hidden"),true);
   assert.equal(await run("document.querySelector('#agentsText').mode"),'visual');
+  const assertEditorScroll=async selector=>{
+    assert.equal(await run(`(()=>{
+      const header=document.querySelector('.agents-header');
+      const controls=document.querySelector('#agentsText .markdown-controls');
+      const surface=document.querySelector(${JSON.stringify(selector)});
+      const main=document.querySelector('#mwMain');
+      const top=header.getBoundingClientRect().top;
+      const toolsTop=controls.getBoundingClientRect().top;
+      surface.scrollTop=200;
+      return surface.scrollTop>0 && main.scrollHeight===main.clientHeight
+        && header.getBoundingClientRect().top===top && controls.getBoundingClientRect().top===toolsTop;
+    })()`),true,`仅正文应滚动：${selector}`);
+  };
+  await run("document.querySelector('#agentsText').value='规则段落\\n\\n'.repeat(80)");
+  await assertEditorScroll('#agentsText .markdown-visual');
+  await run("document.querySelector('#agentsText').value=''");
   await run(`{
     const editor=document.querySelector('#agentsText .ProseMirror');
     editor.focus();document.execCommand('insertText',false,'项目集规则');
@@ -134,14 +150,16 @@ try {
   await click('#agentsDiscard');
   assert.match(await mwText(),/任务看板/);
   await mwButton('项目索引');
-  const advanced='# 高级文档\n\n| 项目 | 说明 |\n| --- | --- |\n| 1 | 样例 |\n\n<!-- 保留 -->';
+  const advanced='# 高级文档\n\n| 项目 | 说明 |\n| --- | --- |\n| 1 | 样例 |\n\n<!-- 保留 -->'+ '\n\n规则段落'.repeat(80);
   await writeFile(agentsPath,advanced);
   await mwButton('查看 / 编辑 AGENTS.md');
   await wait(()=>run("!document.querySelector('#agentsPage').hidden"));
   assert.equal(await run("document.querySelector('#agentsText').mode"),'source');
   assert.equal(await run("document.querySelector('#agentsText').value"),advanced);
   assert.equal(await run("document.querySelector('#agentsSave').disabled"),true);
+  await assertEditorScroll('#agentsText textarea');
   await click('#agentsText .markdown-modes button:last-child');
+  await assertEditorScroll('#agentsText .markdown-preview');
   assert.equal(await run("document.querySelector('#agentsText .markdown-preview table td').textContent"),'1');
   assert.equal(await run("document.querySelector('#agentsText').value"),advanced);
   await click('#agentsClose');

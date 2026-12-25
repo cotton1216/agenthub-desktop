@@ -39,10 +39,16 @@
   <aside><h2>项目集空间</h2><nav id="mwMenu" aria-label="项目集菜单"></nav><div id="mwTree"></div></aside>
   <main id="mwMain"><p id="mwStatus" class="notice" role="status" hidden></p><div id="mwBody"></div>
     <section id="agentsPage" aria-labelledby="agentsTitle" hidden>
-      <div class="bar"><h1 id="agentsTitle">AGENTS.md</h1><button id="agentsClose" type="button">返回</button></div>
-      <p class="content muted" id="agentsPath"></p>
+      <div class="agents-header">
+        <h1 id="agentsTitle">AGENTS.md</h1>
+        <p class="muted" id="agentsPath"></p>
+        <div class="agents-actions">
+          <button id="agentsDiscard" type="button" hidden>放弃更改</button>
+          <button id="agentsSave" type="button">保存</button>
+          <button id="agentsClose" type="button">返回</button>
+        </div>
+      </div>
       <p id="agentsStatus" class="notice" role="status" hidden></p>
-      <div class="actions agents-actions"><button id="agentsDiscard" type="button" hidden>放弃更改</button><button id="agentsSave" type="button">保存到原文件</button></div>
       <markdown-editor id="agentsText" editor-label="AGENTS.md"></markdown-editor>
     </section>
   </main>

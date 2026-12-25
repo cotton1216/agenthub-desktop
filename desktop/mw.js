@@ -113,13 +113,13 @@
   }
   function loadAgents(id,file,path) {
     agentsFile={...file,id,projectPath:path};
-    $('agentsPath').textContent=file.path;
+    $('agentsPath').textContent=$('agentsPath').title=file.path;
     agentsText.value=file.text;
     agentsFile.editorText=agentsText.value;
     pendingAgentsNavigation=undefined;
     $('agentsDiscard').hidden=true;
     agentsSave.disabled=file.revision!==null;
-    agentsSave.textContent=file.revision===null?'创建 AGENTS.md':'保存到原文件';
+    agentsSave.textContent=file.revision===null?'创建 AGENTS.md':'保存';
     agentsStatus(file.revision===null?'当前目录尚无 AGENTS.md。点击「创建」后才写入磁盘。':'');
   }
   function showAgents(show) {

@@ -59,7 +59,9 @@ class MarkdownEditor extends HTMLElement {
       };
       this.#host=elt('div',{class:'markdown-visual'});
       this.#preview=elt('div',{class:'markdown-preview',tabindex:'0','aria-label':label+'（只读预览）'});
-      this.append(modes,this.#toolbar,this.#status,this.#host,this.#source,this.#preview);
+      const controls=elt('div',{class:'markdown-controls'});
+      controls.append(modes,this.#toolbar);
+      this.append(controls,this.#status,this.#host,this.#source,this.#preview);
     }
     this.#showVisual(this.#value);
   }
@@ -101,6 +103,7 @@ class MarkdownEditor extends HTMLElement {
     this.#preview.hidden=mode!=='preview';
     this.#host.hidden=this.#toolbar.hidden=mode!=='visual';
     this.#source.hidden=mode!=='source';
+    this.dataset.mode=mode;
     this.#syncControls();
   }
   #showSource(text,reason){
@@ -118,6 +121,7 @@ class MarkdownEditor extends HTMLElement {
     if(result.reason){this.#showSource(text,result.reason);if(focus)this.#source.focus();return;}
     this.#destroyView();
     this.#base=text;
+    this.#host.scrollTop=0;
     const doc=this.#initial=result.doc;
     const {nodes,marks}=doc.type.schema;
     const listKeys={Enter:splitListItem(nodes.list_item),Tab:sinkListItem(nodes.list_item),'Shift-Tab':liftListItem(nodes.list_item)};
