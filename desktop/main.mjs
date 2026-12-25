@@ -77,9 +77,9 @@ else {
         return mw.index({id:data.id,old:data.old,paths:await Promise.all(data.paths.map(workspacePath))});
       },
       mwAutoIndex:data=>mw.autoIndex(typeof data==='string'?data:data?.id),
-      mwInvite:data=>{const {code,expires}=mw.invite(data);clipboard.writeText(code);return {expires};},
-      mwInviteDispatcher:data=>{const {code,expires}=mw.inviteDispatcher(data);clipboard.writeText(code);return {expires};},
-      mwInviteAgent:data=>{const {code,expires}=mw.inviteAgent(data);clipboard.writeText(code);return {expires};}, mwRevokePair:data=>mw.revokePair(data),
+      mwInvite:data=>{const {code,expires}=mw.invite(data);clipboard.writeText(code);return {code,expires};},
+      mwInviteDispatcher:data=>{const {code,expires}=mw.inviteDispatcher(data);clipboard.writeText(code);return {code,expires};},
+      mwInviteAgent:data=>{const {code,expires}=mw.inviteAgent(data);clipboard.writeText(code);return {code,expires};}, mwRevokePair:data=>mw.revokePair(data),
       mwPublish:data=>mw.publish(data), mwDelegatePlan:data=>mw.delegatePlan(data),
       mwRequirement:data=>mw.requirement(data.id,data.requirement), mwReviewPlan:data=>mw.reviewPlan(data),
       mwManualPlan:data=>{

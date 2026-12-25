@@ -23,13 +23,39 @@ export function graph() {
     ], data => update(operation, data), { values: { name: fallback } });
   };
 
+  const resultLabel = (expires, usage) => {
+    const expiry = expires
+      ? new Date(expires).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+      : '';
+    const valid = expiry ? expiry + ' 前有效，仅可使用一次' : '15 分钟内有效，仅可使用一次';
+    return '邀请码（' + usage + '；' + valid + '）';
+  };
+
+  const showInvite = ({ title, usage, code, expires }, copiedMessage) => {
+    fields(title, [
+      ['code', resultLabel(expires, usage), 'readonly'],
+    ], async () => {
+      await call('mwCopyMessage', code);
+      notify(copiedMessage);
+    }, { values: { code }, submitLabel: '复制并关闭' });
+  };
+
   const inviteDispatcher = () => fields('邀请总调度', [
     ['agent', '所属 Agent'],
     ['name', '总调度会话名称'],
   ], async data => {
-    await call('mwInviteDispatcher', { id: app.current.id, ...data });
-    notify('总调度一次性邀请码已复制，15 分钟有效。请仅交给对应的本机总调度会话，通过 POST /mw/register 完成登记。');
-  }, { values: { name: '项目总调度' }, submitLabel: '生成并复制邀请' });
+    const result = await call('mwInviteDispatcher', { id: app.current.id, ...data });
+    notify('总调度一次性邀请码已生成并复制到剪贴板，15 分钟有效。');
+    return result;
+  }, {
+    values: { name: '项目总调度' },
+    submitLabel: '生成并复制邀请',
+    afterSubmit: result => showInvite({
+      title: '总调度邀请已生成',
+      usage: '交给总调度会话调用 POST /mw/register 登记',
+      ...result,
+    }, '总调度一次性邀请码已复制，15 分钟有效。请仅交给对应的本机总调度会话，通过 POST /mw/register 完成登记。'),
+  });
 
   const inviteAgent = () => fields('邀请 Agent 自注册', [
     ['agent', '所属 Agent'],
@@ -38,7 +64,7 @@ export function graph() {
   ], async data => {
     const workers = data.workers.split(/\r?\n/).map(name => name.trim()).filter(Boolean);
     if (!workers.length) throw new Error('至少填写一个工作会话名称');
-    await call('mwInviteAgent', {
+    const result = await call('mwInviteAgent', {
       id: app.current.id,
       agent: data.agent,
       sessions: [
@@ -46,8 +72,17 @@ export function graph() {
         ...workers.map(name => ({ kind: 'worker', name })),
       ],
     });
-    notify('Agent 接入包邀请码已复制，15 分钟有效。对方一次注册将获得管理会话与各工作会话的独立凭据。');
-  }, { values: { master: '项目管理', workers: '工作' }, submitLabel: '生成并复制邀请' });
+    notify('Agent 接入包邀请码已生成并复制到剪贴板，15 分钟有效。');
+    return result;
+  }, {
+    values: { master: '项目管理', workers: '工作' },
+    submitLabel: '生成并复制邀请',
+    afterSubmit: result => showInvite({
+      title: 'Agent 接入包邀请已生成',
+      usage: '交给 Agent 调用 POST /mw/register，一次创建管理会话与全部工作会话',
+      ...result,
+    }, 'Agent 接入包邀请码已复制，15 分钟有效。对方一次注册将获得管理会话与各工作会话的独立凭据。'),
+  });
 
   const controls = make('div', '', 'actions');
   controls.append(

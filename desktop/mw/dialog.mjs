@@ -2,7 +2,7 @@ import { $, make, btn } from './dom.mjs';
 import { call } from './api.mjs';
 import { app } from './app-state.mjs';
 
-export function fields(title, definitions, submit, { values = {}, submitLabel = '确认' } = {}) {
+export function fields(title, definitions, submit, { values = {}, submitLabel = '确认', afterSubmit = null } = {}) {
   const dialog = $('mwDialog');
   const form = $('mwForm');
   $('mwDialogTitle').textContent = title;
@@ -94,8 +94,9 @@ export function fields(title, definitions, submit, { values = {}, submitLabel = 
       const data = Object.fromEntries(formData);
       for (const [name, editor] of markdown) data[name] = editor.value;
       for (const name of multiple) data[name] = formData.getAll(name);
-      await submit(data);
+      const result = await submit(data);
       dialog.close();
+      afterSubmit?.(result);
     } catch (error) {
       feedback.hidden = false;
       feedback.textContent = error.message;
