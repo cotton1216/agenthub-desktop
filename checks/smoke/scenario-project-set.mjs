@@ -324,6 +324,23 @@ async function runAgentSessionsPage(ctx) {
     const tabs=document.querySelector('.mw-agent-type-tabs');
     return getComputedStyle(list).overflowY==='auto' && getComputedStyle(detail).overflowY==='auto' && !list.contains(head) && !list.contains(tabs);
   })()`), true, 'Agent 会话页固定页头与类型标签、列表与详情独立滚动');
+  assert.equal(await run(`(() => {
+    const bar=document.querySelector('.mw-agent-session-toolbar');
+    const tabs=bar?.querySelector('.mw-agent-type-tabs');
+    const search=bar?.querySelector('.mw-agent-session-search');
+    const pinned=bar?.querySelector('.mw-agent-session-pinned-filter');
+    const auto=bar?.querySelector('.mw-agent-session-autosync');
+    if (!tabs || !search || !pinned || !auto) return false;
+    const boxes=[tabs, search, pinned, auto].map(el=>el.getBoundingClientRect());
+    const centers=boxes.map(r=>r.top + r.height/2);
+    return Math.max(...centers)-Math.min(...centers)<4
+      && Math.max(...boxes.map(r=>r.bottom))-Math.min(...boxes.map(r=>r.top))<40
+      && Math.max(...boxes.map(r=>r.bottom))>Math.min(...boxes.map(r=>r.top))
+      && tabs.firstElementChild?.classList.contains('mw-agent-type-tab');
+  })()`), true, '类型标签、搜索框、只看置顶与自动更新收敛在同一行');
+  assert.equal(await run("document.querySelector('.mw-agent-sessions-note').hidden"), true, '状态说明不再单独占一行');
+  assert.match(await run("document.querySelector('.mw-agent-sessions-page .mw-index-stats > span:last-child').title"), /本地会话表 3 条/, '同步统计悬停提示保留本地会话表与最近更新信息');
+  if (ctx.screenshot) await ctx.screenshot('docs/修复记录/assets/20261225-agent-sessions-filter-row.png');
   assert.equal(await run("document.querySelectorAll('.mw-agent-session-composer textarea.mw-agent-session-input').length"), 1, '会话详情底部提供直接通信输入框');
   assert.equal(await run("getComputedStyle(document.querySelector('.mw-agent-session-composer')).position"), 'sticky');
 

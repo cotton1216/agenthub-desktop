@@ -127,6 +127,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
   let refreshingHistory = null;
   let filtering = false;
   let filterSeq = 0;
+  let statusNote = '';
   const page = make('section', '', 'mw-index-page mw-agent-sessions-page');
   const headerHost = make('div');
   const typeTabs = make('div', '', 'mw-agent-type-tabs');
@@ -147,12 +148,12 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     opt.value = String(value);
     autoSyncSelect.append(opt);
   }
-  toolbar.append(searchInput, pinFilterLabel, autoSyncSelect);
   typeTabs.setAttribute('role', 'tablist');
   typeTabs.setAttribute('aria-label', 'Agent 类型筛选');
+  toolbar.append(typeTabs, searchInput, pinFilterLabel, autoSyncSelect);
   const noteHost = make('p', '', 'mw-agent-sessions-note');
   const body = make('div', '', 'mw-agent-sessions-body');
-  page.append(headerHost, typeTabs, toolbar, noteHost, body);
+  page.append(headerHost, toolbar, noteHost, body);
   const handoffCtrl = createHandoffController({
     onDone: () => {
       window.dispatchEvent(new Event('mw-notices-changed'));
@@ -624,15 +625,20 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     const oldNearBottom = !oldDetail || (oldDetail.scrollHeight - oldDetail.clientHeight - oldDetailTop < 32);
     const scrollTop = oldList?.scrollTop ?? 0;
     body.replaceChildren();
-    noteHost.hidden = !state;
+    noteHost.hidden = true;
     if (!state) return;
-    noteHost.classList.toggle('is-warn', state.enabled && !state.directoryExists);
     autoSyncSelect.value = String(state.autoSyncMs ?? 60000);
     const noteParts = [state.enabled ? 'Codex 同步已开启' : 'Codex 同步已关闭', `本地会话表 ${state.totalSessions} 条`];
     if (state.lastAutoSyncAt) noteParts.push('最近更新：' + fmtShort(state.lastAutoSyncAt));
-    if (state.enabled && !state.directoryExists) noteParts.push('目录不存在');
+    const dirMissing = state.enabled && !state.directoryExists;
+    if (dirMissing) noteParts.push('目录不存在');
     noteParts.push('置顶优先展示', '同步结果见左侧「消息」列表');
-    noteHost.textContent = noteParts.join(' · ');
+    statusNote = noteParts.join(' · ');
+    noteHost.textContent = statusNote;
+    noteHost.classList.toggle('is-warn', dirMissing);
+    noteHost.hidden = !dirMissing;
+    const syncStat = headerHost.querySelector('.mw-index-stats > span:last-child');
+    if (syncStat) syncStat.title = statusNote;
 
     if (!state.enabled && !state.sessions.length) {
       body.append(onboarding(state, enableSync));

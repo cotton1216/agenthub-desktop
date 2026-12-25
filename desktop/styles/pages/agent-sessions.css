@@ -3,7 +3,7 @@
 }
 .mw-agent-sessions-note {
   flex-shrink: 0;
-  margin: 0 0 10px;
+  margin: 0 0 8px;
   color: var(--muted);
   font-size: 12px;
   overflow-wrap: anywhere;
@@ -366,14 +366,18 @@
   .mw-agent-message.is-assistant { margin-right: 0; }
 }
 .mw-agent-type-tabs {
-  flex-shrink: 0;
+  flex: 0 1 auto;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 6px;
-  margin: 2px 0 8px;
+  margin: 0;
 }
 .mw-agent-type-tab {
-  padding: 4px 13px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  padding: 5px 11px;
   border: 1px solid var(--line);
   border-radius: 99px;
   font-size: 12px;
@@ -499,29 +503,39 @@
   overflow-wrap: anywhere;
 }
 
-/* 本地会话搜索与自动更新工具条 */
+/* 类型筛选、本地会话搜索与自动更新合并为单行工具条 */
 .mw-agent-session-toolbar {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
-  margin: 8px 0 0;
+  margin: 0 0 8px;
 }
 .mw-agent-session-search {
-  flex: 1 1 240px;
-  min-width: 180px;
+  flex: 1 1 180px;
+  min-width: 140px;
+  height: 32px;
+  margin: 0;
+  padding: 4px 10px;
+  font-size: 13px;
 }
 .mw-agent-session-pinned-filter {
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  min-height: 32px;
+  margin: 0;
   color: var(--text-2);
   font-size: 13px;
+  font-weight: 400;
   white-space: nowrap;
   cursor: pointer;
 }
 .mw-agent-session-autosync {
-  margin-left: auto;
+  flex-shrink: 0;
+  margin-left: 0;
   min-height: 32px;
   padding: 0 10px;
   border: 1px solid var(--line);
