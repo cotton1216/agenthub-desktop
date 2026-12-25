@@ -1,5 +1,6 @@
 import { make, btn } from '../dom.mjs';
 import { call } from '../api.mjs';
+import { indexDocButton, indexPage, indexRow, indexStats } from '../components/index-list.mjs';
 import { app } from '../app-state.mjs';
 import { fields } from '../dialog.mjs';
 import { loadSpace, refreshButton } from '../space-actions.mjs';
@@ -16,30 +17,17 @@ function bindRoot() {
   });
 }
 
-function stat(label, value, cls = '') {
-  const item = make('span', '', cls);
-  item.append(document.createTextNode(label + ' '), make('strong', String(value)));
-  return item;
-}
-
 export function rulesPage() {
-  const box = make('section', '', 'mw-index-page mw-rules-page');
   const files = app.current.indexFiles ?? [];
   const nonEmpty = files.filter(file => file.state === 'ok').length;
   const empty = files.length - nonEmpty;
-
-  const stats = make('div', '', 'mw-index-stats');
-  stats.append(stat('索引文档', files.length), stat('非空', nonEmpty, 'is-ok'), stat('空', empty, 'is-empty'));
-
-  const title = make('div', '', 'bar mw-agents-head');
-  const heading = make('div', '', 'mw-agents-heading');
-  heading.append(make('h2', '规则索引'), stats);
-  const actions = make('div', '', 'actions');
-  actions.append(refreshButton());
-  title.append(heading, actions);
-
-  const list = make('div', '', 'mw-index-list');
-  box.append(title, list);
+  const stats = indexStats([['索引文档', files.length], ['非空', nonEmpty, 'is-ok'], ['空', empty, 'is-empty']]);
+  const { box, list } = indexPage({
+    title: '规则索引',
+    stats,
+    actions: [refreshButton()],
+    className: 'mw-rules-page',
+  });
 
   if (!app.current.root) {
     list.append(make('p', '尚未绑定项目集根目录。', 'content muted'));
@@ -55,14 +43,15 @@ export function rulesPage() {
   }
 
   for (const file of files) {
-    const row = make('article', '', 'mw-index-row mw-rule-row');
-    const pathLabel = make('p', file.relative, 'content');
+    const state = file.state === 'ok' ? 'ok' : file.state;
     const tag = make('span', file.state === 'ok' ? 'Markdown' : (stateLabel[file.state] ?? '不可读取'), 'mw-index-tag');
-    if (file.state !== 'ok') tag.classList.add('is-empty');
-    const open = btn('打开', () => openIndex(file.relative));
-    if (file.state === 'invalid') open.disabled = true;
-    row.append(pathLabel, tag, open);
-    list.append(row);
+    if (state !== 'ok') tag.classList.add('is-empty');
+    const open = indexDocButton('打开', () => openIndex(file.relative), {
+      state,
+      title: { empty: '文件为空，仍可打开编辑', invalid: '文件不可读取' }[state] ?? '',
+    });
+    if (state === 'invalid') open.disabled = true;
+    list.append(indexRow({ label: file.relative, action: open, trailing: tag, className: 'mw-rule-row' }));
   }
   return box;
 }

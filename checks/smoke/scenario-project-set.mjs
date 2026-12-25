@@ -137,6 +137,7 @@ export async function runProjectSetScenario(ctx) {
 
 async function runRulesIndexPage(ctx) {
   const { root, run, wait, input, click, mwButton, mwText, hover, moveMouse } = ctx;
+  const agentsRowShape = await run("[...document.querySelector('.mw-index-row').children].map(el=>el.tagName).join(',')");
   await mwButton('规则索引');
   await wait(() => run("document.querySelector('.mw-rules-page') !== null"));
   assert.match(await mwText(), /规则索引/);
@@ -144,10 +145,17 @@ async function runRulesIndexPage(ctx) {
   assert.equal(await run("document.querySelectorAll('.mw-rule-row').length"), 4);
   assert.deepEqual(await run("[...document.querySelectorAll('.mw-rule-row')].map(row=>row.children[0].textContent)"),
     ['index.md', 'index/repos.md', 'index/sub/guide.md', 'index/tasks.md']);
+  assert.deepEqual(await run("[...document.querySelectorAll('.mw-rule-row')].map(row=>[...row.children].map(el=>el.tagName).join(','))"),
+    Array(4).fill(agentsRowShape), '规则索引行与 Agents 列表行结构一致');
+  assert.equal(agentsRowShape, 'P,BUTTON,SPAN');
+  assert.equal(await run("document.querySelectorAll('.mw-rule-row')[0].children[1].textContent"), '打开');
+  assert.equal(await run("document.querySelectorAll('.mw-rule-row')[0].children[2].classList.contains('mw-index-tag')"), true);
   const statsText = await run("document.querySelector('.mw-index-stats').innerText");
   assert.match(statsText, /索引文档\s*4/);
   assert.match(statsText, /非空\s*3/);
   assert.match(statsText, /空\s*1/);
+  assert.equal(await run("document.querySelectorAll('.mw-rule-row')[3].children[1].classList.contains('is-empty')"), true);
+  assert.equal(await run("getComputedStyle(document.querySelectorAll('.mw-rule-row')[3].children[1]).borderStyle"), 'dashed', '空文件打开按钮与 Agents 空文件按钮同样使用暖色虚线');
   assert.equal(await run("document.querySelectorAll('.mw-rule-row')[3].querySelector('.mw-index-tag').textContent"), '空文件');
   assert.equal(await run("document.querySelectorAll('.mw-rule-row')[3].querySelector('.mw-index-tag').classList.contains('is-empty')"), true);
   assert.notEqual(

@@ -4,6 +4,7 @@ import { app } from '../app-state.mjs';
 import { fields } from '../dialog.mjs';
 import { update, refreshButton } from '../space-actions.mjs';
 import { openAgents } from '../agents.mjs';
+import { indexDocButton, indexPage, indexRow, indexStats } from '../components/index-list.mjs';
 import { render } from '../router.mjs';
 
 function scanIndex(path) {
@@ -26,41 +27,27 @@ function scanIndex(path) {
 
 function docButton(path, isRoot = false) {
   const state = app.current.agentFiles?.[path] ?? 'missing';
-  const doc = btn('AGENTS.md', () => openAgents(isRoot ? undefined : path));
+  const doc = indexDocButton('AGENTS.md', () => openAgents(isRoot ? undefined : path), {
+    state,
+    title: { missing: '尚未创建 AGENTS.md', empty: 'AGENTS.md 为空文件', invalid: 'AGENTS.md 不可读取' }[state] ?? '',
+  });
   if (isRoot) doc.dataset.agentsRoot = 'true';
-  if (state !== 'ok') {
-    doc.classList.add('is-empty');
-    doc.dataset.agentsState = state;
-    doc.title = { missing: '尚未创建 AGENTS.md', empty: 'AGENTS.md 为空文件', invalid: 'AGENTS.md 不可读取' }[state] ?? '';
-  }
+  if (state !== 'ok') doc.dataset.agentsState = state;
   return doc;
 }
 
 export function showIndex() {
-  const box = make('section', '', 'mw-index-page');
   const entries = [
     ...(app.current.root ? [app.current.root] : []),
     ...app.current.directories.filter(path => path !== app.current.root),
   ];
   const nonEmpty = entries.filter(path => app.current.agentFiles?.[path] === 'ok').length;
   const empty = entries.length - nonEmpty;
-  const stats = make('div', '', 'mw-index-stats');
-  const stat = (label, value, cls = '') => {
-    const item = make('span', '', cls);
-    item.append(document.createTextNode(label + ' '), make('strong', String(value)));
-    return item;
-  };
-  stats.append(stat('扫描项目', entries.length), stat('非空', nonEmpty, 'is-ok'), stat('空', empty, 'is-empty'));
-
-  const title = make('div', '', 'bar mw-agents-head');
-  const heading = make('div', '', 'mw-agents-heading');
-  heading.append(make('h2', 'Agents 列表'), stats);
-  const actions = make('div', '', 'actions');
-  if (app.current.root) actions.append(btn('扫描根目录', () => scanIndex(app.current.root)));
-  actions.append(refreshButton());
-  title.append(heading, actions);
-  const list = make('div', '', 'mw-index-list');
-  box.append(title, list);
+  const stats = indexStats([['扫描项目', entries.length], ['非空', nonEmpty, 'is-ok'], ['空', empty, 'is-empty']]);
+  const actions = [];
+  if (app.current.root) actions.push(btn('扫描根目录', () => scanIndex(app.current.root)));
+  actions.push(refreshButton());
+  const { box, list } = indexPage({ title: 'Agents 列表', stats, actions });
 
   if (!app.current.root) {
     list.append(make('p', '尚未绑定项目集根目录。', 'content muted'));
@@ -70,14 +57,15 @@ export function showIndex() {
       render();
     })));
   } else {
-    const row = make('article', '', 'mw-index-row mw-index-root');
-    row.append(make('p', app.current.root, 'content'), docButton(app.current.root, true), make('span', '根目录', 'mw-index-tag'));
-    list.append(row);
+    list.append(indexRow({
+      label: app.current.root,
+      action: docButton(app.current.root, true),
+      trailing: make('span', '根目录', 'mw-index-tag'),
+      root: true,
+    }));
   }
 
   for (const path of app.current.directories) {
-    const row = make('article', '', 'mw-index-row');
-    const label = make('p', path, 'content');
     const more = make('details', '', 'mw-index-more');
     const summary = make('summary', '更多');
     summary.setAttribute('aria-label', '更多操作：' + path);
@@ -94,8 +82,7 @@ export function showIndex() {
       if (event.target.closest('button')) more.open = false;
     });
     more.append(summary, buttons);
-    row.append(label, docButton(path), more);
-    list.append(row);
+    list.append(indexRow({ label: path, action: docButton(path), trailing: more }));
   }
   if (app.current.goal) {
     const legacy = make('details');
