@@ -1,0 +1,61 @@
+.mw-master {
+  display: flex;
+  justify-content: center;
+  padding-top: 8px;
+}
+.mw-flow {
+  text-align: center;
+  color: #576581;
+  padding: 10px 0 2px;
+}
+.mw-workers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+  gap: 8px;
+}
+.mw-master button {
+  min-width: min(100%, 230px);
+  background: #e9efff;
+}
+
+.mw-session small { display: block; color: #465877; }
+
+.mw-handoffs {
+  align-items: center;
+  color: #864b0c;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.mw-handoffs button {
+  background: #fff6e7;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.mw-node {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 8px;
+  background: #f8faff;
+}
+.mw-node .mw-session { width: 100%; }
+.mw-node-actions { justify-content: center; margin-top: 6px; }
+.mw-node-actions button { font-size: 12px; padding: 4px 8px; }
+
+.mw-team {
+  margin-top: 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 12px;
+}
+.mw-team h3 { margin: 0 0 8px; font-size: 15px; }
+.mw-team .mw-master {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+  gap: 8px;
+  padding: 0;
+}
+.mw-team .mw-master button { min-width: 0; }
+.mw-team .mw-master .mw-session { background: #e9efff; }
+.mw-team .mw-flow { text-align: left; padding: 8px 0 0; }

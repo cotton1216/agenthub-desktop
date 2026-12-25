@@ -1,0 +1,23 @@
+.mw-board-lane h3 { margin: 0 0 6px; font-size: 14px; }
+.mw-board {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(145px, 1fr));
+  gap: 10px;
+  overflow: auto;
+  margin: 12px 0;
+}
+.mw-board-lane {
+  background: #f4f6fa;
+  border: 1px solid var(--line);
+  padding: 10px;
+  min-width: 0;
+  border-radius: 8px;
+}
+.mw-board-lane button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  overflow-wrap: anywhere;
+  margin-top: 6px;
+}
+.mw-board-lane small { display: block; color: #596781; }

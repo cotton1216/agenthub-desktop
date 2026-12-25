@@ -1,0 +1,39 @@
+#mwTree button[aria-current=true] {
+  background: #e9efff;
+  border-color: #90a5eb;
+}
+
+.app-header > .app-nav { margin-left: auto; }
+.app-space-switch {
+  margin-left: auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.app-space-switch #mwNew { white-space: nowrap; flex-shrink: 0; }
+.app-space-switch label {
+  margin: 0;
+  white-space: nowrap;
+  color: #576581;
+}
+#mwSpaces {
+  min-width: 0;
+  width: clamp(125px, 20vw, 270px);
+  padding: 7px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: white;
+  color: inherit;
+  font: inherit;
+}
+
+@media (max-width: 760px) {
+  .app-header .app-subtitle { display: none; }
+}
+
+#mwMenu { margin-bottom: 16px; }
+#mwTree summary { cursor: pointer; overflow-wrap: anywhere; }
+#mwTree button { margin: 4px 0; max-width: 100%; }
+.mw-tree-project { margin: 6px 0 6px 10px; }
+.mw-tree-project button { margin-left: 8px !important; }

@@ -1,0 +1,27 @@
+.mw-index-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 6px 8px;
+  align-items: start;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+.mw-index-row > p { margin: 3px 0 0; }
+.mw-index-row button,
+.mw-index-more summary {
+  font-size: 12px;
+  padding: 3px 8px;
+}
+.mw-index-more summary {
+  cursor: pointer;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  white-space: nowrap;
+}
+.mw-index-commands {
+  display: flex;
+  margin-top: 4px;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}

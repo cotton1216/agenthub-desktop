@@ -1,0 +1,71 @@
+import { make, btn } from '../dom.mjs';
+import { call, run, notify } from '../api.mjs';
+import { app } from '../app-state.mjs';
+import { fields } from '../dialog.mjs';
+import { update } from '../space-actions.mjs';
+import { openAgents } from '../agents.mjs';
+
+function scanIndex(path) {
+  return run(async () => {
+    const result = await call('mwScan', { id: app.current.id, path });
+    const paths = result.paths.filter(dir => !app.current.directories.includes(dir)).slice(0, 100);
+    const note = result.truncated || result.paths.length > 100
+      ? '扫描达到范围上限，可以再指定一级目录。'
+      : '仅检查浅层 Git 项目，不写入文件。';
+    if (!paths.length) {
+      notify('没有发现新的 Git 项目。' + note);
+      return;
+    }
+    fields('确认加入项目索引', [['paths', note, { paths }]], async data => {
+      if (!data.paths.length) throw Error('请至少勾选一项。');
+      await update('mwIndex', data);
+    }, { submitLabel: '加入索引' });
+  });
+}
+
+export function showIndex() {
+  const box = make('section');
+  const title = make('div', '', 'bar');
+  const actions = make('div', '', 'actions');
+  if (app.current.root) actions.append(btn('扫描根目录', () => scanIndex(app.current.root)));
+  actions.append(btn('＋ 选择本机项目', () => run(async () => {
+    const path = await call('chooseWorkspace');
+    if (path) await update('mwIndex', { paths: [path] });
+  })));
+  title.append(make('h2', '本机项目索引'), actions);
+  box.append(title, make('p', app.current.root ?? '尚未绑定项目集根目录。', 'content muted'));
+  if (!app.current.root) {
+    box.append(btn('绑定根目录', () => fields('绑定项目集根目录', [['root', '选择一个本机根目录', 'root']], data => update('mwSetRoot', data))));
+  } else {
+    box.append(btn('查看 / 编辑 AGENTS.md', () => openAgents()));
+  }
+
+  for (const path of app.current.directories) {
+    const row = make('article', '', 'mw-index-row');
+    const label = make('p', path, 'content');
+    const more = make('details', '', 'mw-index-more');
+    const summary = make('summary', '更多');
+    summary.setAttribute('aria-label', '更多操作：' + path);
+    const buttons = make('div', '', 'mw-index-commands');
+    buttons.append(
+      btn('扫描此索引目录', () => scanIndex(path)),
+      btn('更换路径', () => run(async () => {
+        const next = await call('chooseWorkspace');
+        if (next) await update('mwIndex', { old: path, paths: [next] });
+      })),
+      btn('移出索引', () => fields('从索引移除：' + path, [], () => update('mwIndex', { old: path, paths: [] }), { submitLabel: '仅移除索引' })),
+    );
+    buttons.addEventListener('click', event => {
+      if (event.target.closest('button')) more.open = false;
+    });
+    more.append(summary, buttons);
+    row.append(label, btn('AGENTS.md', () => openAgents(path)), more);
+    box.append(row);
+  }
+  if (app.current.goal) {
+    const legacy = make('details');
+    legacy.append(make('summary', '查看创建时的历史需求'), make('p', app.current.goal, 'content'));
+    box.append(legacy);
+  }
+  return box;
+}

@@ -1,0 +1,7 @@
+.mw-demand {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.mw-demand h3 { margin: 0 0 6px; font-size: 14px; }

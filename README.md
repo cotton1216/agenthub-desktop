@@ -88,7 +88,7 @@ npm run desktop
 
 - 组件入口：`desktop/components/markdown-editor.mjs`；样式：`desktop/components/markdown-editor.css`。桌面页面引入 `desktop/generated/markdown-editor.js` 和组件样式，使用 `<markdown-editor editor-label="文档标题"></markdown-editor>`。
 - 接口：通过 `element.value` 传入并获取 Markdown 字符串，监听冒泡 `input` 更新业务状态；`element.readOnly` 控制编辑锁。组件不依赖 AgentHub IPC、文件名、文件路径或保存接口；业务页面负责文件读写、冲突处理与退出确认。
-- `npm run desktop` 和 `npm run test:desktop` 会先打包组件；生成物不入库。可单独运行 `npm run build:editor`。未经修改不会重写原始 Markdown；实际可视化编辑后，部分 Markdown 的标记写法可能由序列化器规范化。
+- `npm run desktop` 和 `npm run test:desktop` 会先打包组件与桌面前端；生成物不入库。可单独运行 `npm run build:editor` 或 `npm run build:app`。未经修改不会重写原始 Markdown；实际可视化编辑后，部分 Markdown 的标记写法可能由序列化器规范化。
 
 ## 需求驱动与本机项目索引
 
@@ -122,3 +122,11 @@ npm run desktop
 | `POST /mw/inbox/ack` | `{seq}` 确认自己的这条提及已收到；重复确认不重写时间。 |
 
 当前只有本机数据库与 loopback API；不含账户同步、手机端、远端推送或自动重试策略。
+
+
+## 桌面界面结构
+
+- `desktop/mw/`：项目集工作台的前端源码，按职责拆分。`main.mjs` 只做启动与全局切换，`shell.mjs` 负责应用壳与导航，`app-state.mjs`、`api.mjs`、`dialog.mjs`、`agents.mjs`、`chat.mjs` 分别承载共享状态、接口调用、弹窗、AGENTS 编辑器和点对点会话。
+- `desktop/mw/pages/`：每个导航页一个模块（需求与交付、会话、任务看板、WBS / WP、Agent 团队、项目索引）。
+- `desktop/styles/`：`tokens.css` 放设计变量，`base.css` 放基础元素，`components.css` 放通用组件，`layout.css` 放应用外壳，`pages/` 放各页面样式。
+- 源码由 esbuild 打包到 `desktop/generated/mw.js`，`desktop/index.html` 只引用生成物；改动 `desktop/mw/` 后运行 `npm run build:app` 或直接 `npm run desktop`。

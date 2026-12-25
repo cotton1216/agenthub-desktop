@@ -1,0 +1,21 @@
+.mw-session,
+.mw-wp { overflow-wrap: anywhere; }
+
+.mw-plan {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.mw-tree { padding-left: 19px; margin: 10px 0; }
+.mw-tree li { overflow-wrap: anywhere; }
+.mw-wp {
+  display: block;
+  margin: 6px 0;
+  text-align: left;
+}
+
+@media (max-width: 960px) {
+  .mw-plan { grid-template-columns: 1fr; }
+}

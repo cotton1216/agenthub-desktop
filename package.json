@@ -11,8 +11,10 @@
     "desktop": "electron .",
     "test:desktop": "node checks/desktop-smoke.mjs",
     "build:editor": "esbuild desktop/components/markdown-editor.mjs --bundle --platform=browser --format=iife --outfile=desktop/generated/markdown-editor.js",
-    "predesktop": "npm run build:editor",
-    "pretest:desktop": "npm run build:editor"
+    "predesktop": "npm run build",
+    "pretest:desktop": "npm run build",
+    "build:app": "esbuild desktop/mw/main.mjs --bundle --platform=browser --format=iife --outfile=desktop/generated/mw.js",
+    "build": "npm run build:editor && npm run build:app"
   },
   "devDependencies": {
     "electron": "44.7.0",
