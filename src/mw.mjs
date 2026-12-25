@@ -1,5 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
+import { projectRoot } from './project-root.mjs';
 import { Fault, required } from './store.mjs';
 
 export function openMw(filename) {
@@ -9,6 +11,7 @@ export function openMw(filename) {
     PRAGMA foreign_keys=ON;
     PRAGMA busy_timeout=3000;
     CREATE TABLE IF NOT EXISTS mw_space(id TEXT PRIMARY KEY,name TEXT NOT NULL,goal TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS mw_root(space TEXT PRIMARY KEY REFERENCES mw_space(id),path TEXT NOT NULL UNIQUE);
     CREATE TABLE IF NOT EXISTS mw_session(
       id TEXT PRIMARY KEY,space TEXT NOT NULL REFERENCES mw_space(id),kind TEXT NOT NULL CHECK(kind IN ('master','worker')),
       name TEXT NOT NULL,agent TEXT NOT NULL,UNIQUE(space,name)
@@ -42,7 +45,14 @@ export function openMw(filename) {
   const write=(sql,...args)=>db.prepare(sql).run(...args);
   const tx=fn=>{db.exec('BEGIN IMMEDIATE');try{const r=fn();db.exec('COMMIT');return r;}catch(e){db.exec('ROLLBACK');throw e;}};
   const missing=()=>new Fault(404,'对象不存在或不在当前项目集');
-  const space=id=>one('SELECT * FROM mw_space WHERE id=?',id ?? null) ?? (()=>{throw missing();})();
+  const space=id=>one('SELECT s.*,r.path AS root FROM mw_space s LEFT JOIN mw_root r ON s.id=r.space WHERE s.id=?',id ?? null) ?? (()=>{throw missing();})();
+  const bindRoot=(id,path)=>{
+    const item=space(id);
+    if(item.root)throw new Fault(409,'项目集已绑定根目录');
+    const root=projectRoot(path);
+    if(one('SELECT space FROM mw_root WHERE path=?',root))throw new Fault(409,'该根目录已绑定其他项目集');
+    write('INSERT INTO mw_root VALUES (?,?)',id,root);
+  };
   const addWbs=(id,parent,title)=>{
     if (parent && !one('SELECT id FROM mw_wbs WHERE id=? AND space=?',parent,id)) throw missing();
     const key=randomUUID();
@@ -70,10 +80,12 @@ export function openMw(filename) {
       return tx(()=>{
         const id=randomUUID();
         write('INSERT INTO mw_space VALUES (?,?,?)',id,required(data?.name,'项目集名称'),required(data?.goal,'项目集目标',2000));
+        bindRoot(id,data?.root);
         write("INSERT INTO mw_session VALUES (?,?,'master',?,?)",randomUUID(),id,required(data?.master,'主会话名称'),required(data?.agent,'主 Agent',60));
         return snapshot(id);
       });
     },
+    root(data) {return tx(()=>{bindRoot(data?.id,data?.root);return snapshot(data.id);});},
     directory(id,path) {space(id);write('INSERT OR IGNORE INTO mw_directory VALUES (?,?)',id,path);return snapshot(id);},
     worker(data) {
       const {id}=space(data?.id);
@@ -108,7 +120,8 @@ export function openMw(filename) {
     identity(actor) {
       const user=one('SELECT * FROM mw_session WHERE id=?',actor);
       if(!user) throw new Fault(401,'会话凭据未绑定有效会话');
-      return {user,
+      const item=space(user.space);
+      return {user,project:{id:item.id,name:item.name,root:item.root,agentsPath:item.root?join(item.root,'AGENTS.md'):null},
         peers:all("SELECT id,name,agent,kind FROM mw_session WHERE space=? AND id<>? AND (kind='master' OR ?='master') ORDER BY rowid",
           user.space,user.id,user.kind),
         wp:all('SELECT * FROM mw_wp WHERE space=? AND (owner=? OR target=?) ORDER BY rowid',user.space,user.id,user.id)};

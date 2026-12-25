@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { realpath, stat } from 'node:fs/promises';
 import { dirname, resolve, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { projectRoot, readAgents, saveAgents } from '../src/project-root.mjs';
 import { openMw } from '../src/mw.mjs';
 import { openManual } from '../src/manual.mjs';
 import { doubaoPrompt, findDoubao, runDoubao } from '../src/doubao.mjs';
@@ -41,11 +42,27 @@ else {
       if (task.state !== 'ready') throw new Fault(409,'当前阶段不能自动派发');
       return {id, revision:task.revision, workspace:task.workspace, runRoot, prompt:doubaoPrompt(store.card(id,false))};
     };
+    const projectContext=item=>{
+      if(!item.root)throw new Fault(409,'请先绑定项目集根目录');
+      if(projectRoot(item.root)!==item.root)throw new Fault(409,'根目录已被替换为链接');
+      return [
+        '项目集根目录（本机）：'+JSON.stringify(item.root),
+        '优先在本机读取根目录 AGENTS.md：'+JSON.stringify(join(item.root,'AGENTS.md')),
+        '如任务涉及子仓，继续遵循该仓的 AGENTS.md 和明确分配的工作树；根目录不是写入授权。'
+      ];
+    };
     const actions = {
+      mwChooseRoot:async ()=>{
+        const result=await dialog.showOpenDialog(win,{title:'选择项目集根目录',properties:['openDirectory']});
+        return result.canceled?null:projectRoot(result.filePaths[0]);
+      },
+      mwSetRoot:data=>mw.root(data),
+      mwReadAgents:id=>readAgents(mw.get(id).root),
+      mwSaveAgents:data=>saveAgents(mw.get(data.id).root,data),
       mwCopyBrief:id=>{
         const item=mw.get(id);
         clipboard.writeText([
-          '# 项目集需求拆解｜'+item.name,'目标：'+item.goal,
+          '# 项目集需求拆解｜'+item.name,'目标：'+item.goal,...projectContext(item),
           '请分析需求并拆成多层 WBS 与可派发的 WP，明确每个 WP 的范围与可独立验收标准。仅返回 JSON；不要执行任务或修改仓库。',
           '格式：{"wbs":[{"title":"WBS 名称","children":[],"wp":[{"title":"WP 标题","scope":"工作范围","criteria":"验收标准"}]}]}'
         ].join('\n'));
@@ -63,7 +80,7 @@ else {
         clipboard.writeText([
           '# '+item.name+'｜'+wp.title, 'WP：'+wp.id,'接收会话：'+recipient.name+' · '+recipient.agent,
           wp.target?'类型：接手邀请，请先确认接手；复制不等于完成交接。':'类型：执行任务卡；请回传进展、结果和验收证据。',
-          '工作范围：'+wp.scope,'验收标准：'+wp.criteria,
+          ...projectContext(item),'工作范围：'+wp.scope,'验收标准：'+wp.criteria,
           ...(note?['交接说明：'+note]:[])
         ].join('\n'));
         return true;

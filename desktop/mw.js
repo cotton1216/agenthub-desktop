@@ -99,21 +99,75 @@
   async function run(fn) {if(busy)return;busy=true;notify('');try{await fn();}catch(e){notify(e.message);}finally{busy=false;}}
   const session=id=>current.sessions.find(s=>s.id===id);
   const master=()=>current.sessions.find(s=>s.kind==='master');
+  const agentsDialog=$('agentsDialog'),agentsText=$('agentsText'),agentsSave=$('agentsSave');
+  let agentsFile;
+  function agentsStatus(message) {
+    const status=$('agentsStatus');
+    status.hidden=!message;status.textContent=message;
+  }
+  function loadAgents(id,file) {
+    agentsFile={...file,id};
+    $('agentsPath').textContent=file.path;
+    agentsText.value=file.text;
+    agentsFile.editorText=agentsText.value;
+    $('agentsDiscard').hidden=true;
+    agentsSave.disabled=file.revision!==null;
+    agentsSave.textContent=file.revision===null?'创建 AGENTS.md':'保存到原文件';
+    agentsStatus(file.revision===null?'根目录尚无 AGENTS.md。点击「创建」后才写入磁盘。':'');
+  }
+  async function openAgents() {
+    const id=current.id;
+    loadAgents(id,await call('mwReadAgents',id));
+    agentsDialog.showModal();
+  }
+  agentsText.oninput=()=>{
+    agentsSave.disabled=agentsFile.revision!==null && agentsText.value===agentsFile.editorText;
+    $('agentsDiscard').hidden=true;
+  };
+  agentsSave.onclick=async()=>{
+    if(agentsSave.disabled)return;
+    agentsSave.disabled=true;agentsText.readOnly=true;
+    try{
+      const {id,revision,text:original}=agentsFile;
+      const text=original.includes('\r\n')&&!original.replaceAll('\r\n','').includes('\n')
+        ?agentsText.value.replaceAll('\n','\r\n'):agentsText.value;
+      loadAgents(id,await call('mwSaveAgents',{id,revision,text}));
+      agentsStatus('已保存到本机原文件。');
+    }catch(e){agentsStatus(e.message);agentsSave.disabled=false;}
+    finally{agentsText.readOnly=false;}
+  };
+  function closeAgents(){
+    if(agentsText.readOnly)return;
+    if(agentsText.value!==agentsFile.editorText){
+      $('agentsDiscard').hidden=false;
+      agentsStatus('还有未保存的更改，可继续编辑、保存或主动放弃。');
+    }else agentsDialog.close();
+  }
+  $('agentsClose').onclick=closeAgents;
+  $('agentsDiscard').onclick=()=>{if(!agentsText.readOnly)agentsDialog.close();};
+  agentsDialog.oncancel=e=>{e.preventDefault();closeAgents();};
   function fields(title,definitions,submit) {
     $('mwDialogTitle').textContent=title;
     const feedback=make('p','','notice');feedback.hidden=true;feedback.setAttribute('role','status');
     form.replaceChildren(feedback);
     for(const [name,label,options] of definitions) {
-      const field=make('label',label,options==='long'?'mw-long':'');
+      const field=make('label',label,['long','root'].includes(options)?'mw-long':'');
       let control;
       if(Array.isArray(options)){
         control=make('select');
         for(const [v,t] of options){const op=make('option',t);op.value=v;control.append(op);}
       }else if(options==='long') {
         control=make('textarea');control.rows=4;control.maxLength=name==='text'?80000:3000;
+      }else if(options==='root'){
+        control=make('input');control.readOnly=true;control.placeholder='尚未选择根目录';
       }else{control=make('input');control.maxLength=120;}
       control.name=name;control.required=!Array.isArray(options);
-      field.append(control);form.append(field);
+      field.append(control);
+      if(options==='root')field.append(btn('选择根目录…',async()=>{
+        try{const path=await call('mwChooseRoot');if(path)control.value=path;}
+        catch(e){feedback.hidden=false;feedback.textContent=e.message;}
+      }));
+      form.append(field);
     }
     const save=make('button','确认');save.type='submit';$('mwFooter').replaceChildren(save);save.setAttribute('form','mwForm');
     form.onsubmit=async event=>{
@@ -136,7 +190,7 @@
     render();
   }
   function createSpace() {
-    fields('新建项目集空间',[['name','项目集名称'],['goal','需求与目标','long'],['master','Master 主会话名'],['agent','Master 所用 Agent（如 Codex）']],async data=>{
+    fields('新建项目集空间',[['name','项目集名称'],['root','项目集根目录（本机必选）','root'],['goal','需求与目标','long'],['master','Master 主会话名'],['agent','Master 所用 Agent（如 Codex）']],async data=>{
       current=await call('mwCreate',data);filter=null;selected=null;await refresh();
     });
   }
@@ -314,6 +368,14 @@
     const head=make('div','','bar');
     head.append(make('h1',current.name),make('span','本机记录 · 人工确认','badge'));
     const intro=make('section');intro.append(make('p',current.goal,'content'));
+    const root=make('div','','mw-root');
+    const rootBar=make('div','','bar');
+    rootBar.append(make('h2','项目集根目录'),current.root?
+      btn('查看 / 编辑 AGENTS.md',()=>run(openAgents)):
+      btn('绑定根目录',()=>fields('绑定现有项目集根目录',[['root','选择一个本机根目录','root']],data=>update('mwSetRoot',data))));
+    root.append(rootBar,make('p',current.root||'此项目集尚未绑定本机根目录；任务和历史已保留。','content muted'));
+    if(current.root)root.append(make('p','Master、Worker 从这里找到项目集规则；具体实施仍按任务指定的仓库或工作树。','muted'));
+    intro.append(root);
     intro.append(make('h2','关联的本机项目目录'),make('p',current.directories.join('\n')||'尚未关联目录','content muted'),
       btn('添加项目目录',()=>run(async()=>{const path=await call('chooseWorkspace');if(path)await update('mwDirectory',{path});})));
     body.replaceChildren(head,intro,graph(),inbox(),plan());

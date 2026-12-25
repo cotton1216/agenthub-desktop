@@ -1,20 +1,26 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openMw } from '../src/mw.mjs';
 
 test('项目集拆解、Master 自办、跨空间隔离与 Worker 接续持久化',()=>{
-  const home=mkdtempSync(join(tmpdir(),'hub-mw-'));
+  const home=realpathSync(mkdtempSync(join(tmpdir(),'hub-mw-')));
   const filename=join(home,'test.sqlite');
+  const root=mkdirSync(join(home,'root'),{recursive:true});
+  const other=mkdirSync(join(home,'other'),{recursive:true});
   let db=openMw(filename);
   try {
-    const initial=db.create({name:'项目集',goal:'交付示例',master:'主会话',agent:'Codex'});
+    const initial=db.create({root,name:'项目集',goal:'交付示例',master:'主会话',agent:'Codex'});
     const {id}=initial;
     const [master]=initial.sessions;
     assert.equal(master.kind,'master');
-    const foreign=db.create({name:'其他项目集',goal:'独立目标',master:'另一个主会话',agent:'Codex'});
+    assert.equal(db.identity(master.id).project.root,root);
+    assert.equal(db.identity(master.id).project.agentsPath,join(root,'AGENTS.md'));
+    assert.throws(()=>db.create({root,name:'重复',goal:'目标',master:'主',agent:'Codex'}),/已绑定/);
+    assert.throws(()=>db.create({name:'无根',goal:'目标',master:'主',agent:'Codex'}),/根目录/);
+    const foreign=db.create({root:other,name:'其他项目集',goal:'独立目标',master:'另一个主会话',agent:'Codex'});
     assert.throws(()=>db.worker({id,name:master.name,agent:'Codex'}),/同名/);
     db.directory(id,'/demo/web');
     db.directory(id,'/demo/api');

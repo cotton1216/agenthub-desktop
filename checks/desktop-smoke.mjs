@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { once } from 'node:events';
@@ -69,7 +69,28 @@ try {
   const mwText=()=>run("document.querySelector('#mwBody').innerText");
   assert.equal(await run("document.querySelector('#mwLayout').hidden"),false);
   await click('#mwNew');
-  await mwFill({name:'M/W 项目集样例',goal:'拆解虚构需求',master:'计划主会话',agent:'Codex'});
+  const root=await realpath(await mkdir(join(home,'mw-workspace'),{recursive:true}));
+  const agentsPath=join(root,'AGENTS.md');
+  await mwFill({root,name:'M/W 项目集样例',goal:'拆解虚构需求',master:'计划主会话',agent:'Codex'});
+  assert.match(await mwText(),/项目集根目录/);
+  await mwButton('查看 / 编辑 AGENTS.md');
+  await wait(()=>run("document.querySelector('#agentsDialog').open"));
+  await input('#agentsText','# 项目集规则\n从对应工作树实施。');
+  await click('#agentsSave');
+  await wait(()=>run("document.querySelector('#agentsStatus').textContent.includes('已保存')"));
+  assert.match(await readFile(agentsPath,'utf8'),/对应工作树/);
+  await click('#agentsClose');
+  await mwButton('查看 / 编辑 AGENTS.md');
+  await wait(()=>run("document.querySelector('#agentsDialog').open"));
+  await writeFile(agentsPath,'# 外部更新');
+  await run("document.querySelector('#agentsText').value='# 本机草稿';document.querySelector('#agentsText').dispatchEvent(new Event('input'))");
+  await click('#agentsSave');
+  await wait(()=>run("document.querySelector('#agentsStatus').textContent.includes('外部修改')"));
+  assert.equal(await readFile(agentsPath,'utf8'),'# 外部更新');
+  await click('#agentsClose');
+  assert.equal(await run("document.querySelector('#agentsDialog').open"),true);
+  await click('#agentsDiscard');
+  console.log('项目集根目录烟测通过：本机规则新建、磁盘写入及外部变更冲突保护');
   for(const [name,agent] of [['实现会话','豆包工作'],['接续会话','WorkBuddy']]) {
     await mwButton('＋ 登记 Worker');
     await mwFill({name,agent});
@@ -97,7 +118,9 @@ try {
     assert.equal(res.status,expected);
     return res.json();
   };
-  const {wp:[assigned]}=await request('/mw/me',workerKey);
+  const {wp:[assigned],project}=await request('/mw/me',workerKey);
+  assert.equal(project.root,root);
+  assert.equal(project.agentsPath,agentsPath);
   assert.equal(assigned.title,'样例 WP');
   await mwButton('向 Master 上报');
   await mwFill({phase:'进展',body:'第一轮：已核对样例 A'});

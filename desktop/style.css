@@ -35,3 +35,8 @@ dialog footer{padding:12px 20px;text-align:right;border-top:1px solid var(--line
 #mwChatForm{display:grid;grid-template-columns:minmax(110px,1fr) minmax(0,3fr) auto;gap:8px;align-items:start;text-align:left}
 #mwChatForm select{display:block;width:100%}#mwChatForm button{align-self:center}#mwChatStatus{grid-column:1/-1}
 @media(max-width:600px){#mwChatForm{grid-template-columns:1fr}}
+.mw-root{padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:#f8faff;margin:10px 0 12px}
+.mw-root .bar{flex-wrap:wrap}.mw-root button{margin-bottom:5px}
+#mwForm input[name=root]{margin-bottom:6px}
+#agentsDialog textarea{font-family:ui-monospace,monospace;min-height:150px}
+#agentsSave{background:var(--blue);color:white;margin-left:8px}
