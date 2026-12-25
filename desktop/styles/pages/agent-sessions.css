@@ -178,9 +178,97 @@
 }
 .mw-agent-message-head strong { color: #233457; }
 .mw-agent-message-body {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  min-width: 0;
   line-height: 1.6;
+}
+.mw-rich-text {
+  min-width: 0;
+  overflow-x: auto;
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+}
+.mw-rich-text > :first-child { margin-top: 0; }
+.mw-rich-text > :last-child { margin-bottom: 0; }
+.mw-rich-text p { margin: 0 0 8px; }
+.mw-rich-text h1,
+.mw-rich-text h2,
+.mw-rich-text h3,
+.mw-rich-text h4 {
+  margin: 12px 0 6px;
+  line-height: 1.35;
+}
+.mw-rich-text h1 { font-size: 18px; }
+.mw-rich-text h2 { font-size: 16px; }
+.mw-rich-text h3,
+.mw-rich-text h4 { font-size: 14px; }
+.mw-rich-text ul,
+.mw-rich-text ol {
+  margin: 6px 0 8px;
+  padding-left: 1.5em;
+}
+.mw-rich-text li + li { margin-top: 2px; }
+.mw-rich-text strong { font-weight: 600; }
+.mw-rich-text blockquote {
+  margin: 8px 0;
+  padding: 4px 10px;
+  border-left: 3px solid #b9cdf5;
+  border-radius: 0 6px 6px 0;
+  background: #f6f9ff;
+  color: #4b5a75;
+}
+.mw-rich-text code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: #eef2f8;
+  color: #243b6b;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: .92em;
+}
+.mw-rich-text pre {
+  margin: 8px 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  border: 1px solid #dbe3f0;
+  border-radius: 8px;
+  background: #f4f7fb;
+  line-height: 1.5;
+  white-space: pre;
+}
+.mw-rich-text pre code {
+  padding: 0;
+  background: transparent;
+  color: #1d2c47;
+  font-size: 12.5px;
+  white-space: pre;
+}
+.mw-rich-text table {
+  width: max-content;
+  max-width: 100%;
+  border-collapse: collapse;
+  margin: 8px 0;
+  font-size: 13px;
+}
+.mw-rich-text th,
+.mw-rich-text td {
+  border: 1px solid #dbe1ed;
+  padding: 5px 9px;
+  text-align: left;
+  vertical-align: top;
+}
+.mw-rich-text th {
+  background: #f3f7fd;
+  font-weight: 600;
+}
+.mw-rich-text hr {
+  margin: 10px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+.mw-rich-text .markdown-preview-link {
+  color: #2948a5;
+  text-decoration: underline;
+  text-decoration-style: dotted;
+  cursor: default;
 }
 
 .mw-agent-sessions-onboarding {

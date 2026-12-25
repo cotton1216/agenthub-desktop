@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { checkVisual, documentToMarkdown, markdownToDocument, renderMarkdownPreview, sourceValue } from '../desktop/components/markdown-format.mjs';
+import { renderMarkdownMessage } from '../desktop/components/markdown-preview.mjs';
 
 test('常用 Markdown 以结构编辑并序列化为等价 Markdown',()=>{
   const original='# 项目规范\n\n使用 **粗体** 与 *斜体*。\n\n- 第一项\n- 第二项\n\n> 注意\n\n```sh\necho example\n```';
@@ -44,4 +45,16 @@ test('只读预览显示表格，不生成活动链接、图片或原始 HTML',(
   assert.match(html,/<table>/);
   assert.match(html,/&lt;a href=/);
   assert.doesNotMatch(html,/<(?:a|img)\b/);
+});
+
+test('会话消息富文本保留换行，同时禁用活动链接、图片与原始 HTML',()=>{
+  const html=renderMarkdownMessage('**粗体**\n下一行\n\n- 列表项\n\n[链接](https://example.com)\n\n<script>alert(1)</script>\n\n![图](https://example.com/p.png)\n\n| A |\n| --- |\n| 1 |');
+  assert.match(html,/<strong>粗体<\/strong>/);
+  assert.match(html,/<br>/);
+  assert.match(html,/<li>列表项<\/li>/);
+  assert.match(html,/<table>/);
+  assert.match(html,/&lt;script&gt;/);
+  assert.match(html,/markdown-preview-link/);
+  assert.match(html,/图片：图/);
+  assert.doesNotMatch(html,/<(?:a|img|script)\b/);
 });

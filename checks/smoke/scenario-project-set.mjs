@@ -163,6 +163,21 @@ async function runAgentSessionsPage(ctx) {
   assert.match(transcript, /Codex/);
   assert.match(transcript, /\[已隐藏\]/);
   assert.doesNotMatch(transcript, /smoke-secret-token-1234567890|开发系统指令不应同步|tool-secret/);
+  assert.deepEqual(await run(`(()=>{
+    const body=document.querySelector('.mw-agent-message.is-assistant .mw-agent-message-body');
+    return {
+      strong: [...body.querySelectorAll('strong')].map(el=>el.textContent),
+      items: [...body.querySelectorAll('li')].map(el=>el.textContent),
+      headers: [...body.querySelectorAll('th')].map(el=>el.textContent),
+      links: [...body.querySelectorAll('.markdown-preview-link')].map(el=>el.textContent),
+      code: body.querySelector('code')?.textContent,
+      breaks: body.querySelectorAll('br').length,
+      linksAsAnchors: body.querySelectorAll('a').length,
+      images: body.querySelectorAll('img').length,
+      scripts: body.querySelectorAll('script').length,
+      escapedRawHtml: body.textContent.includes('<script>raw-html</script>'),
+    };
+  })()`), { strong: ['已完成'], items: ['只读展示', '脱敏处理'], headers: ['项', '状态'], links: ['详情'], code: 'code', breaks: 1, linksAsAnchors: 0, images: 0, scripts: 0, escapedRawHtml: true }, '会话正文按只读 Markdown 富文本渲染且不执行原始 HTML');
   assert.equal(await run("document.querySelectorAll('.mw-agent-message textarea, .mw-agent-message input, .mw-agent-message button, .mw-agent-message [contenteditable]').length"), 0, '会话详情只读');
   assert.equal(await run(`(()=>{
     const list=document.querySelector('.mw-agent-session-list-pane');

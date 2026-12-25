@@ -3,6 +3,7 @@ import { call, notify, run } from '../api.mjs';
 import { app } from '../app-state.mjs';
 import { fields } from '../dialog.mjs';
 import { indexHeader, indexStats } from '../components/index-list.mjs';
+import { renderRichText } from '../components/rich-text.mjs';
 
 const providerLabel = 'Codex';
 
@@ -68,8 +69,7 @@ function sessionDetail(detail) {
     const metaLine = make('div', '', 'mw-agent-message-head');
     metaLine.append(make('strong', message.role === 'user' ? '用户' : providerLabel));
     if (message.at) metaLine.append(make('time', fmtTime(message.at)));
-    const body = make('div', '', 'mw-agent-message-body');
-    body.textContent = message.body;
+    const body = renderRichText(message.body, 'mw-agent-message-body');
     item.append(metaLine, body);
     transcript.append(item);
   }

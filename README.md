@@ -137,12 +137,13 @@ npm run desktop
 - 每次最多读取最近 30 个 `.jsonl` 文件（按文件更新时间倒序，跳过隐藏项、符号链接和超过 20 MB 的单文件）；未变化的文件按修改时间与大小跳过。
 - 只同步 `user` 与 `assistant` 文本消息，跳过系统/开发者指令、推理内容与工具调用；常见 Bearer、`sk-`、GitHub、Slack 令牌和 URL/键值形式的密码会替换为 `[已隐藏]`。单条消息最多保留 20000 字符，每个会话最多保留最近 400 条消息。
 - 数据保存在本机 Hub SQLite（`mw_agent_session`、`mw_agent_message`、`mw_setting`）；会话详情只读，不提供编辑或回写 Codex 的入口。
+- 消息正文按只读 Markdown 富文本渲染（标题、粗体、列表、引用、行内代码、代码块、表格与分隔线），保留单行换行；原始 HTML 仅作为文本显示，链接渲染为不可点击样式，图片仅显示文字说明，不执行脚本或加载外部资源。
 
 ## 桌面界面结构
 
 - `desktop/mw/`：项目集工作台的前端源码，按职责拆分。`main.mjs` 只做启动与全局切换，`shell.mjs` 负责应用壳与导航，`menu-order.mjs` 负责一级菜单默认顺序与旧菜单迁移，`app-state.mjs`、`api.mjs`、`dialog.mjs`、`agents.mjs`、`chat.mjs` 分别承载共享状态、接口调用、弹窗、AGENTS 编辑器和点对点会话。
 - `desktop/mw/pages/`：每个导航页一个模块（需求与交付、Agent 协作、任务看板、WBS / WP、Agents 列表、规则索引）；`agent-workspace.mjs` 只负责「Agent 协作」的标签切换与状态归一，三个标签继续复用 `conversations.mjs`、`team.mjs`、`agent-sessions.mjs`。
-- `desktop/mw/components/`：可复用的会话组件：`thread-list.mjs`（会话列表与线程切换）、`thread-composer.mjs`（输入框、提交状态与发送）、`mention-picker.mjs`（@ 提及选择与已选标签）、`thread-messages.mjs`（消息记录、翻页加载与复制转发）。
+- `desktop/mw/components/`：可复用的会话组件：`thread-list.mjs`（会话列表与线程切换）、`thread-composer.mjs`（输入框、提交状态与发送）、`mention-picker.mjs`（@ 提及选择与已选标签）、`thread-messages.mjs`（消息记录、翻页加载与复制转发）、`rich-text.mjs`（只读 Markdown 正文渲染）；共享渲染规则在 `desktop/components/markdown-preview.mjs`（`renderMarkdownPreview` 与保留换行的 `renderMarkdownMessage`）。
 - `desktop/styles/`：`tokens.css` 放设计变量，`base.css` 放基础元素，`components.css` 放通用组件，`layout.css` 放应用外壳，`pages/` 放各页面样式。
 - 源码由 esbuild 打包到 `desktop/generated/mw.js`，`desktop/index.html` 只引用生成物；改动 `desktop/mw/` 后运行 `npm run build:app` 或直接 `npm run desktop`。
 - `src/mw.mjs` 只负责组装 `openMw`，后端领域逻辑在 `src/mw/`：`database.mjs` 建表、`context.mjs` 提供共享查询与校验，`spaces.mjs`、`sessions.mjs`、`requirements.mjs`、`work.mjs`、`threads.mjs`、`messages.mjs`、`agent-sessions.mjs` 各自负责一类业务；`src/codex-sessions.mjs` 负责 Codex 会话文件枚举、解析、脱敏与上限控制。

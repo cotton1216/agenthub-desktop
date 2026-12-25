@@ -35,7 +35,7 @@ npm run build:editor     # 只打包 markdown-editor → desktop/generated/markd
 - `desktop/main.mjs`：Electron 主进程、窗口、IPC 注册；仅暴露白名单操作到 `desktop/preload.cjs`。
 - `desktop/mw/`：项目集工作台前端源码。`main.mjs` 启动，`shell.mjs` 应用壳和侧栏导航，`menu-order.mjs` 一级菜单顺序与旧菜单迁移，`app-state.mjs` 共享状态，`api.mjs` 调 preload 接口，`router.mjs` 负责页面切换，`dialog.mjs` 弹窗，`agents.mjs` AGENTS.md 编辑器与文件状态，`chat.mjs` 点对点会话，`space-actions.mjs` 项目集级动作（刷新、加载等），`dom.mjs` / `constants.mjs` 放通用 DOM helper 与常量。
 - `desktop/mw/pages/`：一个导航页一个模块（`requests`、`agent-workspace`、`board`、`plan`、`index`、`rules`）；`agent-workspace.mjs` 只做「Agent 协作」的三个标签切换到 `conversations`、`team`、`agent-sessions` 子页面，子页面不再复制共享状态或全局导航逻辑。
-- `desktop/mw/components/`：可复用会话组件（`thread-list`、`thread-composer`、`mention-picker`、`thread-messages`）、共享索引页组件 `index-list`（Agents 列表与规则索引共用头部、统计、文档按钮和行结构）以及 `desktop/components/markdown-editor.*`。
+- `desktop/mw/components/`：可复用会话组件（`thread-list`、`thread-composer`、`mention-picker`、`thread-messages`、`rich-text`）、共享索引页组件 `index-list`（Agents 列表与规则索引共用头部、统计、文档按钮和行结构）以及 `desktop/components/markdown-editor.*` 与 `markdown-preview.mjs`（只读 Markdown 预览规则）。
 - `desktop/styles/`：`tokens.css` 设计变量，`base.css` 基础元素，`components.css` 通用组件，`layout.css` 外壳布局，`pages/` 各页面样式；新增样式放进对应层级，避免堆在 `index.html` 内联样式里。
 - `desktop/index.html`：只保留页面骨架和脚本入口，动态内容由 `desktop/mw/` 渲染。
 - `src/`：本机服务与领域逻辑。`daemon.mjs` 入口，`store.mjs`、`manual.mjs`、`doubao.mjs`、`data-home.mjs`（默认数据目录与旧目录迁移）、`project-root.mjs`、`project-index.mjs`、`codex-sessions.mjs`（Codex 会话枚举、解析与脱敏）为支撑模块；`src/mw.mjs` 只做 `openMw` 组装，`src/mw/` 按领域拆分：`database.mjs` 建表、`context.mjs` 共享查询/校验、`spaces.mjs` 项目集与索引、`sessions.mjs` 会话、`requirements.mjs` 需求与拆解、`work.mjs` 派发/交接/验收、`threads.mjs` 线程、`messages.mjs` 消息与收件箱、`agent-sessions.mjs` Agent 会话同步设置与只读存取。
@@ -71,7 +71,7 @@ npm run build:editor     # 只打包 markdown-editor → desktop/generated/markd
 ## 项目集与后端行为约束
 
 - 项目集 `root` 是项目集根目录；`mw_directory` 中不得出现根目录自身，读取、扫描、查询和渲染都要过滤。
-- Agent 会话同步（Codex 本地文件）默认关闭，只能由用户显式开启；不要自动在启动、后台服务或测试中读取真实 `~/.codex/sessions` 或 `~/.codex/state_*.sqlite`。同步只保留 `user`/`assistant` 文本、跳过系统/推理/工具调用并做脱敏，测试用 `AGENTHUB_CODEX_SESSIONS` 与 `CODEX_HOME` 指向临时虚构目录；限制最近 30 个文件与单文件 20 MB，且不修改 Codex 原文件。会话标题只读读取 `state_*.sqlite` 的 `threads.name`（缺省回退 `sqlite/codex.db` 的目录展示标题），以便与 Codex 列表一致；不得改写 Codex 数据库。
+- Agent 会话同步（Codex 本地文件）默认关闭，只能由用户显式开启；不要自动在启动、后台服务或测试中读取真实 `~/.codex/sessions` 或 `~/.codex/state_*.sqlite`。同步只保留 `user`/`assistant` 文本、跳过系统/推理/工具调用并做脱敏，测试用 `AGENTHUB_CODEX_SESSIONS` 与 `CODEX_HOME` 指向临时虚构目录；限制最近 30 个文件与单文件 20 MB，且不修改 Codex 原文件。会话标题只读读取 `state_*.sqlite` 的 `threads.name`（缺省回退 `sqlite/codex.db` 的目录展示标题），以便与 Codex 列表一致；不得改写 Codex 数据库。Agent 会话消息正文使用只读 Markdown 富文本渲染（复用 `markdown-preview.mjs` 的 `renderMarkdownMessage`，保留换行），不执行原始 HTML、不打开链接、不加载图片。
 - 本机接口只监听 loopback，遵循 `AGENTHUB_HOME`；凭据仅存本机开发配置，不写入任务、聊天、仓库、日志或命令参数。
 - 派发、交接、验收、需求拆解、对话、上报只做真实状态记录；界面保存成功不代表对方客户端已读或已执行。不要伪造自动唤醒、自动接收或自动执行业务。
 - 任何会读取/写入用户目录或文件的接口都要校验路径、符号链接、大小限制（`AGENTS.md` 读取/保存上限 256 KiB）并给出明确错误提示。

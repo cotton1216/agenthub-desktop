@@ -19,7 +19,7 @@ export async function createHarness() {
     line('2026-12-25T10:00:00.000Z', { id: 'smoke-session-1', session_id: 'smoke-session-1', timestamp: '2026-12-25T10:00:00.000Z', cwd: '/tmp/fake-project', originator: 'codex_cli_rs', cli_version: '0.1.0', model_provider: 'openai' }, 'session_meta'),
     line('2026-12-25T10:00:01.000Z', { type: 'message', role: 'developer', content: [{ type: 'input_text', text: '开发系统指令不应同步' }] }),
     line('2026-12-25T10:00:02.000Z', { type: 'message', role: 'user', content: [{ type: 'input_text', text: '冒烟样例：核对虚构记录。' }] }),
-    line('2026-12-25T10:00:03.000Z', { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '冒烟样例：已完成核对，令牌 Bearer smoke-secret-token-1234567890 已隐藏。' }] }),
+    line('2026-12-25T10:00:03.000Z', { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '**已完成**核对，令牌 Bearer smoke-secret-token-1234567890 已隐藏。\n\n- 只读展示\n- 脱敏处理\n\n| 项 | 状态 |\n| --- | --- |\n| 正文 | 富文本 |\n\n[详情](https://example.test) 与 `code`。\n\n第一行\n第二行\n\n<script>raw-html</script>' }] }),
     line('2026-12-25T10:00:04.000Z', { type: 'reasoning', summary: [] }),
     line('2026-12-25T10:00:05.000Z', { type: 'custom_tool_call', name: 'shell', input: 'echo tool-secret' }),
     line('2026-12-25T10:00:06.000Z', { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '补充结论：会话只读。' }] }),

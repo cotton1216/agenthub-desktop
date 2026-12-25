@@ -1,6 +1,7 @@
 import MarkdownIt from 'markdown-it';
 import { Schema } from 'prosemirror-model';
 import { MarkdownParser, MarkdownSerializer, schema as baseSchema } from 'prosemirror-markdown';
+export { renderMarkdownPreview } from './markdown-preview.mjs';
 
 const baseNodes=baseSchema.spec.nodes.toObject();
 const baseMarks=baseSchema.spec.marks.toObject();
@@ -192,11 +193,6 @@ function isPlainURL(link,parent,index){
 export const markdownToDocument=text=>parser.parse(text);
 export const documentToMarkdown=doc=>serializer.serialize(doc);
 const detector=new MarkdownIt({html:true});
-const preview=new MarkdownIt({html:false});
-preview.renderer.rules.link_open=()=>'<span class="markdown-preview-link">';
-preview.renderer.rules.link_close=()=>'</span>';
-preview.renderer.rules.image=(tokens,index)=>'<span>'+preview.utils.escapeHtml('图片：'+tokens[index].content)+'</span>';
-export const renderMarkdownPreview=text=>preview.render(text);
 const unsupported=new Map([
   ['html_block','HTML 或注释'],['html_inline','HTML 或注释'],
   ['s_open','删除线扩展'],['image','图片']
