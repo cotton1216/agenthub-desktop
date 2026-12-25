@@ -38,6 +38,7 @@ export async function runProjectSetScenario(ctx) {
   await click('#mwClose');
   await mwButton('Agents 列表');
   assert.match(await mwText(), /Agents 列表/);
+  assert.equal(await run("[...document.querySelectorAll('.mw-agents-head button')].some(b=>b.textContent.includes('选择本机'))"), false);
   assert.equal(await run(`(()=>{
     const head=document.querySelector('.mw-agents-head');
     const center=el=>{const r=el.getBoundingClientRect();return r.top+r.height/2;};
@@ -73,6 +74,21 @@ export async function runProjectSetScenario(ctx) {
   await click('.mw-index-more summary');
   assert.deepEqual(await visibleIndexActions(), ['AGENTS.md', 'AGENTS.md', '扫描此索引目录', '更换路径', '移出索引']);
   await click('.mw-index-more summary');
+  assert.equal(await run(`(()=>{
+    const list=document.querySelector('.mw-index-list');
+    const head=document.querySelector('.mw-agents-head');
+    const main=document.querySelector('#mwMain');
+    const before=head.getBoundingClientRect().top;
+    const sample=list.querySelector('.mw-index-row');
+    for(let i=0;i<30;i++) list.append(sample.cloneNode(true));
+    list.scrollTop=list.scrollHeight;
+    const after=head.getBoundingClientRect().top;
+    return getComputedStyle(main).overflowY==='hidden'
+      && getComputedStyle(list).overflowY==='auto'
+      && !list.contains(head)
+      && list.scrollTop>0 && Math.abs(after-before)<1;
+  })()`), true, 'Agents 列表滚动时标题与刷新行保持固定');
+  await mwButton('Agents 列表');
 
   await runProjectAgentsEditor(ctx);
   await runProjectTeamFlow(ctx);

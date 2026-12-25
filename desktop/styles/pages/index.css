@@ -1,3 +1,28 @@
+.mw-index-page {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 0;
+}
+#mwMain:has(.mw-index-page) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+#mwBody:has(.mw-index-page) {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.mw-index-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
 .mw-index-stats {
   display: flex;
   flex-wrap: wrap;
@@ -66,6 +91,7 @@
 .mw-index-row button.is-empty:hover { border-color: #d99b2b; background: #fff3d9; }
 
 .mw-agents-head {
+  flex-shrink: 0;
   flex-wrap: wrap;
   margin-bottom: 10px;
 }

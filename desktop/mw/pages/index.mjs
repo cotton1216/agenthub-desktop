@@ -37,7 +37,7 @@ function docButton(path, isRoot = false) {
 }
 
 export function showIndex() {
-  const box = make('section');
+  const box = make('section', '', 'mw-index-page');
   const entries = [
     ...(app.current.root ? [app.current.root] : []),
     ...app.current.directories.filter(path => path !== app.current.root),
@@ -57,16 +57,14 @@ export function showIndex() {
   heading.append(make('h2', 'Agents 列表'), stats);
   const actions = make('div', '', 'actions');
   if (app.current.root) actions.append(btn('扫描根目录', () => scanIndex(app.current.root)));
-  actions.append(btn('＋ 选择本机项目', () => run(async () => {
-    const path = await call('chooseWorkspace');
-    if (path) await update('mwIndex', { paths: [path] });
-  })), refreshButton());
+  actions.append(refreshButton());
   title.append(heading, actions);
-  box.append(title);
+  const list = make('div', '', 'mw-index-list');
+  box.append(title, list);
 
   if (!app.current.root) {
-    box.append(make('p', '尚未绑定项目集根目录。', 'content muted'));
-    box.append(btn('绑定根目录', () => fields('绑定项目集根目录', [['root', '选择一个本机根目录', 'root']], async data => {
+    list.append(make('p', '尚未绑定项目集根目录。', 'content muted'));
+    list.append(btn('绑定根目录', () => fields('绑定项目集根目录', [['root', '选择一个本机根目录', 'root']], async data => {
       app.current = await call('mwSetRoot', { id: app.current.id, ...data });
       app.current = await call('mwAutoIndex', { id: app.current.id });
       render();
@@ -74,7 +72,7 @@ export function showIndex() {
   } else {
     const row = make('article', '', 'mw-index-row mw-index-root');
     row.append(make('p', app.current.root, 'content'), docButton(app.current.root, true), make('span', '根目录', 'mw-index-tag'));
-    box.append(row);
+    list.append(row);
   }
 
   for (const path of app.current.directories) {
@@ -97,12 +95,12 @@ export function showIndex() {
     });
     more.append(summary, buttons);
     row.append(label, docButton(path), more);
-    box.append(row);
+    list.append(row);
   }
   if (app.current.goal) {
     const legacy = make('details');
     legacy.append(make('summary', '查看创建时的历史需求'), make('p', app.current.goal, 'content'));
-    box.append(legacy);
+    list.append(legacy);
   }
   return box;
 }
