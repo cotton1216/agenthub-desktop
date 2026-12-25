@@ -126,6 +126,7 @@ export function createAgentSessionChat({
   env = process.env,
   runTurn = runCliTurn,
   codexBus = null,
+  doubaoBus = null,
   resolve = resolveCli,
   listDoubao = listDoubaoCliSessions,
   runExport = exportDoubaoHistory,
@@ -141,6 +142,7 @@ export function createAgentSessionChat({
   const inFlight = new Set();
   const runningTurns = new Map();
   const useCodexBus = adapter => adapter === 'codex' && Boolean(codexBus) && env.AGENTHUB_CODEX_TRANSPORT !== 'exec';
+  const useDoubaoAcp = adapter => adapter === 'doubao' && Boolean(doubaoBus) && !['exec', 'cli'].includes(String(env.AGENTHUB_DOUBAO_TRANSPORT || '').toLowerCase());
   const emitChanged = payload => { try { onChanged?.(payload); } catch {} };
   const record = data => { try { mw.addNotice?.(data); } catch {} };
 
@@ -254,10 +256,14 @@ export function createAgentSessionChat({
     }
     if (inFlight.has(session.id)) throw new Fault(409, '该会话上一条消息还在处理中，请稍候');
     const viaCodexBus = useCodexBus(adapter);
+    const viaDoubaoAcp = useDoubaoAcp(adapter);
     const targetCliSession = cliSessionOverride || session.external_id;
     if (viaCodexBus) {
       const busy = codexBus.isThreadBusy(targetCliSession);
       if (busy) throw codexBus.busyError(targetCliSession, busy);
+    }
+    if (viaDoubaoAcp && targetCliSession && targetCliSession !== 'auto' && doubaoBus.isSessionBusy?.(targetCliSession)) {
+      throw new Fault(409, '豆包会话 ' + String(targetCliSession).slice(0, 8) + ' 正在处理上一条消息，请稍候再发送');
     }
     const targetDir = validWorkdir([workdir, session.cwd, fallbackWorkdir, homedir()]);
     if (!targetDir) throw new Fault(400, '找不到可用的工作目录来续接该 CLI 会话');
@@ -273,7 +279,7 @@ export function createAgentSessionChat({
     mw.appendSessionMessages(session.id, [
       { role: 'user', body: text, at: Date.now(), externalId: `local:turn-user-${turnId}`, ...(userKind ? { kind: userKind, meta: userMeta } : {}) },
       {
-        role: 'assistant', body: '正在通过本机 CLI 思考与回复…（下方将实时同步执行过程）', kind: 'progress',
+        role: 'assistant', body: viaDoubaoAcp ? '豆包 ACP 常驻通道正在思考与回复…（实时同步执行过程，可随时打断）' : '正在通过本机 CLI 思考与回复…（下方将实时同步执行过程）', kind: 'progress',
         externalId: liveExternalId,
         at: Date.now() + 1,
         meta: { turnId, status: 'running', steps: [], startedAt: Date.now() },
@@ -283,7 +289,7 @@ export function createAgentSessionChat({
 
     const startedAt = Date.now();
     const tracker = createLiveTurnTracker({
-      adapter,
+      adapter: viaDoubaoAcp ? 'doubao-acp' : adapter,
       intervalMs: liveIntervalMs,
       onUpdate: ({ body: liveBody, meta }) => mw.updateLocalMessage(liveExternalId, { body: liveBody, kind: meta.status === 'running' ? 'progress' : 'chat', meta }),
     });
@@ -291,7 +297,9 @@ export function createAgentSessionChat({
     try {
       const invokeTurn = viaCodexBus
         ? args => codexBus.runTurn({ ...args, source: 'chat', label: session.title })
-        : runTurn;
+        : viaDoubaoAcp
+          ? args => doubaoBus.runTurn({ ...args, label: session.title })
+          : runTurn;
       const result = await invokeTurn({
         adapter,
         bin,
@@ -321,7 +329,7 @@ export function createAgentSessionChat({
       const note = aborted
         ? '已被手动打断，本轮已停止'
         : timedOut
-          ? `${label} ${useCodexBus(adapter) ? 'app-server' : 'CLI'} 超时已自动停止，可检查后重试或继续发送`
+          ? `${label} ${useCodexBus(adapter) ? 'app-server' : viaDoubaoAcp ? 'ACP' : 'CLI'} 超时已自动停止，可检查后重试或继续发送`
           : rawMsg;
       const partial = String(snap.currentText || '').trim();
       const finalBody = partial ? `${partial}\n\n> ⚠️ ${note}` : `> ⚠️ ${note}`;
@@ -352,11 +360,14 @@ export function createAgentSessionChat({
     const controller = new AbortController();
     const unlink = linkAbortSignal(signal, controller);
     const startedAt = Date.now();
-    const tracker = createLiveTurnTracker({ adapter, intervalMs: liveIntervalMs, onUpdate: () => {} });
+    const viaDoubaoAcp = useDoubaoAcp(adapter);
+    const tracker = createLiveTurnTracker({ adapter: viaDoubaoAcp ? 'doubao-acp' : adapter, intervalMs: liveIntervalMs, onUpdate: () => {} });
     try {
       const invokeTurn = useCodexBus(adapter)
         ? args => codexBus.runTurn({ ...args, source: 'chat', label: String(title || text).slice(0, 60) })
-        : runTurn;
+        : viaDoubaoAcp
+          ? args => doubaoBus.runTurn({ ...args, label: String(title || text).slice(0, 60) })
+          : runTurn;
       const result = await invokeTurn({
         adapter, bin, cliSession: 'auto', workdir: targetDir, prompt: text, env,
         threadTitle: String(title || text).slice(0, 60),

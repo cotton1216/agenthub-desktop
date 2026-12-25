@@ -9,6 +9,7 @@ import { projectRoot, readAgents, readIndex, saveAgents, saveIndex } from '../sr
 import { openMw } from '../src/mw.mjs';
 import { createBridge } from '../src/bridge.mjs';
 import { createCodexTurnBus } from '../src/codex-turn-bus.mjs';
+import { createDoubaoAcpBus } from '../src/doubao-acp-bus.mjs';
 import { createAgentSessionChat } from '../src/agent-session-chat.mjs';
 import { createAgentSessionSyncer } from '../src/agent-session-syncer.mjs';
 import { createCodexSessionWatcher } from '../src/codex-session-watcher.mjs';
@@ -30,6 +31,7 @@ let store;
 let mw;
 let bridge;
 let codexBus;
+let doubaoBus;
 let agentChat;
 let agentSyncer;
 let codexWatcher;
@@ -50,6 +52,7 @@ else {
     store.recover();
     mw=openMw(join(home,'agenthub.sqlite'));
     codexBus=createCodexTurnBus({env:process.env});
+    doubaoBus=createDoubaoAcpBus({env:process.env});
     bridge=createBridge({mw,codexBus});
     const notifySessionsChanged=(reason='update',extra={})=>{try{if(win&&!win.isDestroyed())win.webContents.send('mw-agent-sessions-changed',{at:Date.now(),reason,...extra});}catch{}};
     const startCodexWatcher=()=>{try{const enabled=mw.agentSessions().enabled;if(enabled)codexWatcher?.start(mw.agentSessions().directory);else codexWatcher?.stop();}catch{}};
@@ -58,6 +61,7 @@ else {
     agentChat=createAgentSessionChat({
       mw,
       codexBus,
+      doubaoBus,
       fallbackWorkdir:()=>{try{return mw.list().find(space=>space.root)?.root||'';}catch{return '';}},
       onChanged:info=>notifySessionsChanged(info?.reason||'chat',info||{}),
       onEnabledChanged:enabled=>{if(!enabled)codexWatcher?.stop();else startCodexWatcher();},
@@ -321,5 +325,5 @@ else {
       bridge.stop().catch(()=>{}).finally(()=>app.quit());
     }
   });
-  app.on('will-quit',()=>{codexBus?.close();agentSyncer?.stop();codexWatcher?.stop();a2aServer?.stop().catch(()=>{});mw?.close();store?.close();});
+  app.on('will-quit',()=>{codexBus?.close();doubaoBus?.close();agentSyncer?.stop();codexWatcher?.stop();a2aServer?.stop().catch(()=>{});mw?.close();store?.close();});
 }

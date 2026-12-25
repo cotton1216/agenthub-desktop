@@ -31,6 +31,7 @@ export function createTurnStreamState() {
   return {
     sessionId: '',
     textBlocks: new Map(),
+    thoughtTexts: new Map(),
     steps: [],
     stepIndex: new Map(),
     resultText: '',
@@ -87,6 +88,57 @@ export function ingestTurnLine(state, adapter, line) {
       } else if (item.type !== 'todo_list') {
         upsertStep(state, key, { kind: 'tool', name: String(item.type), title: compact(item.tool || item.name || item.type, 160), status: isDone ? 'done' : 'running' });
       }
+    }
+    return;
+  }
+
+  if (adapter === 'doubao-acp') {
+    if (ev.sessionId) state.sessionId = String(ev.sessionId);
+    const update = ev.update;
+    if (!update || typeof update !== 'object') return;
+    const kind = update.sessionUpdate;
+    const textOf = c => (typeof c === 'string' ? c : (c && typeof c.text === 'string' ? c.text : blockText(c)));
+    const finishThinking = () => {
+      for (const step of state.steps) if (step.kind === 'thinking' && step.status === 'running') step.status = 'done';
+    };
+    if (kind === 'agent_message_chunk') {
+      const text = textOf(update.content);
+      if (text) {
+        finishThinking();
+        const key = 'acp:' + (update.messageId || 'main');
+        state.textBlocks.set(key, (state.textBlocks.get(key) || '') + text);
+      }
+      return;
+    }
+    if (kind === 'agent_thought_chunk') {
+      const text = textOf(update.content);
+      if (text.trim()) {
+        const key = String(update.messageId || 'main');
+        const next = (state.thoughtTexts.get(key) || '') + text;
+        state.thoughtTexts.set(key, next);
+        upsertStep(state, 'acp-think:' + key, { kind: 'thinking', name: '思考', title: compact(next, 220), status: 'running' });
+      }
+      return;
+    }
+    if (kind === 'tool_call') {
+      finishThinking();
+      const toolCallId = String(update.toolCallId || state.steps.length);
+      const status = update.status === 'completed' ? 'done' : update.status === 'failed' ? 'failed' : 'running';
+      const label = update.kind === 'execute' ? '命令' : update.kind === 'read' || update.kind === 'edit' || update.kind === 'write' ? '文件' : update.kind === 'search' ? '搜索' : '工具';
+      const patch = { kind: 'tool', name: label, title: compact(update.title || toolInputSummary(update.rawInput) || '工具调用', 200), status };
+      const summary = toolInputSummary(update.rawInput);
+      if (summary) patch.detail = summary;
+      upsertStep(state, 'tool:' + toolCallId, patch);
+      return;
+    }
+    if (kind === 'tool_call_update') {
+      const toolCallId = String(update.toolCallId || '');
+      const patch = {};
+      if (update.status) patch.status = update.status === 'completed' ? 'done' : update.status === 'failed' ? 'failed' : 'running';
+      const output = textOf(update.content) || (typeof update.rawOutput === 'string' ? update.rawOutput : '');
+      if (output.trim()) patch.detail = compact(output, 280);
+      if (Object.keys(patch).length) upsertStep(state, 'tool:' + toolCallId, patch);
+      return;
     }
     return;
   }
