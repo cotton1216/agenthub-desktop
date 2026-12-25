@@ -28,6 +28,7 @@ const PAGES = [
 ];
 const MENU_ORDER_KEY = 'mw.menuOrder';
 const SIDEBAR_KEY = 'mw.sidebarCollapsed';
+const HEADER_KEY = 'mw.headerCollapsed';
 
 const MENU_ICONS = {
   requests: ['M9 4h6v3H9z', 'M9 5.5H7a2 2 0 0 0-2 2V19a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7.5a2 2 0 0 0-2-2h-2', 'm9 13 2 2 4-4'],
@@ -62,6 +63,33 @@ function menuIcon(key) {
 function loadSidebarCollapsed() {
   try { return localStorage.getItem(SIDEBAR_KEY) === '1'; }
   catch { return false; }
+}
+
+function loadHeaderCollapsed() {
+  try { return localStorage.getItem(HEADER_KEY) === '1'; }
+  catch { return false; }
+}
+
+let headerCollapsed = loadHeaderCollapsed();
+
+function applyHeaderCollapsed() {
+  document.documentElement.classList.toggle('is-header-collapsed', headerCollapsed);
+  document.documentElement.dataset.headerCollapsed = String(headerCollapsed);
+  const toggle = $('mwHeaderToggle');
+  if (!toggle) return;
+  const label = headerCollapsed ? '展开顶栏' : '收起顶栏';
+  toggle.setAttribute('aria-expanded', String(!headerCollapsed));
+  toggle.setAttribute('aria-label', label);
+  toggle.title = label;
+  const icon = toggle.querySelector('.app-header-toggle-icon');
+  if (icon) icon.textContent = headerCollapsed ? '▾' : '▴';
+}
+
+function setHeaderCollapsed(collapsed) {
+  headerCollapsed = Boolean(collapsed);
+  try { localStorage.setItem(HEADER_KEY, headerCollapsed ? '1' : '0'); }
+  catch {}
+  applyHeaderCollapsed();
 }
 
 let sidebarCollapsed = loadSidebarCollapsed();
@@ -220,6 +248,10 @@ function commitMenuOrder() {
 
 export function bindShell() {
   const menu = $('mwMenu');
+  applyHeaderCollapsed();
+  $('mwHeaderToggle')?.addEventListener('click', () => {
+    setHeaderCollapsed(!headerCollapsed);
+  });
   applySidebarCollapsed();
   $('mwSidebarToggle')?.addEventListener('click', () => {
     setSidebarCollapsed(!sidebarCollapsed);

@@ -7,4 +7,5 @@
     ? (window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
     : preference;
   document.documentElement.dataset.theme = theme;
+  try { if (localStorage.getItem('mw.headerCollapsed') === '1') document.documentElement.classList.add('is-header-collapsed'); } catch {}
 })();

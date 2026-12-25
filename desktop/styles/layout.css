@@ -1,4 +1,36 @@
 .app-header > .app-nav { margin-left: auto; }
+.app-header .app-brand { display: flex; align-items: center; min-width: 0; }
+.app-header-collapsed-hint { display: none; margin-left: 8px; font-size: 12px; }
+.app-header-toggle {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface-2);
+  color: var(--muted);
+  line-height: 1;
+}
+.app-header-toggle:hover,
+.app-header-toggle:focus-visible {
+  border-color: var(--line-accent-hover);
+  background: var(--surface-hover);
+  color: var(--blue);
+  outline: none;
+}
+.app-header-toggle-icon { font-size: 13px; line-height: 1; color: inherit; }
+html.is-header-collapsed .app-header { padding: 3px 16px; gap: 10px; flex-wrap: nowrap; }
+html.is-header-collapsed .app-header .app-subtitle,
+html.is-header-collapsed .app-header .app-nav,
+html.is-header-collapsed .app-header .app-preferences { display: none; }
+html.is-header-collapsed .app-header .app-header-collapsed-hint { display: inline; }
+html.is-header-collapsed .app-header strong { font-size: 14px; margin-right: 0; }
+html.is-header-collapsed .app-header .app-header-toggle { margin-left: auto; width: 24px; height: 22px; }
 .app-preferences {
   margin-left: auto;
   min-width: 0;

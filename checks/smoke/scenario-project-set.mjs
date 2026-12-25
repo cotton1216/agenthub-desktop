@@ -114,6 +114,46 @@ export async function runProjectSetScenario(ctx) {
     collapsed: false, asideWidth: 230, toggleExpanded: 'true', toggleLabel: '收起菜单栏',
     labelVisible: true, iconVisible: true, stored: '0',
   }, '点击展开按钮恢复完整菜单栏');
+
+  // 顶栏支持收起为细条并持久化，收起后保留展开按钮与品牌标识
+  const headerState = () => run(`(() => {
+    const header=document.querySelector('#appHeader');
+    const layout=document.querySelector('#mwLayout');
+    const toggle=document.querySelector('#mwHeaderToggle');
+    const r=el=>el?el.getBoundingClientRect():{width:0,height:0};
+    return {
+      collapsed: document.documentElement.classList.contains('is-header-collapsed'),
+      headerHeight: Math.round(r(header).height),
+      layoutHeight: Math.round(r(layout).height),
+      newVisible: r(document.querySelector('#mwNew')).width>0,
+      navVisible: r(document.querySelector('.app-nav')).width>0,
+      toggleVisible: r(toggle).width>0,
+      toggleExpanded: toggle.getAttribute('aria-expanded'),
+      toggleLabel: toggle.getAttribute('aria-label'),
+      stored: localStorage.getItem('mw.headerCollapsed'),
+    };
+  })()`);
+  const hExpanded = await headerState();
+  assert.deepEqual([hExpanded.collapsed, hExpanded.newVisible, hExpanded.navVisible, hExpanded.toggleVisible, hExpanded.stored], [false, true, true, true, null], '顶栏默认展开');
+  assert.ok(hExpanded.headerHeight > 50, '展开顶栏保持原有高度');
+  await click('#mwHeaderToggle');
+  const hCollapsed = await headerState();
+  assert.equal(hCollapsed.collapsed, true);
+  assert.ok(hCollapsed.headerHeight <= 32, '收起后顶栏压缩为细条');
+  assert.equal(hCollapsed.newVisible, false, '收起后隐藏新建项目集与偏好控件');
+  assert.equal(hCollapsed.navVisible, false, '收起后隐藏顶栏模块导航');
+  assert.equal(hCollapsed.toggleVisible, true, '收起后仍显示展开顶栏按钮');
+  assert.deepEqual([hCollapsed.toggleExpanded, hCollapsed.toggleLabel, hCollapsed.stored], ['false', '展开顶栏', '1']);
+  assert.ok(hCollapsed.layoutHeight > hExpanded.layoutHeight + 30, '收起后下方工作区获得更多高度');
+  if (ctx.screenshot) await ctx.screenshot('docs/修复记录/assets/20261225-header-collapsed.png');
+  await run('location.reload()');
+  await new Promise(resolve => setTimeout(resolve, 900));
+  await wait(() => run("document.querySelector('#mwHeaderToggle') && document.querySelector('#mwSpaceTitle')?.textContent === 'M/W 项目集样例'"));
+  assert.equal((await headerState()).collapsed, true, '重载后首帧保持顶栏收起状态');
+  await click('#mwHeaderToggle');
+  const hRestored = await headerState();
+  assert.deepEqual([hRestored.collapsed, hRestored.newVisible, hRestored.navVisible, hRestored.stored], [false, true, true, '0'], '点击展开按钮恢复完整顶栏');
+  assert.ok(Math.abs(hRestored.headerHeight - hExpanded.headerHeight) <= 2, '展开后顶栏高度恢复');
   await mwButton('需求与交付');
   await wait(() => run("document.body.innerText.includes('发布需求')"));
 
