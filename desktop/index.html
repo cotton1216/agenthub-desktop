@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
-  <title>AgentHub Desktop</title><link rel="stylesheet" href="style.css"><script src="renderer.js" defer></script><script src="mw.js" defer></script>
+  <title>AgentHub Desktop</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="components/markdown-editor.css"><script src="renderer.js" defer></script><script src="generated/markdown-editor.js" defer></script><script src="mw.js" defer></script>
 </head>
 <body>
   <header><div><strong>AgentHub</strong> <span>本机协作控制台</span></div><nav class="app-nav" aria-label="模块"><button id="openMw" type="button" aria-pressed="true">项目集空间</button><button id="openDrill" type="button" aria-pressed="false">接入演练</button></nav></header>
@@ -53,7 +53,7 @@
   <header><strong id="agentsTitle">项目集规则 · AGENTS.md</strong><button id="agentsClose" type="button">关闭</button></header>
   <div class="dialog-content">
     <p class="content muted" id="agentsPath"></p>
-    <label>Markdown 源文<textarea id="agentsText" rows="14" spellcheck="false"></textarea></label>
+    <markdown-editor id="agentsText" editor-label="AGENTS.md"></markdown-editor>
     <p id="agentsStatus" class="notice" role="status" hidden></p>
   </div>
   <footer><button id="agentsDiscard" type="button" hidden>放弃更改并关闭</button><button id="agentsSave" type="button">保存到原文件</button></footer>

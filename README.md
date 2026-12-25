@@ -81,3 +81,11 @@ npm run desktop
 | `POST /mw/messages` | 使用 `{to,body}` 发给对方，`to:null` 表示本机操作者。Worker 向 Master 上报时附 `wp, phase, revision`，其中 `phase` 为「进展」「阻塞」「里程碑」之一。发送身份从会话凭据确定，不能由请求指定。 |
 
 这组协议不唤醒 Codex、豆包或 WorkBuddy，也不转发到厂商窗口；需要适配器或主动领取的 Agent 客户端轮询并回写。已打开的桌面对话约每两秒检查新消息。测试使用独立数据库和模拟会话，覆盖桌面 → 会话 → 桌面、进度隔离、跨空间限制与重启保留。没有运行第三方客户端或改动现有会话。
+
+### 复用 Markdown 编辑器
+
+`AGENTS.md` 已接入 `<markdown-editor>`。默认可视化编辑常用 Markdown（标题、粗斜体、列表、引用、代码）；支持切换 Markdown 源码与只读预览。包含表格、任务清单、引用式链接、图片、HTML/注释或文档头等不支持可视化往返的结构时，默认进入源码模式，不篡改原文。表格可在预览中查看；预览不执行原始 HTML、不打开链接或加载图片。
+
+- 组件入口：`desktop/components/markdown-editor.mjs`；样式：`desktop/components/markdown-editor.css`。桌面页面引入 `desktop/generated/markdown-editor.js` 和组件样式，使用 `<markdown-editor editor-label="文档标题"></markdown-editor>`。
+- 接口：通过 `element.value` 传入并获取 Markdown 字符串，监听冒泡 `input` 更新业务状态；`element.readOnly` 控制编辑锁。组件不依赖 AgentHub IPC、文件名、文件路径或保存接口；业务页面负责文件读写、冲突处理与退出确认。
+- `npm run desktop` 和 `npm run test:desktop` 会先打包组件；生成物不入库。可单独运行 `npm run build:editor`。未经修改不会重写原始 Markdown；实际可视化编辑后，部分 Markdown 的标记写法可能由序列化器规范化。

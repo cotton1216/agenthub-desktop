@@ -1,0 +1,32 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { checkVisual, documentToMarkdown, markdownToDocument, renderMarkdownPreview, sourceValue } from '../desktop/components/markdown-format.mjs';
+
+test('常用 Markdown 以结构编辑并序列化为等价 Markdown',()=>{
+  const original='# 项目规范\n\n使用 **粗体** 与 *斜体*。\n\n- 第一项\n- 第二项\n\n> 注意\n\n```sh\necho example\n```';
+  const {doc,reason}=checkVisual(original);
+  assert.equal(reason,undefined);
+  assert.equal(doc.firstChild.type.name,'heading');
+  assert.deepEqual(doc.toJSON(),markdownToDocument(documentToMarkdown(doc)).toJSON());
+});
+
+test('暂不支持的 Markdown 源码保留，不经可视化格式转换',()=>{
+  for(const [text,reason] of [
+    ['| A | B |\n| --- | --- |\n| 1 | 2 |','表格'],
+    ['<!-- keep this -->','HTML 或注释'],
+    ['---\ntitle: demo\n---\n\n# Title','文档头元数据'],
+    ['[link][a]\n\n[a]: https://example.com','引用式链接定义'],
+    ['- [ ] item','任务清单'],
+    ['![pic](https://example.com/external.svg)','图片'],
+  ]) assert.equal(checkVisual(text).reason,reason,text);
+  assert.equal(checkVisual('```html\n<!-- 这是代码 -->\n```').reason,undefined);
+  assert.equal(sourceValue('# 文档\r\n第二行\r\n','# 文档\n第二行\n'),'# 文档\r\n第二行\r\n');
+  assert.equal(sourceValue('# 文档\r\n','# 修订\n下一行'),'# 修订\r\n下一行');
+});
+
+test('只读预览显示表格，不生成活动链接、图片或原始 HTML',()=>{
+  const html=renderMarkdownPreview('| A | B |\n| --- | --- |\n| a | b |\n\n<a href="https://example.com">原始 HTML</a>\n\n[链接](https://example.com) ![图](https://example.com/p.png)');
+  assert.match(html,/<table>/);
+  assert.match(html,/&lt;a href=/);
+  assert.doesNotMatch(html,/<(?:a|img)\b/);
+});

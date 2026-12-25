@@ -132,9 +132,8 @@
     if(agentsSave.disabled)return;
     agentsSave.disabled=true;agentsText.readOnly=true;
     try{
-      const {id,revision,text:original}=agentsFile;
-      const text=original.includes('\r\n')&&!original.replaceAll('\r\n','').includes('\n')
-        ?agentsText.value.replaceAll('\n','\r\n'):agentsText.value;
+      const {id,revision}=agentsFile;
+      const text=agentsText.value;
       loadAgents(id,await call('mwSaveAgents',{id,revision,text}));
       agentsStatus('已保存到本机原文件。');
     }catch(e){agentsStatus(e.message);agentsSave.disabled=false;}

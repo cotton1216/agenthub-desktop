@@ -9,10 +9,22 @@
     "start": "node src/daemon.mjs",
     "test": "node --test",
     "desktop": "electron .",
-    "test:desktop": "node checks/desktop-smoke.mjs"
+    "test:desktop": "node checks/desktop-smoke.mjs",
+    "build:editor": "esbuild desktop/components/markdown-editor.mjs --bundle --platform=browser --format=iife --outfile=desktop/generated/markdown-editor.js",
+    "predesktop": "npm run build:editor",
+    "pretest:desktop": "npm run build:editor"
   },
   "devDependencies": {
-    "electron": "44.7.0"
+    "electron": "44.7.0",
+    "esbuild": "0.28.2",
+    "markdown-it": "15.2.1",
+    "prosemirror-commands": "1.7.3",
+    "prosemirror-history": "1.5.3",
+    "prosemirror-keymap": "1.2.3",
+    "prosemirror-markdown": "1.14.3",
+    "prosemirror-schema-list": "1.6.1",
+    "prosemirror-state": "1.4.4",
+    "prosemirror-view": "1.45.0"
   },
   "main": "desktop/main.mjs"
 }
