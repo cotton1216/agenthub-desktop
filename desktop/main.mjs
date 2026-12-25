@@ -19,6 +19,8 @@ import { createA2aClient } from '../src/a2a-client.mjs';
 import { createAgentLogoCache } from '../src/agent-logo-cache.mjs';
 import { createAgentImageCache } from '../src/agent-image-cache.mjs';
 import { listCliSessions } from '../src/cli-sessions.mjs';
+import { discoverLocalAgents } from '../src/local-agent-discovery.mjs';
+import { homedir } from 'node:os';
 import { openManual } from '../src/manual.mjs';
 import { doubaoPrompt, findDoubao, runDoubao } from '../src/doubao.mjs';
 import { Fault, required } from '../src/store.mjs';
@@ -53,6 +55,29 @@ else {
     store = openManual(join(home,'agenthub.sqlite'));
     store.recover();
     mw=openMw(join(home,'agenthub.sqlite'));
+    const localAgentAutoEffective=()=>{
+      if(process.env.AGENTHUB_LOCAL_AGENT_AUTO==='0')return false;
+      if(process.env.AGENTHUB_LOCAL_AGENT_AUTO==='1')return true;
+      try{return mw.getLocalAgentAuto();}catch{return false;}
+    };
+    const autoOnboardSpaceQuietly=(spaceId,{manual=false}={})=>{
+      if(!manual && !localAgentAutoEffective())return null;
+      try{
+        const report=mw.autoOnboardLocalAgents({id:spaceId,candidates:discoverLocalAgents({env:process.env}),manual,defaultWorkdir:homedir()});
+        if(report.added.length){
+          mw.addNotice({
+            kind:'info',source:'bridge',
+            title:(manual?'已手动接入':'已自动接入')+'本机智能体：'+report.added.map(item=>item.agentLabel).join('、'),
+            body:'已为'+report.added.map(item=>item.agentLabel+'（1 管理会话 + 1 工作会话）').join('、')+'登记会话并绑定 auto 独立新会话；不会自动唤醒客户端，桥接仍由「启动桥接」控制。',
+          });
+        }
+        return report;
+      }catch(error){
+        console.warn('[agenthub] 本机智能体自动接入失败：',error?.message||error);
+        return null;
+      }
+    };
+    for(const spaceItem of mw.list()) autoOnboardSpaceQuietly(spaceItem.id);
     codexBus=createCodexTurnBus({env:process.env});
     doubaoBus=createDoubaoAcpBus({env:process.env});
     bridge=createBridge({mw,codexBus});
@@ -230,6 +255,13 @@ else {
       },
       mwBridgeStatus:data=>{const status=bridge.status();return {...status,receipts:data?.id?mw.bridgeStatus(data.id):[]};},
       mwBridgeRetry:data=>{mw.bridgeRetry(data);bridge.wake();return true;},
+      mwLocalAgentScan:()=>({enabled:mw.getLocalAgentAuto(),effectiveEnabled:localAgentAutoEffective(),localAgents:discoverLocalAgents({env:process.env})}),
+      mwLocalAgentAuto:data=>({enabled:mw.setLocalAgentAuto({enabled:data?.enabled})}),
+      mwLocalAgentOnboard:data=>{
+        const spaceId=typeof data==='string'?data:data?.id;
+        const report=autoOnboardSpaceQuietly(spaceId,{manual:true});
+        return {report:report?{added:report.added,skipped:report.skipped,boundCount:report.boundCount,workdir:report.workdir}:null,localAgents:discoverLocalAgents({env:process.env}),snapshot:report?.snapshot||mw.get(spaceId)};
+      },
       mwChooseCliDir:async()=>{
         const result=await dialog.showOpenDialog(win,{title:'选择 CLI 工作目录',properties:['openDirectory']});
         return result.canceled?null:workspacePath(result.filePaths[0]);
@@ -273,7 +305,10 @@ else {
       mwNoticeRead:data=>mw.markNoticesRead(data),
       mwNoticeClear:()=>mw.clearNotices(),
       mwCopyMessage:body=>{if(typeof body!=='string' || body.length>5000) throw new Fault(400,'无效的转发内容');clipboard.writeText(body);return true;},
-      mwList:()=>mw.list(), mwGet:id=>mw.get(id), mwCreate:data=>mw.create(data),
+      mwList:()=>mw.list(), mwGet:id=>mw.get(id), mwCreate:data=>{
+        const created=mw.create(data);
+        return autoOnboardSpaceQuietly(created.id)?.snapshot||mw.get(created.id);
+      },
       mwDispatcher:data=>mw.dispatcher(data), mwManager:data=>mw.manager(data), mwWorker:data=>mw.worker(data), mwEditSession:data=>mw.editSession(data), mwWbs:data=>mw.wbs(data), mwWp:data=>mw.wp(data),
       mwImport:data=>mw.importPlan(data), mwMove:data=>mw.move(data),
       mwDirectory:async data=>{

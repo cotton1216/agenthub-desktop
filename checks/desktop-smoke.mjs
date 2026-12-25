@@ -6,6 +6,7 @@ import { runScrollBottomScenario } from './smoke/scenario-scroll-bottom.mjs';
 import { runDrillScenario } from './smoke/scenario-drill.mjs';
 import { runLiveDoubaoScenario } from './smoke/scenario-live-doubao.mjs';
 import { runThemeScenario } from './smoke/scenario-theme.mjs';
+import { runLocalAgentAutoScenario } from './smoke/scenario-local-agent-auto.mjs';
 
 const harness = await createHarness();
 try {
@@ -15,6 +16,7 @@ try {
   await runConversationsScenario(ctx);
   await runScrollBottomScenario(ctx);
   await runDrillScenario(ctx);
+  await runLocalAgentAutoScenario(ctx);
   if (process.argv.includes('--live-doubao')) await runLiveDoubaoScenario(ctx);
   await runThemeScenario(ctx);
 } finally {

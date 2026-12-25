@@ -9,7 +9,7 @@ export { AUTO_CLI_SESSION };
 const ADAPTERS = ['codex', 'doubao'];
 const SESSION_ID_OK = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,200}$/.test(value);
 
-function validWorkdir(path) {
+export function validWorkdir(path) {
   if (typeof path !== 'string' || !path || path !== resolve(path)) {
     throw new Fault(400, '请选择有效的 CLI 工作目录');
   }

@@ -7,6 +7,15 @@ import { update, refreshButton } from '../space-actions.mjs';
 import { render } from '../router.mjs';
 import { openChat } from '../chat.mjs';
 
+let lastLocalAgentReportText = '';
+
+const formatLocalAgentReport = report => {
+  if (!report) return '扫描未执行，请重试。';
+  const addedNames = report.added?.map(item => item.agentLabel + '（' + item.masterName + '、' + item.workerName + '）') || [];
+  if (!addedNames.length) return '本次没有需要新接入的智能体（已存在的分组或未安装可桥接的 CLI 已自动跳过，未改动现有绑定）。';
+  return '已接入 ' + addedNames.join('、') + '，绑定 auto 独立新会话 ' + (report.boundCount || 0) + ' 个；点击「启动桥接」后开始收发。';
+};
+
 export function graph() {
   const box = make('section', '', 'mw-topology');
   const head = make('div', '', 'bar');
@@ -290,6 +299,58 @@ export function graph() {
   const bridgeBar = make('section', '', 'mw-bridge-bar');
   bridgeBar.setAttribute('aria-label', '本机 CLI 桥接');
   bridgeBar.append(bridgeInfo, bridgeActions);
+  const localAgentBadge = make('span', '自动接入：读取中', 'badge mw-local-agent-badge');
+  const localAgentDetected = make('p', '正在探测本机智能体…', 'mw-local-agent-detected muted');
+  const localAgentReport = make('span', lastLocalAgentReportText, 'mw-local-agent-report');
+  const localAutoInput = make('input');
+  localAutoInput.type = 'checkbox';
+  localAutoInput.className = 'mw-local-agent-auto-input';
+  localAutoInput.checked = true;
+  const applyLocalAgentScan = state => {
+    if (!state) return;
+    localAutoInput.checked = Boolean(state.enabled);
+    localAgentBadge.textContent = '自动接入：' + (state.enabled ? '开启' : '关闭');
+    localAgentBadge.classList.toggle('is-on', Boolean(state.enabled));
+    const rows = (state.localAgents || []).filter(item => item.available);
+    const found = rows.map(item => item.kindLabel + (item.autoSupported ? '（支持自动接入）' : '（暂不支持桥接自动接入）'));
+    localAgentDetected.textContent = found.length
+      ? '本机检测到：' + found.join('、') + '。未自动唤醒任何客户端。'
+      : '未检测到可桥接的本机智能体 CLI（Codex / 豆包）；如刚安装可点右侧立即扫描。';
+  };
+  localAutoInput.addEventListener('change', () => run(async () => {
+    const state = await call('mwLocalAgentAuto', { enabled: localAutoInput.checked });
+    localAgentBadge.textContent = '自动接入：' + (state.enabled ? '开启' : '关闭');
+    localAgentBadge.classList.toggle('is-on', Boolean(state.enabled));
+    notify(state.enabled ? '已开启本机智能体自动接入：启动或新建项目集时自动查找并接入。' : '已关闭自动接入；已有会话和绑定保持不变，也可随时点「立即扫描并接入」。');
+  }));
+  const localAgentScanBtn = btn('立即扫描并接入', () => run(async () => {
+    const result = await call('mwLocalAgentOnboard', { id: app.current.id });
+    lastLocalAgentReportText = formatLocalAgentReport(result.report);
+    const scanState = await call('mwLocalAgentScan');
+    applyLocalAgentScan(scanState);
+    if (result.snapshot) app.current = result.snapshot;
+    render();
+    notify(lastLocalAgentReportText);
+  }));
+  localAgentScanBtn.className = 'mw-local-agent-scan-btn';
+  const localToggleLabel = make('label', '启动/新建项目集自动接入', 'mw-local-agent-toggle');
+  localToggleLabel.prepend(localAutoInput);
+  const localActions = make('div', '', 'actions mw-local-agent-actions');
+  localActions.append(localAgentBadge, localAgentScanBtn, localToggleLabel, localAgentReport);
+  const localAgentBar = make('section', '', 'mw-local-agent-bar');
+  localAgentBar.setAttribute('aria-label', '本机智能体自动接入');
+  const localInfo = make('div', '', 'mw-local-agent-info');
+  localInfo.append(
+    make('h3', '本机智能体自动接入'),
+    make('p', '默认开启：自动探测本机已安装的 Codex、豆包 CLI，按标准接入包（1 个管理会话 + 1 个工作会话）登记进当前项目集并绑定 auto 独立新会话（不抢占 Codex 桌面写锁）。已有同名分组不重复创建，也不覆盖手动绑定；手动删过的分组不会在重启时自动复活。', 'muted'),
+    localAgentDetected,
+  );
+  localAgentBar.append(localInfo, localActions);
+  box.append(localAgentBar);
+  queueMicrotask(() => {
+    if (box.isConnected) call('mwLocalAgentScan').then(applyLocalAgentScan).catch(() => {});
+  });
+
   box.append(bridgeBar);
 
   queueMicrotask(() => {

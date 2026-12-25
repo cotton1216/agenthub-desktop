@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { accessSync, constants } from 'node:fs';
+import { accessSync, constants, readdirSync, statSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
@@ -31,28 +31,64 @@ const SPECS = {
 const MAX_OUTPUT_BYTES = 256_000;
 const DEFAULT_TIMEOUT_MS = 10 * 60_000;
 
+export function isExecutableBinary(path) {
+  try {
+    accessSync(path, constants.X_OK);
+    return statSync(path).isFile();
+  } catch { return false; }
+}
+
+export function candidateBinDirs(env = process.env) {
+  const home = env.HOME || homedir();
+  const nvmRoot = join(home, '.nvm/versions/node');
+  let nvmBins = [];
+  try {
+    nvmBins = readdirSync(nvmRoot, { withFileTypes: true })
+      .filter(entry => entry.isDirectory() && /^v\d+/.test(entry.name))
+      .map(entry => entry.name)
+      .sort((a, b) => {
+        const pa = a.slice(1).split('.').map(Number);
+        const pb = b.slice(1).split('.').map(Number);
+        for (let i = 0; i < 3; i++) {
+          if ((pb[i] || 0) !== (pa[i] || 0)) return (pb[i] || 0) - (pa[i] || 0);
+        }
+        return 0;
+      })
+      .slice(0, 8)
+      .map(version => join(nvmRoot, version, 'bin'));
+  } catch {}
+  return [
+    ...String(env.AGENTHUB_EXTRA_BIN_DIRS || '').split(delimiter).filter(isAbsolute),
+    ...(env.PATH || '').split(delimiter).filter(isAbsolute),
+    ...nvmBins,
+    join(home, '.local/bin'),
+    join(home, '.volta/bin'),
+    join(home, '.bun/bin'),
+    '/opt/homebrew/bin',
+    '/usr/local/bin',
+  ].filter((dir, index, list) => list.indexOf(dir) === index);
+}
+
+export function findCliBinary(bin, env = process.env) {
+  for (const dir of candidateBinDirs(env)) {
+    const candidate = join(dir, bin);
+    if (isExecutableBinary(candidate)) return candidate;
+  }
+  return null;
+}
+
 export function resolveCli(adapter, env = process.env) {
   const spec = SPECS[adapter];
   if (!spec) throw new Fault(400, '不支持的 CLI 类型');
   const override = env[spec.envKey];
-  const executable = path => {
-    try { accessSync(path, constants.X_OK); return true; } catch { return false; }
-  };
+  const executable = isExecutableBinary;
   if (override) {
     if (!isAbsolute(override)) throw new Fault(400, spec.name + ' CLI 路径必须是绝对路径');
     if (executable(override)) return override;
     throw new Fault(400, '找不到' + spec.name + ' CLI：' + override);
   }
-  const dirs = [
-    ...(env.PATH || '').split(delimiter).filter(isAbsolute),
-    join(homedir(), '.local/bin'),
-    '/opt/homebrew/bin',
-    '/usr/local/bin',
-  ].filter((dir, index, list) => list.indexOf(dir) === index);
-  for (const dir of dirs) {
-    const candidate = join(dir, spec.bin);
-    if (executable(candidate)) return candidate;
-  }
+  const found = findCliBinary(spec.bin, env);
+  if (found) return found;
   throw new Fault(400, '找不到' + spec.name + ' CLI。请在能运行 ' + spec.bin + ' 的终端启动桌面端，或设置 ' + spec.envKey + '。');
 }
 

@@ -250,10 +250,16 @@ if (args[0] === 'exec') {
 }
 `, { mode: 0o755 });
   await chmod(fakeCli, 0o755);
+  const extraAgentBinDir = join(home, 'agent-extra-bins');
+  await mkdir(extraAgentBinDir, { recursive: true });
+  const fakeClaude = join(extraAgentBinDir, 'claude');
+  await writeFile(fakeClaude, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  await chmod(fakeClaude, 0o755);
   const app = spawn(electron, ['--remote-debugging-port=0', '.'], {
     env: {
       ...process.env, AGENTHUB_HOME: home, CODEX_HOME: codexHome, AGENTHUB_CODEX_SESSIONS: codexSessions,
       AGENTHUB_CODEX_CLI: fakeCli, AGENTHUB_DOUBAO_CLI: fakeCli, AGENTHUB_A2A_PORT: '0',
+      AGENTHUB_LOCAL_AGENT_AUTO: '0', AGENTHUB_EXTRA_BIN_DIRS: extraAgentBinDir,
       AGENTHUB_FAKE_CLI_LOG: bridgeLog, AGENTHUB_FAKE_CLI_FAIL_ONCE: join(home, 'bridge-fail-once'), AGENTHUB_FAKE_CLI_BUSY_FILE: join(home, 'fake-codex-busy'),
     },
     stdio: ['ignore', 'ignore', 'inherit'],
