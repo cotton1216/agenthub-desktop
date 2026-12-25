@@ -49,18 +49,20 @@ export async function runProjectSetScenario(ctx) {
     handle.dispatchEvent(new DragEvent('dragend',{bubbles:true,cancelable:true,dataTransfer:dt}));
     return [...menu.children].map(el=>el.dataset.menuKey);
   })()`);
-  const defaultMenuOrder = ['requests', 'conversations', 'agentSessions', 'board', 'plan', 'team', 'rules', 'index'];
+  const defaultMenuOrder = ['requests', 'agent', 'board', 'plan', 'rules', 'index'];
   assert.deepEqual(await menuOrder(), defaultMenuOrder);
-  assert.equal(await run("document.querySelectorAll('#mwMenu .mw-menu-drag').length"), 8);
+  assert.equal(await run("document.querySelectorAll('#mwMenu .mw-menu-drag').length"), 6);
   assert.equal(await run("[...document.querySelectorAll('#mwMenu .mw-menu-drag')].every(el=>el.draggable && el.getAttribute('role')==='button' && el.tabIndex===0)"), true);
-  assert.deepEqual(await dragMenu('rules', 'requests', false), ['rules', 'requests', 'conversations', 'agentSessions', 'board', 'plan', 'team', 'index']);
-  assert.deepEqual(await run("JSON.parse(localStorage.getItem('mw.menuOrder'))"), ['rules', 'requests', 'conversations', 'agentSessions', 'board', 'plan', 'team', 'index']);
+  assert.equal(await run("document.querySelector('#mwMenu > [data-menu-key=agent] > button')?.textContent"), 'Agent 协作');
+  assert.equal(await run("[...document.querySelectorAll('#mwMenu > [data-menu-key] > button')].map(b=>b.textContent).join('|')"), '需求与交付|Agent 协作|任务看板|WBS / WP|规则索引|Agents 列表', '会话、Agent 团队与 Agent 会话合并为一个一级菜单');
+  assert.deepEqual(await dragMenu('rules', 'requests', false), ['rules', 'requests', 'agent', 'board', 'plan', 'index']);
+  assert.deepEqual(await run("JSON.parse(localStorage.getItem('mw.menuOrder'))"), ['rules', 'requests', 'agent', 'board', 'plan', 'index']);
   await mwButton('需求与交付');
-  assert.deepEqual(await menuOrder(), ['rules', 'requests', 'conversations', 'agentSessions', 'board', 'plan', 'team', 'index']);
+  assert.deepEqual(await menuOrder(), ['rules', 'requests', 'agent', 'board', 'plan', 'index']);
   await run("document.querySelector('[data-menu-key=\"rules\"] .mw-menu-drag').focus(); document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}))");
-  assert.deepEqual(await menuOrder(), ['requests', 'rules', 'conversations', 'agentSessions', 'board', 'plan', 'team', 'index']);
+  assert.deepEqual(await menuOrder(), ['requests', 'rules', 'agent', 'board', 'plan', 'index']);
   assert.equal(await run("document.activeElement?.closest('[data-menu-key]')?.dataset.menuKey"), 'rules');
-  await dragMenu('rules', 'team', true);
+  await dragMenu('rules', 'plan', true);
   assert.deepEqual(await menuOrder(), defaultMenuOrder);
 
   await mwButton('＋ 发布需求');
@@ -83,7 +85,7 @@ export async function runProjectSetScenario(ctx) {
   assert.equal(await run("[...document.querySelectorAll('#mwMenu button')].filter(b=>b.textContent==='Agents 列表').length"), 1);
   assert.equal(await run("document.querySelector('.mw-submenu-toggle') === null && document.querySelector('#mwAgentsSubmenu') === null"), true, 'Agents 列表不再有侧栏子菜单');
   assert.equal(await run("document.querySelector('#mwMenu > [data-menu-key=index].mw-menu-item > button')?.textContent"), 'Agents 列表');
-  assert.equal(await run("document.querySelectorAll('#mwMenu > .mw-menu-item').length"), 8);
+  assert.equal(await run("document.querySelectorAll('#mwMenu > .mw-menu-item').length"), 6);
   assert.deepEqual(await run("[...document.querySelectorAll('.mw-index-row button[data-agents-root], .mw-index-row button[data-agents-state]')].map(b=>b.dataset.agentsState)"), ['missing', 'empty']);
   assert.equal(await run("document.querySelectorAll('.mw-index-row button.is-empty').length"), 2);
   assert.equal(await run("getComputedStyle(document.querySelector('.mw-index-row button[data-agents-state=empty]')).borderStyle"), 'dashed');
@@ -130,13 +132,24 @@ export async function runProjectSetScenario(ctx) {
 
 async function runAgentSessionsPage(ctx) {
   const { run, wait, mwButton, mwText } = ctx;
+  await mwButton('Agent 协作');
+  await wait(() => run("document.querySelector('.mw-agent-workspace') !== null"));
+  assert.deepEqual(await run("[...document.querySelectorAll('.mw-agent-tabs [role=tab]')].map(b=>b.textContent)"), ['会话', 'Agent 团队', 'Agent 会话']);
+  assert.equal(await run("document.querySelector('[data-agent-tab=conversations]')?.getAttribute('aria-selected')"), 'true');
+  assert.equal(await run("[...document.querySelectorAll('#mwMenu button')].filter(b=>['会话', 'Agent 团队', 'Agent 会话'].includes(b.textContent)).length"), 0, '旧三个入口不再出现在一级菜单');
   await mwButton('Agent 会话');
   await wait(() => run("document.querySelector('.mw-agent-sessions-page') !== null"));
   assert.match(await mwText(), /Agent 会话/);
   assert.match(await mwText(), /把 Codex 对话同步到本机 Hub/);
   assert.equal(await run("document.querySelector('.mw-agent-session-row') === null"), true, '默认关闭时不同步真实会话');
   assert.match(await run("document.querySelector('.mw-agent-sessions-page .mw-index-stats').innerText"), /同步\s*未开启/);
-  assert.equal(await run("[...document.querySelectorAll('#mwMenu button')].filter(b=>b.textContent==='Agent 会话').length"), 1);
+  assert.equal(await run("document.querySelector('[data-agent-tab=agentSessions]')?.getAttribute('aria-selected')"), 'true');
+  await mwButton('Agent 团队');
+  await wait(() => run("document.querySelector('.mw-topology') !== null"));
+  assert.equal(await run("document.querySelector('.mw-topology h2')?.textContent"), '团队拓扑');
+  assert.equal(await run("document.querySelector('[data-agent-tab=team]')?.getAttribute('aria-selected')"), 'true');
+  await mwButton('Agent 会话');
+  await wait(() => run("document.querySelector('.mw-agent-sessions-page') !== null"));
   await run("[...document.querySelectorAll('.mw-agent-sessions-page button')].find(b=>b.textContent==='启用 Codex 同步').click()");
   await wait(() => run("document.querySelectorAll('.mw-agent-session-row').length === 1"));
   await wait(() => run("document.querySelector('.mw-agent-transcript') !== null"));
@@ -323,6 +336,7 @@ async function runProjectAgentsEditor(ctx) {
 
 async function runProjectTeamFlow(ctx) {
   const { home, root, agentsPath, run, wait, input, click, mwButton, mwFill, mwText } = ctx;
+  await mwButton('Agent 协作');
   await mwButton('Agent 团队');
   assert.match(await mwText(), /暂未登记会话/);
   for (const [name, agent] of [['实现会话', '豆包工作'], ['接续会话', 'WorkBuddy']]) {
@@ -410,6 +424,7 @@ async function runProjectTeamFlow(ctx) {
   assert.deepEqual(await request('/mw/inbox?after=' + back.seq, masterKey), []);
   assert.deepEqual(await request('/mw/inbox', otherKey), []);
   await click('#mwChatClose');
+  await mwButton('Agent 协作');
   await mwButton('Agent 团队');
   await run("[...document.querySelectorAll('.mw-master button')].find(b=>b.textContent==='与我对话').click()");
   await input('#mwChatForm [name=body]', '我补充一条需求');

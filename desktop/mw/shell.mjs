@@ -6,33 +6,26 @@ import { loadSpace } from './space-actions.mjs';
 import { setRenderer, render } from './router.mjs';
 import { leaveAgents } from './agents.mjs';
 import { requirements } from './pages/requirements.mjs';
-import { conversations } from './pages/conversations.mjs';
-import { agentSessionsPage } from './pages/agent-sessions.mjs';
+import { agentWorkspace } from './pages/agent-workspace.mjs';
 import { board } from './pages/board.mjs';
 import { plan } from './pages/plan.mjs';
-import { graph } from './pages/team.mjs';
 import { showIndex } from './pages/index.mjs';
 import { rulesPage } from './pages/rules.mjs';
+import { DEFAULT_MENU_ORDER, AGENT_PAGE_KEYS, normalizeMenuOrder } from './menu-order.mjs';
 
 const PAGES = [
   ['requests', '需求与交付', requirements],
-  ['conversations', '会话', conversations],
-  ['agentSessions', 'Agent 会话', agentSessionsPage],
+  ['agent', 'Agent 协作', agentWorkspace],
   ['board', '任务看板', board],
   ['plan', 'WBS / WP', plan],
-  ['team', 'Agent 团队', graph],
   ['rules', '规则索引', rulesPage],
   ['index', 'Agents 列表', showIndex],
 ];
-const DEFAULT_MENU_ORDER = PAGES.map(page => page[0]);
 const MENU_ORDER_KEY = 'mw.menuOrder';
 
 function loadMenuOrder() {
   try {
-    const saved = JSON.parse(localStorage.getItem(MENU_ORDER_KEY) || '[]');
-    if (!Array.isArray(saved)) return [...DEFAULT_MENU_ORDER];
-    const known = saved.filter((key, index) => DEFAULT_MENU_ORDER.includes(key) && saved.indexOf(key) === index);
-    return [...known, ...DEFAULT_MENU_ORDER.filter(key => !known.includes(key))];
+    return normalizeMenuOrder(JSON.parse(localStorage.getItem(MENU_ORDER_KEY) || '[]'));
   } catch {
     return [...DEFAULT_MENU_ORDER];
   }
@@ -86,6 +79,7 @@ function createSpace() {
     app.selected = null;
     app.chatThread = null;
     app.page = 'requests';
+    app.agentTab = 'conversations';
     await refresh();
   });
 }
@@ -93,6 +87,10 @@ function createSpace() {
 function renderView() {
   const body = $('mwBody');
   const menu = $('mwMenu');
+  if (AGENT_PAGE_KEYS.includes(app.page)) {
+    app.agentTab = app.page;
+    app.page = 'agent';
+  }
   const spaceTitle = $('mwSpaceTitle');
   spaceTitle.textContent = app.current?.name ?? '项目集空间';
   spaceTitle.title = app.current?.name ?? '';
@@ -198,6 +196,7 @@ export function bindShell() {
       app.filter = null;
       app.selected = null;
       app.page = 'requests';
+      app.agentTab = 'conversations';
       app.chatThread = null;
       app.current = next;
       select.value = next.id;

@@ -33,6 +33,7 @@ export function move(workPackage, actor, action, target, note) {
 export async function openProjectThread(kind, context) {
   const thread = await call('mwThreadOpen', { id: app.current.id, kind, context });
   app.chatThread = thread.id;
-  app.page = 'conversations';
+  app.page = 'agent';
+  app.agentTab = 'conversations';
   render();
 }

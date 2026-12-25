@@ -41,7 +41,8 @@ export function requirements() {
         ], form => update('mwDelegatePlan', { ...form, ...data }))));
       } else {
         actions.append(btn('登记或邀请总调度 / 管理会话', () => {
-          app.page = 'team';
+          app.page = 'agent';
+          app.agentTab = 'team';
           render();
         }));
       }

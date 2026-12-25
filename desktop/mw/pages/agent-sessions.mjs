@@ -104,7 +104,7 @@ function onboarding(state, onEnable) {
   return panel;
 }
 
-export function agentSessionsPage() {
+export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
   let selectedId = app.agentSession ?? null;
   let state = null;
   let detail = null;
@@ -114,7 +114,7 @@ export function agentSessionsPage() {
   const body = make('div', '', 'mw-agent-sessions-body');
   page.append(headerHost, noteHost, body);
   headerHost.append(indexHeader({
-    title: 'Agent 会话',
+    title,
     stats: indexStats([['会话', 0], ['消息', 0], ['同步', '加载中']]),
     actions: [btn('刷新', () => refreshNow())],
   }));

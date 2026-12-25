@@ -33,8 +33,8 @@ npm run build:editor     # 只打包 markdown-editor → desktop/generated/markd
 不要把所有逻辑堆进一个文件；按职责拆分并保持单一入口。
 
 - `desktop/main.mjs`：Electron 主进程、窗口、IPC 注册；仅暴露白名单操作到 `desktop/preload.cjs`。
-- `desktop/mw/`：项目集工作台前端源码。`main.mjs` 启动，`shell.mjs` 应用壳和侧栏导航，`app-state.mjs` 共享状态，`api.mjs` 调 preload 接口，`router.mjs` 负责页面切换，`dialog.mjs` 弹窗，`agents.mjs` AGENTS.md 编辑器与文件状态，`chat.mjs` 点对点会话，`space-actions.mjs` 项目集级动作（刷新、加载等），`dom.mjs` / `constants.mjs` 放通用 DOM helper 与常量。
-- `desktop/mw/pages/`：一个导航页一个模块（`requests`、`conversations`、`agent-sessions`、`board`、`plan`、`team`、`index`、`rules`），页面内不要再复制共享状态或全局导航逻辑。
+- `desktop/mw/`：项目集工作台前端源码。`main.mjs` 启动，`shell.mjs` 应用壳和侧栏导航，`menu-order.mjs` 一级菜单顺序与旧菜单迁移，`app-state.mjs` 共享状态，`api.mjs` 调 preload 接口，`router.mjs` 负责页面切换，`dialog.mjs` 弹窗，`agents.mjs` AGENTS.md 编辑器与文件状态，`chat.mjs` 点对点会话，`space-actions.mjs` 项目集级动作（刷新、加载等），`dom.mjs` / `constants.mjs` 放通用 DOM helper 与常量。
+- `desktop/mw/pages/`：一个导航页一个模块（`requests`、`agent-workspace`、`board`、`plan`、`index`、`rules`）；`agent-workspace.mjs` 只做「Agent 协作」的三个标签切换到 `conversations`、`team`、`agent-sessions` 子页面，子页面不再复制共享状态或全局导航逻辑。
 - `desktop/mw/components/`：可复用会话组件（`thread-list`、`thread-composer`、`mention-picker`、`thread-messages`）、共享索引页组件 `index-list`（Agents 列表与规则索引共用头部、统计、文档按钮和行结构）以及 `desktop/components/markdown-editor.*`。
 - `desktop/styles/`：`tokens.css` 设计变量，`base.css` 基础元素，`components.css` 通用组件，`layout.css` 外壳布局，`pages/` 各页面样式；新增样式放进对应层级，避免堆在 `index.html` 内联样式里。
 - `desktop/index.html`：只保留页面骨架和脚本入口，动态内容由 `desktop/mw/` 渲染。
@@ -46,6 +46,7 @@ npm run build:editor     # 只打包 markdown-editor → desktop/generated/markd
 ## 项目集空间与 Agents 列表约定
 
 - 侧栏顶部显示当前项目集名称并替换固定文案「项目集空间」；导航组只保留一个「Agents 列表」一级入口，不设侧栏子菜单；根目录与各已索引项目的 `AGENTS.md` 统一在 Agents 列表页面内展示。
+- 「Agent 协作」是唯一的一级入口，页内用横向标签切换「会话」「Agent 团队」「Agent 会话」，不再在侧栏分别占三个菜单；旧 `mw.menuOrder` 中三个旧键合并为 `agent`，保留最早出现的位置；需求/线程深链仍自动切到对应标签。
 - 一级菜单支持排序：每个一级菜单项左侧有拖动手柄（`span.mw-menu-drag`，`draggable`、`role=button`、`tabIndex=0`），支持拖动或用 ↑/↓ 键调整顺序，结果保存到 `localStorage: mw.menuOrder`，新菜单自动追加；「Agents 列表」作为普通一级项参与排序。
 - 「规则索引」为独立导航菜单，自动扫描根目录 `index.md` 与 `index/` 下的 Markdown 文档（浅层子目录、跳过隐藏项/符号链接/依赖与构建目录，上限 200 个），展示相对路径、空文件/不可读取状态与文档统计；点击条目复用右侧 Markdown 编辑器查看和保存，后端只允许访问 `index.md` 与 `index/`，并沿用 256 KiB、符号链接及外部修改冲突保护。
 - `AGENTS.md` 状态：`missing` 未创建、`empty` 空文件、`invalid` 不可读取、`ok` 正常。非 `ok` 状态在 Agents 列表页面行按钮上用暖色虚线与状态文字区分；保存后即时更新状态和统计。
@@ -55,7 +56,7 @@ npm run build:editor     # 只打包 markdown-editor → desktop/generated/markd
 - 通过「移出索引 / 更换路径」移除的目录写入跳过记录，后续自动扫描不得再加回；重新手动加入时清除跳过记录。移除/更换索引只改本机记录，不移动或删除磁盘文件。
 - 在 Agents 列表或规则索引页面点击文档后，在右侧主内容区编辑，不弹窗；文件栏、模式栏和工具栏固定，仅正文滚动；有未保存修改时离开前必须保存或明确放弃；外部修改冲突时拒绝覆盖并保留草稿。
 - `markdown-editor` 打开文件默认选中只读预览；模式顺序为「只读预览 / 可视化 / Markdown 源码」；支持表格（含对齐与单元格内 `<br>`）可视化编辑；对任务清单、引用式链接、图片、HTML/注释（`<br>` 除外）、文档头等不能无损往返的结构点击可视化时留在源码模式，不篡改原文；不要在预览里执行原始 HTML、打开链接或加载图片。
-- 其他页面（需求与交付、任务看板、WBS / WP、Agent 团队、会话）的「刷新」按钮统一收进各自页头，不要另起一行大标题。
+- 其他页面（需求与交付、任务看板、WBS / WP、Agent 协作内的团队与会话）的「刷新」按钮统一收进各自页头，不要另起一行大标题。
 
 ## 角色、接入与交接约定
 
@@ -64,7 +65,7 @@ npm run build:editor     # 只打包 markdown-editor → desktop/generated/markd
 - 职责链：项目总调度拆解需求并派发；Agent 管理会话在 Agent 内协调/派发；工作会话执行并上报；WP 验收权归派发时指定的 manager（只能是总调度或管理会话）。`/mw/assign` 可传 `manager` 显式指定验收负责人，默认调用者。
 - 交接只切换 WP 当前 owner：任何角色只要是当前 owner 就可发起 `offer`，目标会话可 `accept` 或 `return`；交接不自动改 manager、不自动改变其他 WP。`assign` 仅总调度/管理会话可执行，`approve`/`rework` 仅 WP manager 可执行。
 - 上报路径：Worker 可向同 Agent 管理会话或当前 WP 负责人（总调度/管理会话）上报阶段进度；Worker 之间不能直接消息；总调度与管理会话可对话全部会话。拓扑页顶部固定展示项目总调度，下方按 Agent 分组展示管理会话与工作会话；`.mw-team` 只统计 Agent 分组。
-- 会话线程默认参与与通知：未手动管理成员（`revision=0`）的线程在创建、读取、列表和发送时自动补齐默认成员——`project` 为总调度 + 各管理会话，`requirement` 再加拆解负责人，`wp` 再加验收 manager、当前 owner 与待接手 target；手动 `threadMembers` 保存后（`revision>0`）不得再自动补回。操作员未 @ 时的默认收件人：`project` 为总调度（无总调度回退所有管理会话），`requirement` 为总调度 + 拆解负责人，`wp` 为总调度 + 验收 manager + 当前 owner + 待接手 target，且只保留当前线程成员；没有任何默认收件人时拒绝静默发送并提示用 @。Agent API 回复 `mentions=[]` 仍只写线程、不广播；会话输入框需显示「发送后通知」对象，Agent 团队页提供「复制收件指令」生成 `/mw/inbox` 轮询与线程回写指令，但仍然不自动唤醒第三方客户端。
+- 会话线程默认参与与通知：未手动管理成员（`revision=0`）的线程在创建、读取、列表和发送时自动补齐默认成员——`project` 为总调度 + 各管理会话，`requirement` 再加拆解负责人，`wp` 再加验收 manager、当前 owner 与待接手 target；手动 `threadMembers` 保存后（`revision>0`）不得再自动补回。操作员未 @ 时的默认收件人：`project` 为总调度（无总调度回退所有管理会话），`requirement` 为总调度 + 拆解负责人，`wp` 为总调度 + 验收 manager + 当前 owner + 待接手 target，且只保留当前线程成员；没有任何默认收件人时拒绝静默发送并提示用 @。Agent API 回复 `mentions=[]` 仍只写线程、不广播；会话输入框需显示「发送后通知」对象，「Agent 协作」的「Agent 团队」标签提供「复制收件指令」生成 `/mw/inbox` 轮询与线程回写指令，但仍然不自动唤醒第三方客户端。
 - 数据库变更需兼容旧库：`mw_session.kind` 检查约束、`mw_wp.manager` 列与 `mw_invite.sessions` 列通过 `database.mjs` 的迁移补齐；旧 WP 无 manager 时仍回退到首次 `assign` 事件 actor；Agent 会话同步表（`mw_setting`、`mw_agent_session`、`mw_agent_message`）使用 `CREATE TABLE IF NOT EXISTS` 兼容旧库。
 
 ## 项目集与后端行为约束
