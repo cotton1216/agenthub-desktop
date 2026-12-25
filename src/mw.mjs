@@ -8,6 +8,8 @@ import { createThreads } from './mw/threads.mjs';
 import { createMessages } from './mw/messages.mjs';
 import { createAgentSessions } from './mw/agent-sessions.mjs';
 import { createNotices } from './mw/notices.mjs';
+import { createHandoffs } from './mw/handoffs.mjs';
+import { createA2aStore } from './mw/a2a.mjs';
 import { createCliBindings } from './mw/cli-bindings.mjs';
 import { createBridgeStore } from './mw/bridge.mjs';
 
@@ -26,5 +28,7 @@ export function openMw(filename, options = {}) {
     ...createCliBindings(ctx),
     ...createAgentSessions(ctx, options.agentSessions),
     ...createNotices(ctx),
+    ...createHandoffs(ctx),
+    ...createA2aStore(ctx),
   };
 }

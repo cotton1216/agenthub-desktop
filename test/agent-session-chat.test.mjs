@@ -138,7 +138,11 @@ test('会话内直接通信：真实 CLI resume、消息落库、并发拒绝、
   // 失败时不写入伪造回复，并向消息中心写错误通知
   state.turnImpl = () => { throw new Fault(502, 'CLI 退出码 7'); };
   await assert.rejects(() => chat.sendMessage({ id: codex.id, body: '触发失败的消息', workdir }), /CLI 退出码 7/);
-  assert.equal(db.agentSession({ id: codex.id }).messages.length, 6);
+  const failedMsgs = db.agentSession({ id: codex.id }).messages;
+  assert.equal(failedMsgs.length, 8);
+  assert.equal(failedMsgs.at(-2).body, '触发失败的消息');
+  assert.equal(failedMsgs.at(-1).meta?.status, 'failed');
+  assert.match(failedMsgs.at(-1).body, /CLI 退出码 7/);
   const errNotices = db.notices({ source: 'conversation', limit: 10 }).rows.filter(n => n.kind === 'error');
   assert(errNotices.some(n => /CLI 退出码 7/.test(n.body)));
 
@@ -155,8 +159,8 @@ test('会话内直接通信：真实 CLI resume、消息落库、并发拒绝、
   const afterDetail = db.agentSession({ id: codex.id });
   assert.equal(afterDetail.messages.filter(m => m.body === '直接对话第一条').length, 1);
   assert.equal(afterDetail.messages.filter(m => m.body === 'CLI 真实回复第一条').length, 1);
-  assert.equal(afterDetail.messages.length, 6, '文件已有的与本地追加的去重，未落盘的第二条保留');
-  assert.equal(syncedAgain.sessions[0].message_count, 6);
+  assert.equal(afterDetail.messages.length, 8, '文件已有的与本地追加的去重，未落盘的第二条及失败轮记录保留');
+  assert.equal(syncedAgain.sessions.find(x => x.id === codex.id).message_count, 8);
 });
 
 test('豆包会话可直接续接通信，workbuddy 类型明确拒绝且不伪造通信', async t => {

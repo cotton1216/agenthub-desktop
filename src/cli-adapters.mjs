@@ -21,9 +21,9 @@ const SPECS = {
     name: '豆包',
     bin: 'doubao',
     envKey: 'AGENTHUB_DOUBAO_CLI',
-    args: ({ cliSession, workdir }) => cliSession === AUTO_CLI_SESSION
-      ? ['-C', workdir, '-p', '-', '--permission-mode', 'ask_risky', '--output-format', 'json']
-      : ['-C', workdir, '--resume', cliSession, '--permission-mode', 'ask_risky', '-p', '-', '--output-format', 'json'],
+    args: ({ cliSession, workdir, permissionMode, outputFormat }) => cliSession === AUTO_CLI_SESSION
+      ? ['-C', workdir, '-p', '-', '--permission-mode', permissionMode || 'ask_risky', '--output-format', outputFormat || 'json']
+      : ['-C', workdir, '--resume', cliSession, '--permission-mode', permissionMode || 'ask_risky', '-p', '-', '--output-format', outputFormat || 'json'],
     outputFile: false,
   },
 };
@@ -77,17 +77,17 @@ export function bridgePrompt(task) {
 
 export async function runCliTurn({
   adapter, bin, cliSession, workdir, prompt, env = process.env,
-  timeoutMs = DEFAULT_TIMEOUT_MS, signal,
+  timeoutMs = DEFAULT_TIMEOUT_MS, idleTimeoutMs = 0, signal, onEvent, permissionMode, outputFormat,
 }) {
   const spec = SPECS[adapter];
   if (!spec) throw new Fault(400, '不支持的 CLI 类型');
   if (!bin || typeof bin !== 'string') throw new Fault(400, '未找到' + spec.name + ' CLI');
-  if (signal?.aborted) throw new Fault(502, signal.reason || '执行已中止');
+  if (signal?.aborted) throw new Fault(499, signal.reason || '已被手动打断');
   const outputDir = await mkdtemp(join(tmpdir(), 'agenthub-cli-bridge-'));
   const outFile = spec.outputFile ? join(outputDir, 'last-message.txt') : null;
   try {
-    const args = spec.args({ cliSession, workdir, outFile });
-    const stdout = await spawnTurn({ command: bin, args, cwd: workdir, env, label: spec.name, prompt, outFile, timeoutMs, signal });
+    const args = spec.args({ cliSession, workdir, outFile, permissionMode, outputFormat });
+    const stdout = await spawnTurn({ command: bin, args, cwd: workdir, env, label: spec.name, prompt, outFile, timeoutMs, idleTimeoutMs, signal, onEvent });
     if (adapter === 'codex') return parseCodexTurnResult(stdout, cliSession);
     return parseDoubaoTurnResult(stdout, cliSession, spec.name);
   } finally {
@@ -95,7 +95,7 @@ export async function runCliTurn({
   }
 }
 
-function spawnTurn({ command, args, cwd, env, label, prompt, outFile, timeoutMs, signal }) {
+function spawnTurn({ command, args, cwd, env, label, prompt, outFile, timeoutMs, idleTimeoutMs = 0, signal, onEvent }) {
   return new Promise((resolve, reject) => {
     let failure;
     let settled = false;
@@ -123,22 +123,47 @@ function spawnTurn({ command, args, cwd, env, label, prompt, outFile, timeoutMs,
       killer = setTimeout(() => kill('SIGKILL'), 1000);
       killer.unref?.();
     };
-    const onAbort = () => fail(signal?.reason || '执行已中止');
+    const onAbort = () => fail(signal?.reason || '已被手动打断', 499);
     if (signal?.aborted) onAbort();
     else signal?.addEventListener('abort', onAbort, { once: true });
-    const timer = setTimeout(() => fail(label + ' CLI 执行超时，请检查会话后重试'), Math.max(1000, timeoutMs || DEFAULT_TIMEOUT_MS));
+    const timer = setTimeout(() => fail(label + ' CLI 执行超时（超过 ' + Math.round(Math.max(1000, timeoutMs || DEFAULT_TIMEOUT_MS) / 60000) + ' 分钟），已自动停止'), Math.max(1000, timeoutMs || DEFAULT_TIMEOUT_MS));
     timer.unref?.();
+    let idleTimer = null;
+    const idleMs = Number(idleTimeoutMs) > 0 ? Number(idleTimeoutMs) : 0;
+    const resetIdle = () => {
+      if (!idleMs) return;
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => fail(label + ' CLI 超过 ' + (idleMs >= 60000 ? Math.round(idleMs / 60000) + ' 分钟' : Math.round(idleMs / 1000) + ' 秒') + '没有任何输出，已自动停止'), idleMs);
+      idleTimer.unref?.();
+    };
+    resetIdle();
+    let lineCarry = '';
+    const emitLine = line => {
+      if (!onEvent) return;
+      try { onEvent(line); } catch {}
+    };
     const cleanup = () => {
       clearTimeout(timer);
       clearTimeout(killer);
+      if (idleTimer) clearTimeout(idleTimer);
       signal?.removeEventListener('abort', onAbort);
     };
     child.stdout.on('data', chunk => {
+      resetIdle();
       bytes += chunk.length;
       if (bytes > MAX_OUTPUT_BYTES) fail(label + ' CLI 输出超限，已停止调用');
-      else if (!failure) chunks.push(chunk);
+      else if (!failure) {
+        chunks.push(chunk);
+        if (onEvent) {
+          lineCarry += chunk.toString('utf8');
+          const parts = lineCarry.split('\n');
+          lineCarry = parts.pop() || '';
+          for (const line of parts) if (line.trim()) emitLine(line);
+        }
+      }
     });
     child.stderr.on('data', chunk => {
+      resetIdle();
       errBytes += chunk.length;
       if (errBytes <= 64_000) errChunks.push(chunk);
     });
@@ -154,6 +179,7 @@ function spawnTurn({ command, args, cwd, env, label, prompt, outFile, timeoutMs,
       cleanup();
       if (settled) return;
       settled = true;
+      if (lineCarry.trim() && !failure) emitLine(lineCarry);
       if (failure) return reject(failure);
       if (code !== 0) {
         const stderrText = Buffer.concat(errChunks).toString('utf8').replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').trim().split('\n').filter(Boolean).slice(-3).join('；').slice(0, 300);

@@ -86,7 +86,27 @@ export function openDatabase(filename) {
     CREATE TABLE IF NOT EXISTS mw_agent_message(
       id INTEGER PRIMARY KEY AUTOINCREMENT,session TEXT NOT NULL REFERENCES mw_agent_session(id) ON DELETE CASCADE,
       seq INTEGER NOT NULL,role TEXT NOT NULL CHECK(role IN ('user','assistant')),body TEXT NOT NULL,
-      at INTEGER,external_id TEXT,UNIQUE(session,seq)
+      at INTEGER,external_id TEXT,kind TEXT NOT NULL DEFAULT 'chat',meta TEXT,UNIQUE(session,seq)
+    );
+    CREATE TABLE IF NOT EXISTS mw_handoff(
+      id TEXT PRIMARY KEY,from_session TEXT NOT NULL,from_label TEXT NOT NULL,
+      target_kind TEXT NOT NULL,target_ref TEXT NOT NULL,target_label TEXT NOT NULL,
+      target_agent_type TEXT,target_session TEXT,body TEXT NOT NULL,workdir TEXT,
+      doc_paths TEXT NOT NULL DEFAULT '[]',doc_path TEXT,include_context INTEGER NOT NULL DEFAULT 1,
+      need_receipt INTEGER NOT NULL DEFAULT 1,inject_cli INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'running',reply TEXT,error TEXT,
+      created_at INTEGER NOT NULL,finished_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS mw_handoff_from ON mw_handoff(from_session,created_at DESC);
+    CREATE TABLE IF NOT EXISTS mw_a2a_task(
+      id TEXT PRIMARY KEY,context_id TEXT,session_id TEXT,kind TEXT NOT NULL DEFAULT 'chat',
+      state TEXT NOT NULL,input_text TEXT NOT NULL DEFAULT '',output_text TEXT NOT NULL DEFAULT '',
+      error TEXT,meta TEXT,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS mw_a2a_task_context ON mw_a2a_task(context_id,created_at);
+    CREATE TABLE IF NOT EXISTS mw_a2a_agent(
+      url TEXT PRIMARY KEY,name TEXT NOT NULL,card_json TEXT NOT NULL,icon_url TEXT,
+      logo_cached INTEGER NOT NULL DEFAULT 0,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS mw_agent_message_session_seq ON mw_agent_message(session,seq);
     CREATE INDEX IF NOT EXISTS mw_agent_session_updated ON mw_agent_session(provider,updated_at);
@@ -148,6 +168,13 @@ function migrate(db) {
     if (!agentSessionColumns.some(column => column.name === col)) {
       db.exec(`ALTER TABLE mw_agent_session ADD COLUMN ${col} INTEGER NOT NULL DEFAULT 0`);
     }
+  }
+  const agentMessageColumns = db.prepare('PRAGMA table_info(mw_agent_message)').all();
+  if (!agentMessageColumns.some(column => column.name === 'kind')) {
+    db.exec("ALTER TABLE mw_agent_message ADD COLUMN kind TEXT NOT NULL DEFAULT 'chat'");
+  }
+  if (!agentMessageColumns.some(column => column.name === 'meta')) {
+    db.exec('ALTER TABLE mw_agent_message ADD COLUMN meta TEXT');
   }
   const inviteColumns = db.prepare('PRAGMA table_info(mw_invite)').all();
   if (!inviteColumns.some(column => column.name === 'sessions')) {

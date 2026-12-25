@@ -1,9 +1,9 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, realpathSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, isAbsolute, join, resolve } from 'node:path';
+import { basename, isAbsolute, join, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-export const MAX_CODEX_FILES = 30;
+export const MAX_CODEX_FILES = 500;
 export const MAX_CODEX_FILE_BYTES = 20 * 1024 * 1024;
 export const MAX_CODEX_MESSAGES = 400;
 export const MAX_CODEX_BODY_CHARS = 20000;
@@ -158,6 +158,26 @@ export function listCodexSessionFiles(directory, { limit = MAX_CODEX_FILES } = {
   files.sort((left, right) => right.mtime - left.mtime || right.path.localeCompare(left.path));
   const max = Math.max(1, Number(limit) || MAX_CODEX_FILES);
   return { total: files.length, files: files.slice(0, max), truncated: files.length > max };
+}
+
+export function listSpecificCodexFiles(directory, paths = []) {
+  const base = resolve(directory);
+  const baseReal = (() => { try { return realpathSync(base); } catch { return base; } })();
+  const seen = new Set();
+  const files = [];
+  for (const raw of Array.isArray(paths) ? paths : []) {
+    if (typeof raw !== 'string' || !raw || !raw.endsWith('.jsonl') || basename(raw).startsWith('.')) continue;
+    const full = resolve(raw);
+    const rel = full.startsWith(baseReal + sep) ? full : (full.startsWith(base + sep) ? full : null);
+    if (!rel || seen.has(full)) continue;
+    try {
+      const lst = lstatSync(full);
+      if (!lst.isFile() || lst.isSymbolicLink()) continue;
+      seen.add(full);
+      files.push({ path: full, mtime: Math.trunc(lst.mtimeMs), size: lst.size });
+    } catch {}
+  }
+  return files;
 }
 
 function parseTime(value) {

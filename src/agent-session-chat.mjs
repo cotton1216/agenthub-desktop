@@ -1,10 +1,13 @@
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { parse as parsePath, resolve as resolvePath } from 'node:path';
 import { Fault } from './store.mjs';
 import { resolveCli, runCliTurn } from './cli-adapters.mjs';
 import { listDoubaoCliSessions } from './cli-sessions.mjs';
+import { createLiveTurnTracker } from './live-turn-runner.mjs';
+import { streamStateSnapshot } from './cli-stream-events.mjs';
 
 const MAX_EXPORT_BYTES = 8 * 1024 * 1024;
 const EXPORT_TIMEOUT_MS = 30_000;
@@ -105,7 +108,9 @@ export function exportDoubaoHistory({ bin, cliSession, workdir, env = process.en
 }
 
 function validWorkdir(candidates) {
-  for (const candidate of candidates) {
+  for (const item of candidates) {
+    let candidate = item;
+    if (typeof candidate === 'function') { try { candidate = candidate(); } catch { continue; } }
     if (!candidate || typeof candidate !== 'string') continue;
     try {
       const real = realpathSync(resolvePath(candidate));
@@ -123,10 +128,18 @@ export function createAgentSessionChat({
   resolve = resolveCli,
   listDoubao = listDoubaoCliSessions,
   runExport = exportDoubaoHistory,
-  timeoutMs = Number(env.AGENTHUB_BRIDGE_TIMEOUT_MS) > 0 ? Number(env.AGENTHUB_BRIDGE_TIMEOUT_MS) : 10 * 60_000,
+  timeoutMs = Number(env.AGENTHUB_CHAT_TIMEOUT_MS || env.AGENTHUB_BRIDGE_TIMEOUT_MS) > 0
+    ? Number(env.AGENTHUB_CHAT_TIMEOUT_MS || env.AGENTHUB_BRIDGE_TIMEOUT_MS) : 30 * 60_000,
+  idleTimeoutMs = Number(env.AGENTHUB_CHAT_IDLE_TIMEOUT_MS) > 0 ? Number(env.AGENTHUB_CHAT_IDLE_TIMEOUT_MS) : 5 * 60_000,
+  doubaoPermissionMode = env.AGENTHUB_DOUBAO_PERMISSION_MODE || 'always_allow',
+  liveIntervalMs = 200,
   fallbackWorkdir,
+  onChanged,
+  onEnabledChanged,
 }) {
   const inFlight = new Set();
+  const runningTurns = new Map();
+  const emitChanged = payload => { try { onChanged?.(payload); } catch {} };
   const record = data => { try { mw.addNotice?.(data); } catch {} };
 
   let syncInFlight = null;
@@ -162,6 +175,7 @@ export function createAgentSessionChat({
         const hasWarn = Boolean(next.sync.tooLarge || next.sync.truncated || next.sync.errors?.length);
         record({ kind: hasWarn ? 'warn' : 'success', source: 'sync', title: 'Agent 会话同步', body: summary });
       }
+      emitChanged({ reason: 'sync' });
       return { ...mw.agentSessions(), sync: next.sync, doubaoCount, notice: summary };
     })().finally(() => { syncInFlight = null; });
     return syncInFlight;
@@ -170,6 +184,7 @@ export function createAgentSessionChat({
   async function toggleSync({ enabled }) {
     const nextEnabled = Boolean(enabled);
     mw.setAgentSync({ enabled: nextEnabled });
+    try { onEnabledChanged?.(nextEnabled); } catch {}
     if (!nextEnabled) {
       record({ kind: 'info', source: 'sync', title: 'Agent 会话同步已关闭', body: '已关闭 Codex 本地会话同步，已同步的会话记录仍保留。' });
       return mw.agentSessions();
@@ -178,6 +193,7 @@ export function createAgentSessionChat({
       return await syncAll();
     } catch (error) {
       mw.setAgentSync({ enabled: false });
+      try { onEnabledChanged?.(false); } catch {}
       const message = error instanceof Fault ? error.message : '开启同步失败';
       record({ kind: 'error', source: 'sync', title: '开启会话同步失败', body: message });
       throw error;
@@ -216,7 +232,15 @@ export function createAgentSessionChat({
     }
   }
 
-  async function sendMessage({ id, body, workdir } = {}) {
+  function linkAbortSignal(externalSignal, controller) {
+    if (!externalSignal) return () => {};
+    const forward = () => controller.abort(externalSignal.reason || '执行已中止');
+    if (externalSignal.aborted) forward();
+    else externalSignal.addEventListener('abort', forward, { once: true });
+    return () => externalSignal.removeEventListener('abort', forward);
+  }
+
+  async function sendMessage({ id, body, workdir, signal, userKind, userMeta, cliSessionOverride } = {}) {
     const text = typeof body === 'string' ? body.trim() : '';
     if (!text) throw new Fault(400, '请输入要发送的消息内容');
     if (text.length > 20000) throw new Fault(400, '消息内容不能超过 20000 字');
@@ -227,36 +251,133 @@ export function createAgentSessionChat({
       throw new Fault(400, `${AGENT_TYPE_LABELS[adapter] || adapter} 类型会话暂不支持直接 CLI 通信（当前支持 Codex 与豆包）`);
     }
     if (inFlight.has(session.id)) throw new Fault(409, '该会话上一条消息还在处理中，请稍候');
-    const targetDir = validWorkdir([session.cwd, workdir, fallbackWorkdir, homedir()]);
+    const targetDir = validWorkdir([workdir, session.cwd, fallbackWorkdir, homedir()]);
     if (!targetDir) throw new Fault(400, '找不到可用的工作目录来续接该 CLI 会话');
     const label = AGENT_TYPE_LABELS[adapter];
     const bin = resolve(adapter, env);
+    const turnId = randomUUID();
+    const liveExternalId = `local:turn-live-${turnId}`;
+    const controller = new AbortController();
+    const unlink = linkAbortSignal(signal, controller);
     inFlight.add(session.id);
+    runningTurns.set(session.id, { controller, turnId });
+
+    mw.appendSessionMessages(session.id, [
+      { role: 'user', body: text, at: Date.now(), externalId: `local:turn-user-${turnId}`, ...(userKind ? { kind: userKind, meta: userMeta } : {}) },
+      {
+        role: 'assistant', body: '正在通过本机 CLI 思考与回复…（下方将实时同步执行过程）', kind: 'progress',
+        externalId: liveExternalId,
+        at: Date.now() + 1,
+        meta: { turnId, status: 'running', steps: [], startedAt: Date.now() },
+      },
+    ]);
+    emitChanged({ reason: 'chat-start', sessionId: session.id, turnId });
+
+    const startedAt = Date.now();
+    const tracker = createLiveTurnTracker({
+      adapter,
+      intervalMs: liveIntervalMs,
+      onUpdate: ({ body: liveBody, meta }) => mw.updateLocalMessage(liveExternalId, { body: liveBody, kind: meta.status === 'running' ? 'progress' : 'chat', meta }),
+    });
+
     try {
       const result = await runTurn({
         adapter,
         bin,
-        cliSession: session.external_id,
+        cliSession: cliSessionOverride || session.external_id,
         workdir: targetDir,
         prompt: text,
         env,
         timeoutMs,
+        idleTimeoutMs,
+        permissionMode: adapter === 'doubao' ? doubaoPermissionMode : undefined,
+        outputFormat: adapter === 'doubao' ? 'stream-json' : undefined,
+        signal: controller.signal,
+        onEvent: tracker.onLine,
       });
       const reply = String(typeof result === 'string' ? result : result?.text ?? '').trim();
       if (!reply) throw new Fault(502, `${label} CLI 没有返回文本回复，未写入会话记录`);
-      const updated = mw.appendSessionMessages(session.id, [
-        { role: 'user', body: text, at: Date.now() },
-        { role: 'assistant', body: reply, at: Date.now() },
-      ]);
-      return { ...updated, reply };
+      const durationMs = Date.now() - startedAt;
+      await tracker.finish(reply, { status: 'completed', durationMs });
+      const updated = mw.agentSession({ id: session.id });
+      emitChanged({ reason: 'chat', sessionId: session.id });
+      return { ...updated, reply, turnId };
     } catch (error) {
-      const message = error instanceof Fault ? error.message : `${label} CLI 通信异常，请稍后重试`;
-      record({ kind: 'error', source: 'conversation', title: `${label} 会话消息发送失败`, body: `${session.title}：${message}` });
-      throw new Fault(error instanceof Fault ? error.status || 502 : 502, message);
+      const aborted = controller.signal.aborted || error?.status === 499;
+      const timedOut = !aborted && error?.status === 504;
+      const rawMsg = error instanceof Fault ? error.message : `${label} CLI 通信异常，请稍后重试`;
+      const snap = tracker.state ? streamStateSnapshot(tracker.state) : { currentText: '', steps: [] };
+      const note = aborted
+        ? '已被手动打断，本轮已停止'
+        : timedOut
+          ? `${label} CLI 超时已自动停止，可检查后重试或继续发送`
+          : rawMsg;
+      const partial = String(snap.currentText || '').trim();
+      const finalBody = partial ? `${partial}\n\n> ⚠️ ${note}` : `> ⚠️ ${note}`;
+      await tracker.finish(finalBody, { status: aborted ? 'interrupted' : 'failed', error: note, partial: Boolean(partial), durationMs: Date.now() - startedAt });
+      record({
+        kind: aborted ? 'info' : 'error', source: 'conversation',
+        title: aborted ? `${label} 会话回复已被打断` : `${label} 会话消息发送失败`,
+        body: `${session.title}：${note}`,
+      });
+      throw new Fault(aborted ? 499 : (timedOut ? 504 : (error instanceof Fault ? error.status || 502 : 502)), note);
     } finally {
+      unlink();
       inFlight.delete(session.id);
+      if (runningTurns.get(session.id)?.turnId === turnId) runningTurns.delete(session.id);
+      emitChanged({ reason: 'chat-done', sessionId: session.id });
     }
   }
 
-  return { syncAll, toggleSync, openSession, sendMessage };
+  async function sendNewSessionTurn({ agentType = 'codex', title, body, workdir, signal } = {}) {
+    const adapter = agentType === 'doubao' ? 'doubao' : 'codex';
+    const text = typeof body === 'string' ? body.trim() : '';
+    if (!text) throw new Fault(400, '请输入要发送的消息内容');
+    if (text.length > 20000) throw new Fault(400, '消息内容不能超过 20000 字');
+    const targetDir = validWorkdir([workdir, fallbackWorkdir, homedir()]);
+    if (!targetDir) throw new Fault(400, '找不到可用的工作目录来启动新会话');
+    const label = AGENT_TYPE_LABELS[adapter];
+    const bin = resolve(adapter, env);
+    const controller = new AbortController();
+    const unlink = linkAbortSignal(signal, controller);
+    const startedAt = Date.now();
+    const tracker = createLiveTurnTracker({ adapter, intervalMs: liveIntervalMs, onUpdate: () => {} });
+    try {
+      const result = await runTurn({
+        adapter, bin, cliSession: 'auto', workdir: targetDir, prompt: text, env,
+        timeoutMs, idleTimeoutMs,
+        permissionMode: adapter === 'doubao' ? doubaoPermissionMode : undefined,
+        outputFormat: adapter === 'doubao' ? 'stream-json' : undefined,
+        signal: controller.signal,
+        onEvent: tracker.onLine,
+      });
+      const reply = String(typeof result === 'string' ? result : result?.text ?? '').trim();
+      const cliSession = String(result?.cliSession || tracker.state.sessionId || '').trim();
+      if (!reply || !cliSession || cliSession === 'auto') throw new Fault(502, `${label} CLI 未返回完整的新会话回复或会话 ID`);
+      await tracker.finish(reply, { status: 'completed', durationMs: Date.now() - startedAt });
+      const row = mw.upsertExternalSession({ agentType: adapter, externalId: cliSession, title: String(title || text).slice(0, 60), cwd: targetDir });
+      mw.appendSessionMessages(row.id, [
+        { role: 'user', body: text, at: Date.now() },
+        { role: 'assistant', body: reply, at: Date.now() + 1, meta: { steps: tracker.state.steps.slice(-40) } },
+      ]);
+      emitChanged({ reason: 'chat', sessionId: row.id });
+      return { sessionId: row.id, sessionTitle: row.title, reply, cliSession };
+    } catch (error) {
+      const aborted = controller.signal.aborted || error?.status === 499;
+      const rawMsg = error instanceof Fault ? error.message : `${label} CLI 通信异常`;
+      throw new Fault(aborted ? 499 : (error instanceof Fault ? error.status || 502 : 502), aborted ? '已被手动打断' : rawMsg);
+    } finally {
+      unlink();
+    }
+  }
+
+  function interrupt({ id } = {}) {
+    const entry = runningTurns.get(String(id || ''));
+    if (!entry) return { interrupted: false, sessionId: String(id || '') };
+    entry.controller.abort('已被用户在 Hub 手动打断');
+    return { interrupted: true, sessionId: id, turnId: entry.turnId };
+  }
+
+  return { syncAll, toggleSync, openSession, sendMessage, sendNewSessionTurn, interrupt, isBusy: id => inFlight.has(id), runningTurns: () => [...runningTurns.entries()].map(([id, v]) => ({ sessionId: id, turnId: v.turnId })) };
 }
+
