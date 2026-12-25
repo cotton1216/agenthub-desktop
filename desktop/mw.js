@@ -150,7 +150,7 @@
   $('agentsClose').onclick=closeAgents;
   $('agentsDiscard').onclick=()=>{if(!agentsText.readOnly)agentsDialog.close();};
   agentsDialog.oncancel=e=>{e.preventDefault();closeAgents();};
-  function fields(title,definitions,submit) {
+  function fields(title,definitions,submit,{values={},submitLabel='确认'}={}) {
     $('mwDialogTitle').textContent=title;
     const feedback=make('p','','notice');feedback.hidden=true;feedback.setAttribute('role','status');
     form.replaceChildren(feedback);
@@ -165,6 +165,7 @@
       }else if(options==='root'){
         control=make('input');control.readOnly=true;control.placeholder='尚未选择根目录';
       }else{control=make('input');control.maxLength=120;}
+      if(Object.hasOwn(values,name))control.value=values[name];
       control.name=name;control.required=!Array.isArray(options)||options[0]?.[1]==='请选择管理会话';
       field.append(control);
       if(options==='root')field.append(btn('选择根目录…',async()=>{
@@ -173,7 +174,7 @@
       }));
       form.append(field);
     }
-    const save=make('button','确认');save.type='submit';$('mwFooter').replaceChildren(save);save.setAttribute('form','mwForm');
+    const save=make('button',submitLabel);save.type='submit';$('mwFooter').replaceChildren(save);save.setAttribute('form','mwForm');
     form.onsubmit=async event=>{
       event.preventDefault();
       if(busy)return;
@@ -194,7 +195,7 @@
     render();
   }
   function createSpace() {
-    fields('新建项目集空间',[['name','项目集名称'],['root','项目集根目录（本机必选）','root'],['goal','需求与目标','long'],['master','首个项目管理会话名'],['agent','所在 Agent（如 Codex）']],async data=>{
+    fields('新建项目集空间',[['name','项目集名称'],['root','项目集根目录（本机必选）','root']],async data=>{
       current=await call('mwCreate',data);filter=null;selected=null;await refresh();
     });
   }
@@ -218,6 +219,7 @@
     controls.append(btn('＋ 登记项目管理会话',()=>register('master')),btn('＋ 登记 Worker',()=>register('worker')));
     head.append(make('h2','Agent 团队 · Master / Worker 拓扑'),controls);
     box.append(head);
+    if(!current.sessions.length)box.append(make('p','暂未登记会话。可以先整理需求或 WBS，准备实施时再登记会话。','muted'));
     const card=s=>{
       const count=current.wp.filter(w=>w.owner===s.id && w.state!=='done').length;
       const pending=current.wp.filter(w=>w.target===s.id && w.state==='handoff').length;
@@ -229,7 +231,9 @@
       b.append(make('small',s.agent+' · '+count+' 项在手'+(pending?' · '+pending+' 项待接手':'')));
       const node=make('div','','mw-node');
       const actions=make('div','','actions mw-node-actions');
-      actions.append(btn('与我对话',()=>openChat(null,s.id)));
+      actions.append(btn('与我对话',()=>openChat(null,s.id)),btn('编辑会话',()=>fields('编辑会话',[
+        ['name','会话名'],['agent','所在 Agent（修改后会移动到对应组）']
+      ],data=>update('mwEditSession',{session:s.id,...data}),{values:s,submitLabel:'保存'})));
       actions.append(btn('复制会话 ID',()=>run(async()=>{
         await call('mwCopyMessage',s.id);notify('已复制会话 ID（不是凭据）。');
       })));
@@ -309,7 +313,9 @@
       make('p','工作范围：'+w.scope,'content'),make('p','验收标准：'+w.criteria,'content'));
     const actions=make('div','','actions');
     const options=current.sessions.map(s=>[s.id,s.name+' · '+s.agent]);
-    if(w.state==='planned') actions.append(btn('派发 WP',()=>fields('由项目管理会话派发 WP',[
+    if(w.state==='planned' && !managers().length)
+      box.append(make('p','已可整理 WP；派发前请在拓扑中登记项目管理会话。','muted'));
+    if(w.state==='planned' && managers().length) actions.append(btn('派发 WP',()=>fields('由项目管理会话派发 WP',[
       ['manager','派发 / 验收负责人',pickManager(managers())],
       ['target','执行会话（可选管理会话自己）',options]
     ],data=>move(w,data.manager,'assign',data.target))));
@@ -370,9 +376,11 @@
     controls.append(
       btn('＋ WBS',()=>fields('新建 WBS',[['title','WBS 名称'],['parent','上级 WBS',[['','顶层'],...current.wbs.map(w=>[w.id,w.title])]]],data=>update('mwWbs',data))),
       btn('导入 WBS / WP',()=>fields('粘贴 Master 提供的 JSON 方案',[['text','JSON 方案','long']],data=>update('mwImport',data))),
-      btn('复制拆解指令',()=>run(async()=>{
-        await call('mwCopyBrief',current.id);notify('已复制，可交给 Master 分析。不会自动启动会话。');
-      }))
+      btn('准备本轮拆解',()=>fields('准备本轮拆解',[
+        ['requirements','本轮需求、目标与限制','long']
+      ],async data=>{
+        await call('mwCopyBrief',{id:current.id,...data});notify('已复制本轮拆解指令，可交给管理会话。不会自动启动会话。');
+      },{submitLabel:'复制拆解指令'}))
     );
     if(current.wbs.length)controls.append(btn('＋ WP',()=>fields('新建工作包',[['wbs','所属 WBS',current.wbs.map(w=>[w.id,w.title])],
       ['title','WP 标题'],['scope','工作范围','long'],['criteria','验收标准','long']],data=>update('mwWp',data))));
@@ -406,7 +414,7 @@
     if(!current){body.replaceChildren(make('h1','项目集空间'),make('p','项目集可包含多个 Agent 团队，每个团队可登记多位项目管理会话与工作会话。'),btn('新建项目集空间',createSpace));return;}
     const head=make('div','','bar');
     head.append(make('h1',current.name),make('span','本机记录 · 人工确认','badge'));
-    const intro=make('section');intro.append(make('p',current.goal,'content'));
+    const intro=make('section');
     const root=make('div','','mw-root');
     const rootBar=make('div','','bar');
     rootBar.append(make('h2','项目集根目录'),current.root?
@@ -415,6 +423,11 @@
     root.append(rootBar,make('p',current.root||'此项目集尚未绑定本机根目录；任务和历史已保留。','content muted'));
     if(current.root)root.append(make('p','Master、Worker 从这里找到项目集规则；具体实施仍按任务指定的仓库或工作树。','muted'));
     intro.append(root);
+    if(current.goal){
+      const legacy=make('details');
+      legacy.append(make('summary','查看创建时的历史需求'),make('p',current.goal,'content'));
+      intro.append(legacy);
+    }
     intro.append(make('h2','关联的本机项目目录'),make('p',current.directories.join('\n')||'尚未关联目录','content muted'),
       btn('添加项目目录',()=>run(async()=>{const path=await call('chooseWorkspace');if(path)await update('mwDirectory',{path});})));
     body.replaceChildren(head,intro,graph(),inbox(),plan());

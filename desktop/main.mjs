@@ -7,7 +7,7 @@ import { projectRoot, readAgents, saveAgents } from '../src/project-root.mjs';
 import { openMw } from '../src/mw.mjs';
 import { openManual } from '../src/manual.mjs';
 import { doubaoPrompt, findDoubao, runDoubao } from '../src/doubao.mjs';
-import { Fault } from '../src/store.mjs';
+import { Fault, required } from '../src/store.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const entry = pathToFileURL(join(here,'index.html')).href;
@@ -59,10 +59,11 @@ else {
       mwSetRoot:data=>mw.root(data),
       mwReadAgents:id=>readAgents(mw.get(id).root),
       mwSaveAgents:data=>saveAgents(mw.get(data.id).root,data),
-      mwCopyBrief:id=>{
-        const item=mw.get(id);
+      mwCopyBrief:data=>{
+        const item=mw.get(data?.id);
+        const brief=required(data.requirements,'本轮需求与目标',3000);
         clipboard.writeText([
-          '# 项目集需求拆解｜'+item.name,'目标：'+item.goal,...projectContext(item),
+          '# 项目集需求拆解｜'+item.name,'本轮需求与目标：'+brief,...projectContext(item),
           '请分析需求并拆成多层 WBS 与可派发的 WP，明确每个 WP 的范围与可独立验收标准。仅返回 JSON；不要执行任务或修改仓库。',
           '格式：{"wbs":[{"title":"WBS 名称","children":[],"wp":[{"title":"WP 标题","scope":"工作范围","criteria":"验收标准"}]}]}'
         ].join('\n'));
@@ -89,7 +90,7 @@ else {
       mwMessages:data=>mw.messages(data), mwMessage:data=>mw.message(data), mwProgress:data=>mw.progress(data), mwInbox:data=>mw.inbox(data),
       mwCopyMessage:body=>{if(typeof body!=='string' || body.length>5000) throw new Fault(400,'无效的转发内容');clipboard.writeText(body);return true;},
       mwList:()=>mw.list(), mwGet:id=>mw.get(id), mwCreate:data=>mw.create(data),
-      mwManager:data=>mw.manager(data), mwWorker:data=>mw.worker(data), mwWbs:data=>mw.wbs(data), mwWp:data=>mw.wp(data),
+      mwManager:data=>mw.manager(data), mwWorker:data=>mw.worker(data), mwEditSession:data=>mw.editSession(data), mwWbs:data=>mw.wbs(data), mwWp:data=>mw.wp(data),
       mwImport:data=>mw.importPlan(data), mwMove:data=>mw.move(data),
       mwDirectory:async data=>{
         if (!data?.path) throw new Fault(400,'请选择目录');

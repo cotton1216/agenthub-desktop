@@ -69,13 +69,16 @@ export function openMw(filename) {
   const selectWp=`SELECT w.*,(SELECT actor FROM mw_event WHERE wp=w.id AND action='assign' ORDER BY seq LIMIT 1) AS manager FROM mw_wp w`;
   const agentKey=agent=>agent.trim().normalize('NFKC').toLowerCase();
   const sameAgent=(a,b)=>agentKey(a.agent)===agentKey(b.agent);
-  function register(id,kind,name,agent) {
+  function sessionDetails(id,kind,name,agent,except=null) {
     name=required(name,kind==='master'?'管理会话名称':'工作会话名称');
     agent=required(agent,'Agent',60);
-    if(one('SELECT id FROM mw_session WHERE space=? AND name=?',id,name))throw new Fault(409,'当前项目集已存在同名会话');
+    if(one('SELECT id FROM mw_session WHERE space=? AND name=? AND id IS NOT ?',id,name,except))throw new Fault(409,'当前项目集已存在同名会话');
     const existing=all('SELECT DISTINCT agent FROM mw_session WHERE space=? ORDER BY rowid',id)
       .find(item=>sameAgent(item,{agent}));
-    write('INSERT INTO mw_session VALUES (?,?,?,?,?)',randomUUID(),id,kind,name,existing?.agent??agent);
+    return [name,existing?.agent??agent];
+  }
+  function register(id,kind,name,agent) {
+    write('INSERT INTO mw_session VALUES (?,?,?,?,?)',randomUUID(),id,kind,...sessionDetails(id,kind,name,agent));
   }
   function snapshot(id) {
     return {...space(id),directories:all('SELECT path FROM mw_directory WHERE space=? ORDER BY rowid',id).map(r=>r.path),
@@ -92,9 +95,8 @@ export function openMw(filename) {
     create(data) {
       return tx(()=>{
         const id=randomUUID();
-        write('INSERT INTO mw_space VALUES (?,?,?)',id,required(data?.name,'项目集名称'),required(data?.goal,'项目集目标',2000));
+        write('INSERT INTO mw_space VALUES (?,?,?)',id,required(data?.name,'项目集名称'),'');
         bindRoot(id,data?.root);
-        register(id,'master',data?.master,data?.agent);
         return snapshot(id);
       });
     },
@@ -105,6 +107,16 @@ export function openMw(filename) {
     },
     worker(data) {
       return tx(()=>{const {id}=space(data?.id);register(id,'worker',data.name,data.agent);return snapshot(id);});
+    },
+    editSession(data) {
+      return tx(()=>{
+        const {id}=space(data?.id);
+        const row=one('SELECT * FROM mw_session WHERE space=? AND id=?',id,data.session??null);
+        if(!row)throw missing();
+        const [name,agent]=sessionDetails(id,row.kind,data.name,data.agent,row.id);
+        write('UPDATE mw_session SET name=?,agent=? WHERE id=?',name,agent,row.id);
+        return snapshot(id);
+      });
     },
     wbs(data) {const {id}=space(data?.id);addWbs(id,data.parent,data.title);return snapshot(id);},
     wp(data) {const {id}=space(data?.id);addWp(id,data.wbs,data);return snapshot(id);},

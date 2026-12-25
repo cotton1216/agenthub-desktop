@@ -12,15 +12,19 @@ test('项目集拆解、Master 自办、跨空间隔离与 Worker 接续持久�
   const other=mkdirSync(join(home,'other'),{recursive:true});
   let db=openMw(filename);
   try {
-    const initial=db.create({root,name:'项目集',goal:'交付示例',master:'主会话',agent:'Codex'});
+    const initial=db.create({root,name:'项目集'});
     const {id}=initial;
-    const [master]=initial.sessions;
+    assert.deepEqual(initial.sessions,[]);
+    assert.equal(initial.goal,'');
+    const [master]=db.manager({id,name:'主会话',agent:'Codex'}).sessions;
     assert.equal(master.kind,'master');
     assert.equal(db.identity(master.id).project.root,root);
     assert.equal(db.identity(master.id).project.agentsPath,join(root,'AGENTS.md'));
-    assert.throws(()=>db.create({root,name:'重复',goal:'目标',master:'主',agent:'Codex'}),/已绑定/);
-    assert.throws(()=>db.create({name:'无根',goal:'目标',master:'主',agent:'Codex'}),/根目录/);
-    const foreign=db.create({root:other,name:'其他项目集',goal:'独立目标',master:'另一个主会话',agent:'Codex'});
+    assert.throws(()=>db.create({root,name:'重复'}),/已绑定/);
+    assert.throws(()=>db.create({name:'无根'}),/根目录/);
+    const foreign=db.create({root:other,name:'其他项目集'});
+    const [foreignManager]=db.manager({id:foreign.id,name:'另一个主会话',agent:'Codex'}).sessions;
+    assert.throws(()=>db.editSession({id,session:foreignManager.id,name:'错误修改',agent:'Codex'}),/不在当前项目集/);
     assert.throws(()=>db.worker({id,name:master.name,agent:'Codex'}),/同名/);
     db.directory(id,'/demo/web');
     db.directory(id,'/demo/api');
@@ -44,7 +48,7 @@ test('项目集拆解、Master 自办、跨空间隔离与 Worker 接续持久�
       return db.move({id,wp:row.id,revision,actor:actor.id,action,...extra}).wp.find(w=>w.id===row.id);
     }
     assert.throws(()=>move(w1,'assign',{target:w1.id}),/不允许/);
-    assert.throws(()=>move(master,'assign',{target:foreign.sessions[0].id}),/不在当前项目集/);
+    assert.throws(()=>move(master,'assign',{target:foreignManager.id}),/不在当前项目集/);
     assert.equal(move(master,'assign',{target:master.id},self).owner,master.id);
     const assigned=move(master,'assign',{target:w1.id});
     assert.equal(assigned.owner,w1.id);
@@ -55,7 +59,7 @@ test('项目集拆解、Master 自办、跨空间隔离与 Worker 接续持久�
     assert.deepEqual(db.inbox({id,recipient:doubao.id}).map(m=>m.body),['本组进度']);
     db.sessionMessage(db.identity(w1.id),{to:master.id,wp:task.id,phase:'进展',revision:1,body:'第一阶段证据'});
     db.sessionMessage(db.identity(master.id),{to:w1.id,body:'Master 确认'});
-    assert.throws(()=>db.sessionMessage(db.identity(foreign.sessions[0].id),{to:w1.id,body:'跨空间'}),/不在当前项目集/);
+    assert.throws(()=>db.sessionMessage(db.identity(foreignManager.id),{to:w1.id,body:'跨空间'}),/不在当前项目集/);
     assert.throws(()=>move(w1,'offer',{target:w2.id,note:'旧副本',revision:0}),/刷新/);
     const offered=move(w1,'offer',{target:w2.id,note:'已提交样例，下一步补证据'});
     assert.deepEqual([offered.state,offered.owner,offered.target],['handoff',w1.id,w2.id]);
@@ -69,10 +73,15 @@ test('项目集拆解、Master 自办、跨空间隔离与 Worker 接续持久�
     assert.throws(()=>move(w2,'approve',{note:'自验'}),/不允许/);
     assert.throws(()=>move(second,'approve',{note:'其他管理者代验'}),/不允许/);
     assert.equal(move(master,'approve',{note:'证据通过'}).state,'done');
+    assert.throws(()=>db.editSession({id,session:w2.id,name:master.name,agent:'Codex'}),/同名/);
+    db.editSession({id,session:w2.id,name:'接续·新名称',agent:'Codex'});
+    assert.equal(db.identity(w2.id).user.agent,'Codex');
     db.close();db=openMw(filename);
     const after=db.get(id);
     assert.deepEqual(after.directories,['/demo/web','/demo/api']);
     assert.equal(after.wp.find(w=>w.id===task.id).state,'done');
+    assert.equal(after.wp.find(w=>w.id===task.id).owner,w2.id);
+    assert.equal(after.sessions.find(s=>s.id===w2.id).name,'接续·新名称');
     assert.deepEqual(after.events.filter(e=>e.wp===task.id).map(e=>e.action),
       ['approve','submit','accept','offer','return','offer','assign']);
     assert.equal(db.get(foreign.id).wp.length,0);

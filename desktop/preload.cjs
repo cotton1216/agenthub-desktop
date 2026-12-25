@@ -1,4 +1,4 @@
 const {contextBridge, ipcRenderer} = require('electron');
-const operations = ['list','get','create','chooseWorkspace','changeWorkspace','transition','copyCard','previewDoubao','dispatchDoubao','mwList','mwChooseRoot','mwSetRoot','mwReadAgents','mwSaveAgents','mwCopyBrief','mwCopyTask','mwMessages','mwMessage','mwProgress','mwInbox','mwCopyMessage','mwGet','mwCreate','mwWorker','mwManager','mwWbs','mwWp','mwImport','mwMove','mwDirectory'];
+const operations = ['list','get','create','chooseWorkspace','changeWorkspace','transition','copyCard','previewDoubao','dispatchDoubao','mwList','mwChooseRoot','mwSetRoot','mwReadAgents','mwSaveAgents','mwCopyBrief','mwCopyTask','mwMessages','mwMessage','mwProgress','mwInbox','mwCopyMessage','mwGet','mwCreate','mwWorker','mwEditSession','mwManager','mwWbs','mwWp','mwImport','mwMove','mwDirectory'];
 contextBridge.exposeInMainWorld('agentHub', Object.fromEntries(
   operations.map(name=>[name,arg=>ipcRenderer.invoke('manual:'+name,arg)])));

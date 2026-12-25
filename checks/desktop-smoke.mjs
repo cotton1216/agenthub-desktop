@@ -71,7 +71,12 @@ try {
   await click('#mwNew');
   const root=await realpath(await mkdir(join(home,'mw-workspace'),{recursive:true}));
   const agentsPath=join(root,'AGENTS.md');
-  await mwFill({root,name:'M/W 项目集样例',goal:'拆解虚构需求',master:'计划主会话',agent:'Codex'});
+  assert.deepEqual(await run("[...document.querySelectorAll('#mwForm [name]')].map(el=>el.name)"),['name','root']);
+  await mwFill({root,name:'M/W 项目集样例'});
+  assert.match(await mwText(),/暂未登记会话/);
+  await mwButton('准备本轮拆解');
+  await wait(()=>run("document.querySelector('#mwForm [name=requirements]')!==null"));
+  await click('#mwClose');
   assert.match(await mwText(),/项目集根目录/);
   await mwButton('查看 / 编辑 AGENTS.md');
   await wait(()=>run("document.querySelector('#agentsDialog').open"));
@@ -95,13 +100,17 @@ try {
     await mwButton('＋ 登记 Worker');
     await mwFill({name,agent});
   }
-  for(const [name,agent] of [['Codex 协管','Codex'],['豆包主会话','豆包工作']]){
+  for(const [name,agent] of [['计划主会话','Codex'],['Codex 协管','Codex'],['豆包主会话','豆包工作']]){
     await mwButton('＋ 登记项目管理会话');
     await mwFill({name,agent});
   }
   assert.equal(await run("document.querySelectorAll('.mw-session').length"),5);
   assert.equal(await run("document.querySelectorAll('.mw-team').length"),3);
-  assert.equal(await run("document.querySelector('.mw-team .mw-master').querySelectorAll('.mw-session').length"),2);
+  assert.equal(await run("Math.max(...[...document.querySelectorAll('.mw-team .mw-master')].map(el=>el.querySelectorAll('.mw-session').length))"),2);
+  await run("[...document.querySelectorAll('.mw-node')].find(el=>el.innerText.includes('协管')).querySelectorAll('.mw-node-actions button')[1].click()");
+  assert.equal(await run("document.querySelector('#mwForm [name=name]').value"),'Codex 协管');
+  await mwFill({name:'Codex 研发协调',agent:'Codex'});
+  assert.match(await mwText(),/Codex 研发协调/);
   await mwButton('导入 WBS / WP');
   await mwFill({text:JSON.stringify({wbs:[{title:'阶段',wp:[{title:'样例 WP',scope:'整理虚构记录',criteria:'逐项核对'}]}]})});
   await mwButton('样例 WP · 待派发');
