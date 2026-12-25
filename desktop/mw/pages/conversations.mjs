@@ -3,7 +3,7 @@ import { call } from '../api.mjs';
 import { app, choices } from '../app-state.mjs';
 import { fields } from '../dialog.mjs';
 import { render } from '../router.mjs';
-import { openProjectThread } from '../space-actions.mjs';
+import { openProjectThread, refreshButton } from '../space-actions.mjs';
 import { createThreadComposer } from '../components/thread-composer.mjs';
 import { createThreadList } from '../components/thread-list.mjs';
 import { createThreadMessages } from '../components/thread-messages.mjs';
@@ -33,6 +33,8 @@ export function conversations() {
   const draft = app.chatDrafts.get(key) ?? { text: '', mentions: [], request: null };
   app.chatDrafts.set(key, draft);
   const title = make('h2', '会话');
+  const titleBar = make('div', '', 'bar');
+  titleBar.append(title, refreshButton());
   const members = make('p', '', 'muted');
   const contextLink = make('div', '', 'actions');
   const status = make('p', '', 'muted');
@@ -61,7 +63,7 @@ export function conversations() {
   });
   const { picker } = composer;
 
-  detail.append(title, contextLink, members, messages.olderButton, messages.history, status, composer.form);
+  detail.append(titleBar, contextLink, members, messages.olderButton, messages.history, status, composer.form);
 
   async function refreshThread(initial = false) {
     if (loading) return;

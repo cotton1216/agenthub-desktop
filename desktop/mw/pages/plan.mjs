@@ -2,7 +2,7 @@ import { make, btn } from '../dom.mjs';
 import { call, run, notify } from '../api.mjs';
 import { app, session, managers, sameTeam, pickManager } from '../app-state.mjs';
 import { fields } from '../dialog.mjs';
-import { update, move, openProjectThread } from '../space-actions.mjs';
+import { update, move, openProjectThread, refreshButton } from '../space-actions.mjs';
 import { render } from '../router.mjs';
 import { messageRow } from '../chat.mjs';
 import { workState, eventNames } from '../constants.mjs';
@@ -98,10 +98,12 @@ export function plan() {
   const box = make('section');
   const header = make('div', '', 'bar');
   const scope = make('h2', 'WBS / WP ' + (app.filter ? ' · ' + session(app.filter).name : ''));
-  header.append(scope, btn('全部 WP', () => {
+  const headerActions = make('div', '', 'actions');
+  headerActions.append(btn('全部 WP', () => {
     app.filter = null;
     render();
-  }));
+  }), refreshButton());
+  header.append(scope, headerActions);
   box.append(header);
 
   const controls = make('div', '', 'actions');

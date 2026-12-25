@@ -2,7 +2,7 @@ import { $, make, btn } from '../dom.mjs';
 import { call, run, notify } from '../api.mjs';
 import { app, session, managers, agentKey, sameTeam, pickManager } from '../app-state.mjs';
 import { fields } from '../dialog.mjs';
-import { update } from '../space-actions.mjs';
+import { update, refreshButton } from '../space-actions.mjs';
 import { render } from '../router.mjs';
 import { openChat } from '../chat.mjs';
 
@@ -31,6 +31,7 @@ export function graph() {
   controls.append(
     btn('＋ 登记项目管理会话', () => register('master')),
     btn('＋ 登记 Worker', () => register('worker')),
+    refreshButton(),
   );
   head.append(make('h2', 'Agent 团队 · Master / Worker 拓扑'), controls);
   box.append(head);

@@ -77,6 +77,9 @@ function createSpace() {
 function renderView() {
   const body = $('mwBody');
   const menu = $('mwMenu');
+  const spaceTitle = $('mwSpaceTitle');
+  spaceTitle.textContent = app.current?.name ?? '项目集空间';
+  spaceTitle.title = app.current?.name ?? '';
   menu.replaceChildren();
   if (!app.current) {
     body.replaceChildren(
@@ -114,15 +117,7 @@ function renderView() {
   }
   indexTree();
   syncAgentsSubmenu();
-  const head = make('div', '', 'bar');
-  head.append(
-    make('h1', app.current.name),
-    btn('刷新', () => run(async () => {
-      app.current = await loadSpace(app.current.id);
-      render();
-    })),
-  );
-  body.replaceChildren(head, PAGES.find(page => page[0] === app.page)[2]());
+  body.replaceChildren(PAGES.find(page => page[0] === app.page)[2]());
 }
 
 setRenderer(renderView);

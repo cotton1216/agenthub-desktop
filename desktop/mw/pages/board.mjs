@@ -3,7 +3,7 @@ import { call } from '../api.mjs';
 import { app, session, managers, choices } from '../app-state.mjs';
 import { render } from '../router.mjs';
 import { messageRow, openChat } from '../chat.mjs';
-import { openProjectThread } from '../space-actions.mjs';
+import { openProjectThread, refreshButton } from '../space-actions.mjs';
 import { workState } from '../constants.mjs';
 
 function inbox() {
@@ -62,7 +62,9 @@ export function board() {
     app.filter = select.value || null;
     render();
   };
-  head.append(make('h2', '任务看板'), select);
+  const actions = make('div', '', 'actions');
+  actions.append(select, refreshButton());
+  head.append(make('h2', '任务看板'), actions);
   container.append(head);
 
   const columns = make('div', '', 'mw-board');

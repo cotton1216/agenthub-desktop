@@ -64,3 +64,17 @@
   color: #8a5300;
 }
 .mw-index-row button.is-empty:hover { border-color: #d99b2b; background: #fff3d9; }
+
+.mw-agents-head {
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.mw-agents-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.mw-agents-heading h2 { margin: 0; }
+.mw-agents-heading .mw-index-stats { margin: 0; }

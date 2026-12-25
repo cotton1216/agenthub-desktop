@@ -21,6 +21,8 @@ export async function runProjectSetScenario(ctx) {
   assert.match(await mwText(), /先发布需求/);
   const spaceControl = () => run("({inHeader:!!document.querySelector('header.app-header #mwSpaces'),visible:!document.querySelector('#mwSpaceSwitch').hidden,selected:document.querySelector('#mwSpaces').selectedOptions[0]?.textContent})");
   assert.deepEqual(await spaceControl(), { inHeader: true, visible: true, selected: 'M/W 项目集样例' });
+  assert.equal(await run("document.querySelector('#mwSpaceTitle').textContent"), 'M/W 项目集样例');
+  assert.equal(await run("document.querySelector('#mwBody h1') === null"), true);
   await click('#openDrill');
   assert.equal((await spaceControl()).visible, false);
   assert.equal(await run("document.querySelector('#mwNew').getBoundingClientRect().width"), 0);
@@ -36,6 +38,13 @@ export async function runProjectSetScenario(ctx) {
   await click('#mwClose');
   await mwButton('Agents 列表');
   assert.match(await mwText(), /Agents 列表/);
+  assert.equal(await run(`(()=>{
+    const head=document.querySelector('.mw-agents-head');
+    const center=el=>{const r=el.getBoundingClientRect();return r.top+r.height/2;};
+    const refresh=[...head.querySelectorAll('button')].find(b=>b.textContent==='刷新');
+    return Math.abs(center(head.querySelector('h2'))-center(refresh))<4
+      && Math.abs(center(head.querySelector('.mw-index-stats'))-center(refresh))<4;
+  })()`), true, 'Agents 列表标题、统计与刷新同一行');
   assert.equal(await run("[...document.querySelectorAll('#mwMenu button')].filter(b=>b.textContent==='Agents 列表').length"), 1);
   assert.equal(await run("document.querySelector('.mw-submenu-toggle').getAttribute('aria-expanded')"), 'true');
   assert.equal(await run("['overflowY','overscrollBehavior'].map(key=>getComputedStyle(document.querySelector('#mwAgentsSubmenu'))[key]).join(',')"), 'auto,contain');

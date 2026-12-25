@@ -143,6 +143,10 @@ nav small { display: block; color: #576581; }
   flex-wrap: wrap;
   margin-top: 10px;
 }
+.bar .actions {
+  margin-top: 0;
+  align-items: center;
+}
 li { margin-bottom: 10px; }
 
 @media (max-width: 760px) {

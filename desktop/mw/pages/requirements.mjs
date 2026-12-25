@@ -2,16 +2,18 @@ import { make, btn } from '../dom.mjs';
 import { call, run, notify } from '../api.mjs';
 import { app, session, managers, pickManager } from '../app-state.mjs';
 import { fields } from '../dialog.mjs';
-import { update, openProjectThread } from '../space-actions.mjs';
+import { update, openProjectThread, refreshButton } from '../space-actions.mjs';
 import { render } from '../router.mjs';
 
 export function requirements() {
   const box = make('section');
   const head = make('div', '', 'bar');
-  head.append(make('h2', '需求与交付'), btn('＋ 发布需求', () => fields('发布项目集需求', [
+  const actions = make('div', '', 'actions');
+  actions.append(btn('＋ 发布需求', () => fields('发布项目集需求', [
     ['title', '需求标题'],
     ['body', '需求、范围及验收目标', 'markdown'],
-  ], data => update('mwPublish', data), { submitLabel: '发布' })));
+  ], data => update('mwPublish', data), { submitLabel: '发布' })), refreshButton());
+  head.append(make('h2', '需求与交付'), actions);
   box.append(head);
   if (!app.current.requirements.length) {
     box.append(make('p', '先发布需求，再委派管理会话拆解；审核方案后才生成 WBS 与 WP。', 'muted'));

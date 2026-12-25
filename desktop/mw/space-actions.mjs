@@ -1,4 +1,5 @@
-import { call } from './api.mjs';
+import { btn } from './dom.mjs';
+import { call, run } from './api.mjs';
 import { app } from './app-state.mjs';
 import { render } from './router.mjs';
 
@@ -9,6 +10,13 @@ export async function update(name, data) {
 
 export function loadSpace(id) {
   return call('mwAutoIndex', { id });
+}
+
+export function refreshButton() {
+  return btn('刷新', () => run(async () => {
+    app.current = await loadSpace(app.current.id);
+    render();
+  }));
 }
 
 export function move(workPackage, actor, action, target, note) {

@@ -2,7 +2,7 @@ import { make, btn } from '../dom.mjs';
 import { call, run, notify } from '../api.mjs';
 import { app } from '../app-state.mjs';
 import { fields } from '../dialog.mjs';
-import { update } from '../space-actions.mjs';
+import { update, refreshButton } from '../space-actions.mjs';
 import { openAgents } from '../agents.mjs';
 import { render } from '../router.mjs';
 
@@ -38,15 +38,6 @@ function docButton(path, isRoot = false) {
 
 export function showIndex() {
   const box = make('section');
-  const title = make('div', '', 'bar');
-  const actions = make('div', '', 'actions');
-  if (app.current.root) actions.append(btn('扫描根目录', () => scanIndex(app.current.root)));
-  actions.append(btn('＋ 选择本机项目', () => run(async () => {
-    const path = await call('chooseWorkspace');
-    if (path) await update('mwIndex', { paths: [path] });
-  })));
-  title.append(make('h2', 'Agents 列表'), actions);
-
   const entries = [
     ...(app.current.root ? [app.current.root] : []),
     ...app.current.directories.filter(path => path !== app.current.root),
@@ -60,7 +51,18 @@ export function showIndex() {
     return item;
   };
   stats.append(stat('扫描项目', entries.length), stat('非空', nonEmpty, 'is-ok'), stat('空', empty, 'is-empty'));
-  box.append(title, stats);
+
+  const title = make('div', '', 'bar mw-agents-head');
+  const heading = make('div', '', 'mw-agents-heading');
+  heading.append(make('h2', 'Agents 列表'), stats);
+  const actions = make('div', '', 'actions');
+  if (app.current.root) actions.append(btn('扫描根目录', () => scanIndex(app.current.root)));
+  actions.append(btn('＋ 选择本机项目', () => run(async () => {
+    const path = await call('chooseWorkspace');
+    if (path) await update('mwIndex', { paths: [path] });
+  })), refreshButton());
+  title.append(heading, actions);
+  box.append(title);
 
   if (!app.current.root) {
     box.append(make('p', '尚未绑定项目集根目录。', 'content muted'));
