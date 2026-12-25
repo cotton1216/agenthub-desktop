@@ -725,7 +725,39 @@ async function runAgentSessionsPage(ctx) {
       await wait(() => run("document.querySelector('dialog.mw-image-lightbox[open]') !== null"), true);
       await ctx.screenshot('docs/修复记录/assets/20261225-session-image-lightbox.png');
       await run("document.querySelector('dialog.mw-image-lightbox .mw-image-lightbox-close')?.click()");
-      assert.equal(await run("document.querySelector('dialog.mw-image-lightbox') === null"), true, '关闭大图弹窗后 dialog 节点移除');
+      await wait(() => run("document.querySelector('dialog.mw-image-lightbox') === null"), true);
+    }
+  }
+  {
+    const svgPath = join(ctx.home, 'sample-shots', '山水图.svg');
+    const svgText = '<svg xmlns="http://www.w3.org/2000/svg" width="360" height="180" viewBox="0 0 360 180"><style>@keyframes wave{0%{transform:translateX(0)}50%{transform:translateX(6px)}100%{transform:translateX(0)}}.wave{animation:wave 3s infinite}</style><rect width="360" height="180" fill="#eaf3ff"/><path class="wave" d="M0 120 Q90 80 180 120 T360 120 V180 H0Z" fill="#5b9bd5"/><polygon points="40,110 100,35 170,110" fill="#3f6e8c"/><script>window.__svgPwned=1;</script></svg>';
+    await writeFile(svgPath, svgText, 'utf8');
+    const l3 = (ts, payload) => JSON.stringify({ timestamp: ts, type: 'response_item', payload });
+    const imgRollout2 = join(ctx.home, 'codex-home-fixture', 'sessions', '2026', '12', '25', 'rollout-smoke-svg-path.jsonl');
+    const svgPathText = '我重画了一版山水图 SVG，构图和质感都比上一版更丰富：\n文件路径：`' + svgPath + '` 。\n\n山水图.svg\nPath: ' + svgPath;
+    await writeFile(imgRollout2, [
+      JSON.stringify({ timestamp: '2026-12-25T11:10:00.000Z', type: 'session_meta', payload: { id: 'smoke-svg-path-session', session_id: 'smoke-svg-path-session', cwd: join(ctx.home, 'sample-shots') } }),
+      l3('2026-12-25T11:10:01.000Z', { type: 'message', role: 'user', content: [{ type: 'input_text', text: '重画 山水图' }] }),
+      l3('2026-12-25T11:10:02.000Z', { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: svgPathText }] }),
+    ].join('\n') + '\n');
+    await run("document.querySelector('.mw-agent-type-tab[data-agent-type=codex]').click()");
+    for (let attempt = 0; attempt < 15; attempt++) {
+      await run("window.agentHub.mwAgentSessionsSync().then(r=>r.data)");
+      await run("document.querySelector('.mw-agent-type-tab[data-agent-type=codex]').click()");
+      if (await run("[...document.querySelectorAll('.mw-agent-session-row')].some(r => r.innerText.includes('重画 山水图'))")) break;
+      await new Promise(r => setTimeout(r, 200));
+    }
+    await wait(() => run("[...document.querySelectorAll('.mw-agent-session-row')].some(r => r.innerText.includes('重画 山水图'))"), true);
+    await run("[...document.querySelectorAll('.mw-agent-session-row')].find(r => r.innerText.includes('重画 山水图'))?.click()");
+    await wait(() => run("[...document.querySelectorAll('.mw-path-image-gallery img.mw-md-image')].some(im => im.src.startsWith('data:image/svg+xml;base64,') && im.complete && im.naturalWidth > 0)"), true);
+    assert.equal(await run("document.querySelectorAll('.mw-path-image-gallery img.mw-md-image').length"), 1, '同一 SVG 多处路径提及只显示一张预览');
+    assert.equal(await run("document.querySelectorAll('.mw-path-image-gallery .mw-md-image-error').length"), 0, '独立裸文件名找不到时不产生报错占位');
+    const svgImgSrc = await run("[...document.querySelectorAll('.mw-path-image-gallery img.mw-md-image')][0].src");
+    const decodedSvg = Buffer.from(svgImgSrc.split(',')[1], 'base64').toString('utf8');
+    assert.ok(!decodedSvg.includes('<script') && decodedSvg.includes('@keyframes wave'), '入库预览的 SVG 脚本已剥离且动画保留');
+    if (ctx.screenshot) {
+      await run("(() => { const p=document.querySelector('.mw-agent-session-detail-pane'); if(p) p.scrollTop=p.scrollHeight; })()");
+      await ctx.screenshot('docs/修复记录/assets/20261225-session-svg-path-preview.png');
     }
   }
 

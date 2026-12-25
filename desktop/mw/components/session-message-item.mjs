@@ -1,6 +1,7 @@
 import { make, btn } from '../dom.mjs';
 import { renderRichText } from './rich-text.mjs';
-import { renderMessageImages, hydrateMarkdownImages } from './message-images.mjs';
+import { renderMessageImages, hydrateMarkdownImages, hydratePathImages } from './message-images.mjs';
+import { extractImagePaths } from './session-image-paths.mjs';
 import { typePill, labelPill } from './agent-type-pill.mjs';
 
 const STATUS_TEXT = { running: '运行中', completed: '已完成', failed: '失败', canceled: '已取消', interrupted: '已打断' };
@@ -17,6 +18,7 @@ function messageContent(message, session) {
     hydrateMarkdownImages(body, session?.id || '');
     wrap.append(body);
   }
+  hydratePathImages(wrap, extractImagePaths(String(message.body || '')), session?.id || '', gallery);
   return wrap;
 }
 

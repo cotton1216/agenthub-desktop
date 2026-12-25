@@ -1,7 +1,7 @@
 import { make, btn } from '../dom.mjs';
 import { call } from '../api.mjs';
 
-const SAFE_DATA_IMG = /^data:image\/(png|jpeg|webp|gif);base64,/i;
+const SAFE_DATA_IMG = /^data:image\/(?:png|jpeg|webp|gif|svg\+xml);base64,/i;
 let openDialog = null;
 
 export function openImageLightbox(src, alt = '') {
@@ -77,4 +77,48 @@ export function renderMessageImages(images) {
   const wrap = make('div', '', 'mw-message-image-gallery');
   valid.forEach((it, i) => wrap.append(makeZoomableImg(it.src, `${it.mime || '图片'} #${i + 1}`)));
   return wrap;
+}
+
+
+/**
+ * 在消息容器底部渲染文本中提取出的图片路径预览；与已有画廊按最终 dataUrl 去重。
+ * 绝对/带目录路径加载失败显示占位提示；纯文件名候选找不到时静默忽略（避免噪音）。
+ */
+export function hydratePathImages(container, paths, sessionId, existingGallery = null) {
+  if (!Array.isArray(paths) || !paths.length) return;
+  const seen = new Set();
+  existingGallery?.querySelectorAll('img.mw-md-image')?.forEach(im => { if (im.src) seen.add(im.src); });
+  const gallery = make('div', '', 'mw-message-image-gallery mw-path-image-gallery');
+  container.append(gallery);
+
+  for (const src of paths) {
+    const wrapSpan = make('span', '', 'mw-md-image-pending');
+    wrapSpan.textContent = '加载图片中…';
+    gallery.append(wrapSpan);
+    call('mwAgentSessionImage', { src, sessionId })
+      .then(res => {
+        const dataUrl = res?.dataUrl || '';
+        if (!SAFE_DATA_IMG.test(dataUrl)) throw new Error('图片数据无效');
+        if (seen.has(dataUrl)) { wrapSpan.remove(); }
+        else {
+          seen.add(dataUrl);
+          wrapSpan.replaceWith(makeZoomableImg(dataUrl, src.split('/').pop() || src));
+        }
+        cleanupGallery();
+      })
+      .catch(() => {
+        if (!src.includes('/')) { wrapSpan.remove(); }
+        else {
+          wrapSpan.className = 'mw-md-image-error';
+          const shortName = src.split('/').pop() || src.slice(0, 40);
+          wrapSpan.textContent = `图片未显示：${shortName.length > 32 ? shortName.slice(0, 32) + '…' : shortName}（文件已清理或不可读取）`;
+          wrapSpan.title = src;
+        }
+        cleanupGallery();
+      });
+  }
+
+  function cleanupGallery() {
+    if (!gallery.children.length) gallery.remove();
+  }
 }

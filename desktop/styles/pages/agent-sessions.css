@@ -662,3 +662,5 @@ dialog.mw-image-lightbox::backdrop { background: var(--backdrop); }
 .mw-image-lightbox-title { font-weight: 600; font-size: 13px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mw-image-lightbox-close { flex-shrink: 0; }
 .mw-image-lightbox-img { display: block; max-width: 88vw; max-height: 80vh; object-fit: contain; margin: 0 auto; border-radius: 8px; background: var(--surface-2); }
+
+.mw-path-image-gallery:empty { display: none; }

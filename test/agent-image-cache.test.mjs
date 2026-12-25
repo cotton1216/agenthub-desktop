@@ -46,3 +46,26 @@ test('会话图片缓存：HTTPS 远程图片下载落盘后离线可读、非�
   const bad = createAgentImageCache({ dataDir: root, fetchImpl: async () => ({ ok: true, status: 200, arrayBuffer: async () => Buffer.from('<html>no</html>') }) });
   await assert.rejects(bad.load({ src: 'https://img.example.com/not-img' }), /不是支持的图片格式/);
 });
+
+test('SVG 图片安全预览：剥离脚本/事件属性/外链但保留 CSS 动画，支持本地与远程与 data URL', async t => {
+  const { parseSvgImage, parseDataImageUrl } = await import('../src/image-safety.mjs');
+  const root = mkdtempSync(join(tmpdir(), 'agent-svg-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="60" viewBox="0 0 120 60" onload="alert(1)"><style>@keyframes drift { from { opacity:0.3 } to { opacity:1 } } .m { animation: drift 2s infinite } @import url("https://evil.example/x.css");</style><script>alert(2)<\/script><rect class="m" width="100" height="40" fill="#2a7" href="https://evil.example/a"/><a href="#local"><circle cx="30" cy="30" r="10"/></a></svg>';
+  writeFileSync(join(root, '山水图.svg'), svg, 'utf8');
+  const cache = createAgentImageCache({ dataDir: join(root, 'data') });
+  const r = await cache.load({ src: join(root, '山水图.svg') });
+  assert.equal(r.mime, 'image/svg+xml');
+  assert.ok(r.dataUrl.startsWith('data:image/svg+xml;base64,'));
+  const decoded = Buffer.from(r.dataUrl.split(',')[1], 'base64').toString('utf8');
+  assert.ok(!decoded.includes('<script') && !decoded.includes('onload=') && !decoded.includes('evil.example'), '脚本、事件属性、外链均清除');
+  assert.ok(decoded.includes('@keyframes drift'), 'CSS 动画声明保留');
+  assert.ok(decoded.includes('href="#local"'), '本地锚点引用保留');
+
+  const viaData = parseDataImageUrl('data:image/svg+xml;base64,' + Buffer.from(svg).toString('base64'));
+  assert.ok(viaData?.dataUrl.startsWith('data:image/svg+xml;base64,') && !viaData.dataUrl.includes('script'), 'data:image/svg+xml 同样经清洗');
+  const viaRemote = createAgentImageCache({ dataDir: join(root, 'remote'), fetchImpl: async () => ({ ok: true, status: 200, arrayBuffer: async () => Buffer.from(svg) }) });
+  const rr = await viaRemote.load({ src: 'https://img.example.com/a.svg' });
+  assert.equal(rr.mime, 'image/svg+xml');
+  assert.equal(parseSvgImage('<svg xmlns="http://www.w3.org/2000/svg"/>')?.mime, 'image/svg+xml', '自闭合 svg 合法');
+});

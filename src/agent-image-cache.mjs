@@ -2,9 +2,9 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { isIP } from 'node:net';
 import { homedir } from 'node:os';
-import { extname, isAbsolute, join, resolve } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseDataImageUrl, sniffRasterMime } from './image-safety.mjs';
+import { parseDataImageUrl, parseSvgImage, sniffRasterMime } from './image-safety.mjs';
 import { Fault } from './store.mjs';
 
 const MAX_LOCAL_BYTES = 20 * 1024 * 1024;
@@ -29,6 +29,7 @@ function cleanLocalPath(raw) {
   if (value.startsWith('file://')) {
     try { value = fileURLToPath(value); } catch { throw new Fault(400, '本地图片 file:// 地址无效'); }
   }
+  if (value === '~' || value.startsWith('~/')) value = value === '~' ? homedir() : join(homedir(), value.slice(2));
   if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) value = value.slice(1, -1);
   try { value = decodeURIComponent(value); } catch {}
   if (!value || value.includes('\0') || value.length > 1024) throw new Fault(400, '本地图片路径无效');
@@ -72,7 +73,6 @@ export function createAgentImageCache({ dataDir, resolveSessionCwd, fetchImpl = 
     const clean = cleanLocalPath(src);
     const baseDir = (typeof resolveSessionCwd === 'function' && sessionId ? resolveSessionCwd(sessionId) : null) || dataDir || homedir();
     const abs = isAbsolute(clean) ? clean : resolve(baseDir, clean);
-    if (extname(abs).toLowerCase() === '.svg') throw new Fault(400, '会话预览不支持 SVG 图片');
     let real;
     try { real = realpathSync(abs); } catch { throw new Fault(404, '本地图片文件不存在或临时文件已被系统清理'); }
     let st;
@@ -85,8 +85,10 @@ export function createAgentImageCache({ dataDir, resolveSessionCwd, fetchImpl = 
     if (cached) return cached;
     const bytes = readFileSync(real);
     const mime = sniffRasterMime(bytes);
-    if (!mime) throw new Fault(400, '文件内容不是支持的图片格式（PNG/JPEG/WebP/GIF）');
-    const result = { dataUrl: `data:${mime};base64,${bytes.toString('base64')}`, mime };
+    let result;
+    if (mime) result = { dataUrl: `data:${mime};base64,${bytes.toString('base64')}`, mime };
+    else result = parseSvgImage(bytes.toString('utf8'));
+    if (!result) throw new Fault(400, '文件内容不是支持的图片格式（PNG/JPEG/WebP/GIF/SVG）');
     memSet(cacheKey, result);
     return result;
   }
@@ -101,8 +103,10 @@ export function createAgentImageCache({ dataDir, resolveSessionCwd, fetchImpl = 
     if (buf.length < 8) throw new Fault(502, '远程图片内容为空');
     if (buf.length > MAX_REMOTE_BYTES) throw new Fault(413, '远程图片超过 12MB 预览上限');
     const mime = sniffRasterMime(buf);
-    if (!mime) throw new Fault(400, '远程地址返回的内容不是支持的图片格式');
-    return { buf, mime };
+    if (mime) return { dataUrl: `data:${mime};base64,${buf.toString('base64')}`, mime };
+    const svg = parseSvgImage(buf.toString('utf8'));
+    if (!svg) throw new Fault(400, '远程地址返回的内容不是支持的图片格式');
+    return svg;
   }
 
   async function loadRemote(src) {
@@ -123,8 +127,8 @@ export function createAgentImageCache({ dataDir, resolveSessionCwd, fetchImpl = 
     for (let hop = 0; hop < 4; hop++) {
       const out = await fetchRemoteOnce(url);
       if (out.redirect) { url = assertHttpUrl(out.redirect); continue; }
-      const dataUrl = `data:${out.mime};base64,${out.buf.toString('base64')}`;
-      const result = { dataUrl, mime: out.mime };
+      const result = { dataUrl: out.dataUrl, mime: out.mime };
+      const dataUrl = out.dataUrl;
       memSet(cacheKey, result);
       try {
         const tmp = `${metaPath}.${process.pid}.tmp`;
