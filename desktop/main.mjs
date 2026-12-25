@@ -350,7 +350,7 @@ else {
       catch (error) { if (!(error instanceof Fault)) console.error(error); return {error:error instanceof Fault ? error.message : '本机操作失败'}; }
     });
     win = new BrowserWindow({width:1160,height:760,minWidth:680,minHeight:520,
-      title:'AgentHub Desktop',webPreferences:{preload:join(here,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});
+      title:'AgentHub Desktop',icon:join(here,'..','build','icon.png'),webPreferences:{preload:join(here,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});
     win.on('close',event=>{if(activeRun) event.preventDefault();});
     win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
     win.webContents.on('will-navigate',event=>event.preventDefault());

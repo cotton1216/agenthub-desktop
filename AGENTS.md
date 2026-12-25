@@ -94,7 +94,7 @@ npm run build:editor     # 只打包 markdown-editor → desktop/generated/markd
 ## 开发流程（必须遵守）
 
 1. **先建工作树**：新任务或代码改动在 `~/worktrees/wt-agenthub-desktop-<功能名>` 中进行，分支从当前 `main` 切出；主工作树 `/Users/binny/workspace-sdd/agenthub-desktop` 保持在 `main`，不要在主干直接试错。
-2. **安装依赖不复用污染**：工作树没有 `node_modules` 时可临时 `ln -s /Users/binny/workspace-sdd/agenthub-desktop/node_modules node_modules`；提交前删除软链接，并确保 `desktop/generated/` 等构建产物未入库。
+2. **安装依赖不复用污染**：工作树没有 `node_modules` 时可临时 `ln -s /Users/binny/workspace-sdd/agenthub-desktop/node_modules node_modules`；提交前删除软链接，并确保 `desktop/generated/` 等构建产物未入库。桌面安装包用 `electron-builder`（配置在 `package.json` 顶层 `build`，图标 `build/icon.png` 入库，`dist/` 与 `out/` 不入库）；打包前必须执行 `npm run build` 保证 `desktop/generated/` 进入 `app.asar`；GitHub Actions workflow 位于 `.github/workflows/desktop-release.yml`，默认未签名构建，手动触发或推 `v*` tag 触发。
 3. **小步提交**：每完成一个可验证的小步就提交到功能分支，提交信息用简洁中文说明用户可见变化，例如「Agents 列表增加斑马线与悬停行高亮」。
 4. **测试通过再合并**：至少运行 `npm test` 与 `npm run test:desktop`；改动 UI 时同步增加或更新 `checks/smoke/` 断言，并重新生成 `docs/修复记录/assets/` 对应截图。通过后在主工作树 `git merge --ff-only <功能分支>` 合入 `main`。
 5. **不改写历史**：不要 `git reset --hard`、不要强推、不要覆盖他人分支或在其他工作树中做跨任务改动；合并前先确认 `main` 未被其他会话推进（被推进时先 rebase/同步功能分支并重跑测试）。

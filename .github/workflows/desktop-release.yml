@@ -1,0 +1,87 @@
+name: 桌面安装包构建
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            platform: mac
+            builder_args: --mac --arm64 --x64
+          - os: windows-latest
+            platform: win
+            builder_args: --win --x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 使用 Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: 安装锁定依赖
+        run: npm ci
+
+      - name: 单元测试门禁
+        run: npm test
+
+      - name: 构建前端产物
+        run: npm run build
+
+      - name: 打包安装程序（未签名测试包）
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npx electron-builder ${{ matrix.builder_args }} --publish never
+
+      - name: 上传安装包构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: agenthub-${{ matrix.platform }}
+          path: ${{ matrix.platform == 'mac' && 'dist/*.dmg' || 'dist/*.exe' }}
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: 上传 macOS zip 包（免 Gatekeeper 解压即用 / 自更新备用）
+        if: matrix.platform == 'mac'
+        uses: actions/upload-artifact@v4
+        with:
+          name: agenthub-mac-zip
+          path: dist/*.zip
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    name: 发布 GitHub Release（打 v* tag 时）
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: 下载全部平台产物
+        uses: actions/download-artifact@v4
+        with:
+          pattern: agenthub-*
+          merge-multiple: true
+          path: release-assets
+
+      - name: 创建 Release 并上传安装包
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG_NAME" release-assets/* --title "AgentHub $TAG_NAME" --generate-notes \
+            || gh release upload "$TAG_NAME" release-assets/* --clobber

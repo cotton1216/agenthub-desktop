@@ -129,6 +129,31 @@ ain
 当前只有本机数据库与 loopback API；不含账户同步、手机端、远端推送或自动重试策略。
 
 
+## 桌面安装包构建（macOS / Windows）
+
+仓库已内置 `electron-builder` 配置（`package.json` 顶层 `build` 字段）、应用图标 `build/icon.png` 和 GitHub Actions workflow（`.github/workflows/desktop-release.yml`）。
+
+### GitHub 云端自动打包（推荐）
+
+- **手动触发**：仓库 GitHub 页面 → `Actions` → 左侧「桌面安装包构建」→ `Run workflow`（选择 `main`）。这样不会每次 push 都消耗私有库 macOS 10 倍计费分钟。
+- **打 tag 自动打包并发布 Release**：本地打 `v*` 标签并推送（如 `git tag v0.1.0 && git push origin v0.1.0`），流水线会自动并行执行：
+  - `macos-latest`：先跑 `npm test` 门禁和 `npm run build`，再构建 **Apple Silicon（arm64）+ Intel（x64）** 的 `.dmg` 与 `.zip`（产物名 `AgentHub-0.1.0-mac-arm64.dmg`、`AgentHub-0.1.0-mac-x64.dmg` 等）；
+  - `windows-latest`：构建 **Windows x64** 的 NSIS 安装包 `.exe`（产物名 `AgentHub-Setup-0.1.0-win-x64.exe`，向导式安装、可自定义安装目录、自动建桌面快捷方式）。
+- **产物获取**：手动触发时在对应 workflow 运行页底部 `Artifacts` 下载（保留 30 天）；打 `v*` tag 触发时，全平台构建成功后会自动创建同名 GitHub Release 并把所有 `.dmg` / `.zip` / `.exe` 上传为 Release 附件。
+- **未签名说明**：当前默认产出未签名测试包（`CSC_IDENTITY_AUTO_DISCOVERY=false`、`notarize: false`）。Mac 首次打开请右键应用选「打开」或在「系统设置 → 隐私与安全性」点「仍要打开」；Windows 若弹 SmartScreen 蓝色提示点「仍要运行」即可。后续要正式免提示分发，可在仓库 Settings → Secrets and variables → Actions 配入 Apple Developer ID 证书（`CSC_LINK`/`CSC_KEY_PASSWORD` 与公证参数）并调整 workflow 签名步骤。
+- **数据目录**：安装包运行后数据默认仍写入用户目录 `~/.agenthub`（Windows 为 `C:\Users\<用户>\.agenthub`），不会写入只读的 `.app` / 安装目录，也不会打包源码仓库数据。
+
+### 本地手动打包
+
+```bash
+npm ci
+npm run dist:mac   # 本机架构 Mac 包：dist/AgentHub-<版本>-mac-<架构>.dmg 与 .zip
+# Windows 安装包请在 Windows 环境执行：
+npm run dist:win   # 生成 dist/AgentHub-Setup-<版本>-win-x64.exe
+```
+
+本地 Mac 若已在钥匙串或环境里有签名证书但不希望签名，可加 `CSC_IDENTITY_AUTO_DISCOVERY=false npm run dist:mac`。`dist/` 与 `out/` 已加入 `.gitignore`，构建产物不入库；打包脚本内部会先执行 `npm run build` 生成 `desktop/generated/`，确保 `app.asar` 内包含完整前端产物。
+
 ## 本机智能体自动查找与接入（默认开启）
 
 桌面端启动与新建项目集时，会自动探测本机已安装的智能体运行时（只检查可执行文件与应用包是否存在，不启动、不唤醒第三方客户端，也不读取 `~/.codex/sessions` 等历史会话库）。支持 CLI 桥接的运行时（当前为 **Codex** 与 **豆包**）会在当前项目集自动按标准接入包登记 `Codex`（`Codex 管理会话`、`Codex 工作会话`）和 `豆包`（`豆包 管理会话`、`豆包 工作会话`）分组，并预绑定 `auto` 独立新会话——首次收到消息时才由 CLI 新建专属会话，不会抢占 Codex 桌面已打开线程的写锁。
