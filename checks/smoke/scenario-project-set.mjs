@@ -482,6 +482,7 @@ async function runProjectCliBridgeFlow(ctx, { space, sessions, dispatcher }) {
   assert.equal(await run("[...document.querySelectorAll('.mw-bridge-actions button')].find(b=>b.textContent==='停止桥接')?.disabled"), true);
   assert.equal(await run("[...document.querySelectorAll('.mw-cli-binding-text')].every(el=>el.textContent==='未绑定 CLI 会话')"), true);
   assert.equal(await run("document.querySelectorAll('.mw-cli-binding').length"), 6);
+  assert.equal(await run("document.querySelector('.mw-bridge-auto-toggle-input').checked"), true, '启动时默认绑定全部默认勾选');
 
   const bind = async (name, data) => {
     await run(`(() => {
@@ -491,14 +492,20 @@ async function runProjectCliBridgeFlow(ctx, { space, sessions, dispatcher }) {
     await wait(() => run("document.querySelector('#mwDialog').open"));
     assert.deepEqual(await run("[...document.querySelectorAll('#mwForm [name]')].map(el=>el.name)"), ['adapter', 'cliSession', 'workdir']);
     assert.equal(await run("document.querySelector('#mwForm [name=adapter]').value"), data.expectedAdapter ?? 'codex');
+    await wait(() => run("document.querySelectorAll('#mwCliSessionOptions option').length >= 2"));
+    if (data.expectOldSession) {
+      assert.equal(await run(`[...document.querySelectorAll('#mwCliSessionOptions option')].some(o=>o.value===${JSON.stringify(data.expectOldSession)})`), true, '绑定下拉可看到本机旧会话 ID');
+    }
     await mwFill(data.values);
   };
-  await bind('项目总调度', { values: { cliSession: 'codex-smoke-1' } });
-  await bind('豆包主会话', { expectedAdapter: 'codex', values: { adapter: 'doubao', cliSession: 'doubao-smoke-1' } });
+  await bind('项目总调度', { expectOldSession: 'smoke-session-1', values: { cliSession: 'codex-smoke-1' } });
+  await bind('豆包主会话', { expectedAdapter: 'doubao', expectOldSession: 'doubao-smoke-old-1', values: { adapter: 'doubao', cliSession: 'doubao-smoke-1' } });
   await wait(() => run("[...document.querySelectorAll('.mw-cli-binding-text')].filter(el=>el.textContent.includes('codex-smoke-1')||el.textContent.includes('doubao-smoke-1')).length === 2"));
   assert.match(await run("[...document.querySelectorAll('.mw-node')].find(el=>el.innerText.includes('项目总调度')).querySelector('.mw-cli-binding-text').textContent"), /Codex.*codex-smoke-1/);
   assert.match(await run("[...document.querySelectorAll('.mw-node')].find(el=>el.innerText.includes('豆包主会话')).querySelector('.mw-cli-binding-text').textContent"), /豆包.*doubao-smoke-1/);
 
+  // 手动绑定阶段先关闭自动补齐，验证未勾选时不改其它会话绑定
+  await run("document.querySelector('.mw-bridge-auto-toggle-input').click()");
   await mwButton('启动桥接');
   await wait(() => run("document.querySelector('.mw-bridge-badge')?.textContent.startsWith('运行中')"));
   assert.equal(await run("document.querySelector('.mw-bridge-badge')?.classList.contains('is-on')"), true);
@@ -536,5 +543,30 @@ async function runProjectCliBridgeFlow(ctx, { space, sessions, dispatcher }) {
   await wait(() => run("document.querySelector('#mwDialog').open"));
   await click('#mwFooter button');
   await wait(() => run("[...document.querySelectorAll('.mw-node')].find(el=>el.innerText.includes('豆包主会话'))?.querySelector('.mw-cli-binding-text').textContent === '未绑定 CLI 会话'"));
-  console.log('CLI 桥接烟测通过：绑定校验、启动/停止、线程消息回写、失败重试与解除绑定');
+
+  // 默认绑定全部会话：一键补齐未绑定会话，随后验证 auto 会话首条消息自动新建并回写
+  await mwButton('默认绑定全部会话');
+  await wait(() => run("document.querySelector('#mwDialog').open && document.querySelector('#mwForm [name=mode]') !== null"));
+  await run("document.querySelector('#mwForm').requestSubmit(document.querySelector('#mwFooter button'))");
+  await wait(() => run("!document.querySelector('#mwDialog').open"));
+  await wait(() => run("[...document.querySelectorAll('.mw-cli-binding-text')].every(el=>el.textContent!=='未绑定 CLI 会话')"));
+  assert.equal(await run("[...document.querySelectorAll('.mw-cli-binding-text')].every(el=>el.textContent!=='未绑定 CLI 会话')"), true);
+
+  const autoTarget = (await run(`window.agentHub.mwGet(${JSON.stringify(space.id)})`)).data;
+  const autoRow = autoTarget.cliBindings.find(b => b.cliSession === 'auto');
+  assert(autoRow, '旧会话不足时有会话使用 auto 自动新建');
+  await mwButton('启动桥接');
+  await wait(() => run("document.querySelector('.mw-bridge-badge')?.textContent.startsWith('运行中')"));
+  const sentAuto = await run(`window.agentHub.mwMessage({ id: ${JSON.stringify(space.id)}, sender: null, recipient: ${JSON.stringify(autoRow.session)}, body: '自动新建独立会话验证' })`);
+  assert.equal(sentAuto.error, undefined);
+  await wait(() => run(`window.agentHub.mwMessages({ id: ${JSON.stringify(space.id)}, a: null, b: ${JSON.stringify(autoRow.session)} }).then(r=>r.data.some(m=>m.sender===${JSON.stringify(autoRow.session)} && m.body.includes('自动新建会话消息')))`));
+  await wait(() => run(`window.agentHub.mwGet(${JSON.stringify(space.id)}).then(r=>{ const b=r.data.cliBindings.find(x=>x.session===${JSON.stringify(autoRow.session)}); return b && b.cliSession !== 'auto'; })`));
+  const afterAutoSnapshot = (await run(`window.agentHub.mwGet(${JSON.stringify(space.id)})`)).data;
+  const resolvedAuto = afterAutoSnapshot.cliBindings.find(x => x.session === autoRow.session);
+  assert(resolvedAuto.cliSession.startsWith('smoke-codex-created-') || resolvedAuto.cliSession.startsWith('doubao-smoke-created-'), '自动新建后界面/快照已显示真实会话 ID');
+  await wait(() => run(`document.querySelector('.mw-cli-binding[data-session="${autoRow.session}"] .mw-cli-binding-text')?.textContent.includes(${JSON.stringify(resolvedAuto.cliSession)})`));
+  if (ctx.screenshot) await ctx.screenshot('docs/修复记录/assets/20261225-cli-default-bind-all.png');
+  await mwButton('停止桥接');
+  await wait(() => run("document.querySelector('.mw-bridge-badge')?.textContent === '未启动'"));
+  console.log('CLI 桥接烟测通过：绑定校验、旧会话下拉、默认绑定全部、自动新建续接、启动/停止、回写、重试与解绑');
 }

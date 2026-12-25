@@ -8,6 +8,7 @@ import { scanProjects } from '../src/project-index.mjs';
 import { projectRoot, readAgents, readIndex, saveAgents, saveIndex } from '../src/project-root.mjs';
 import { openMw } from '../src/mw.mjs';
 import { createBridge } from '../src/bridge.mjs';
+import { listCliSessions } from '../src/cli-sessions.mjs';
 import { openManual } from '../src/manual.mjs';
 import { doubaoPrompt, findDoubao, runDoubao } from '../src/doubao.mjs';
 import { Fault, required } from '../src/store.mjs';
@@ -134,6 +135,24 @@ else {
       mwThreadRead:data=>mw.threadRead(data), mwThreadSend:data=>{const result=mw.threadSend(data);bridge.wake();return result;},
       mwMessages:data=>mw.messages(data), mwMessage:data=>{const result=mw.message(data);bridge.wake();return result;}, mwProgress:data=>mw.progress(data), mwInbox:data=>mw.inbox(data),
       mwBindCli:data=>{const result=mw.bindCli(data);bridge.cancel(data.session);return result;},
+      mwBindAllCli:async data=>{
+        const adapter=data?.adapter;
+        const adapters=adapter==='codex'?['codex']:adapter==='doubao'?['doubao']:['codex','doubao'];
+        const settled=await Promise.allSettled(adapters.map(a=>listCliSessions({adapter:a})));
+        const candidates=settled.flatMap(item=>item.status==='fulfilled'?item.value:[]);
+        const before=new Map(mw.cliBindings(data?.id).map(b=>[b.session,b]));
+        const result=mw.bindAllCli({...data,candidates});
+        for(const b of mw.cliBindings(data?.id)){
+          const prev=before.get(b.session);
+          if(!prev||prev.cliSession!==b.cliSession||prev.adapter!==b.adapter||prev.workdir!==b.workdir) bridge.cancel(b.session);
+        }
+        return result;
+      },
+      mwCliBindings:data=>mw.cliBindings(typeof data==='string'?data:data?.id),
+      mwCliSessions:async data=>{
+        const adapter=data?.adapter==='doubao'?'doubao':'codex';
+        return listCliSessions({adapter});
+      },
       mwUnbindCli:data=>{const result=mw.unbindCli(data);bridge.cancel(data.session);return result;},
       mwBridgeStart:()=>bridge.start(), mwBridgeStop:()=>bridge.stop(),
       mwBridgeStatus:data=>{const status=bridge.status();return {...status,receipts:data?.id?mw.bridgeStatus(data.id):[]};},

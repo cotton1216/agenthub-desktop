@@ -33,6 +33,13 @@ export async function createHarness() {
   await writeFile(fakeCli, `#!/usr/bin/env node
 const fs = require('node:fs');
 const args = process.argv.slice(2);
+if (args.includes('--list')) {
+  process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: { type: 'session_list', count: 2, sessions: [
+    { session_id: 'doubao-smoke-old-1', title: '豆包历史会话一', updated_at: '2026-12-25T10:00:00+08:00' },
+    { session_id: 'doubao-smoke-old-2', title: '豆包历史会话二', updated_at: '2026-12-24T10:00:00+08:00' },
+  ] } }));
+  process.exit(0);
+}
 const input = fs.readFileSync(0, 'utf8');
 if (process.env.AGENTHUB_FAKE_CLI_LOG) fs.appendFileSync(process.env.AGENTHUB_FAKE_CLI_LOG, JSON.stringify({ args, cwd: process.cwd() }) + '\\n');
 const failed = () => {
@@ -41,13 +48,20 @@ const failed = () => {
   if (marker && !fs.existsSync(marker)) { fs.writeFileSync(marker, '1'); return true; }
   return false;
 };
-if (args.includes('exec') && args.includes('resume')) {
+if (args[0] === 'exec') {
   if (failed()) { process.stderr.write('smoke bridge failure'); process.exit(7); }
   const out = args[args.indexOf('-o') + 1];
-  fs.writeFileSync(out, 'Codex 桥接回复：已收到' + (input.includes('触发桥接失败') ? '重试消息' : '消息'));
+  const body = 'Codex 桥接回复：已收到' + (input.includes('触发桥接失败') ? '重试消息' : input.includes('自动新建独立会话验证') ? '自动新建会话消息' : '消息');
+  fs.writeFileSync(out, body);
+  if (!args.includes('resume')) {
+    process.stdout.write(JSON.stringify({ type: 'thread.started', thread_id: 'smoke-codex-created-' + Date.now() }) + '\\n');
+    process.stdout.write(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: body } }) + '\\n');
+  }
 } else {
-  if (failed()) process.exit(7);
-  process.stdout.write('豆包桥接回复：已收到消息');
+  if (failed()) { process.exit(7); }
+  const idx = args.indexOf('--resume');
+  const sid = idx >= 0 ? args[idx + 1] : 'doubao-smoke-created-' + Date.now();
+  process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, session_id: sid, result: { type: 'text', content: input.includes('自动新建独立会话验证') ? '自动新建会话消息' : '豆包桥接回复：已收到消息' } }));
 }
 `, { mode: 0o755 });
   await chmod(fakeCli, 0o755);

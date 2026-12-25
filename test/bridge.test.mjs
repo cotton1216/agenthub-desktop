@@ -6,25 +6,44 @@ import { join } from 'node:path';
 import { openMw } from '../src/mw.mjs';
 import { createBridge } from '../src/bridge.mjs';
 import { runCliTurn, bridgePrompt } from '../src/cli-adapters.mjs';
+import { listCodexCliSessions, listDoubaoCliSessions } from '../src/cli-sessions.mjs';
 
 const FAKE_CLI = `#!/usr/bin/env node
 const fs = require('node:fs');
 const args = process.argv.slice(2);
+if (args.includes('--list')) {
+  process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: { type: 'session_list', count: 2, sessions: [
+    { session_id: 'doubao-old-1', title: '豆包主会话旧对话', updated_at: '2026-12-25T10:00:00+08:00' },
+    { session_id: 'doubao-old-2', title: '另一个历史会话', updated_at: '2026-12-24T10:00:00+08:00' },
+  ] } }));
+  process.exit(0);
+}
 const input = fs.readFileSync(0, 'utf8');
 if (process.env.FAKE_CLI_LOG) fs.appendFileSync(process.env.FAKE_CLI_LOG, JSON.stringify({ args, cwd: process.cwd(), input }) + '\\n');
-const codex = args.includes('exec') && args.includes('resume');
-if (codex) {
+if (args[0] === 'exec') {
   if (input.includes('失败用例') && process.env.FAKE_CLI_FAIL_ONCE && fs.existsSync(process.env.FAKE_CLI_FAIL_ONCE)) {
     fs.unlinkSync(process.env.FAKE_CLI_FAIL_ONCE);
     process.stderr.write('fake failure');
     process.exit(7);
   }
   const out = args[args.indexOf('-o') + 1];
-  fs.writeFileSync(out, 'Codex 回复：已核对 ' + (input.includes('失败用例') ? '失败重试用例' : '新消息'));
+  const body = 'Codex 回复：已核对 ' + (input.includes('失败用例') ? '失败重试用例' : input.includes('自动新建标记') ? '自动新建消息' : '新消息');
+  fs.writeFileSync(out, body);
+  if (!args.includes('resume')) {
+    process.stdout.write(JSON.stringify({ type: 'thread.started', thread_id: 'codex-created-session-9' }) + '\\n');
+    process.stdout.write(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: body } }) + '\\n');
+  }
 } else {
-  process.stdout.write('豆包回复：已收到点对点消息');
+  if (input.includes('失败用例') && process.env.FAKE_DOUBAO_FAIL) {
+    process.stdout.write(JSON.stringify({ type: 'result', subtype: 'error_during_execution', is_error: true, session_id: 'x', errors: ['模拟豆包失败'] }));
+    process.exit(0);
+  }
+  const resumeIdx = args.indexOf('--resume');
+  const sessionId = resumeIdx >= 0 ? args[resumeIdx + 1] : 'doubao-created-session-7';
+  process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId, result: { type: 'text', content: '豆包回复：已收到点对点消息' } }));
 }
 `;
+
 
 function setup(t) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'hub-bridge-')));
@@ -114,7 +133,7 @@ test('桥接只处理启动后的新消息，按会话并发调用 CLI 并幂等
   const codexCall = calls.find(call => call.args.includes('exec'));
   const rest = [...codexCall.args];
   rest.splice(rest.indexOf('-o'), 2);
-  assert.deepEqual(rest, ['exec', 'resume', '--all', 'codex-thread-1', '-']);
+  assert.deepEqual(rest, ['exec', 'resume', '--all', '--skip-git-repo-check', 'codex-thread-1', '-']);
   assert.equal(codexCall.cwd, workdir);
   assert.match(codexCall.input, /上下文：项目集会话/);
   assert.match(codexCall.input, /消息正文：\n请核对本轮虚构记录/);
@@ -149,17 +168,19 @@ test('桥接只处理启动后的新消息，按会话并发调用 CLI 并幂等
   assert.equal(bridge.status().running, false);
 });
 
-test('CLI 适配器输出解析、空输出与可读错误', async t => {
+test('CLI 适配器输出解析、自动新建会话 ID 提取、空输出与可读错误', async t => {
   const { home, workdir, env, cleanup } = setup(t);
   t.after(cleanup);
   const echo = join(home, 'echo-cli.cjs');
   writeFileSync(echo, `#!/usr/bin/env node\nconst fs=require('node:fs');const args=process.argv.slice(2);fs.readFileSync(0,'utf8');const out=args[args.indexOf('-o')+1];fs.writeFileSync(out,'  最终文本  ');\n`, { mode: 0o755 });
   chmodSync(echo, 0o755);
-  assert.equal(await runCliTurn({ adapter: 'codex', bin: echo, cliSession: 's', workdir, prompt: 'p', env, timeoutMs: 2000 }), '最终文本');
+  const codexRes = await runCliTurn({ adapter: 'codex', bin: echo, cliSession: 's', workdir, prompt: 'p', env, timeoutMs: 2000 });
+  assert.deepEqual(codexRes, { text: '最终文本', cliSession: 's' });
   const empty = join(home, 'empty-cli.cjs');
   writeFileSync(empty, `#!/usr/bin/env node\nconst fs=require('node:fs');fs.readFileSync(0,'utf8');\n`, { mode: 0o755 });
   chmodSync(empty, 0o755);
-  assert.equal(await runCliTurn({ adapter: 'doubao', bin: empty, cliSession: 's', workdir, prompt: 'p', env, timeoutMs: 2000 }), '');
+  const emptyRes = await runCliTurn({ adapter: 'codex', bin: empty, cliSession: 's', workdir, prompt: 'p', env, timeoutMs: 2000 });
+  assert.equal(emptyRes.text, '');
   const broken = join(home, 'broken-cli.cjs');
   writeFileSync(broken, `#!/usr/bin/env node\nconst fs=require('node:fs');fs.readFileSync(0,'utf8');process.exit(7);\n`, { mode: 0o755 });
   chmodSync(broken, 0o755);
@@ -173,7 +194,78 @@ test('CLI 适配器输出解析、空输出与可读错误', async t => {
   setTimeout(() => controller.abort('测试中止'), 80);
   await assert.rejects(() => pending, /测试中止/);
   assert(Date.now() - started < 2500, '中止后应尽快结束子进程');
+
+  const fake = join(home, 'fake-cli.cjs');
+  const autoCodex = await runCliTurn({ adapter: 'codex', bin: fake, cliSession: 'auto', workdir, prompt: 'p', env, timeoutMs: 3000 });
+  assert.equal(autoCodex.cliSession, 'codex-created-session-9');
+  assert.equal(autoCodex.text, 'Codex 回复：已核对 新消息');
+  const autoDoubao = await runCliTurn({ adapter: 'doubao', bin: fake, cliSession: 'auto', workdir, prompt: 'p', env, timeoutMs: 3000 });
+  assert.equal(autoDoubao.cliSession, 'doubao-created-session-7');
+  assert.match(autoDoubao.text, /豆包回复/);
+  await assert.rejects(() => runCliTurn({ adapter: 'doubao', bin: fake, cliSession: 's', workdir, prompt: '失败用例', env: { ...env, FAKE_DOUBAO_FAIL: '1' }, timeoutMs: 3000 }), /模拟豆包失败/);
+
   const prompt = bridgePrompt({ thread_id: 't', thread_title: '项目集讨论', sender_label: '我（本机操作者）', body: '请回复', recipient: 's' });
   assert.match(prompt, /项目集会话「项目集讨论」/);
   assert.match(prompt, /最终答复会自动写回 AgentHub/);
+});
+
+
+test('默认绑定全部会话：优先复用本机已有旧会话 ID，不足时自动新建并持久化真实 ID', async t => {
+  const { home, workdir, env, logPath, db, id, dispatcher, master, cleanup } = setup(t);
+  const worker = db.worker({ id, name: '编码执行', agent: 'Codex' }).sessions.at(-1);
+  const codexDir = join(home, 'codex-sessions', '2026', '12', '25');
+  mkdirSync(codexDir, { recursive: true });
+  const mkRollout = (name, idValue, userText) => {
+    const file = join(codexDir, name);
+    writeFileSync(file, [
+      JSON.stringify({ timestamp: '2026-12-25T11:00:00Z', type: 'session_meta', payload: { id: idValue, cwd: workdir } }),
+      JSON.stringify({ timestamp: '2026-12-25T11:01:00Z', type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: userText }] } }),
+    ].join('\n') + '\n');
+    return file;
+  };
+  mkRollout('a.jsonl', 'codex-old-001', '项目总调度 旧会话');
+  mkRollout('b.jsonl', 'codex-old-002', '编码执行 旧会话');
+  const codexList = listCodexCliSessions({ ...env, AGENTHUB_CODEX_SESSIONS: join(home, 'codex-sessions'), CODEX_HOME: join(home, 'no-codex-home') });
+  assert.equal(codexList.length, 2);
+  assert(codexList.some(item => item.cliSession === 'codex-old-001' && item.workdir === workdir));
+  const doubaoList = await listDoubaoCliSessions({ env });
+  assert.equal(doubaoList.length, 2);
+  assert.equal(doubaoList[0].cliSession, 'doubao-old-1');
+
+  const candidates = [...codexList, ...doubaoList];
+  db.bindCli({ id, session: dispatcher.id, adapter: 'codex', cliSession: 'codex-manual-keep', workdir });
+  // 已绑定会话默认保留，补齐其余全部会话
+  const afterFill = db.bindAllCli({ id, adapter: 'auto', workdir, mode: 'fill', candidates });
+  const bindings = new Map(afterFill.cliBindings.map(b => [b.session, b]));
+  assert.equal(afterFill.cliBindings.length, 3);
+  assert.equal(bindings.get(dispatcher.id).cliSession, 'codex-manual-keep');
+  assert.equal(bindings.get(master.id).adapter, 'doubao');
+  assert(bindings.get(master.id).cliSession.startsWith('doubao-old-'));
+  assert.equal(bindings.get(worker.id).adapter, 'codex');
+  assert.equal(bindings.get(worker.id).cliSession, 'codex-old-002', '按标题中的会话名称优先匹配');
+
+  // 新增两个会话：剩余一个旧会话先分配给其中一个，另一个落到 auto，首次消息后新建并持久化真实 ID
+  const worker2 = db.worker({ id, name: '第二个执行', agent: 'Codex' }).sessions.at(-1);
+  const worker3 = db.worker({ id, name: '第三个执行', agent: 'Codex' }).sessions.at(-1);
+  db.bindAllCli({ id, adapter: 'auto', workdir, mode: 'fill', candidates });
+  const pair = [db.cliBinding({ session: worker2.id }).cliSession, db.cliBinding({ session: worker3.id }).cliSession];
+  assert(pair.includes('codex-old-001') && pair.includes('auto'), '一个分配剩余旧会话，另一个自动新建');
+  const autoWorker = pair[0] === 'auto' ? worker2 : worker3;
+
+  const bridge = createBridge({ mw: db, env, pollMs: 20, timeoutMs: 5000 });
+  t.after(async () => { await bridge.stop(); cleanup(); });
+  bridge.start();
+  db.message({ id, sender: null, recipient: autoWorker.id, body: '自动新建标记：你好' });
+  bridge.wake();
+  await waitFor(() => db.cliBinding({ session: autoWorker.id }).cliSession === 'codex-created-session-9', '自动会话持久化真实 ID');
+  await waitFor(() => db.messages({ id, a: null, b: autoWorker.id }).some(m => m.sender === autoWorker.id), '自动会话回复回写');
+  assert.match(db.messages({ id, a: null, b: autoWorker.id }).find(m => m.sender === autoWorker.id).body, /自动新建消息/);
+
+  // 第二次消息直接 resume 已持久化的真实会话 ID
+  db.message({ id, sender: null, recipient: autoWorker.id, body: '第二条自动消息' });
+  bridge.wake();
+  await waitFor(() => db.messages({ id, a: null, b: autoWorker.id }).filter(m => m.sender === autoWorker.id).length === 2, '第二次回复');
+  const calls = readFileSync(logPath, 'utf8').trim().split('\n').map(line => JSON.parse(line)).filter(c => c.input.includes('自动'));
+  assert(calls.some(c => c.args.includes('resume') && c.args.includes('codex-created-session-9')), '第二次调用续接新建的真实会话 ID');
+  assert(doubaoList[0].cliSession.startsWith('doubao-old-'));
 });

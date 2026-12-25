@@ -128,7 +128,8 @@
 .mw-bridge-info { min-width: 0; flex: 1 1 320px; }
 .mw-bridge-info h3 { margin: 0 0 4px; font-size: 14px; }
 .mw-bridge-info p { margin: 0; font-size: 12px; line-height: 1.55; }
-.mw-bridge-actions { align-items: center; flex-shrink: 0; }
+.mw-bridge-actions { align-items: center; flex-shrink: 0; flex-wrap: wrap; }
+.mw-bridge-auto-toggle { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: #3a4963; white-space: nowrap; cursor: pointer; }
 .mw-bridge-badge { background: #eef1f6; color: #4a5870; }
 .mw-bridge-badge.is-on { background: #e3f5ea; color: #17603a; }
 .mw-bridge-actions button:disabled { opacity: .45; cursor: not-allowed; }

@@ -1,5 +1,5 @@
 import { Fault } from './store.mjs';
-import { bridgePrompt, resolveCli, runCliTurn } from './cli-adapters.mjs';
+import { AUTO_CLI_SESSION, bridgePrompt, resolveCli, runCliTurn } from './cli-adapters.mjs';
 
 const MAX_REPLY_LENGTH = 3000;
 const DEFAULT_POLL_MS = 500;
@@ -30,7 +30,7 @@ export function createBridge({
   async function execute(task, controller) {
     try {
       const bin = resolve(task.binding.adapter, env);
-      const raw = await runTurn({
+      const result = await runTurn({
         adapter: task.binding.adapter,
         bin,
         cliSession: task.binding.cliSession,
@@ -40,6 +40,20 @@ export function createBridge({
         timeoutMs,
         signal: controller.signal,
       });
+      const raw = typeof result === 'string' ? result : result?.text;
+      const createdSession = typeof result === 'string' ? null : result?.cliSession;
+      if (task.binding.cliSession === AUTO_CLI_SESSION) {
+        if (!createdSession || createdSession === AUTO_CLI_SESSION) {
+          throw new Fault(502, '自动新建 CLI 会话未返回有效会话 ID，未回写');
+        }
+        mw.persistAutoCliSession({ session: task.recipient, cliSession: createdSession });
+        const current = mw.cliBinding({ session: task.recipient });
+        if (!current || current.adapter !== task.binding.adapter || current.workdir !== task.binding.workdir ||
+            (current.cliSession !== createdSession && current.cliSession !== AUTO_CLI_SESSION)) {
+          throw new Fault(409, 'CLI 绑定已变更，回复未回写');
+        }
+        task.binding = { ...task.binding, cliSession: current.cliSession };
+      }
       const body = clipReply(String(raw ?? '').trim());
       if (!body) throw new Fault(502, 'CLI 没有返回文本，未回写');
       if (controller.signal.aborted) throw new Fault(502, controller.signal.reason || '桥接已停止，执行被中断');

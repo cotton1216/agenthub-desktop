@@ -5,19 +5,25 @@ import { homedir, tmpdir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { Fault } from './store.mjs';
 
+export const AUTO_CLI_SESSION = 'auto';
+
 const SPECS = {
   codex: {
     name: 'Codex',
     bin: 'codex',
     envKey: 'AGENTHUB_CODEX_CLI',
-    args: ({ cliSession, outFile }) => ['exec', 'resume', '--all', '-o', outFile, cliSession, '-'],
+    args: ({ cliSession, outFile }) => cliSession === AUTO_CLI_SESSION
+      ? ['exec', '--json', '--skip-git-repo-check', '-o', outFile, '-']
+      : ['exec', 'resume', '--all', '--skip-git-repo-check', '-o', outFile, cliSession, '-'],
     outputFile: true,
   },
   doubao: {
     name: '豆包',
     bin: 'doubao',
     envKey: 'AGENTHUB_DOUBAO_CLI',
-    args: ({ cliSession, workdir }) => ['-C', workdir, '--resume', cliSession, '--permission-mode', 'ask_risky', '-p', '-', '--output-format', 'text'],
+    args: ({ cliSession, workdir }) => cliSession === AUTO_CLI_SESSION
+      ? ['-C', workdir, '-p', '-', '--permission-mode', 'ask_risky', '--output-format', 'json']
+      : ['-C', workdir, '--resume', cliSession, '--permission-mode', 'ask_risky', '-p', '-', '--output-format', 'json'],
     outputFile: false,
   },
 };
@@ -81,7 +87,9 @@ export async function runCliTurn({
   const outFile = spec.outputFile ? join(outputDir, 'last-message.txt') : null;
   try {
     const args = spec.args({ cliSession, workdir, outFile });
-    return await spawnTurn({ command: bin, args, cwd: workdir, env, label: spec.name, prompt, outFile, timeoutMs, signal });
+    const stdout = await spawnTurn({ command: bin, args, cwd: workdir, env, label: spec.name, prompt, outFile, timeoutMs, signal });
+    if (adapter === 'codex') return parseCodexTurnResult(stdout, cliSession);
+    return parseDoubaoTurnResult(stdout, cliSession, spec.name);
   } finally {
     await rm(outputDir, { recursive: true, force: true }).catch(() => {});
   }
@@ -146,16 +154,61 @@ function spawnTurn({ command, args, cwd, env, label, prompt, outFile, timeoutMs,
         return reject(new Fault(502, label + ' CLI 执行失败（退出码 ' + code + '）；请检查登录、网络或权限提示'));
       }
       try {
-        let text = '';
+        let lastMessage = '';
         if (outFile) {
-          try { text = await readFile(outFile, 'utf8'); } catch {}
+          try { lastMessage = (await readFile(outFile, 'utf8')).trim(); } catch {}
         }
-        if (!text.trim()) text = Buffer.concat(chunks).toString('utf8');
-        resolve(text.trim());
+        resolve({ stdout: Buffer.concat(chunks).toString('utf8'), lastMessage });
       } catch (error) {
         reject(error);
       }
     });
     child.stdin.end(prompt, 'utf8');
   });
+}
+
+
+function parseCodexTurnResult(result, cliSession) {
+  const stdout = result.stdout;
+  const lastMessage = result.lastMessage;
+  const lines = String(stdout || '').split(/\r?\n/).map(line => line.trim()).filter(line => line.startsWith('{'));
+  let createdId = '';
+  let lastAgentText = '';
+  for (const line of lines) {
+    try {
+      const event = JSON.parse(line);
+      if (event?.type === 'thread.started' && event.thread_id && !createdId) createdId = String(event.thread_id);
+      if (event?.type === 'item.completed' && event.item?.type === 'agent_message' && typeof event.item.text === 'string') {
+        lastAgentText = event.item.text;
+      }
+    } catch {}
+  }
+  const sessionId = cliSession === AUTO_CLI_SESSION ? createdId : cliSession;
+  if (!sessionId || sessionId === AUTO_CLI_SESSION) throw new Fault(502, 'Codex 新建会话未返回会话 ID，未回写');
+  return { text: lastMessage || lastAgentText || (lines.length ? '' : stdout.trim()), cliSession: sessionId };
+}
+
+function parseDoubaoTurnResult(result, cliSession, label) {
+  const raw = result.stdout;
+  const lastMessage = result.lastMessage;
+  const lines = String(raw || '').split(/\r?\n/).map(line => line.trim()).filter(line => line.startsWith('{'));
+  let payload = null;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    try {
+      const parsed = JSON.parse(lines[i]);
+      if (parsed?.type === 'result') { payload = parsed; break; }
+    } catch {}
+  }
+  if (!payload) {
+    if (raw.trim()) return { text: raw.trim(), cliSession };
+    throw new Fault(502, label + ' CLI 未返回有效 JSON 结果');
+  }
+  if (payload.is_error !== false || payload.subtype !== 'success') {
+    throw new Fault(502, label + ' CLI 返回失败：' + (payload.errors?.[0] || payload.error?.message || '未知错误'));
+  }
+  const content = typeof payload.result === 'string' ? payload.result : payload.result?.content;
+  const text = String(content ?? lastMessage ?? '').trim();
+  const sessionId = String(payload.session_id || (cliSession !== AUTO_CLI_SESSION ? cliSession : ''));
+  if (!sessionId || sessionId === AUTO_CLI_SESSION) throw new Fault(502, label + ' 新建会话未返回会话 ID，未回写');
+  return { text, cliSession: sessionId };
 }
