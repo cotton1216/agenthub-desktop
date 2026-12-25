@@ -4,7 +4,7 @@ import { realpath, stat } from 'node:fs/promises';
 import { dirname, resolve, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { scanProjects } from '../src/project-index.mjs';
-import { projectRoot, readAgents, saveAgents } from '../src/project-root.mjs';
+import { projectRoot, readAgents, readIndex, saveAgents, saveIndex } from '../src/project-root.mjs';
 import { openMw } from '../src/mw.mjs';
 import { openManual } from '../src/manual.mjs';
 import { doubaoPrompt, findDoubao, runDoubao } from '../src/doubao.mjs';
@@ -58,6 +58,12 @@ else {
       if(!item.directories.includes(arg.path))throw new Fault(404,'目录未列入当前项目集索引');
       return arg.path;
     };
+    const indexRoot=arg=>{
+      const item=mw.get(arg?.id);
+      if(!item.root)throw new Fault(409,'请先绑定项目集根目录');
+      if(projectRoot(item.root)!==item.root)throw new Fault(409,'根目录已被替换为链接，请恢复原目录后重试');
+      return item.root;
+    };
     const actions = {
       mwScan:async data=>{
         const space=mw.get(data.id);
@@ -87,6 +93,8 @@ else {
       mwSetRoot:data=>mw.root(data),
       mwReadAgents:arg=>readAgents(agentsRoot(arg)),
       mwSaveAgents:data=>saveAgents(agentsRoot(data),data),
+      mwReadIndex:arg=>readIndex(indexRoot(arg),arg?.relative),
+      mwSaveIndex:data=>saveIndex(indexRoot(data),data?.relative,data),
       mwCopyBrief:data=>{
         const item=mw.get(data?.id);
         const brief=required(data.requirements,'本轮需求与目标',10500);

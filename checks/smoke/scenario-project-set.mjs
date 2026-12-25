@@ -16,6 +16,12 @@ export async function runProjectSetScenario(ctx) {
   const repo = join(root, 'web');
   await mkdir(join(repo, '.git'), { recursive: true });
   await writeFile(join(repo, 'AGENTS.md'), '');
+  await mkdir(join(root, 'index', 'sub'), { recursive: true });
+  await writeFile(join(root, 'index.md'), '# 空间索引\n');
+  await writeFile(join(root, 'index', 'repos.md'), '# 仓库索引\n');
+  await writeFile(join(root, 'index', 'tasks.md'), '');
+  await writeFile(join(root, 'index', 'sub', 'guide.md'), '# 拆分规则\n');
+  await writeFile(join(root, 'index', 'ignore.txt'), '不计入索引');
   assert.deepEqual(await run('[...document.querySelectorAll(\'#mwForm [name]\')].map(el=>el.name)'), ['name', 'root']);
   await mwFill({ root, name: 'M/W 项目集样例' });
   assert.match(await mwText(), /先发布需求/);
@@ -97,7 +103,51 @@ export async function runProjectSetScenario(ctx) {
   await mwButton('Agents 列表');
 
   await runProjectAgentsEditor(ctx);
+  await runRulesIndexPage(ctx);
   await runProjectTeamFlow(ctx);
+}
+
+async function runRulesIndexPage(ctx) {
+  const { root, run, wait, input, click, mwButton, mwText, hover, moveMouse } = ctx;
+  await mwButton('规则索引');
+  await wait(() => run("document.querySelector('.mw-rules-page') !== null"));
+  assert.match(await mwText(), /规则索引/);
+  assert.equal(await run("[...document.querySelectorAll('#mwMenu button')].filter(b=>b.textContent==='规则索引').length"), 1);
+  assert.equal(await run("document.querySelectorAll('.mw-rule-row').length"), 4);
+  assert.deepEqual(await run("[...document.querySelectorAll('.mw-rule-row')].map(row=>row.children[0].textContent)"),
+    ['index.md', 'index/repos.md', 'index/sub/guide.md', 'index/tasks.md']);
+  const statsText = await run("document.querySelector('.mw-index-stats').innerText");
+  assert.match(statsText, /索引文档\s*4/);
+  assert.match(statsText, /非空\s*3/);
+  assert.match(statsText, /空\s*1/);
+  assert.equal(await run("document.querySelectorAll('.mw-rule-row')[3].querySelector('.mw-index-tag').textContent"), '空文件');
+  assert.equal(await run("document.querySelectorAll('.mw-rule-row')[3].querySelector('.mw-index-tag').classList.contains('is-empty')"), true);
+  assert.notEqual(
+    await run("getComputedStyle(document.querySelector('.mw-rule-row:nth-child(1)')).backgroundColor"),
+    await run("getComputedStyle(document.querySelector('.mw-rule-row:nth-child(2)')).backgroundColor"),
+    '规则索引行应有斑马线',
+  );
+  await hover('.mw-rule-row:nth-child(2)');
+  assert.equal(await wait(async () => (await run("getComputedStyle(document.querySelector('.mw-rule-row:nth-child(2)')).backgroundColor")) === 'rgb(238, 245, 255)'), true, '规则索引行悬停高亮');
+  await moveMouse(1, 1);
+  await run("[...document.querySelectorAll('.mw-rule-row')].find(row=>row.children[0].textContent==='index/repos.md').querySelector('button').click()");
+  await wait(() => run("!document.querySelector('#agentsPage').hidden"));
+  assert.equal(await run("document.querySelector('#agentsTitle').textContent"), 'index/repos.md');
+  assert.equal(await run("document.querySelector('#agentsText').value"), '# 仓库索引\n');
+  await click('#agentsText .markdown-modes button:nth-child(2)');
+  await input('#agentsText [data-md-source]', '# 仓库索引\n\n更新后的规则说明\n');
+  await run("document.querySelector('#agentsText [data-md-source]').dispatchEvent(new Event('input'))");
+  await click('#agentsSave');
+  await wait(() => run("document.querySelector('#agentsStatus').textContent.includes('已保存')"));
+  assert.match(await readFile(join(root, 'index', 'repos.md'), 'utf8'), /更新后的规则说明/);
+  await click('#agentsClose');
+  await wait(() => run("document.querySelector('.mw-rules-page') !== null && document.querySelector('#agentsPage').hidden"));
+  assert.match(await mwText(), /规则索引/);
+  await mwButton('任务看板');
+  assert.match(await mwText(), /任务看板/);
+  await mwButton('规则索引');
+  await wait(() => run("document.querySelector('.mw-rules-page') !== null"));
+  assert.match(await mwText(), /index\/repos\.md/);
 }
 
 async function runProjectAgentsEditor(ctx) {

@@ -55,6 +55,12 @@
   font-size: 11px;
   white-space: nowrap;
 }
+.mw-index-tag.is-empty {
+  background: #fff8eb;
+  border-color: #efd29a;
+  border-style: dashed;
+  color: #8a5300;
+}
 .mw-index-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;

@@ -9,27 +9,50 @@ const agentsSave = $('agentsSave');
 let agentsFile;
 let pendingAgentsNavigation;
 
+const fileState = file => file.revision === null ? 'missing' : (file.text === '' ? 'empty' : 'ok');
+
 function agentsStatus(message) {
   const status = $('agentsStatus');
   status.hidden = !message;
   status.textContent = message;
 }
 
-function loadAgents(id, file, path) {
-  if (app.current?.id === id) {
-    app.current.agentFiles ??= {};
-    app.current.agentFiles[path ?? app.current.root] = file.revision === null ? 'missing' : (file.text === '' ? 'empty' : 'ok');
+function updateFileState(id, target, file) {
+  if (app.current?.id !== id) return;
+  const state = fileState(file);
+  if (target.kind === 'index') {
+    const item = app.current.indexFiles?.find(entry => entry.relative === target.relative);
+    if (item) item.state = state;
+    return;
   }
-  agentsFile = { ...file, id, projectPath: path };
+  app.current.agentFiles ??= {};
+  app.current.agentFiles[target.path ?? app.current.root] = state;
+  indexTree();
+}
+
+function loadFile(id, file, target) {
+  const isIndex = target.kind === 'index';
+  const label = isIndex ? target.relative : 'AGENTS.md';
+  $('agentsTitle').textContent = label;
   $('agentsTitle').title = file.path;
+  agentsText.setAttribute('editor-label', label);
   agentsText.value = file.text;
+  agentsFile = {
+    ...file,
+    id,
+    kind: target.kind,
+    projectPath: isIndex ? undefined : target.path,
+    relative: isIndex ? target.relative : undefined,
+  };
   agentsFile.editorText = agentsText.value;
   pendingAgentsNavigation = undefined;
   $('agentsDiscard').hidden = true;
   agentsSave.disabled = file.revision !== null;
-  agentsSave.textContent = file.revision === null ? '创建 AGENTS.md' : '保存';
-  agentsStatus(file.revision === null ? '当前目录尚无 AGENTS.md。点击「创建」后才写入磁盘。' : '');
-  indexTree();
+  agentsSave.textContent = file.revision === null && !isIndex ? '创建 AGENTS.md' : '保存';
+  agentsStatus(file.revision === null
+    ? (isIndex ? `${label} 尚不存在。` : '当前目录尚无 AGENTS.md。点击「创建」后才写入磁盘。')
+    : '');
+  updateFileState(id, target, file);
 }
 
 function showAgents(show) {
@@ -55,29 +78,47 @@ export function leaveAgents(next = () => {}) {
   next();
 }
 
-export function openAgents(path) {
-  if (!agentsPage.hidden && agentsFile?.projectPath === path && agentsFile.id === app.current.id) return;
+function sameTarget(file, target) {
+  if (!file || file.id !== app.current?.id || file.kind !== target.kind) return false;
+  return target.kind === 'index' ? file.relative === target.relative : file.projectPath === target.path;
+}
+
+function openFile(target, request, api) {
+  if (!app.current?.root) return;
+  if (!agentsPage.hidden && sameTarget(agentsFile, target)) return;
   leaveAgents(() => run(async () => {
     const id = app.current.id;
-    loadAgents(id, await call('mwReadAgents', { id, path }), path);
+    loadFile(id, await call(api, { id, ...request }), target);
     showAgents(true);
   }));
 }
 
+export function openAgents(path) {
+  openFile({ kind: 'agents', path }, { path }, 'mwReadAgents');
+}
+
+export function openIndex(relative) {
+  openFile({ kind: 'index', relative }, { relative }, 'mwReadIndex');
+}
+
 agentsText.oninput = () => {
+  if (!agentsFile) return;
   agentsSave.disabled = agentsFile.revision !== null && agentsText.value === agentsFile.editorText;
   pendingAgentsNavigation = undefined;
   $('agentsDiscard').hidden = true;
 };
 
 agentsSave.onclick = async () => {
-  if (agentsSave.disabled) return;
+  if (agentsSave.disabled || !agentsFile) return;
   agentsSave.disabled = true;
   agentsText.readOnly = true;
   try {
-    const { id, revision, projectPath } = agentsFile;
+    const { id, revision, kind, projectPath, relative } = agentsFile;
     const text = agentsText.value;
-    loadAgents(id, await call('mwSaveAgents', { id, path: projectPath, revision, text }), projectPath);
+    const target = kind === 'index' ? { kind: 'index', relative } : { kind: 'agents', path: projectPath };
+    const request = kind === 'index' ? { id, relative, revision, text } : { id, path: projectPath, revision, text };
+    const api = kind === 'index' ? 'mwSaveIndex' : 'mwSaveAgents';
+    loadFile(id, await call(api, request), target);
     agentsStatus('已保存到本机原文件。');
   } catch (error) {
     agentsStatus(error.message);
@@ -88,7 +129,7 @@ agentsSave.onclick = async () => {
 };
 
 $('agentsClose').onclick = () => leaveAgents(() => {
-  if (app.page === 'index') render();
+  if (['index', 'rules'].includes(app.page)) render();
 });
 
 $('agentsDiscard').onclick = () => {
@@ -115,7 +156,7 @@ export function indexTree() {
     rule.title = path + '/AGENTS.md' + (state === 'ok' ? '' : ' · ' + stateLabel[state]);
     const status = state === 'ok' ? '' : ' · ' + stateLabel[state];
     rule.append(make('span', label), make('small', 'AGENTS.md' + status));
-    if (!agentsPage.hidden && agentsFile?.projectPath === projectPath) rule.setAttribute('aria-current', 'true');
+    if (!agentsPage.hidden && agentsFile?.kind === 'agents' && agentsFile.projectPath === projectPath) rule.setAttribute('aria-current', 'true');
     tree.append(rule);
   };
 

@@ -11,6 +11,7 @@ import { board } from './pages/board.mjs';
 import { plan } from './pages/plan.mjs';
 import { graph } from './pages/team.mjs';
 import { showIndex } from './pages/index.mjs';
+import { rulesPage } from './pages/rules.mjs';
 
 const PAGES = [
   ['requests', '需求与交付', requirements],
@@ -18,6 +19,7 @@ const PAGES = [
   ['board', '任务看板', board],
   ['plan', 'WBS / WP', plan],
   ['team', 'Agent 团队', graph],
+  ['rules', '规则索引', rulesPage],
   ['index', 'Agents 列表', showIndex],
 ];
 

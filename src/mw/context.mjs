@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { agentsState, projectRoot } from '../project-root.mjs';
+import { agentsState, listIndexFiles, projectRoot } from '../project-root.mjs';
 import { Fault, required } from '../store.mjs';
 
 export function createContext(db) {
@@ -71,10 +71,13 @@ export function createContext(db) {
     const agentFiles = {};
     if (item.root) agentFiles[item.root] = agentsState(item.root);
     for (const path of directories) agentFiles[path] = agentsState(path);
+    const index = item.root ? listIndexFiles(item.root) : { directory: false, files: [] };
     return {
       ...item,
       directories,
       agentFiles,
+      indexFiles: index.files,
+      indexDirectory: index.directory,
       sessions: all("SELECT * FROM mw_session WHERE space=? ORDER BY kind,rowid", id),
       requirements: all('SELECT id,title,body,planner,state,revision,created FROM mw_requirement WHERE space=? ORDER BY created DESC,rowid DESC', id),
       paired: all('SELECT p.session FROM mw_pair p JOIN mw_session s ON s.id=p.session WHERE s.space=?', id).map(row => row.session),

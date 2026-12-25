@@ -33,7 +33,7 @@ npm run build:editor     # 只打包 markdown-editor → desktop/generated/markd
 
 - `desktop/main.mjs`：Electron 主进程、窗口、IPC 注册；仅暴露白名单操作到 `desktop/preload.cjs`。
 - `desktop/mw/`：项目集工作台前端源码。`main.mjs` 启动，`shell.mjs` 应用壳和侧栏导航，`app-state.mjs` 共享状态，`api.mjs` 调 preload 接口，`router.mjs` 负责页面切换，`dialog.mjs` 弹窗，`agents.mjs` AGENTS.md 编辑器与子菜单，`chat.mjs` 点对点会话，`space-actions.mjs` 项目集级动作（刷新、加载等），`dom.mjs` / `constants.mjs` 放通用 DOM helper 与常量。
-- `desktop/mw/pages/`：一个导航页一个模块（`requests`、`conversations`、`board`、`plan`、`team`、`index`），页面内不要再复制共享状态或全局导航逻辑。
+- `desktop/mw/pages/`：一个导航页一个模块（`requests`、`conversations`、`board`、`plan`、`team`、`index`、`rules`），页面内不要再复制共享状态或全局导航逻辑。
 - `desktop/mw/components/`：可复用会话组件（`thread-list`、`thread-composer`、`mention-picker`、`thread-messages`）以及 `desktop/components/markdown-editor.*`。
 - `desktop/styles/`：`tokens.css` 设计变量，`base.css` 基础元素，`components.css` 通用组件，`layout.css` 外壳布局，`pages/` 各页面样式；新增样式放进对应层级，避免堆在 `index.html` 内联样式里。
 - `desktop/index.html`：只保留页面骨架和脚本入口，动态内容由 `desktop/mw/` 渲染。
@@ -45,6 +45,7 @@ npm run build:editor     # 只打包 markdown-editor → desktop/generated/markd
 ## 项目集空间与 Agents 列表约定
 
 - 侧栏顶部显示当前项目集名称并替换固定文案「项目集空间」；导航组只保留一个「Agents 列表」入口，其子菜单直接列出根目录与各已索引项目的 `AGENTS.md`，支持展开/收起并在剩余高度独立滚动。
+- 「规则索引」为独立导航菜单，自动扫描根目录 `index.md` 与 `index/` 下的 Markdown 文档（浅层子目录、跳过隐藏项/符号链接/依赖与构建目录，上限 200 个），展示相对路径、空文件/不可读取状态与文档统计；点击条目复用右侧 Markdown 编辑器查看和保存，后端只允许访问 `index.md` 与 `index/`，并沿用 256 KiB、符号链接及外部修改冲突保护。
 - `AGENTS.md` 状态：`missing` 未创建、`empty` 空文件、`invalid` 不可读取、`ok` 正常。非 `ok` 状态在侧边子菜单和右侧行按钮用暖色虚线与状态文字区分；保存后即时更新状态和统计。
 - Agents 列表使用固定头部 + 独立滚动列表：滚动长列表时标题、统计徽标（扫描项目 / 非空 / 空）、「扫描根目录 / 扫描此索引目录」和「刷新」行保持不动，只滚动项目行。项目行采用斑马线交替底色，悬停或键盘聚焦时整行高亮并在左侧显示蓝色标记。
 - 根目录与普通项目使用同一行样式（根目录带「根目录」标签），不要回退成大号路径 + 独立「查看 / 编辑 AGENTS.md」按钮的旧布局。
