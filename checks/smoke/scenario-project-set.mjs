@@ -36,6 +36,8 @@ export async function runProjectSetScenario(ctx) {
   await mwButton('Agents 列表');
   assert.match(await mwText(), /Agents 列表/);
   assert.doesNotMatch(await run("document.querySelector('#mwTree').innerText"), /编辑项目索引/);
+  assert.match(await run("document.querySelector('#mwTree').innerText"), /项目规则/);
+  assert.doesNotMatch(await run("document.querySelector('#mwTree').innerText"), /Agents 列表/);
   assert.match(await run("document.querySelector('#mwTree').innerText"), /web/);
   assert.equal(await run("document.querySelectorAll('#mwTree .mw-tree-root > button').length"), 1);
   assert.doesNotMatch(await run("document.querySelector('#mwTree').innerText"), /根目录项目/);

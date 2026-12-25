@@ -98,7 +98,7 @@ export function indexTree() {
 
   const top = make('details', '', 'mw-tree-root');
   top.open = true;
-  top.append(make('summary', 'Agents 列表'));
+  top.append(make('summary', '项目规则'));
   if (app.current.root) {
     const rule = btn('AGENTS.md', () => openAgents());
     rule.title = app.current.root + '/AGENTS.md';
