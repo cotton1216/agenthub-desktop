@@ -164,6 +164,13 @@ async function runAgentSessionsPage(ctx) {
   assert.match(await run("document.querySelector('.mw-agent-sessions-page .mw-index-stats').innerText"), /消息\s*3/);
   assert.match(await mwText(), /冒烟样例：核对虚构记录/);
   assert.equal(await run("document.querySelector('.mw-agent-session-row .mw-agent-session-title').textContent"), 'Codex 列表标题样例', '会话标题优先使用 Codex 列表名称');
+  assert.equal(await run("document.querySelector('.mw-agent-session-row').dataset.pinned"), '1', 'Codex is_pinned=1 同步为 Hub 会话置顶');
+  assert.equal(await run("document.querySelector('.mw-agent-session-row .mw-agent-session-pin')?.getAttribute('aria-pressed')"), 'true');
+  assert.equal(await run("document.querySelector('.mw-agent-detail-pin')?.classList.contains('is-pinned')"), true, '详情头部同步显示置顶按钮状态');
+  await run("document.querySelector('.mw-agent-session-row .mw-agent-session-pin').click()");
+  await wait(() => run("document.querySelector('.mw-agent-session-row')?.dataset.pinned === '0'"));
+  assert.equal(await run("window.agentHub.mwAgentSessionsSync().then(r=>r.data.sessions.find(s=>s.agent_type==='codex').pinned)"), 0, '手动取消置顶后再次同步 Codex 不被覆盖');
+  assert.equal(await run("window.agentHub.mwAgentSessionsSync().then(r=>r.data.sessions.find(s=>s.agent_type==='codex').source_pinned)"), 1);
   assert.equal(await run("document.querySelectorAll('.mw-agent-message').length"), 3);
   const transcript = await run("document.querySelector('.mw-agent-transcript').innerText");
   assert.match(transcript, /用户/);
@@ -214,11 +221,17 @@ async function runAgentSessionsPage(ctx) {
   // WorkBuddy 筛选 tab 显示空态而不伪造会话
   await run("document.querySelector('.mw-agent-type-tab[data-agent-type=workbuddy]').click()");
   await wait(() => run("document.querySelectorAll('.mw-agent-session-row').length === 0 && document.querySelector('.mw-agent-session-empty')?.textContent.includes('WorkBuddy')"));
+  await run("document.querySelector('.mw-agent-type-tab[data-agent-type=doubao]').click()");
+  await wait(() => run("document.querySelectorAll('.mw-agent-session-row').length === 2"));
+  await run(`(()=>{ const row=[...document.querySelectorAll('.mw-agent-session-row')].find(r=>r.innerText.includes('豆包历史会话二')); row?.querySelector('.mw-agent-session-pin')?.click(); })()`);
+  await wait(() => run(`[...document.querySelectorAll('.mw-agent-session-row')][0]?.innerText.includes('豆包历史会话二')`), true);
   await run("document.querySelector('.mw-agent-type-tab[data-agent-type=all]').click()");
   await wait(() => run("document.querySelectorAll('.mw-agent-session-row').length === 3"));
+  assert.match(await run("document.querySelector('.mw-agent-session-row')?.innerText || ''"), /豆包历史会话二/, '豆包手动置顶后排在全部会话第一位');
+  assert.equal(await run("document.querySelector('.mw-agent-session-row')?.classList.contains('is-pinned')"), true);
+  assert.equal(await run("document.querySelector('.mw-agent-session-row[data-agent-type=codex]')?.dataset.pinned"), '0', 'Codex 会话保持本机取消置顶');
   if (ctx.screenshot) {
-    await run("document.querySelector('.mw-agent-type-tab[data-agent-type=all]').click()");
-    await wait(() => run("document.querySelectorAll('.mw-agent-session-row').length === 3"));
+    await ctx.screenshot('docs/修复记录/assets/20261225-agent-session-pin.png');
     await ctx.screenshot('docs/修复记录/assets/20261225-agent-sessions-hub.png');
   }
 

@@ -25,8 +25,8 @@ export async function createHarness() {
     line('2026-12-25T10:00:06.000Z', { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '补充结论：会话只读。' }] }),
   ].join('\n') + '\n');
   const stateDb = new DatabaseSync(join(codexHome, 'state_5.sqlite'));
-  stateDb.exec('CREATE TABLE threads(id TEXT,rollout_path TEXT,name TEXT)');
-  stateDb.prepare('INSERT INTO threads VALUES (?,?,?)').run('smoke-session-1', sessionPath, 'Codex 列表标题样例');
+  stateDb.exec('CREATE TABLE threads(id TEXT,rollout_path TEXT,name TEXT,is_pinned INTEGER)');
+  stateDb.prepare('INSERT INTO threads VALUES (?,?,?,?)').run('smoke-session-1', sessionPath, 'Codex 列表标题样例', 1);
   stateDb.close();
   const fakeCli = join(home, 'fake-cli.cjs');
   const bridgeLog = join(home, 'bridge-cli.log');
