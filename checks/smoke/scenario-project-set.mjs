@@ -49,18 +49,18 @@ export async function runProjectSetScenario(ctx) {
     handle.dispatchEvent(new DragEvent('dragend',{bubbles:true,cancelable:true,dataTransfer:dt}));
     return [...menu.children].map(el=>el.dataset.menuKey);
   })()`);
-  const defaultMenuOrder = ['requests', 'agent', 'board', 'plan', 'rules', 'index'];
+  const defaultMenuOrder = ['requests', 'agent', 'notices', 'board', 'plan', 'rules', 'index'];
   assert.deepEqual(await menuOrder(), defaultMenuOrder);
-  assert.equal(await run("document.querySelectorAll('#mwMenu .mw-menu-drag').length"), 6);
+  assert.equal(await run("document.querySelectorAll('#mwMenu .mw-menu-drag').length"), 7);
   assert.equal(await run("[...document.querySelectorAll('#mwMenu .mw-menu-drag')].every(el=>el.draggable && el.getAttribute('role')==='button' && el.tabIndex===0)"), true);
   assert.equal(await run("document.querySelector('#mwMenu > [data-menu-key=agent] > button')?.textContent"), 'Agent 协作');
-  assert.equal(await run("[...document.querySelectorAll('#mwMenu > [data-menu-key] > button')].map(b=>b.textContent).join('|')"), '需求与交付|Agent 协作|任务看板|WBS / WP|规则索引|Agents 列表', '会话、Agent 团队与 Agent 会话合并为一个一级菜单');
-  assert.deepEqual(await dragMenu('rules', 'requests', false), ['rules', 'requests', 'agent', 'board', 'plan', 'index']);
-  assert.deepEqual(await run("JSON.parse(localStorage.getItem('mw.menuOrder'))"), ['rules', 'requests', 'agent', 'board', 'plan', 'index']);
+  assert.equal(await run("[...document.querySelectorAll('#mwMenu > [data-menu-key] > button')].map(b=>b.textContent).join('|')"), '需求与交付|Agent 协作|消息|任务看板|WBS / WP|规则索引|Agents 列表', '会话、Agent 团队与 Agent 会话合并为一个一级菜单');
+  assert.deepEqual(await dragMenu('rules', 'requests', false), ['rules', 'requests', 'agent', 'notices', 'board', 'plan', 'index']);
+  assert.deepEqual(await run("JSON.parse(localStorage.getItem('mw.menuOrder'))"), ['rules', 'requests', 'agent', 'notices', 'board', 'plan', 'index']);
   await mwButton('需求与交付');
-  assert.deepEqual(await menuOrder(), ['rules', 'requests', 'agent', 'board', 'plan', 'index']);
+  assert.deepEqual(await menuOrder(), ['rules', 'requests', 'agent', 'notices', 'board', 'plan', 'index']);
   await run("document.querySelector('[data-menu-key=\"rules\"] .mw-menu-drag').focus(); document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}))");
-  assert.deepEqual(await menuOrder(), ['requests', 'rules', 'agent', 'board', 'plan', 'index']);
+  assert.deepEqual(await menuOrder(), ['requests', 'rules', 'agent', 'notices', 'board', 'plan', 'index']);
   assert.equal(await run("document.activeElement?.closest('[data-menu-key]')?.dataset.menuKey"), 'rules');
   await dragMenu('rules', 'plan', true);
   assert.deepEqual(await menuOrder(), defaultMenuOrder);
@@ -85,7 +85,7 @@ export async function runProjectSetScenario(ctx) {
   assert.equal(await run("[...document.querySelectorAll('#mwMenu button')].filter(b=>b.textContent==='Agents 列表').length"), 1);
   assert.equal(await run("document.querySelector('.mw-submenu-toggle') === null && document.querySelector('#mwAgentsSubmenu') === null"), true, 'Agents 列表不再有侧栏子菜单');
   assert.equal(await run("document.querySelector('#mwMenu > [data-menu-key=index].mw-menu-item > button')?.textContent"), 'Agents 列表');
-  assert.equal(await run("document.querySelectorAll('#mwMenu > .mw-menu-item').length"), 6);
+  assert.equal(await run("document.querySelectorAll('#mwMenu > .mw-menu-item').length"), 7);
   assert.deepEqual(await run("[...document.querySelectorAll('.mw-index-row button[data-agents-root], .mw-index-row button[data-agents-state]')].map(b=>b.dataset.agentsState)"), ['missing', 'empty']);
   assert.equal(await run("document.querySelectorAll('.mw-index-row button.is-empty').length"), 2);
   assert.equal(await run("getComputedStyle(document.querySelector('.mw-index-row button[data-agents-state=empty]')).borderStyle"), 'dashed');
@@ -134,13 +134,16 @@ async function runAgentSessionsPage(ctx) {
   const { run, wait, mwButton, mwText } = ctx;
   await mwButton('Agent 协作');
   await wait(() => run("document.querySelector('.mw-agent-workspace') !== null"));
-  assert.deepEqual(await run("[...document.querySelectorAll('.mw-agent-tabs [role=tab]')].map(b=>b.textContent)"), ['会话', 'Agent 团队', 'Agent 会话']);
-  assert.equal(await run("document.querySelector('[data-agent-tab=conversations]')?.getAttribute('aria-selected')"), 'true');
+  assert.deepEqual(await run("[...document.querySelectorAll('.mw-agent-tabs [role=tab]')].map(b=>b.textContent)"), ['Agent 团队', 'Agent 会话']);
+  assert.equal(await run("document.querySelector('[data-agent-tab=team]')?.getAttribute('aria-selected')"), 'true', '去掉会话 tab 后默认进入 Agent 团队');
+  assert.equal(await run("document.querySelector('[data-agent-tab=conversations]')"), null, '协作中不再保留会话标签');
   assert.equal(await run("[...document.querySelectorAll('#mwMenu button')].filter(b=>['会话', 'Agent 团队', 'Agent 会话'].includes(b.textContent)).length"), 0, '旧三个入口不再出现在一级菜单');
   await mwButton('Agent 会话');
   await wait(() => run("document.querySelector('.mw-agent-sessions-page') !== null"));
   assert.match(await mwText(), /Agent 会话/);
-  assert.match(await mwText(), /把 Codex 对话同步到本机 Hub/);
+  assert.match(await mwText(), /把本机 Agent 会话同步到 Hub/);
+  assert.deepEqual(await run("[...document.querySelectorAll('.mw-agent-type-tab')].map(b=>b.textContent)"), ['全部', 'Codex', '豆包', 'WorkBuddy']);
+  assert.equal(await run("document.querySelector('.mw-agent-type-tab[data-agent-type=all]')?.getAttribute('aria-selected')"), 'true');
   assert.equal(await run("document.querySelector('.mw-agent-session-row') === null"), true, '默认关闭时不同步真实会话');
   assert.match(await run("document.querySelector('.mw-agent-sessions-page .mw-index-stats').innerText"), /同步\s*未开启/);
   assert.equal(await run("document.querySelector('[data-agent-tab=agentSessions]')?.getAttribute('aria-selected')"), 'true');
@@ -151,12 +154,16 @@ async function runAgentSessionsPage(ctx) {
   await mwButton('Agent 会话');
   await wait(() => run("document.querySelector('.mw-agent-sessions-page') !== null"));
   await run("[...document.querySelectorAll('.mw-agent-sessions-page button')].find(b=>b.textContent==='启用 Codex 同步').click()");
-  await wait(() => run("document.querySelectorAll('.mw-agent-session-row').length === 1"));
-  await wait(() => run("document.querySelector('.mw-agent-transcript') !== null"));
-  assert.match(await mwText(), /冒烟样例：核对虚构记录/);
-  assert.equal(await run("document.querySelector('.mw-agent-session-row .mw-agent-session-title').textContent"), 'Codex 列表标题样例', '会话标题优先使用 Codex 列表名称');
+  await wait(() => run("document.querySelectorAll('.mw-agent-session-row').length === 3"), true);
+  assert.equal(await run("document.querySelectorAll('.mw-agent-session-row[data-agent-type=codex]').length"), 1);
+  assert.equal(await run("document.querySelectorAll('.mw-agent-session-row[data-agent-type=doubao]').length"), 2);
+  await run("document.querySelector('.mw-agent-type-tab[data-agent-type=codex]').click()");
+  await wait(() => run("document.querySelectorAll('.mw-agent-session-row').length === 1 && document.querySelector('.mw-agent-transcript') !== null"));
+  assert.equal(await run("document.querySelector('.mw-agent-session-row .mw-agent-type-pill.is-codex')?.textContent"), 'Codex');
   assert.match(await run("document.querySelector('.mw-agent-sessions-page .mw-index-stats').innerText"), /会话\s*1/);
   assert.match(await run("document.querySelector('.mw-agent-sessions-page .mw-index-stats').innerText"), /消息\s*3/);
+  assert.match(await mwText(), /冒烟样例：核对虚构记录/);
+  assert.equal(await run("document.querySelector('.mw-agent-session-row .mw-agent-session-title').textContent"), 'Codex 列表标题样例', '会话标题优先使用 Codex 列表名称');
   assert.equal(await run("document.querySelectorAll('.mw-agent-message').length"), 3);
   const transcript = await run("document.querySelector('.mw-agent-transcript').innerText");
   assert.match(transcript, /用户/);
@@ -183,8 +190,49 @@ async function runAgentSessionsPage(ctx) {
     const list=document.querySelector('.mw-agent-session-list-pane');
     const detail=document.querySelector('.mw-agent-session-detail-pane');
     const head=document.querySelector('.mw-agent-sessions-page .mw-agents-head');
-    return getComputedStyle(list).overflowY==='auto' && getComputedStyle(detail).overflowY==='auto' && !list.contains(head);
-  })()`), true, 'Agent 会话页固定页头、列表与详情独立滚动');
+    const tabs=document.querySelector('.mw-agent-type-tabs');
+    return getComputedStyle(list).overflowY==='auto' && getComputedStyle(detail).overflowY==='auto' && !list.contains(head) && !list.contains(tabs);
+  })()`), true, 'Agent 会话页固定页头与类型标签、列表与详情独立滚动');
+  assert.equal(await run("document.querySelectorAll('.mw-agent-session-composer textarea.mw-agent-session-input').length"), 1, '会话详情底部提供直接通信输入框');
+  assert.equal(await run("getComputedStyle(document.querySelector('.mw-agent-session-composer')).position"), 'sticky');
+
+  // 在 Codex 会话详情直接发送消息并收到真实假 CLI 回复
+  await run("(() => { const input=document.querySelector('.mw-agent-session-input'); input.value='Codex直接对话测试'; input.dispatchEvent(new Event('input')); })()");
+  await run("document.querySelector('.mw-agent-session-send').click()");
+  await wait(() => run("document.querySelector('.mw-agent-transcript')?.innerText.includes('Codex会话内回复：已收到直接消息') && document.querySelector('.mw-agent-transcript')?.innerText.includes('Codex直接对话测试')"));
+  assert.equal(await run("document.querySelectorAll('.mw-agent-message.is-pending').length"), 0);
+
+  // 豆包子 tab：胶囊颜色、--export 历史与直接对话
+  await run("document.querySelector('.mw-agent-type-tab[data-agent-type=doubao]').click()");
+  await wait(() => run("document.querySelectorAll('.mw-agent-session-row').length === 2 && document.querySelector('.mw-agent-transcript')?.innerText.includes('豆包历史提问：整理样例')"));
+  assert.equal(await run("document.querySelector('.mw-agent-session-detail-head .mw-agent-type-pill')?.textContent"), '豆包');
+  assert.equal(await run("document.querySelector('.mw-agent-type-tab[data-agent-type=doubao]').getAttribute('aria-selected')"), 'true');
+  await run("(() => { const input=document.querySelector('.mw-agent-session-input'); input.value='豆包直接对话测试'; input.dispatchEvent(new Event('input')); })()");
+  await run("document.querySelector('.mw-agent-session-send').click()");
+  await wait(() => run("document.querySelector('.mw-agent-transcript')?.innerText.includes('豆包会话内回复：已收到直接消息')"));
+
+  // WorkBuddy 筛选 tab 显示空态而不伪造会话
+  await run("document.querySelector('.mw-agent-type-tab[data-agent-type=workbuddy]').click()");
+  await wait(() => run("document.querySelectorAll('.mw-agent-session-row').length === 0 && document.querySelector('.mw-agent-session-empty')?.textContent.includes('WorkBuddy')"));
+  await run("document.querySelector('.mw-agent-type-tab[data-agent-type=all]').click()");
+  await wait(() => run("document.querySelectorAll('.mw-agent-session-row').length === 3"));
+  if (ctx.screenshot) {
+    await run("document.querySelector('.mw-agent-type-tab[data-agent-type=all]').click()");
+    await wait(() => run("document.querySelectorAll('.mw-agent-session-row').length === 3"));
+    await ctx.screenshot('docs/修复记录/assets/20261225-agent-sessions-hub.png');
+  }
+
+  // 同步摘要与状态进入消息列表而不是顶部瞬时横幅
+  assert.doesNotMatch(await run("document.querySelector('#mwStatus').textContent || ''"), /已同步 \d+ 个会话/);
+  await mwButton('消息');
+  await wait(() => run("document.querySelectorAll('.mw-notice-card').length >= 1"));
+  const noticeListText = await run("document.querySelector('.mw-notice-list').innerText");
+  assert.match(noticeListText, /已同步 \d+ 个会话/);
+  assert.match(noticeListText, /收录 2 个豆包会话/);
+  await mwButton('全部标为已读');
+  await wait(() => run("/未读\\s*0/.test(document.querySelector('.mw-notices-page .mw-index-stats')?.innerText || '')"));
+  assert.equal(await run("document.querySelector('[data-menu-badge=notices]').hidden"), true);
+  if (ctx.screenshot) await ctx.screenshot('docs/修复记录/assets/20261225-notice-list.png');
 }
 
 async function runRulesIndexPage(ctx) {

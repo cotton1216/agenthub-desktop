@@ -8,11 +8,10 @@ export async function runScrollBottomScenario(ctx) {
   const dispatcher = item.sessions.find(s => s.kind === 'dispatcher');
   const threadId = (await run(`window.agentHub.mwThreads(${JSON.stringify(space.id)})`)).data.find(t => t.kind === 'project').id;
 
-  // 1. 线程消息：打开默认底部、切换标签再回来仍在底部、加载更早消息保持锚点
-  await mwButton('Agent 协作');
-  await mwButton('会话');
-  await mwButton('打开项目集讨论');
-  await wait(() => run("document.querySelector('.mw-conversation-history') !== null"));
+  // 1. 线程消息（消息页打开项目集讨论弹窗）：打开默认底部、重开仍在底部、加载更早消息保持锚点
+  await mwButton('消息');
+  await mwButton('项目集讨论');
+  await wait(() => run("document.querySelector('#mwThreadDialog')?.open && document.querySelector('#mwThreadDialog .mw-conversation-history') !== null"));
   await run(`(async () => {
     for (let i = 1; i <= 70; i++) {
       await window.agentHub.mwThreadSend({ id: ${JSON.stringify(space.id)}, thread: ${JSON.stringify(threadId)}, request: 'scroll-msg-' + i, body: '线程滚动第 ' + i + ' 条 ' + '内容 '.repeat(40), mentions: i === 70 ? [${JSON.stringify(dispatcher.id)}] : [] });
@@ -20,9 +19,10 @@ export async function runScrollBottomScenario(ctx) {
     return true;
   })()`);
 
-  await mwButton('Agent 团队');
-  await mwButton('会话');
-  await wait(() => run("document.querySelector('.mw-conversation-history')?.children.length === 50"));
+  await click('#mwThreadDialogClose');
+  await wait(() => run("!document.querySelector('#mwThreadDialog').open"));
+  await mwButton('项目集讨论');
+  await wait(() => run("document.querySelector('#mwThreadDialog')?.open && document.querySelector('.mw-conversation-history')?.children.length === 50"));
   await wait(() => run("(() => { const h=document.querySelector('.mw-conversation-history'); return h && h.scrollHeight-h.scrollTop-h.clientHeight < 2; })()"));
   assert.match(await run("(() => { const list=document.querySelectorAll('.mw-conversation-history .mw-message'); return list[list.length-1].textContent; })()"), /线程滚动第 70 条/, '线程会话默认停在最新一条消息');
 
@@ -32,10 +32,15 @@ export async function runScrollBottomScenario(ctx) {
   const afterOlder = await run("(() => { const h=document.querySelector('.mw-conversation-history'); return {top:h.scrollTop, dist:h.scrollHeight-h.scrollTop-h.clientHeight}; })()");
   assert(afterOlder.top > 800 && afterOlder.dist > 800, '加载更早消息后保持原阅读位置，不跳顶部也不跳底部');
 
+  await click('#mwThreadDialogClose');
+  await wait(() => run("!document.querySelector('#mwThreadDialog').open"));
+  await mwButton('项目集讨论');
+  await wait(() => run("(() => { const h=document.querySelector('.mw-conversation-history'); return document.querySelector('#mwThreadDialog')?.open && h && h.children.length>=50 && h.scrollHeight-h.scrollTop-h.clientHeight < 2; })()"));
+  await click('#mwThreadDialogClose');
+  await wait(() => run("!document.querySelector('#mwThreadDialog').open"));
+  await mwButton('Agent 协作');
   await mwButton('Agent 团队');
-  await mwButton('会话');
-  await wait(() => run("(() => { const h=document.querySelector('.mw-conversation-history'); return h && h.children.length>=50 && h.scrollHeight-h.scrollTop-h.clientHeight < 2; })()"));
-  if (screenshot) await screenshot('docs/修复记录/assets/20261225-conversation-bottom.png');
+  await wait(() => run("document.querySelector('.mw-topology') !== null"));
 
   // 2. 点对点弹窗：打开默认底部、加载更早消息保持锚点
   await run(`(async () => {
@@ -70,7 +75,7 @@ export async function runScrollBottomScenario(ctx) {
   await mwButton('Agent 会话');
   await wait(() => run("document.querySelector('.mw-agent-sessions-page') !== null"));
   await run("(() => { const b=[...document.querySelectorAll('.mw-agent-sessions-page button')].find(b=>b.textContent==='立即同步'||b.textContent==='启用 Codex 同步'); b?.click(); })()");
-  await wait(() => run("document.querySelectorAll('.mw-agent-session-row').length >= 3"));
+  await wait(() => run("document.querySelectorAll('.mw-agent-session-row').length >= 5"));
 
   const selectTag = async tag => {
     await run(`[...document.querySelectorAll('.mw-agent-session-row')].find(b=>b.textContent.includes(${JSON.stringify('会话' + tag)})).click()`);

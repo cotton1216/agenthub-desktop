@@ -40,6 +40,12 @@ if (args.includes('--list')) {
   ] } }));
   process.exit(0);
 }
+if (args.includes('--export')) {
+  process.stdout.write(JSON.stringify([
+    { query: '豆包历史提问：整理样例', response: '豆包历史回答：已完成样例整理' },
+  ]));
+  process.exit(0);
+}
 const input = fs.readFileSync(0, 'utf8');
 if (process.env.AGENTHUB_FAKE_CLI_LOG) fs.appendFileSync(process.env.AGENTHUB_FAKE_CLI_LOG, JSON.stringify({ args, cwd: process.cwd() }) + '\\n');
 const failed = () => {
@@ -51,7 +57,7 @@ const failed = () => {
 if (args[0] === 'exec') {
   if (failed()) { process.stderr.write('smoke bridge failure'); process.exit(7); }
   const out = args[args.indexOf('-o') + 1];
-  const body = 'Codex 桥接回复：已收到' + (input.includes('触发桥接失败') ? '重试消息' : input.includes('自动新建独立会话验证') ? '自动新建会话消息' : '消息');
+  const body = input.includes('Codex直接对话测试') ? 'Codex会话内回复：已收到直接消息' : 'Codex 桥接回复：已收到' + (input.includes('触发桥接失败') ? '重试消息' : input.includes('自动新建独立会话验证') ? '自动新建会话消息' : '消息');
   fs.writeFileSync(out, body);
   if (!args.includes('resume')) {
     process.stdout.write(JSON.stringify({ type: 'thread.started', thread_id: 'smoke-codex-created-' + Date.now() }) + '\\n');
@@ -61,7 +67,7 @@ if (args[0] === 'exec') {
   if (failed()) { process.exit(7); }
   const idx = args.indexOf('--resume');
   const sid = idx >= 0 ? args[idx + 1] : 'doubao-smoke-created-' + Date.now();
-  process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, session_id: sid, result: { type: 'text', content: input.includes('自动新建独立会话验证') ? '自动新建会话消息' : '豆包桥接回复：已收到消息' } }));
+  process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, session_id: sid, result: { type: 'text', content: input.includes('豆包直接对话测试') ? '豆包会话内回复：已收到直接消息' : input.includes('自动新建独立会话验证') ? '自动新建会话消息' : '豆包桥接回复：已收到消息' } }));
 }
 `, { mode: 0o755 });
   await chmod(fakeCli, 0o755);

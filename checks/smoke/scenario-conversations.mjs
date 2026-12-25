@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 
 export async function runConversationsScenario(ctx) {
-  const { master, w1, masterKey, workerKey, otherKey, run, wait, mwButton, mwFill, mwText, request } = ctx;
+  const { master, w1, masterKey, workerKey, otherKey, run, wait, click, mwButton, mwFill, request } = ctx;
 
   await mwButton('需求与交付');
   await mwButton('打开需求会话');
-  await wait(() => run("document.querySelector('.mw-conversation-detail h2')?.textContent==='样例需求'"));
-  await wait(() => run("document.querySelector('.mw-recipient-hint')?.textContent.includes('默认')"));
-  assert.match(await run("document.querySelector('.mw-conversation-detail p').textContent"), /参与会话：.*计划主会话/);
+  await wait(() => run("document.querySelector('#mwThreadDialog')?.open && document.querySelector('#mwThreadDialog .mw-conversation-detail h2')?.textContent==='样例需求'"));
+  await wait(() => run("document.querySelector('#mwThreadDialog .mw-recipient-hint')?.textContent.includes('默认')"));
+  assert.match(await run("document.querySelector('#mwThreadDialog .mw-conversation-detail p').textContent"), /参与会话：.*计划主会话/);
   assert.match(await run("document.querySelector('.mw-recipient-hint').textContent"), /发送后通知：.*项目总调度.*自注册拆解会话.*（默认）/);
   await mwButton('管理参与会话');
   await wait(() => run("document.querySelector('#mwForm [name=members]')!==null"));
@@ -42,7 +42,10 @@ export async function runConversationsScenario(ctx) {
   await wait(() => run("document.querySelector('.mw-conversation-history').innerText.includes('Worker 已确认本轮范围')"));
   const records = (await request(threadPath, workerKey)).posts;
   assert.equal(records.filter(message => message.body === agentResponse.body).length, 1);
-  assert.match(await mwText(), /Agent 已确认收到/);
-  assert.match(await mwText(), /待收件确认/);
-  console.log('项目集会话烟测通过：需求讨论、@ 精确多选、收件回执、非成员拒绝、重复回写幂等');
+  const dialogText = await run("document.querySelector('#mwThreadDialog').innerText");
+  assert.match(dialogText, /Agent 已确认收到/);
+  assert.match(dialogText, /待收件确认/);
+  await click('#mwThreadDialogClose');
+  await wait(() => run("!document.querySelector('#mwThreadDialog').open"));
+  console.log('项目集会话烟测通过：需求会话弹窗、@ 精确多选、收件回执、非成员拒绝、重复回写幂等');
 }
