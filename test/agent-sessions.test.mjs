@@ -3,6 +3,7 @@ import test from 'node:test';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { openMw } from '../src/mw.mjs';
 
 function line(timestamp, payload, type = 'response_item') {
@@ -25,11 +26,22 @@ function writeSession(folder, { id = 'fake-session-1', user = '请帮我核对�
 
 function setup(t) {
   const root = mkdtempSync(join(tmpdir(), 'hub-agent-sessions-'));
-  const codexDir = join(root, 'codex');
+  const codexHome = join(root, 'codex-home');
+  const codexDir = join(codexHome, 'sessions');
   mkdirSync(codexDir, { recursive: true });
-  const db = openMw(join(root, 'test.sqlite'), { agentSessions: { codexSessionsDir: codexDir } });
+  const db = openMw(join(root, 'test.sqlite'), { agentSessions: { codexSessionsDir: codexDir, codexHome } });
   t.after(() => { db.close(); rmSync(root, { recursive: true, force: true }); });
-  return { root, codexDir, db };
+  return { root, codexHome, codexDir, db };
+}
+
+function writeStateNames(codexHome, rows) {
+  const file = join(codexHome, 'state_5.sqlite');
+  const db = new DatabaseSync(file);
+  db.exec('CREATE TABLE IF NOT EXISTS threads(id TEXT,rollout_path TEXT,name TEXT)');
+  db.exec('DELETE FROM threads');
+  const insert = db.prepare('INSERT INTO threads VALUES (?,?,?)');
+  for (const [id, path, name] of rows) insert.run(id, path, name);
+  db.close();
 }
 
 test('Agent 会话同步默认关闭，显式开启后同步、增量跳过并保留只读详情', t => {
@@ -86,6 +98,24 @@ test('源文件追加消息后重新解析；关闭同步保留历史，清空�
   assert.equal(cleared.sessions.length, 0);
   assert.equal(cleared.lastSyncAt, null);
   assert.throws(() => db.agentSession({ id }), /不存在或已清空/);
+});
+
+test('会话标题优先使用 Codex 列表名称，重命名后未改动的文件也会更新标题', t => {
+  const { codexHome, codexDir, db } = setup(t);
+  const path = writeSession(codexDir);
+  writeStateNames(codexHome, [['fake-session-1', path, 'Codex 列表里的名字']]);
+  db.setAgentSync({ enabled: true });
+  const first = db.syncAgentSessions();
+  assert.equal(first.sessions[0].title, 'Codex 列表里的名字');
+  writeStateNames(codexHome, [['fake-session-1', path, '重命名后的会话']]);
+  const second = db.syncAgentSessions();
+  assert.equal(second.sync.synced, 0);
+  assert.equal(second.sync.renamed, 1);
+  assert.equal(second.sync.skipped, 0);
+  assert.equal(second.sessions[0].title, '重命名后的会话');
+  const again = db.syncAgentSessions();
+  assert.equal(again.sync.renamed, 0);
+  assert.equal(again.sync.skipped, 1);
 });
 
 test('Codex 会话目录缺失时给出明确错误，非法详情 ID 被拒绝', t => {

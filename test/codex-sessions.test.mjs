@@ -2,10 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdtempSync, mkdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import {
+  defaultCodexHome,
   defaultCodexSessionsDir,
   listCodexSessionFiles,
+  loadCodexThreadTitles,
   parseCodexSessionFile,
   redactSecrets,
 } from '../src/codex-sessions.mjs';
@@ -88,4 +91,30 @@ test('Codex 会话目录优先级：显式覆盖 > CODEX_HOME > 家目录', () =
   assert.equal(defaultCodexSessionsDir({ AGENTHUB_CODEX_SESSIONS: '/tmp/custom' }, '/home/u'), '/tmp/custom');
   assert.equal(defaultCodexSessionsDir({ CODEX_HOME: '/tmp/codex' }, '/home/u'), '/tmp/codex/sessions');
   assert.equal(defaultCodexSessionsDir({}, '/home/u'), '/home/u/.codex/sessions');
+  assert.equal(defaultCodexHome({ CODEX_HOME: '/tmp/codex' }, '/home/u'), '/tmp/codex');
+  assert.equal(defaultCodexHome({ AGENTHUB_CODEX_SESSIONS: '/tmp/custom' }, '/home/u'), '/home/u/.codex');
+});
+
+test('读取 Codex 线程标题：优先 threads.name，缺省时回退本地目录展示标题', () => {
+  const home = mkdtempSync(join(tmpdir(), 'codex-titles-'));
+  try {
+    mkdirSync(join(home, 'sqlite'), { recursive: true });
+    const state = new DatabaseSync(join(home, 'state_5.sqlite'));
+    state.exec('CREATE TABLE threads(id TEXT,rollout_path TEXT,name TEXT)');
+    state.prepare('INSERT INTO threads VALUES (?,?,?)').run('id-1', '/tmp/rollout-a.jsonl', '  用户重命名\n会话  ');
+    state.prepare('INSERT INTO threads VALUES (?,?,?)').run('id-2', '/tmp/rollout-b.jsonl', '');
+    state.prepare('INSERT INTO threads VALUES (?,?,?)').run('id-3', '/tmp/rollout-c.jsonl', 'Bearer abcdefghijklmnopqrstuvwxyz');
+    state.close();
+    const catalog = new DatabaseSync(join(home, 'sqlite', 'codex.db'));
+    catalog.exec('CREATE TABLE local_thread_catalog(thread_id TEXT,display_title TEXT)');
+    catalog.prepare('INSERT INTO local_thread_catalog VALUES (?,?)').run('id-2', '目录展示标题');
+    catalog.close();
+    const titles = loadCodexThreadTitles(home);
+    assert.equal(titles.get(resolve('/tmp/rollout-a.jsonl')), '用户重命名 会话');
+    assert.equal(titles.get(resolve('/tmp/rollout-b.jsonl')), '目录展示标题');
+    assert.equal(titles.get(resolve('/tmp/rollout-c.jsonl')), 'Bearer [已隐藏]');
+    assert.equal(loadCodexThreadTitles(join(home, 'missing')).size, 0);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });

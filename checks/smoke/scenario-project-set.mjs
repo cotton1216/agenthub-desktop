@@ -141,7 +141,7 @@ async function runAgentSessionsPage(ctx) {
   await wait(() => run("document.querySelectorAll('.mw-agent-session-row').length === 1"));
   await wait(() => run("document.querySelector('.mw-agent-transcript') !== null"));
   assert.match(await mwText(), /冒烟样例：核对虚构记录/);
-  assert.equal(await run("document.querySelector('.mw-agent-session-row .mw-agent-session-title').textContent"), '冒烟样例：核对虚构记录。');
+  assert.equal(await run("document.querySelector('.mw-agent-session-row .mw-agent-session-title').textContent"), 'Codex 列表标题样例', '会话标题优先使用 Codex 列表名称');
   assert.match(await run("document.querySelector('.mw-agent-sessions-page .mw-index-stats').innerText"), /会话\s*1/);
   assert.match(await run("document.querySelector('.mw-agent-sessions-page .mw-index-stats').innerText"), /消息\s*3/);
   assert.equal(await run("document.querySelectorAll('.mw-agent-message').length"), 3);

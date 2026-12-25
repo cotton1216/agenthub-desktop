@@ -133,6 +133,7 @@ npm run desktop
 左侧「Agent 会话」提供 Hub 内的只读 Agent 会话列表与对话详情，第一版只接入 Codex 本地会话文件。同步**默认关闭**，需要在页面中显式点击「启用 Codex 同步」后才会读取本机会话文件，可随时「关闭同步」或输入「清空」删除已同步数据；关闭后保留的历史记录仍可查看，清空会同时关闭同步。
 
 - 会话目录依次取 `AGENTHUB_CODEX_SESSIONS`、`$CODEX_HOME/sessions`、`~/.codex/sessions`；不修改 Codex 原始文件。
+- 会话标题与 Codex 列表保持一致：只读读取 Codex 状态库 `state_*.sqlite` 的 `threads.name`；没有名称时回退 `sqlite/codex.db` 的 `local_thread_catalog.display_title`，再回退会话首条用户消息。Codex 中重命名会话后，即使会话文件没有变化，下次同步也会更新 Hub 中的标题。
 - 每次最多读取最近 30 个 `.jsonl` 文件（按文件更新时间倒序，跳过隐藏项、符号链接和超过 20 MB 的单文件）；未变化的文件按修改时间与大小跳过。
 - 只同步 `user` 与 `assistant` 文本消息，跳过系统/开发者指令、推理内容与工具调用；常见 Bearer、`sk-`、GitHub、Slack 令牌和 URL/键值形式的密码会替换为 `[已隐藏]`。单条消息最多保留 20000 字符，每个会话最多保留最近 400 条消息。
 - 数据保存在本机 Hub SQLite（`mw_agent_session`、`mw_agent_message`、`mw_setting`）；会话详情只读，不提供编辑或回写 Codex 的入口。

@@ -1,6 +1,7 @@
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, isAbsolute, join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
 export const MAX_CODEX_FILES = 30;
 export const MAX_CODEX_FILE_BYTES = 20 * 1024 * 1024;
@@ -13,6 +14,86 @@ export function defaultCodexSessionsDir(env = process.env, home = homedir()) {
   if (env.AGENTHUB_CODEX_SESSIONS) return env.AGENTHUB_CODEX_SESSIONS;
   if (env.CODEX_HOME) return join(env.CODEX_HOME, 'sessions');
   return join(home, '.codex', 'sessions');
+}
+
+export function defaultCodexHome(env = process.env, home = homedir()) {
+  return env.CODEX_HOME || join(home, '.codex');
+}
+
+function cleanTitle(raw) {
+  if (typeof raw !== 'string') return '';
+  const text = redactSecrets(raw).replace(/\s+/g, ' ').trim();
+  if (!text) return '';
+  return text.length > 200 ? text.slice(0, 200) + '…' : text;
+}
+
+function codexStateFile(codexHome) {
+  let entries = [];
+  try {
+    entries = readdirSync(codexHome, { withFileTypes: true });
+  } catch {
+    return null;
+  }
+  const candidates = entries
+    .filter(entry => entry.isFile() && /^state(?:_(\d+))?\.sqlite$/.test(entry.name))
+    .map(entry => ({ file: join(codexHome, entry.name), version: Number(entry.name.match(/^state(?:_(\d+))?\.sqlite$/)[1] || 0) }))
+    .sort((left, right) => right.version - left.version);
+  return candidates[0]?.file ?? null;
+}
+
+export function loadCodexThreadTitles(codexHome = defaultCodexHome()) {
+  const titles = new Map();
+  if (!codexHome) return titles;
+  const stateFile = codexStateFile(codexHome);
+  if (!stateFile) return titles;
+  const missingNames = [];
+  try {
+    const db = new DatabaseSync(stateFile, { readOnly: true });
+    try {
+      db.exec('PRAGMA busy_timeout=1500');
+      const columns = new Set(db.prepare('PRAGMA table_info(threads)').all().map(column => column.name));
+      if (!columns.has('rollout_path')) return titles;
+      const selectName = columns.has('name') ? 'name' : "'' AS name";
+      const rows = db.prepare(`SELECT id,rollout_path,${selectName} FROM threads`).all();
+      for (const row of rows) {
+        if (typeof row.rollout_path !== 'string' || !row.rollout_path) continue;
+        const path = resolve(isAbsolute(row.rollout_path) ? row.rollout_path : join(codexHome, row.rollout_path));
+        const name = cleanTitle(row.name);
+        if (name) {
+          titles.set(path, name);
+        } else if (typeof row.id === 'string' && row.id) {
+          missingNames.push({ path, id: row.id });
+        }
+      }
+    } finally {
+      db.close();
+    }
+  } catch {
+    return titles;
+  }
+  if (!missingNames.length) return titles;
+  const catalogFile = join(codexHome, 'sqlite', 'codex.db');
+  if (!existsSync(catalogFile)) return titles;
+  try {
+    const db = new DatabaseSync(catalogFile, { readOnly: true });
+    try {
+      db.exec('PRAGMA busy_timeout=1500');
+      const columns = new Set(db.prepare('PRAGMA table_info(local_thread_catalog)').all().map(column => column.name));
+      if (!columns.has('thread_id') || !columns.has('display_title')) return titles;
+      const rows = db.prepare('SELECT thread_id,display_title FROM local_thread_catalog').all();
+      const byId = new Map();
+      for (const row of rows) {
+        const title = cleanTitle(row.display_title);
+        if (typeof row.thread_id === 'string' && title) byId.set(row.thread_id, title);
+      }
+      for (const item of missingNames) {
+        if (!titles.has(item.path) && byId.has(item.id)) titles.set(item.path, byId.get(item.id));
+      }
+    } finally {
+      db.close();
+    }
+  } catch {}
+  return titles;
 }
 
 export function redactSecrets(input) {

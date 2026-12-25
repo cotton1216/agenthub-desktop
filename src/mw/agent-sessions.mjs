@@ -1,9 +1,11 @@
 import { statSync } from 'node:fs';
-import { basename } from 'node:path';
+import { basename, resolve } from 'node:path';
 import { Fault } from '../store.mjs';
 import {
+  defaultCodexHome,
   defaultCodexSessionsDir,
   listCodexSessionFiles,
+  loadCodexThreadTitles,
   MAX_CODEX_FILES,
   MAX_CODEX_FILE_BYTES,
   parseCodexSessionFile,
@@ -14,9 +16,10 @@ const ENABLED_KEY = 'agent_sync:codex:enabled';
 const LAST_SYNC_KEY = 'agent_sync:codex:last_sync';
 const SESSION_COLUMNS = 'id,provider,external_id,title,cwd,model_provider,originator,cli_version,started_at,updated_at,message_count,synced_at';
 
-export function createAgentSessions(ctx, { codexSessionsDir } = {}) {
+export function createAgentSessions(ctx, { codexSessionsDir, codexHome } = {}) {
   const { all, one, write, tx } = ctx;
   const directory = () => codexSessionsDir || defaultCodexSessionsDir();
+  const homeDir = () => codexHome || defaultCodexHome();
   const setting = key => one('SELECT value FROM mw_setting WHERE key=?', key)?.value;
   const setSetting = (key, value) => write(
     'INSERT INTO mw_setting(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
@@ -64,23 +67,31 @@ export function createAgentSessions(ctx, { codexSessionsDir } = {}) {
       if (!enabled()) throw new Fault(409, '请先启用 Codex 本地会话同步');
       if (!directoryExists()) throw new Fault(404, '未找到 Codex 会话目录：' + directory());
       const listing = listCodexSessionFiles(directory(), { limit: MAX_CODEX_FILES });
+      const codexTitles = loadCodexThreadTitles(homeDir());
       const now = Date.now();
       const result = {
         totalFiles: listing.total,
         handledFiles: listing.files.length,
         truncated: listing.truncated,
         synced: 0,
+        renamed: 0,
         skipped: 0,
         tooLarge: 0,
         errors: [],
       };
       for (const file of listing.files) {
         const existing = one(
-          'SELECT id,source_mtime,source_size FROM mw_agent_session WHERE provider=? AND source_path=?',
+          'SELECT id,title,source_mtime,source_size FROM mw_agent_session WHERE provider=? AND source_path=?',
           PROVIDER, file.path,
         );
+        const codexTitle = codexTitles.get(resolve(file.path));
         if (existing && existing.source_mtime === file.mtime && existing.source_size === file.size) {
-          result.skipped++;
+          if (codexTitle && codexTitle !== existing.title) {
+            write('UPDATE mw_agent_session SET title=?,synced_at=? WHERE id=?', codexTitle, now, existing.id);
+            result.renamed++;
+          } else {
+            result.skipped++;
+          }
           continue;
         }
         if (file.size > MAX_CODEX_FILE_BYTES) {
@@ -99,6 +110,7 @@ export function createAgentSessions(ctx, { codexSessionsDir } = {}) {
           continue;
         }
         const id = `${PROVIDER}:${parsed.externalId}`;
+        const title = codexTitle || parsed.title;
         tx(() => {
           write(
             `INSERT INTO mw_agent_session(
@@ -111,7 +123,7 @@ export function createAgentSessions(ctx, { codexSessionsDir } = {}) {
               source_path=excluded.source_path,source_mtime=excluded.source_mtime,source_size=excluded.source_size,
               started_at=excluded.started_at,updated_at=excluded.updated_at,message_count=excluded.message_count,
               synced_at=excluded.synced_at`,
-            id, PROVIDER, parsed.externalId, parsed.title, parsed.cwd, parsed.modelProvider, parsed.originator,
+            id, PROVIDER, parsed.externalId, title, parsed.cwd, parsed.modelProvider, parsed.originator,
             parsed.cliVersion, file.path, file.mtime, file.size, parsed.startedAt, parsed.updatedAt,
             parsed.messages.length, now,
           );

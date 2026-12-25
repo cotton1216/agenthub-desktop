@@ -69,7 +69,7 @@ npm run build:editor     # 只打包 markdown-editor → desktop/generated/markd
 ## 项目集与后端行为约束
 
 - 项目集 `root` 是项目集根目录；`mw_directory` 中不得出现根目录自身，读取、扫描、查询和渲染都要过滤。
-- Agent 会话同步（Codex 本地文件）默认关闭，只能由用户显式开启；不要自动在启动、后台服务或测试中读取真实 `~/.codex/sessions`。同步只保留 `user`/`assistant` 文本、跳过系统/推理/工具调用并做脱敏，测试用 `AGENTHUB_CODEX_SESSIONS` 指向临时虚构 JSONL；限制最近 30 个文件与单文件 20 MB，且不修改 Codex 原文件。
+- Agent 会话同步（Codex 本地文件）默认关闭，只能由用户显式开启；不要自动在启动、后台服务或测试中读取真实 `~/.codex/sessions` 或 `~/.codex/state_*.sqlite`。同步只保留 `user`/`assistant` 文本、跳过系统/推理/工具调用并做脱敏，测试用 `AGENTHUB_CODEX_SESSIONS` 与 `CODEX_HOME` 指向临时虚构目录；限制最近 30 个文件与单文件 20 MB，且不修改 Codex 原文件。会话标题只读读取 `state_*.sqlite` 的 `threads.name`（缺省回退 `sqlite/codex.db` 的目录展示标题），以便与 Codex 列表一致；不得改写 Codex 数据库。
 - 本机接口只监听 loopback，遵循 `AGENTHUB_HOME`；凭据仅存本机开发配置，不写入任务、聊天、仓库、日志或命令参数。
 - 派发、交接、验收、需求拆解、对话、上报只做真实状态记录；界面保存成功不代表对方客户端已读或已执行。不要伪造自动唤醒、自动接收或自动执行业务。
 - 任何会读取/写入用户目录或文件的接口都要校验路径、符号链接、大小限制（`AGENTS.md` 读取/保存上限 256 KiB）并给出明确错误提示。

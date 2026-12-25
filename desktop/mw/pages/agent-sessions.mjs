@@ -19,6 +19,7 @@ function syncNotice(sync) {
   if (!sync) return '';
   const parts = [`已同步 ${sync.synced} 个会话`];
   if (sync.skipped) parts.push(`跳过 ${sync.skipped} 个未变化文件`);
+  if (sync.renamed) parts.push(`更新 ${sync.renamed} 个标题`);
   if (sync.tooLarge) parts.push(`${sync.tooLarge} 个文件超过大小上限`);
   if (sync.truncated) parts.push(`仅处理最近 ${sync.handledFiles} / ${sync.totalFiles} 个文件`);
   if (sync.errors?.length) parts.push(`${sync.errors.length} 个文件读取失败`);

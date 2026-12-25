@@ -4,14 +4,18 @@ import { mkdtemp, readFile, rm, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { once } from 'node:events';
+import { DatabaseSync } from 'node:sqlite';
 import electron from 'electron';
 
 export async function createHarness() {
   const home = await mkdtemp(join(tmpdir(), 'agenthub-desktop-test-'));
-  const codexSessions = join(home, 'codex-sessions-fixture');
+  const codexHome = join(home, 'codex-home-fixture');
+  const codexSessions = join(codexHome, 'sessions');
+  await mkdir(join(codexHome, 'sqlite'), { recursive: true });
   await mkdir(join(codexSessions, '2026', '12', '25'), { recursive: true });
+  const sessionPath = join(codexSessions, '2026', '12', '25', 'rollout-smoke-session.jsonl');
   const line = (timestamp, payload, type = 'response_item') => JSON.stringify({ timestamp, type, payload });
-  await writeFile(join(codexSessions, '2026', '12', '25', 'rollout-smoke-session.jsonl'), [
+  await writeFile(sessionPath, [
     line('2026-12-25T10:00:00.000Z', { id: 'smoke-session-1', session_id: 'smoke-session-1', timestamp: '2026-12-25T10:00:00.000Z', cwd: '/tmp/fake-project', originator: 'codex_cli_rs', cli_version: '0.1.0', model_provider: 'openai' }, 'session_meta'),
     line('2026-12-25T10:00:01.000Z', { type: 'message', role: 'developer', content: [{ type: 'input_text', text: '开发系统指令不应同步' }] }),
     line('2026-12-25T10:00:02.000Z', { type: 'message', role: 'user', content: [{ type: 'input_text', text: '冒烟样例：核对虚构记录。' }] }),
@@ -20,8 +24,12 @@ export async function createHarness() {
     line('2026-12-25T10:00:05.000Z', { type: 'custom_tool_call', name: 'shell', input: 'echo tool-secret' }),
     line('2026-12-25T10:00:06.000Z', { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '补充结论：会话只读。' }] }),
   ].join('\n') + '\n');
+  const stateDb = new DatabaseSync(join(codexHome, 'state_5.sqlite'));
+  stateDb.exec('CREATE TABLE threads(id TEXT,rollout_path TEXT,name TEXT)');
+  stateDb.prepare('INSERT INTO threads VALUES (?,?,?)').run('smoke-session-1', sessionPath, 'Codex 列表标题样例');
+  stateDb.close();
   const app = spawn(electron, ['--remote-debugging-port=0', '.'], {
-    env: { ...process.env, AGENTHUB_HOME: home, AGENTHUB_CODEX_SESSIONS: codexSessions },
+    env: { ...process.env, AGENTHUB_HOME: home, CODEX_HOME: codexHome, AGENTHUB_CODEX_SESSIONS: codexSessions },
     stdio: ['ignore', 'ignore', 'inherit'],
   });
   let ws;
