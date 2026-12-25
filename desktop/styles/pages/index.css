@@ -25,3 +25,10 @@
   align-items: flex-end;
   gap: 4px;
 }
+.mw-index-row button.is-empty {
+  background: #fff8eb;
+  border-color: #efd29a;
+  border-style: dashed;
+  color: #8a5300;
+}
+.mw-index-row button.is-empty:hover { border-color: #d99b2b; background: #fff3d9; }

@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { projectRoot } from '../project-root.mjs';
+import { agentsState, projectRoot } from '../project-root.mjs';
 import { Fault, required } from '../store.mjs';
 
 export function createContext(db) {
@@ -66,10 +66,15 @@ export function createContext(db) {
 
   function snapshot(id) {
     const item = space(id);
+    const directories = all('SELECT path FROM mw_directory WHERE space=? ORDER BY rowid', id)
+      .map(row => row.path).filter(path => path !== item.root);
+    const agentFiles = {};
+    if (item.root) agentFiles[item.root] = agentsState(item.root);
+    for (const path of directories) agentFiles[path] = agentsState(path);
     return {
       ...item,
-      directories: all('SELECT path FROM mw_directory WHERE space=? ORDER BY rowid', id)
-        .map(row => row.path).filter(path => path !== item.root),
+      directories,
+      agentFiles,
       sessions: all("SELECT * FROM mw_session WHERE space=? ORDER BY kind,rowid", id),
       requirements: all('SELECT id,title,body,planner,state,revision,created FROM mw_requirement WHERE space=? ORDER BY created DESC,rowid DESC', id),
       paired: all('SELECT p.session FROM mw_pair p JOIN mw_session s ON s.id=p.session WHERE s.space=?', id).map(row => row.session),

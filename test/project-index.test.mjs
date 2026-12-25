@@ -45,6 +45,12 @@ test('自动扫描根目录并排除根目录重复项',()=>{
     const found=db.autoIndex(id);
     assert.deepEqual(new Set(found.directories), new Set([join(root,'apps','api'), join(root,'web')]));
     assert.equal(found.directories.includes(root), false);
+    writeFileSync(join(root,'AGENTS.md'),'# 根规则\n');
+    writeFileSync(join(root,'web','AGENTS.md'),'');
+    const states=db.autoIndex(id).agentFiles;
+    assert.equal(states[root],'ok');
+    assert.equal(states[join(root,'web')],'empty');
+    assert.equal(states[join(root,'apps','api')],'missing');
     assert.equal(db.index({id,paths:[root]}).directories.includes(root), false);
     assert.deepEqual(db.autoIndex(id).directories, found.directories);
     db.index({id,old:join(root,'web'),paths:[]});

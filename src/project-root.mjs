@@ -29,6 +29,19 @@ function fileError(e) {
   if(e.code==='EEXIST')throw new Fault(409,'其他程序已创建 AGENTS.md，请重新打开核对');
   throw e;
 }
+export function agentsState(root) {
+  try {
+    const dir = verifiedRoot(root);
+    const path = join(dir, filename);
+    const entry = exists(path);
+    if (!entry) return 'missing';
+    if (!entry.isFile() || entry.size > LIMIT) return 'invalid';
+    return entry.size === 0 ? 'empty' : 'ok';
+  } catch {
+    return 'invalid';
+  }
+}
+
 export function readAgents(root) {
   const path=join(verifiedRoot(root),filename);
   let fd;

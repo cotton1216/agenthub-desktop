@@ -15,6 +15,10 @@ function agentsStatus(message) {
 }
 
 function loadAgents(id, file, path) {
+  if (app.current?.id === id) {
+    app.current.agentFiles ??= {};
+    app.current.agentFiles[path ?? app.current.root] = file.revision === null ? 'missing' : (file.text === '' ? 'empty' : 'ok');
+  }
   agentsFile = { ...file, id, projectPath: path };
   $('agentsTitle').title = file.path;
   agentsText.value = file.text;
@@ -97,11 +101,16 @@ export function indexTree() {
   tree.replaceChildren();
   if (!app.current) return;
 
+  const stateLabel = { missing: '未创建', empty: '空文件', invalid: '不可读取' };
   const addEntry = (label, projectPath) => {
+    const path = projectPath ?? app.current.root;
+    const state = app.current.agentFiles?.[path] ?? 'missing';
     const rule = btn('', () => openAgents(projectPath));
-    rule.className = 'mw-agent-doc';
-    rule.title = (projectPath ?? app.current.root) + '/AGENTS.md';
-    rule.append(make('span', label), make('small', 'AGENTS.md'));
+    rule.className = state === 'ok' ? 'mw-agent-doc' : 'mw-agent-doc is-empty';
+    if (state !== 'ok') rule.dataset.agentsState = state;
+    rule.title = path + '/AGENTS.md' + (state === 'ok' ? '' : ' · ' + stateLabel[state]);
+    const status = state === 'ok' ? '' : ' · ' + stateLabel[state];
+    rule.append(make('span', label), make('small', 'AGENTS.md' + status));
     if (!agentsPage.hidden && agentsFile?.projectPath === projectPath) rule.setAttribute('aria-current', 'true');
     tree.append(rule);
   };

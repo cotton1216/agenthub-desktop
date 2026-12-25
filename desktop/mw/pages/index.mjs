@@ -64,7 +64,14 @@ export function showIndex() {
       if (event.target.closest('button')) more.open = false;
     });
     more.append(summary, buttons);
-    row.append(label, btn('AGENTS.md', () => openAgents(path)), more);
+    const state = app.current.agentFiles?.[path] ?? 'missing';
+    const doc = btn('AGENTS.md', () => openAgents(path));
+    if (state !== 'ok') {
+      doc.classList.add('is-empty');
+      doc.dataset.agentsState = state;
+      doc.title = { missing: '尚未创建 AGENTS.md', empty: 'AGENTS.md 为空文件', invalid: 'AGENTS.md 不可读取' }[state] ?? '';
+    }
+    row.append(label, doc, more);
     box.append(row);
   }
   if (app.current.goal) {

@@ -5,26 +5,32 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { openMw } from '../src/mw.mjs';
-import { projectRoot, readAgents, saveAgents } from '../src/project-root.mjs';
+import { agentsState, projectRoot, readAgents, saveAgents } from '../src/project-root.mjs';
 
 test('根规则读写只作用于固定文件，拒绝陈旧草稿、符号链接和超限内容',()=>{
   const root=realpathSync(mkdtempSync(join(tmpdir(),'hub-root-')));
   try{
     assert.equal(projectRoot(root),root);
     assert.throws(()=>projectRoot('relative'),/有效/);
+    assert.equal(agentsState(root),'missing');
     const missing=readAgents(root);
     assert.equal(missing.revision,null);
     const path=join(root,'AGENTS.md');
     const created=saveAgents(root,{revision:null,text:'# 初版\n'});
+    assert.equal(agentsState(root),'ok');
     assert.equal(readFileSync(path,'utf8'),'# 初版\n');
     chmodSync(path,0o640);
     saveAgents(root,{revision:created.revision,text:'# 新版\n'});
     assert.equal(statSync(path).mode&0o777,0o640);
     assert.throws(()=>saveAgents(root,{revision:created.revision,text:'过期草稿'}),/外部修改/);
     unlinkSync(path);
+    writeFileSync(path,'');
+    assert.equal(agentsState(root),'empty');
+    unlinkSync(path);
     const other=join(root,'other.md');
     writeFileSync(other,'不可覆盖');
     symlinkSync(other,path);
+    assert.equal(agentsState(root),'invalid');
     assert.throws(()=>readAgents(root),/不能是链接/);
     assert.throws(()=>saveAgents(root,{revision:null,text:'不执行'}),/不能是链接/);
     assert.equal(readFileSync(other,'utf8'),'不可覆盖');

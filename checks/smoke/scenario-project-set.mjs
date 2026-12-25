@@ -15,6 +15,7 @@ export async function runProjectSetScenario(ctx) {
   await mkdir(join(root, '.git'), { recursive: true });
   const repo = join(root, 'web');
   await mkdir(join(repo, '.git'), { recursive: true });
+  await writeFile(join(repo, 'AGENTS.md'), '');
   assert.deepEqual(await run('[...document.querySelectorAll(\'#mwForm [name]\')].map(el=>el.name)'), ['name', 'root']);
   await mwFill({ root, name: 'M/W 项目集样例' });
   assert.match(await mwText(), /先发布需求/);
@@ -43,10 +44,14 @@ export async function runProjectSetScenario(ctx) {
   await click('.mw-submenu-toggle');
   assert.equal(await run("!document.querySelector('#mwAgentsSubmenu').hidden && document.querySelector('.mw-submenu-toggle').getAttribute('aria-expanded')==='true'"), true);
   const submenu = await run("document.querySelector('#mwAgentsSubmenu').innerText");
-  assert.match(submenu, /根目录\s*AGENTS\.md/);
-  assert.match(submenu, /web\s*AGENTS\.md/);
+  assert.match(submenu, /根目录\s*AGENTS\.md\s*·\s*未创建/);
+  assert.match(submenu, /web\s*AGENTS\.md\s*·\s*空文件/);
   assert.doesNotMatch(submenu, /项目规则/);
   assert.equal(await run("document.querySelectorAll('#mwAgentsSubmenu > button').length"), 2);
+  assert.deepEqual(await run("[...document.querySelectorAll('#mwAgentsSubmenu > button')].map(b=>b.dataset.agentsState)"), ['missing', 'empty']);
+  assert.equal(await run("document.querySelectorAll('#mwAgentsSubmenu > button.is-empty').length"), 2);
+  assert.equal(await run("getComputedStyle(document.querySelector('#mwAgentsSubmenu > button.is-empty')).borderStyle"), 'dashed');
+  assert.equal(await run("document.querySelector('.mw-index-row button[data-agents-state=empty]') !== null"), true);
   assert.doesNotMatch(submenu, /根目录项目/);
   assert.match(await mwText(), /web/);
   const visibleIndexActions = () => run("[...document.querySelectorAll('.mw-index-row button')].filter(b=>b.checkVisibility({contentVisibilityAuto:true}) && b.getBoundingClientRect().width>0).map(b=>b.textContent)");
@@ -106,6 +111,8 @@ async function runProjectAgentsEditor(ctx) {
   await wait(() => run("document.querySelector('#agentsStatus').textContent.includes('已保存')"));
   assert.match(await readFile(agentsPath, 'utf8'), /对应工作树/);
   await click('#agentsClose');
+  assert.equal(await run("document.querySelector('#mwAgentsSubmenu > button:first-child').classList.contains('is-empty')"), false);
+  assert.doesNotMatch(await run("document.querySelector('#mwAgentsSubmenu > button:first-child').innerText"), /未创建|空文件/);
   await mwButton('查看 / 编辑 AGENTS.md');
   await wait(() => run("!document.querySelector('#agentsPage').hidden"));
   await writeFile(agentsPath, '# 外部更新');

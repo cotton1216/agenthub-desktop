@@ -95,4 +95,13 @@
 }
 .mw-agents-submenu button:hover { border-color: var(--blue); background: white; }
 .mw-agents-submenu button[aria-current=true] { background: #e9efff; border-color: #90a5eb; }
+.mw-agents-submenu button.is-empty {
+  background: #fff8eb;
+  border-color: #efd29a;
+  border-style: dashed;
+  color: #8a5300;
+}
+.mw-agents-submenu button.is-empty small { color: #b06a00; }
+.mw-agents-submenu button.is-empty:hover { background: #fff3d9; border-color: #d99b2b; }
+.mw-agents-submenu button.is-empty[aria-current=true] { background: #ffefcf; border-color: #d99b2b; }
 .mw-agents-submenu small { display: block; font-size: 11px; color: #576581; }
