@@ -7,6 +7,7 @@ import { openMw } from '../src/mw.mjs';
 import { createDoubaoAcpBus } from '../src/doubao-acp-bus.mjs';
 import { createAgentSessionChat } from '../src/agent-session-chat.mjs';
 import { createTurnStreamState, ingestTurnLine, streamStateSnapshot } from '../src/cli-stream-events.mjs';
+import { Fault } from '../src/store.mjs';
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -77,7 +78,7 @@ function handle(msg) {
     if (!p.cwd || !p.cwd.startsWith('/') || !Array.isArray(p.mcpServers)) {
       send({ id: msg.id, error: { code: -32602, message: 'invalid params' } }); return;
     }
-    if (p.sessionId === 'missing-session') { send({ id: msg.id, error: { code: -32002, message: 'sessionNotFound' } }); return; }
+    if (p.sessionId === 'missing-session' || p.sessionId.includes('cloud-only')) { send({ id: msg.id, error: { code: -32002, message: 'Resource not found', data: { sessionId: p.sessionId } } }); return; }
     if (!sessions.has(p.sessionId)) sessions.set(p.sessionId, { cwd: p.cwd, title: '续接会话' });
     // 模拟真实豆包：返回响应之前先重放历史
     chunk(p.sessionId, 'replay-1', 'REPLAY_OLD_1');
@@ -327,4 +328,53 @@ test('createAgentSessionChat 集成：默认走豆包 ACP 通道并支持打断�
   const legacyRes = await chatLegacy.sendMessage({ id: legacyRow.id, body: '测试回退' });
   assert.equal(legacyRes.reply, '回退旧通道回复');
   assert.equal(legacyCalls, 1);
+});
+
+test('豆包云端/跨设备会话不在本机 ACP 索引时自动回退 runCliTurn，进度卡标注切换且负缓存避免重复探测', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'hub-doubao-fallback-'));
+  const workdir = join(dir, 'project');
+  mkdirSync(workdir, { recursive: true });
+  const db = openMw(join(dir, 'mw.sqlite'));
+  t.after(() => db.close());
+  const { scriptPath, logPath } = writeFakeAcpServer(dir);
+  const env = { ...process.env, AGENTHUB_DOUBAO_CLI: scriptPath, FAKE_ACP_LOG: logPath, FAKE_ACP_CWD: workdir };
+  const doubaoBus = createDoubaoAcpBus({ env });
+  t.after(() => doubaoBus.close());
+
+  const legacyCalls = [];
+  const chat = createAgentSessionChat({
+    mw: db, env, doubaoBus,
+    runTurn: async args => {
+      legacyCalls.push(args);
+      assert.equal(args.outputFormat, 'stream-json');
+      args.onEvent?.(JSON.stringify({ type: 'assistant', message: { id: 'm-fb', content: [{ type: 'text', text: '云端CLI实时片段' }] } }));
+      return { text: '云端CLI回退成功回复', cliSession: args.cliSession };
+    },
+    fallbackWorkdir: () => workdir,
+    liveIntervalMs: 20,
+  });
+  const row = db.upsertExternalSession({ agentType: 'doubao', externalId: 'cloud-only-999', title: '跨设备云端豆包会话', cwd: workdir, updatedAt: Date.now() });
+
+  const r1 = await chat.sendMessage({ id: row.id, body: '给云端会话发第一条' });
+  assert.equal(r1.reply, '云端CLI回退成功回复');
+  const r2 = await chat.sendMessage({ id: row.id, body: '给云端会话发第二条' });
+  assert.equal(r2.reply, '云端CLI回退成功回复');
+  assert.equal(legacyCalls.length, 2, '两轮都走了回退 runTurn');
+  assert.ok(legacyCalls.every(c => c.cliSession === 'cloud-only-999'));
+
+  const log = readLog(logPath).filter(e => e.type === 'rpc');
+  assert.equal(log.filter(e => e.method === 'session/load' && e.params.sessionId === 'cloud-only-999').length, 1, '负缓存使命中过 404 的云端会话后续不再重复 session/load 探测');
+  assert.ok(r2.messages.some(m => m.role === 'assistant' && m.meta?.steps?.some(st => String(st.title || '').includes('自动改用 CLI'))), '消息步骤里保留自动切换通道的说明');
+
+  // 非 404（如会话忙 409）绝不自动回退重发，避免重复执行
+  const busyBus = { runTurn: async () => { throw new Fault(409, '豆包会话正忙'); }, isSessionBusy: () => false };
+  let busyLegacy = 0;
+  const chatBusy = createAgentSessionChat({
+    mw: db, env, doubaoBus: busyBus,
+    runTurn: async () => { busyLegacy += 1; return { text: '不应执行' }; },
+    fallbackWorkdir: () => workdir,
+  });
+  const busyRow = db.upsertExternalSession({ agentType: 'doubao', externalId: 'busy-session-1', title: '忙碌会话', cwd: workdir });
+  await assert.rejects(() => chatBusy.sendMessage({ id: busyRow.id, body: 'hi' }), err => err.status === 409);
+  assert.equal(busyLegacy, 0, '409 会话忙不触发回退重发');
 });

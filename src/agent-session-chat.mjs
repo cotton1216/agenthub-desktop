@@ -288,6 +288,7 @@ export function createAgentSessionChat({
     emitChanged({ reason: 'chat-start', sessionId: session.id, turnId });
 
     const startedAt = Date.now();
+    let usedDoubaoCliFallback = false;
     const tracker = createLiveTurnTracker({
       adapter: viaDoubaoAcp ? 'doubao-acp' : adapter,
       intervalMs: liveIntervalMs,
@@ -300,7 +301,7 @@ export function createAgentSessionChat({
         : viaDoubaoAcp
           ? args => doubaoBus.runTurn({ ...args, label: session.title })
           : runTurn;
-      const result = await invokeTurn({
+      const turnArgs = {
         adapter,
         bin,
         cliSession: cliSessionOverride || session.external_id,
@@ -313,7 +314,24 @@ export function createAgentSessionChat({
         outputFormat: adapter === 'doubao' ? 'stream-json' : undefined,
         signal: controller.signal,
         onEvent: tracker.onLine,
-      });
+      };
+      let result;
+      try {
+        result = await invokeTurn(turnArgs);
+      } catch (turnErr) {
+        // 云端/跨设备豆包会话不在本设备 ACP 索引（session/load -32002）且尚未发出 prompt：安全回退旧 --resume 通道。
+        if (viaDoubaoAcp && !controller.signal.aborted && turnErr?.status === 404 && turnErr.acpFallbackSafe !== false && turnArgs.cliSession !== 'auto') {
+          usedDoubaoCliFallback = true;
+          tracker.onLine(JSON.stringify({ sessionId: turnArgs.cliSession, acpFallbackNote: '该会话不在本机 ACP 索引（云端/跨设备会话），已自动改用 CLI --resume 续接' }));
+          record({
+            kind: 'info', source: 'conversation', title: '豆包会话已自动改用 CLI 续接',
+            body: `${session.title}：不在本机 ACP 索引（云端或跨设备会话），已自动使用豆包 CLI --resume 执行。`,
+          });
+          result = await runTurn(turnArgs);
+        } else {
+          throw turnErr;
+        }
+      }
       const reply = String(typeof result === 'string' ? result : result?.text ?? '').trim();
       if (!reply) throw new Fault(502, `${label} CLI 没有返回文本回复，未写入会话记录`);
       const durationMs = Date.now() - startedAt;
@@ -329,7 +347,7 @@ export function createAgentSessionChat({
       const note = aborted
         ? '已被手动打断，本轮已停止'
         : timedOut
-          ? `${label} ${useCodexBus(adapter) ? 'app-server' : viaDoubaoAcp ? 'ACP' : 'CLI'} 超时已自动停止，可检查后重试或继续发送`
+          ? `${label} ${useCodexBus(adapter) ? 'app-server' : usedDoubaoCliFallback ? 'CLI' : viaDoubaoAcp ? 'ACP' : 'CLI'} 超时已自动停止，可检查后重试或继续发送`
           : rawMsg;
       const partial = String(snap.currentText || '').trim();
       const finalBody = partial ? `${partial}\n\n> ⚠️ ${note}` : `> ⚠️ ${note}`;

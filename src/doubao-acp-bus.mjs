@@ -30,8 +30,10 @@ export function friendlyDoubaoAcpError(error, sessionId = '', phase = 'prompt') 
   if (code === -32901 || /session_busy|session_already_open/i.test(raw)) {
     return new Fault(409, '豆包会话 ' + shortId(sessionId) + ' 正忙（可能正在豆包桌面或其他任务中执行，或已被其他进程占用），请稍后重试');
   }
-  if (code === -32002 || /sessionnotfound|session not found/i.test(raw)) {
-    return new Fault(404, '找不到豆包会话 ' + shortId(sessionId) + ' 的本地记录，可能已被清理；请改用新会话重新发起');
+  if (code === -32002 || /sessionnotfound|session not found|resource not found/i.test(raw)) {
+    const err = new Fault(404, '豆包会话 ' + shortId(sessionId) + ' 不在本机 ACP 索引中');
+    err.acpFallbackSafe = true;
+    return err;
   }
   if (/different working directory/i.test(raw)) {
     return new Fault(409, '豆包会话记录的工作目录与当前工作目录不一致，无法加载续接（' + raw + '）');
@@ -59,6 +61,7 @@ export function createDoubaoAcpBus({
   const loadedSessions = new Map();
   const loadPromises = new Map();
   const resolvedExternal = new Map();
+  const acpUnavailableExternal = new Set();
   const activeTurns = new Map();
   const busyKeys = new Set();
 
@@ -171,20 +174,37 @@ export function createDoubaoAcpBus({
   }
 
   async function ensureExistingSession(activeClient, externalId, workdir, label, acpMode, permissionLevel) {
+    if (acpUnavailableExternal.has(externalId)) {
+      const err = new Fault(404, '豆包会话 ' + shortId(externalId) + ' 不在本机 ACP 索引中');
+      err.acpFallbackSafe = true;
+      throw err;
+    }
     let target = await resolveExistingTarget(activeClient, externalId, workdir, label);
     try {
       await loadExistingSession(activeClient, target, acpMode, permissionLevel);
       resolvedExternal.set(externalId, target);
+      acpUnavailableExternal.delete(externalId);
       return target;
     } catch (error) {
       const friendly = friendlyDoubaoAcpError(error, target.sessionId, 'load');
       // 缓存映射失效（例如外部记录被重建）时清缓存并重新从 session/list 解析一次。
-      if (friendly.status === 404 && resolvedExternal.has(externalId)) {
-        resolvedExternal.delete(externalId);
-        const refreshed = await resolveExistingTarget(activeClient, externalId, workdir, label);
-        await loadExistingSession(activeClient, refreshed, acpMode, permissionLevel);
-        resolvedExternal.set(externalId, refreshed);
-        return refreshed;
+      if (friendly.status === 404) {
+        if (resolvedExternal.has(externalId)) {
+          resolvedExternal.delete(externalId);
+          try {
+            const refreshed = await resolveExistingTarget(activeClient, externalId, workdir, label);
+            await loadExistingSession(activeClient, refreshed, acpMode, permissionLevel);
+            resolvedExternal.set(externalId, refreshed);
+            acpUnavailableExternal.delete(externalId);
+            return refreshed;
+          } catch (retryErr) {
+            const retryFriendly = friendlyDoubaoAcpError(retryErr, externalId, 'load');
+            if (retryFriendly.status === 404) acpUnavailableExternal.add(externalId);
+            throw retryFriendly;
+          }
+        }
+        // 云端/跨设备会话不在本设备 ACP 索引中：记入本进程负缓存，后续轮次直接交上层回退 CLI，不再反复探测。
+        acpUnavailableExternal.add(externalId);
       }
       throw friendly;
     }

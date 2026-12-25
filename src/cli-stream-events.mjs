@@ -94,8 +94,15 @@ export function ingestTurnLine(state, adapter, line) {
 
   if (adapter === 'doubao-acp') {
     if (ev.sessionId) state.sessionId = String(ev.sessionId);
+    if (ev.acpFallbackNote) {
+      upsertStep(state, 'acp-fallback', { kind: 'status', name: '通道', title: compact(String(ev.acpFallbackNote), 200), status: 'done' });
+      return;
+    }
     const update = ev.update;
-    if (!update || typeof update !== 'object') return;
+    if (!update || typeof update !== 'object') {
+      // 非 ACP update 行（含 type 字段）按下方豆包 stream-json 解析，供未入 ACP 索引会话回退 runCliTurn 时使用。
+      if (!ev.type) return;
+    } else {
     const kind = update.sessionUpdate;
     const textOf = c => (typeof c === 'string' ? c : (c && typeof c.text === 'string' ? c.text : blockText(c)));
     const finishThinking = () => {
@@ -141,6 +148,7 @@ export function ingestTurnLine(state, adapter, line) {
       return;
     }
     return;
+    }
   }
 
   // 豆包 stream-json
