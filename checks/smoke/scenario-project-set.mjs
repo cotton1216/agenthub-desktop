@@ -35,12 +35,13 @@ export async function runProjectSetScenario(ctx) {
   await click('#mwClose');
   await mwButton('Agents 列表');
   assert.match(await mwText(), /Agents 列表/);
-  assert.doesNotMatch(await run("document.querySelector('#mwTree').innerText"), /编辑项目索引/);
-  assert.match(await run("document.querySelector('#mwTree').innerText"), /项目规则/);
-  assert.doesNotMatch(await run("document.querySelector('#mwTree').innerText"), /Agents 列表/);
-  assert.match(await run("document.querySelector('#mwTree').innerText"), /web/);
-  assert.equal(await run("document.querySelectorAll('#mwTree .mw-tree-root > button').length"), 1);
-  assert.doesNotMatch(await run("document.querySelector('#mwTree').innerText"), /根目录项目/);
+  assert.equal(await run("[...document.querySelectorAll('#mwMenu > button')].filter(b=>b.textContent==='Agents 列表').length"), 1);
+  const submenu = await run("document.querySelector('#mwAgentsSubmenu').innerText");
+  assert.match(submenu, /根目录\s*AGENTS\.md/);
+  assert.match(submenu, /web\s*AGENTS\.md/);
+  assert.doesNotMatch(submenu, /项目规则/);
+  assert.equal(await run("document.querySelectorAll('#mwAgentsSubmenu > button').length"), 2);
+  assert.doesNotMatch(submenu, /根目录项目/);
   assert.match(await mwText(), /web/);
   const visibleIndexActions = () => run("[...document.querySelectorAll('.mw-index-row button')].filter(b=>b.checkVisibility({contentVisibilityAuto:true}) && b.getBoundingClientRect().width>0).map(b=>b.textContent)");
   assert.deepEqual(await visibleIndexActions(), ['AGENTS.md']);
@@ -54,9 +55,9 @@ export async function runProjectSetScenario(ctx) {
 
 async function runProjectAgentsEditor(ctx) {
   const { run, wait, input, click, mwButton, mwFill, mwText, agentsPath } = ctx;
-  await click('#mwTree .mw-tree-root > button');
+  await click('#mwAgentsSubmenu > button:first-child');
   await wait(() => run("!document.querySelector('#agentsPage').hidden"));
-  assert.equal(await run("!!document.querySelector('#mwMain #agentsPage') && !document.querySelector('dialog[open]') && !document.querySelector('#mwTree').hidden"), true);
+  assert.equal(await run("!!document.querySelector('#mwMain #agentsPage') && !document.querySelector('dialog[open]') && !document.querySelector('#mwAgentsSubmenu').hidden"), true);
   assert.equal(await run("document.querySelector('#agentsText').mode"), 'visual');
   assert.equal(await run(`(()=>{
     const file=document.querySelector('#agentsTitle');

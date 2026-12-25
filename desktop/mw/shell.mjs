@@ -54,7 +54,6 @@ function renderView() {
   const body = $('mwBody');
   const menu = $('mwMenu');
   menu.replaceChildren();
-  indexTree();
   if (!app.current) {
     body.replaceChildren(
       make('h1', '项目集空间'),
@@ -72,7 +71,13 @@ function renderView() {
     }));
     if (key === app.page) button.setAttribute('aria-current', 'true');
     menu.append(button);
+    if (key === 'index') {
+      const submenu = make('div', '', 'mw-agents-submenu');
+      submenu.id = 'mwAgentsSubmenu';
+      menu.append(submenu);
+    }
   }
+  indexTree();
   const head = make('div', '', 'bar');
   head.append(
     make('h1', app.current.name),

@@ -92,52 +92,24 @@ $('agentsDiscard').onclick = () => {
 };
 
 export function indexTree() {
-  const tree = $('mwTree');
+  const tree = $('mwAgentsSubmenu');
+  if (!tree) return;
   tree.replaceChildren();
   if (!app.current) return;
 
-  const top = make('details', '', 'mw-tree-root');
-  top.open = true;
-  top.append(make('summary', '项目规则'));
-  if (app.current.root) {
-    const rule = btn('AGENTS.md', () => openAgents());
-    rule.title = app.current.root + '/AGENTS.md';
-    if (!agentsPage.hidden && !agentsFile?.projectPath) rule.setAttribute('aria-current', 'true');
-    top.append(rule);
-  }
-
-  const groups = new Map();
-  const grouped = (parent, label, key) => {
-    if (groups.has(key)) return groups.get(key);
-    const group = make('details', '', 'mw-tree-project');
-    group.open = true;
-    group.append(make('summary', label));
-    parent.append(group);
-    groups.set(key, group);
-    return group;
+  const addEntry = (label, projectPath) => {
+    const rule = btn('', () => openAgents(projectPath));
+    rule.className = 'mw-agent-doc';
+    rule.title = (projectPath ?? app.current.root) + '/AGENTS.md';
+    rule.append(make('span', label), make('small', 'AGENTS.md'));
+    if (!agentsPage.hidden && agentsFile?.projectPath === projectPath) rule.setAttribute('aria-current', 'true');
+    tree.append(rule);
   };
 
+  if (app.current.root) addEntry('根目录');
   for (const path of [...app.current.directories].filter(path => path !== app.current.root).sort((a, b) => a.localeCompare(b, 'zh-CN'))) {
-    const local = app.current.root && (path === app.current.root || path.startsWith(app.current.root + '/'));
-    const parts = local
-      ? (path === app.current.root ? ['根目录项目'] : path.slice(app.current.root.length + 1).split('/'))
-      : [path.split('/').at(-1) || path];
-    let node = local ? top : grouped(top, '外部项目', 'external');
-    let key = 'local';
-    for (const label of parts.slice(0, -1)) {
-      key += '/' + label;
-      node = grouped(node, label, key);
-    }
-    const row = make('details', '', 'mw-tree-project');
-    row.append(make('summary', parts.at(-1)));
-    row.title = path;
-    const rule = btn('AGENTS.md', () => openAgents(path));
-    if (!agentsPage.hidden && agentsFile?.projectPath === path) {
-      row.open = true;
-      rule.setAttribute('aria-current', 'true');
-    }
-    row.append(rule);
-    node.append(row);
+    const local = app.current.root && path.startsWith(app.current.root + '/');
+    const label = local ? path.slice(app.current.root.length + 1) : (path.split('/').at(-1) || path);
+    addEntry(label, path);
   }
-  tree.append(top);
 }

@@ -1,8 +1,3 @@
-#mwTree button[aria-current=true] {
-  background: #e9efff;
-  border-color: #90a5eb;
-}
-
 .app-header > .app-nav { margin-left: auto; }
 .app-space-switch {
   margin-left: auto;
@@ -33,7 +28,22 @@
 }
 
 #mwMenu { margin-bottom: 16px; }
-#mwTree summary { cursor: pointer; overflow-wrap: anywhere; }
-#mwTree button { margin: 4px 0; max-width: 100%; }
-.mw-tree-project { margin: 6px 0 6px 10px; }
-.mw-tree-project button { margin-left: 8px !important; }
+.mw-agents-submenu {
+  margin: 4px 0 10px 10px;
+  padding-left: 8px;
+  border-left: 1px solid var(--line);
+  display: grid;
+  gap: 4px;
+}
+.mw-agents-submenu button {
+  width: 100%;
+  margin: 0;
+  padding: 6px 8px;
+  text-align: left;
+  border-color: transparent;
+  background: #f8fafd;
+  overflow-wrap: anywhere;
+}
+.mw-agents-submenu button:hover { border-color: var(--blue); background: white; }
+.mw-agents-submenu button[aria-current=true] { background: #e9efff; border-color: #90a5eb; }
+.mw-agents-submenu small { display: block; font-size: 11px; color: #576581; }
