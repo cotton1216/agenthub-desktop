@@ -16,6 +16,7 @@ export function formatSyncSummary(sync, doubaoCount = 0) {
   const parts = [`已同步 ${Number(sync?.synced || 0)} 个会话`];
   if (sync?.skipped) parts.push(`跳过 ${sync.skipped} 个未变化文件`);
   if (sync?.renamed) parts.push(`更新 ${sync.renamed} 个标题`);
+  if (sync?.pinUpdated) parts.push(`更新 ${sync.pinUpdated} 个置顶状态`);
   if (sync?.tooLarge) parts.push(`${sync.tooLarge} 个文件超过大小上限`);
   if (sync?.truncated) parts.push(`仅处理最近 ${sync.handledFiles} / ${sync.totalFiles} 个文件`);
   if (sync?.errors?.length) parts.push(`${sync.errors.length} 个文件读取失败`);

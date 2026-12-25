@@ -41,6 +41,28 @@ function codexStateFile(codexHome) {
   return candidates[0]?.file ?? null;
 }
 
+export function loadCodexThreadPins(codexHome = defaultCodexHome()) {
+  const pins = new Map();
+  if (!codexHome) return pins;
+  const stateFile = codexStateFile(codexHome);
+  if (!stateFile) return pins;
+  try {
+    const db = new DatabaseSync(stateFile, { readOnly: true });
+    try {
+      db.exec('PRAGMA busy_timeout=1500');
+      const columns = new Set(db.prepare('PRAGMA table_info(threads)').all().map(column => column.name));
+      if (!columns.has('id') || !columns.has('is_pinned')) return pins;
+      const rows = db.prepare('SELECT id,is_pinned FROM threads').all();
+      for (const row of rows) {
+        if (typeof row.id === 'string' && row.id) pins.set(row.id, Boolean(row.is_pinned));
+      }
+    } finally {
+      db.close();
+    }
+  } catch {}
+  return pins;
+}
+
 export function loadCodexThreadTitles(codexHome = defaultCodexHome()) {
   const titles = new Map();
   if (!codexHome) return titles;

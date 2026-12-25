@@ -32,13 +32,42 @@ const baseName = path => {
 };
 const totalMessages = sessions => sessions.reduce((sum, session) => sum + Number(session.message_count || 0), 0);
 
-function sessionRow(session, active, onSelect) {
+function pinTooltip(session) {
+  if (session.pinned && Number(session.pin_manual)) return '已在本机置顶（不被同步覆盖，点击取消）';
+  if (session.pinned) return '置顶状态来自 Codex 同步（点击在本机取消置顶）';
+  if (Number(session.pin_manual) && Number(session.source_pinned)) return '已在本机取消置顶（Codex 仍为置顶；点击恢复置顶）';
+  return session.agent_type === 'codex' ? '在本机置顶（未手动修改前跟随 Codex 置顶）' : '在本机置顶此会话';
+}
+
+function pinButton(session, onTogglePin, extraClass = '') {
+  const pin = make('span', session.pinned ? '📌 置顶' : '📌', ('mw-agent-session-pin ' + extraClass).trim());
+  if (session.pinned) pin.classList.add('is-pinned');
+  pin.setAttribute('role', 'button');
+  pin.setAttribute('tabindex', '0');
+  pin.setAttribute('aria-pressed', String(Boolean(session.pinned)));
+  pin.setAttribute('aria-label', session.pinned ? '取消置顶会话' : '置顶会话');
+  pin.title = pinTooltip(session);
+  const trigger = event => {
+    event.preventDefault();
+    event.stopPropagation();
+    onTogglePin(session);
+  };
+  pin.addEventListener('click', trigger);
+  pin.addEventListener('keydown', event => {
+    if (event.key === 'Enter' || event.key === ' ') trigger(event);
+  });
+  return pin;
+}
+
+function sessionRow(session, active, onSelect, onTogglePin) {
   const row = btn('', () => onSelect(session.id));
   row.classList.add('mw-agent-session-row');
+  row.classList.toggle('is-pinned', Boolean(session.pinned));
   row.dataset.agentType = session.agent_type || 'codex';
+  row.dataset.pinned = session.pinned ? '1' : '0';
   if (active) row.setAttribute('aria-current', 'true');
   const top = make('div', '', 'mw-agent-session-row-top');
-  top.append(make('span', session.title, 'mw-agent-session-title'), typePill(session.agent_type));
+  top.append(make('span', session.title, 'mw-agent-session-title'), typePill(session.agent_type), pinButton(session, onTogglePin));
   const cwd = make('span', '工作目录：' + baseName(session.cwd), 'mw-agent-session-cwd');
   cwd.title = session.cwd || '';
   const meta = make('span', `${session.message_count} 条 · ${fmtShort(session.updated_at)}`, 'mw-agent-session-time');
@@ -58,6 +87,7 @@ function onboarding(state, onEnable) {
     '只同步用户与助手文本，跳过系统指令、推理内容和工具调用，并自动脱敏',
     '在会话详情底部输入消息，可通过本机 CLI 续接对应 Codex / 豆包会话',
     '同步摘要、桥接事件和失败提醒统一收进左侧「消息」列表',
+    '置顶会话排在最前：Codex 自动同步 is_pinned，所有类型也可手动置顶（手动设置不被同步覆盖）',
     `最多读取最近 ${state.maxFiles} 个会话文件（单文件不超过 ${Math.round(state.maxFileBytes / 1024 / 1024)} MB）`,
   ]) list.append(make('li', text));
   card.append(list);
@@ -192,6 +222,15 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     });
   }
 
+  async function togglePin(session) {
+    await run(async () => {
+      state = await call('mwAgentSessionPin', { id: session.id, pinned: !session.pinned });
+      const updated = state.sessions.find(item => item.id === session.id);
+      if (detail && detail.session?.id === session.id && updated) detail = { ...detail, session: updated };
+      draw();
+    });
+  }
+
   async function refreshNow() {
     await run(async () => {
       state = await call('mwAgentSessions');
@@ -318,6 +357,9 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     const meta = make('div', '', 'mw-agent-session-chips');
     meta.append(typePill(session.agent_type));
     for (const text of [`${messages.length} 条消息`, '更新 ' + fmtTime(session.updated_at)]) meta.append(make('span', text, 'mw-agent-chip'));
+    const detailPin = pinButton(session, togglePin, 'mw-agent-detail-pin');
+    if (!session.pinned) detailPin.textContent = '📌 置顶';
+    meta.append(detailPin);
     head.append(meta);
     if (session.cwd) head.append(make('p', '工作目录：' + session.cwd, 'mw-agent-session-cwd-full'));
     pane.append(head);
@@ -359,7 +401,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     const noteParts = [state.enabled ? 'Codex 同步已开启' : 'Codex 同步已关闭', '目录：' + state.directory];
     if (state.lastSyncAt) noteParts.push('最近同步：' + fmtTime(state.lastSyncAt));
     if (state.enabled && !state.directoryExists) noteParts.push('目录不存在');
-    noteParts.push('同步结果见左侧「消息」列表');
+    noteParts.push('置顶优先展示', '同步结果见左侧「消息」列表');
     noteHost.textContent = noteParts.join(' · ');
 
     if (!state.enabled && !state.sessions.length) {
@@ -375,7 +417,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     listPane.append(listTitle);
     if (visible.length) {
       const list = make('div', '', 'mw-agent-session-list');
-      for (const session of visible) list.append(sessionRow(session, session.id === selectedId, selectSession));
+      for (const session of visible) list.append(sessionRow(session, session.id === selectedId, selectSession, togglePin));
       listPane.append(list);
     } else {
       const empty = activeType !== 'all'

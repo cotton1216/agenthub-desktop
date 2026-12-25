@@ -24,6 +24,7 @@ import {
   defaultCodexHome,
   defaultCodexSessionsDir,
   listCodexSessionFiles,
+  loadCodexThreadPins,
   loadCodexThreadTitles,
   MAX_CODEX_FILES,
   MAX_CODEX_FILE_BYTES,
@@ -33,7 +34,7 @@ import {
 const PROVIDER = 'codex';
 const ENABLED_KEY = 'agent_sync:codex:enabled';
 const LAST_SYNC_KEY = 'agent_sync:codex:last_sync';
-const SESSION_COLUMNS = 'id,agent_type,provider,external_id,title,cwd,model_provider,originator,cli_version,started_at,updated_at,message_count,synced_at';
+const SESSION_COLUMNS = 'id,agent_type,provider,external_id,title,cwd,model_provider,originator,cli_version,started_at,updated_at,message_count,synced_at,pinned,pin_manual,source_pinned';
 
 export function createAgentSessions(ctx, { codexSessionsDir, codexHome } = {}) {
   const { all, one, write, tx } = ctx;
@@ -57,7 +58,7 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome } = {}) {
   }
 
   function state() {
-    const sessions = all(`SELECT ${SESSION_COLUMNS} FROM mw_agent_session ORDER BY updated_at DESC, id DESC`);
+    const sessions = all(`SELECT ${SESSION_COLUMNS} FROM mw_agent_session ORDER BY pinned DESC, updated_at DESC, id DESC`);
     return {
       enabled: enabled(),
       directory: directory(),
@@ -88,30 +89,45 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome } = {}) {
       if (!directoryExists()) throw new Fault(404, '未找到 Codex 会话目录：' + directory());
       const listing = listCodexSessionFiles(directory(), { limit: MAX_CODEX_FILES });
       const codexTitles = loadCodexThreadTitles(homeDir());
+      const codexPins = loadCodexThreadPins(homeDir());
       const now = Date.now();
+      const applyPinToRow = (row, externalId) => {
+        if (!codexPins.has(externalId)) return false;
+        const sourcePinned = codexPins.get(externalId) ? 1 : 0;
+        const nextPinned = row.pin_manual ? row.pinned : sourcePinned;
+        if (row.source_pinned === sourcePinned && row.pinned === nextPinned) return false;
+        write('UPDATE mw_agent_session SET source_pinned=?,pinned=? WHERE id=?', sourcePinned, nextPinned, row.id);
+        return true;
+      };
       const result = {
         totalFiles: listing.total,
         handledFiles: listing.files.length,
         truncated: listing.truncated,
         synced: 0,
         renamed: 0,
+        pinUpdated: 0,
         skipped: 0,
         tooLarge: 0,
         errors: [],
       };
       for (const file of listing.files) {
         const existing = one(
-          'SELECT id,title,source_mtime,source_size FROM mw_agent_session WHERE provider=? AND source_path=?',
+          'SELECT id,external_id,title,source_mtime,source_size,pinned,pin_manual,source_pinned FROM mw_agent_session WHERE provider=? AND source_path=?',
           PROVIDER, file.path,
         );
         const codexTitle = codexTitles.get(resolve(file.path));
         if (existing && existing.source_mtime === file.mtime && existing.source_size === file.size) {
+          let changed = false;
           if (codexTitle && codexTitle !== existing.title) {
             write('UPDATE mw_agent_session SET title=?,synced_at=? WHERE id=?', codexTitle, now, existing.id);
             result.renamed++;
-          } else {
-            result.skipped++;
+            changed = true;
           }
+          if (applyPinToRow(existing, existing.external_id)) {
+            result.pinUpdated++;
+            changed = true;
+          }
+          if (!changed) result.skipped++;
           continue;
         }
         if (file.size > MAX_CODEX_FILE_BYTES) {
@@ -132,21 +148,23 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome } = {}) {
         const id = `${PROVIDER}:${parsed.externalId}`;
         const localRows = all(`SELECT role,body,at FROM mw_agent_message WHERE session=? AND external_id LIKE ? ORDER BY seq`, id, LOCAL_EXTERNAL_PREFIX + '%');
         const title = codexTitle || parsed.title;
+        const sourcePinned = codexPins.get(parsed.externalId) ? 1 : 0;
         tx(() => {
           write(
             `INSERT INTO mw_agent_session(
               id,agent_type,provider,external_id,title,cwd,model_provider,originator,cli_version,source_path,
-              source_mtime,source_size,started_at,updated_at,message_count,synced_at
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+              source_mtime,source_size,started_at,updated_at,message_count,synced_at,pinned,pin_manual,source_pinned
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?)
             ON CONFLICT(id) DO UPDATE SET
               agent_type=excluded.agent_type,provider=excluded.provider,external_id=excluded.external_id,title=excluded.title,cwd=excluded.cwd,
               model_provider=excluded.model_provider,originator=excluded.originator,cli_version=excluded.cli_version,
               source_path=excluded.source_path,source_mtime=excluded.source_mtime,source_size=excluded.source_size,
               started_at=excluded.started_at,updated_at=excluded.updated_at,message_count=excluded.message_count,
-              synced_at=excluded.synced_at`,
+              synced_at=excluded.synced_at,source_pinned=excluded.source_pinned,
+              pinned=CASE WHEN mw_agent_session.pin_manual=1 THEN mw_agent_session.pinned ELSE excluded.pinned END`,
             id, PROVIDER, PROVIDER, parsed.externalId, title, parsed.cwd, parsed.modelProvider, parsed.originator,
             parsed.cliVersion, file.path, file.mtime, file.size, parsed.startedAt, parsed.updatedAt,
-            parsed.messages.length, now,
+            parsed.messages.length, now, sourcePinned, sourcePinned,
           );
           write('DELETE FROM mw_agent_message WHERE session=?', id);
           let seq = 0;
@@ -171,6 +189,19 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome } = {}) {
       }
       setSetting(LAST_SYNC_KEY, now);
       return { ...state(), sync: result };
+    },
+
+    setAgentSessionPin(data) {
+      const id = typeof data?.id === 'string' ? data.id : '';
+      if (!id || id.length > 300) throw new Fault(400, '无效的会话 ID');
+      const session = one('SELECT id,source_pinned FROM mw_agent_session WHERE id=?', id);
+      if (!session) throw new Fault(404, 'Agent 会话不存在或已清空');
+      if (data.followSource) {
+        write('UPDATE mw_agent_session SET pin_manual=0,pinned=? WHERE id=?', session.source_pinned, id);
+      } else {
+        write('UPDATE mw_agent_session SET pinned=?,pin_manual=1 WHERE id=?', data.pinned ? 1 : 0, id);
+      }
+      return state();
     },
 
     upsertExternalSession({ agentType, externalId, title, updatedAt }) {

@@ -184,6 +184,7 @@ else {
       mwAgentSessionsSync:()=>agentChat.syncAll(),
       mwAgentSessionOpen:data=>agentChat.openSession(data),
       mwAgentSessionSend:data=>agentChat.sendMessage(data),
+      mwAgentSessionPin:data=>mw.setAgentSessionPin(data),
       mwAgentSessionsClear:()=>mw.clearAgentSessions(),
       mwNotices:data=>mw.notices(data),
       mwNoticeSummary:()=>mw.noticeSummary(),

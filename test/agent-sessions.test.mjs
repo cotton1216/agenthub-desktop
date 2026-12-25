@@ -130,3 +130,87 @@ test('Codex 会话目录缺失时给出明确错误，非法详情 ID 被拒绝'
   db.setAgentSync({ enabled: true });
   assert.throws(() => db.syncAgentSessions(), /未找到 Codex 会话目录/);
 });
+function writePinState(codexHome, rows) {
+  const file = join(codexHome, 'state_5.sqlite');
+  const db = new DatabaseSync(file);
+  db.exec('DROP TABLE IF EXISTS threads');
+  db.exec('CREATE TABLE threads(id TEXT,rollout_path TEXT,name TEXT,is_pinned INTEGER)');
+  const insert = db.prepare('INSERT INTO threads VALUES (?,?,?,?)');
+  for (const row of rows) insert.run(...row);
+  db.close();
+}
+
+test('Codex is_pinned 同步置顶排序、手动置顶优先于同步且支持恢复跟随', t => {
+  const { codexDir, codexHome, db } = setup(t);
+  const pathA = writeSession(codexDir, { id: 'pin-a' });
+  writeSession(codexDir, {
+    id: 'pin-b',
+    extra: [line('2026-12-25T18:00:00.000Z', { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '更晚的消息' }] })],
+  });
+  writePinState(codexHome, [
+    ['pin-a', pathA, '会话A', 1],
+    ['pin-b', join(codexDir, '2026', '12', '25', 'rollout-pin-b.jsonl'), '会话B', 0],
+  ]);
+  db.setAgentSync({ enabled: true });
+  const synced = db.syncAgentSessions();
+  assert.equal(synced.sessions[0].id, 'codex:pin-a', 'Codex 置顶会话排在更晚的非置顶会话前面');
+  assert.equal(synced.sessions[0].pinned, 1);
+  assert.equal(synced.sessions[0].source_pinned, 1);
+  assert.equal(synced.sessions[0].pin_manual, 0);
+  assert.equal(synced.sessions[1].id, 'codex:pin-b');
+
+  // 文件内容不变时，仅修改 state_5.sqlite 的 is_pinned 也应同步
+  const rawState = new DatabaseSync(join(codexHome, 'state_5.sqlite'));
+  rawState.exec("UPDATE threads SET is_pinned=1 WHERE id='pin-b'");
+  rawState.close();
+  const afterPinChange = db.syncAgentSessions();
+  assert.equal(afterPinChange.sync.pinUpdated, 1);
+  const bPinned = afterPinChange.sessions.find(s => s.id === 'codex:pin-b');
+  assert.equal(bPinned.pinned, 1);
+  assert.equal(afterPinChange.sessions[0].id, 'codex:pin-b', '两个都置顶时按更新时间倒序');
+
+  // 本机手动取消 Codex 置顶后，同步不覆盖手动选择
+  const manualOff = db.setAgentSessionPin({ id: 'codex:pin-b', pinned: false });
+  assert.equal(manualOff.sessions.find(s => s.id === 'codex:pin-b').pin_manual, 1);
+  assert.equal(manualOff.sessions.find(s => s.id === 'codex:pin-b').pinned, 0);
+  const afterSyncAgain = db.syncAgentSessions();
+  assert.equal(afterSyncAgain.sessions.find(s => s.id === 'codex:pin-b').pinned, 0, '手动取消不被 Codex 同步覆盖');
+  assert.equal(afterSyncAgain.sessions.find(s => s.id === 'codex:pin-b').source_pinned, 1, '仍记录 Codex 源置顶状态');
+  assert.equal(afterSyncAgain.sessions[0].id, 'codex:pin-a');
+
+  // 恢复跟随客户端置顶
+  const follow = db.setAgentSessionPin({ id: 'codex:pin-b', followSource: true });
+  assert.equal(follow.sessions.find(s => s.id === 'codex:pin-b').pin_manual, 0);
+  assert.equal(follow.sessions.find(s => s.id === 'codex:pin-b').pinned, 1);
+
+  // 豆包等无源置顶字段的会话支持纯本地置顶，重复 upsert 不掉
+  db.upsertExternalSession({ agentType: 'doubao', externalId: 'db-pin-1', title: '豆包会话', updatedAt: 1 });
+  const dbPinned = db.setAgentSessionPin({ id: 'doubao:db-pin-1', pinned: true });
+  assert.equal(dbPinned.sessions.find(s => s.id === 'doubao:db-pin-1').pinned, 1);
+  db.upsertExternalSession({ agentType: 'doubao', externalId: 'db-pin-1', title: '豆包会话（新标题）', updatedAt: 9999999999999 });
+  const dbAfterUpsert = db.agentSessions().sessions.find(s => s.id === 'doubao:db-pin-1');
+  assert.equal(dbAfterUpsert.pinned, 1);
+  assert.throws(() => db.setAgentSessionPin({ id: 'codex:not-exist', pinned: true }), /不存在/);
+  assert.throws(() => db.setAgentSessionPin({ id: '', pinned: true }), /无效的会话 ID/);
+});
+
+test('旧库缺少置顶列时重开自动补齐迁移', t => {
+  const root = mkdtempSync(join(tmpdir(), 'hub-pin-mig-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = join(root, 'test.sqlite');
+  const opts = { agentSessions: { codexSessionsDir: join(root, 'codex-home', 'sessions'), codexHome: join(root, 'codex-home') } };
+  openMw(file, opts).close();
+  const raw = new DatabaseSync(file);
+  raw.exec('ALTER TABLE mw_agent_session DROP COLUMN pinned');
+  raw.exec('ALTER TABLE mw_agent_session DROP COLUMN pin_manual');
+  raw.exec('ALTER TABLE mw_agent_session DROP COLUMN source_pinned');
+  raw.close();
+  const reopened = openMw(file, opts);
+  t.after(() => reopened.close());
+  const session = reopened.upsertExternalSession({ agentType: 'doubao', externalId: 'mig-1', title: '迁移样例' });
+  assert.equal(session.pinned, 0);
+  assert.equal(session.pin_manual, 0);
+  assert.equal(session.source_pinned, 0);
+  const pinned = reopened.setAgentSessionPin({ id: session.id, pinned: true });
+  assert.equal(pinned.sessions[0].pinned, 1);
+});

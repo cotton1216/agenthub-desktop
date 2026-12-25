@@ -74,7 +74,9 @@ export function openDatabase(filename) {
       id TEXT PRIMARY KEY,provider TEXT NOT NULL,external_id TEXT NOT NULL,title TEXT NOT NULL,cwd TEXT,
       model_provider TEXT,originator TEXT,cli_version TEXT,source_path TEXT NOT NULL,
       source_mtime INTEGER NOT NULL,source_size INTEGER NOT NULL,started_at INTEGER,updated_at INTEGER,
-      message_count INTEGER NOT NULL DEFAULT 0,synced_at INTEGER NOT NULL,UNIQUE(provider,external_id)
+      message_count INTEGER NOT NULL DEFAULT 0,synced_at INTEGER NOT NULL,
+      pinned INTEGER NOT NULL DEFAULT 0,pin_manual INTEGER NOT NULL DEFAULT 0,source_pinned INTEGER NOT NULL DEFAULT 0,
+      UNIQUE(provider,external_id)
     );
     CREATE TABLE IF NOT EXISTS mw_notice(
       id TEXT PRIMARY KEY,kind TEXT NOT NULL DEFAULT 'info',source TEXT NOT NULL DEFAULT 'system',
@@ -142,6 +144,11 @@ function migrate(db) {
     db.exec("ALTER TABLE mw_agent_session ADD COLUMN agent_type TEXT NOT NULL DEFAULT 'codex'");
   }
   db.exec('UPDATE mw_agent_session SET agent_type=provider');
+  for (const col of ['pinned','pin_manual','source_pinned']) {
+    if (!agentSessionColumns.some(column => column.name === col)) {
+      db.exec(`ALTER TABLE mw_agent_session ADD COLUMN ${col} INTEGER NOT NULL DEFAULT 0`);
+    }
+  }
   const inviteColumns = db.prepare('PRAGMA table_info(mw_invite)').all();
   if (!inviteColumns.some(column => column.name === 'sessions')) {
     db.exec('ALTER TABLE mw_invite ADD COLUMN sessions TEXT');

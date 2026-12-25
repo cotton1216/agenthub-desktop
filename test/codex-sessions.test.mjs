@@ -8,6 +8,7 @@ import {
   defaultCodexHome,
   defaultCodexSessionsDir,
   listCodexSessionFiles,
+  loadCodexThreadPins,
   loadCodexThreadTitles,
   parseCodexSessionFile,
   redactSecrets,
@@ -114,6 +115,32 @@ test('读取 Codex 线程标题：优先 threads.name，缺省时回退本地目
     assert.equal(titles.get(resolve('/tmp/rollout-b.jsonl')), '目录展示标题');
     assert.equal(titles.get(resolve('/tmp/rollout-c.jsonl')), 'Bearer [已隐藏]');
     assert.equal(loadCodexThreadTitles(join(home, 'missing')).size, 0);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+test('读取 Codex 置顶状态：只读 is_pinned，缺列或缺库安全回退', () => {
+  const home = mkdtempSync(join(tmpdir(), 'codex-pins-'));
+  try {
+    const state = new DatabaseSync(join(home, 'state_5.sqlite'));
+    state.exec('CREATE TABLE threads(id TEXT,rollout_path TEXT,name TEXT,is_pinned INTEGER)');
+    state.prepare('INSERT INTO threads VALUES (?,?,?,?)').run('t-1', '/tmp/a.jsonl', 'A', 1);
+    state.prepare('INSERT INTO threads VALUES (?,?,?,?)').run('t-2', '/tmp/b.jsonl', 'B', 0);
+    state.close();
+    const pins = loadCodexThreadPins(home);
+    assert.equal(pins.get('t-1'), true);
+    assert.equal(pins.get('t-2'), false);
+
+    const legacyHome = mkdtempSync(join(tmpdir(), 'codex-pins-legacy-'));
+    try {
+      const legacy = new DatabaseSync(join(legacyHome, 'state_5.sqlite'));
+      legacy.exec('CREATE TABLE threads(id TEXT,rollout_path TEXT,name TEXT)');
+      legacy.close();
+      assert.equal(loadCodexThreadPins(legacyHome).size, 0);
+    } finally {
+      rmSync(legacyHome, { recursive: true, force: true });
+    }
+    assert.equal(loadCodexThreadPins(join(home, 'missing')).size, 0);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
