@@ -32,7 +32,7 @@ npm run build:editor     # 只打包 markdown-editor → desktop/generated/markd
 不要把所有逻辑堆进一个文件；按职责拆分并保持单一入口。
 
 - `desktop/main.mjs`：Electron 主进程、窗口、IPC 注册；仅暴露白名单操作到 `desktop/preload.cjs`。
-- `desktop/mw/`：项目集工作台前端源码。`main.mjs` 启动，`shell.mjs` 应用壳和侧栏导航，`app-state.mjs` 共享状态，`api.mjs` 调 preload 接口，`router.mjs` 负责页面切换，`dialog.mjs` 弹窗，`agents.mjs` AGENTS.md 编辑器与子菜单，`chat.mjs` 点对点会话，`space-actions.mjs` 项目集级动作（刷新、加载等），`dom.mjs` / `constants.mjs` 放通用 DOM helper 与常量。
+- `desktop/mw/`：项目集工作台前端源码。`main.mjs` 启动，`shell.mjs` 应用壳和侧栏导航，`app-state.mjs` 共享状态，`api.mjs` 调 preload 接口，`router.mjs` 负责页面切换，`dialog.mjs` 弹窗，`agents.mjs` AGENTS.md 编辑器与文件状态，`chat.mjs` 点对点会话，`space-actions.mjs` 项目集级动作（刷新、加载等），`dom.mjs` / `constants.mjs` 放通用 DOM helper 与常量。
 - `desktop/mw/pages/`：一个导航页一个模块（`requests`、`conversations`、`board`、`plan`、`team`、`index`、`rules`），页面内不要再复制共享状态或全局导航逻辑。
 - `desktop/mw/components/`：可复用会话组件（`thread-list`、`thread-composer`、`mention-picker`、`thread-messages`）、共享索引页组件 `index-list`（Agents 列表与规则索引共用头部、统计、文档按钮和行结构）以及 `desktop/components/markdown-editor.*`。
 - `desktop/styles/`：`tokens.css` 设计变量，`base.css` 基础元素，`components.css` 通用组件，`layout.css` 外壳布局，`pages/` 各页面样式；新增样式放进对应层级，避免堆在 `index.html` 内联样式里。
@@ -44,15 +44,15 @@ npm run build:editor     # 只打包 markdown-editor → desktop/generated/markd
 
 ## 项目集空间与 Agents 列表约定
 
-- 侧栏顶部显示当前项目集名称并替换固定文案「项目集空间」；导航组只保留一个「Agents 列表」入口，其子菜单直接列出根目录与各已索引项目的 `AGENTS.md`，支持展开/收起并在剩余高度独立滚动。
-- 一级菜单支持排序：每个一级菜单项左侧有拖动手柄（`span.mw-menu-drag`，`draggable`、`role=button`、`tabIndex=0`），支持拖动或用 ↑/↓ 键调整顺序，结果保存到 `localStorage: mw.menuOrder`，新菜单自动追加；「Agents 列表」整组（含子菜单）作为一个一级项参与排序。
+- 侧栏顶部显示当前项目集名称并替换固定文案「项目集空间」；导航组只保留一个「Agents 列表」一级入口，不设侧栏子菜单；根目录与各已索引项目的 `AGENTS.md` 统一在 Agents 列表页面内展示。
+- 一级菜单支持排序：每个一级菜单项左侧有拖动手柄（`span.mw-menu-drag`，`draggable`、`role=button`、`tabIndex=0`），支持拖动或用 ↑/↓ 键调整顺序，结果保存到 `localStorage: mw.menuOrder`，新菜单自动追加；「Agents 列表」作为普通一级项参与排序。
 - 「规则索引」为独立导航菜单，自动扫描根目录 `index.md` 与 `index/` 下的 Markdown 文档（浅层子目录、跳过隐藏项/符号链接/依赖与构建目录，上限 200 个），展示相对路径、空文件/不可读取状态与文档统计；点击条目复用右侧 Markdown 编辑器查看和保存，后端只允许访问 `index.md` 与 `index/`，并沿用 256 KiB、符号链接及外部修改冲突保护。
-- `AGENTS.md` 状态：`missing` 未创建、`empty` 空文件、`invalid` 不可读取、`ok` 正常。非 `ok` 状态在侧边子菜单和右侧行按钮用暖色虚线与状态文字区分；保存后即时更新状态和统计。
+- `AGENTS.md` 状态：`missing` 未创建、`empty` 空文件、`invalid` 不可读取、`ok` 正常。非 `ok` 状态在 Agents 列表页面行按钮上用暖色虚线与状态文字区分；保存后即时更新状态和统计。
 - Agents 列表使用固定头部 + 独立滚动列表：滚动长列表时标题、统计徽标（扫描项目 / 非空 / 空）、「扫描根目录 / 扫描此索引目录」和「刷新」行保持不动，只滚动项目行。项目行采用斑马线交替底色，悬停或键盘聚焦时整行高亮并在左侧显示蓝色标记。
 - 根目录与普通项目使用同一行样式（根目录带「根目录」标签），不要回退成大号路径 + 独立「查看 / 编辑 AGENTS.md」按钮的旧布局。
 - 不再提供「＋ 选择本机项目」手动入口；项目由打开软件/切换/新建/刷新/绑定根目录时自动浅层扫描 + 手动「扫描根目录 / 扫描此索引目录」确认收录。自动扫描必须排除根目录自身、隐藏项、符号链接、常见依赖和构建目录；不要全盘扫描。
 - 通过「移出索引 / 更换路径」移除的目录写入跳过记录，后续自动扫描不得再加回；重新手动加入时清除跳过记录。移除/更换索引只改本机记录，不移动或删除磁盘文件。
-- 侧栏子菜单点击 `AGENTS.md` 后在右侧主内容区编辑，不弹窗；文件栏、模式栏和工具栏固定，仅正文滚动；有未保存修改时离开前必须保存或明确放弃；外部修改冲突时拒绝覆盖并保留草稿。
+- 在 Agents 列表或规则索引页面点击文档后，在右侧主内容区编辑，不弹窗；文件栏、模式栏和工具栏固定，仅正文滚动；有未保存修改时离开前必须保存或明确放弃；外部修改冲突时拒绝覆盖并保留草稿。
 - `markdown-editor` 打开文件默认选中只读预览；模式顺序为「只读预览 / 可视化 / Markdown 源码」；支持表格（含对齐与单元格内 `<br>`）可视化编辑；对任务清单、引用式链接、图片、HTML/注释（`<br>` 除外）、文档头等不能无损往返的结构点击可视化时留在源码模式，不篡改原文；不要在预览里执行原始 HTML、打开链接或加载图片。
 - 其他页面（需求与交付、任务看板、WBS / WP、Agent 团队、会话）的「刷新」按钮统一收进各自页头，不要另起一行大标题。
 

@@ -4,7 +4,7 @@ import { app } from './app-state.mjs';
 import { fields } from './dialog.mjs';
 import { loadSpace } from './space-actions.mjs';
 import { setRenderer, render } from './router.mjs';
-import { leaveAgents, indexTree } from './agents.mjs';
+import { leaveAgents } from './agents.mjs';
 import { requirements } from './pages/requirements.mjs';
 import { conversations } from './pages/conversations.mjs';
 import { board } from './pages/board.mjs';
@@ -59,30 +59,6 @@ function dragHandle(key, label) {
   return handle;
 }
 
-let agentsSubmenuOpen = (() => {
-  try { return localStorage.getItem('mw.agentsSubmenuOpen') !== '0'; }
-  catch { return true; }
-})();
-
-function syncAgentsSubmenu() {
-  const submenu = $('mwAgentsSubmenu');
-  const toggle = document.querySelector('.mw-submenu-toggle');
-  if (!submenu || !toggle) return;
-  submenu.hidden = !agentsSubmenuOpen;
-  const label = agentsSubmenuOpen ? '收起 AGENTS 子菜单' : '展开 AGENTS 子菜单';
-  toggle.setAttribute('aria-expanded', String(agentsSubmenuOpen));
-  toggle.setAttribute('aria-label', label);
-  toggle.title = label;
-  toggle.textContent = agentsSubmenuOpen ? '▾' : '▸';
-}
-
-function toggleAgentsSubmenu() {
-  agentsSubmenuOpen = !agentsSubmenuOpen;
-  try { localStorage.setItem('mw.agentsSubmenuOpen', agentsSubmenuOpen ? '1' : '0'); }
-  catch {}
-  syncAgentsSubmenu();
-}
-
 export async function refresh() {
   const spaces = await call('mwList');
   const select = $('mwSpaces');
@@ -134,31 +110,13 @@ function renderView() {
       app.selected = null;
       render();
     });
-    if (key !== 'index') {
-      const item = make('div', '', 'mw-menu-item');
-      item.dataset.menuKey = key;
-      const button = btn(label, openPage);
-      if (key === app.page) button.setAttribute('aria-current', 'true');
-      item.append(dragHandle(key, label), button);
-      menu.append(item);
-      continue;
-    }
-    const group = make('div', '', 'mw-nav-group');
-    group.dataset.menuKey = key;
-    const row = make('div', '', 'mw-nav-row');
+    const item = make('div', '', 'mw-menu-item');
+    item.dataset.menuKey = key;
     const button = btn(label, openPage);
     if (key === app.page) button.setAttribute('aria-current', 'true');
-    const toggle = btn('', toggleAgentsSubmenu);
-    toggle.className = 'mw-submenu-toggle';
-    toggle.setAttribute('aria-controls', 'mwAgentsSubmenu');
-    row.append(dragHandle(key, label), button, toggle);
-    const submenu = make('div', '', 'mw-agents-submenu');
-    submenu.id = 'mwAgentsSubmenu';
-    group.append(row, submenu);
-    menu.append(group);
+    item.append(dragHandle(key, label), button);
+    menu.append(item);
   }
-  indexTree();
-  syncAgentsSubmenu();
   body.replaceChildren(PAGES.find(page => page[0] === app.page)[2]());
 }
 

@@ -81,20 +81,12 @@ export async function runProjectSetScenario(ctx) {
       && Math.abs(center(head.querySelector('.mw-index-stats'))-center(refresh))<4;
   })()`), true, 'Agents 列表标题、统计与刷新同一行');
   assert.equal(await run("[...document.querySelectorAll('#mwMenu button')].filter(b=>b.textContent==='Agents 列表').length"), 1);
-  assert.equal(await run("document.querySelector('.mw-submenu-toggle').getAttribute('aria-expanded')"), 'true');
-  assert.equal(await run("['overflowY','overscrollBehavior'].map(key=>getComputedStyle(document.querySelector('#mwAgentsSubmenu'))[key]).join(',')"), 'auto,contain');
-  await click('.mw-submenu-toggle');
-  assert.equal(await run("document.querySelector('#mwAgentsSubmenu').hidden && document.querySelector('.mw-submenu-toggle').getAttribute('aria-expanded')==='false'"), true);
-  await click('.mw-submenu-toggle');
-  assert.equal(await run("!document.querySelector('#mwAgentsSubmenu').hidden && document.querySelector('.mw-submenu-toggle').getAttribute('aria-expanded')==='true'"), true);
-  const submenu = await run("document.querySelector('#mwAgentsSubmenu').innerText");
-  assert.match(submenu, /根目录\s*AGENTS\.md\s*·\s*未创建/);
-  assert.match(submenu, /web\s*AGENTS\.md\s*·\s*空文件/);
-  assert.doesNotMatch(submenu, /项目规则/);
-  assert.equal(await run("document.querySelectorAll('#mwAgentsSubmenu > button').length"), 2);
-  assert.deepEqual(await run("[...document.querySelectorAll('#mwAgentsSubmenu > button')].map(b=>b.dataset.agentsState)"), ['missing', 'empty']);
-  assert.equal(await run("document.querySelectorAll('#mwAgentsSubmenu > button.is-empty').length"), 2);
-  assert.equal(await run("getComputedStyle(document.querySelector('#mwAgentsSubmenu > button.is-empty')).borderStyle"), 'dashed');
+  assert.equal(await run("document.querySelector('.mw-submenu-toggle') === null && document.querySelector('#mwAgentsSubmenu') === null"), true, 'Agents 列表不再有侧栏子菜单');
+  assert.equal(await run("document.querySelector('#mwMenu > [data-menu-key=index].mw-menu-item > button')?.textContent"), 'Agents 列表');
+  assert.equal(await run("document.querySelectorAll('#mwMenu > .mw-menu-item').length"), 7);
+  assert.deepEqual(await run("[...document.querySelectorAll('.mw-index-row button[data-agents-root], .mw-index-row button[data-agents-state]')].map(b=>b.dataset.agentsState)"), ['missing', 'empty']);
+  assert.equal(await run("document.querySelectorAll('.mw-index-row button.is-empty').length"), 2);
+  assert.equal(await run("getComputedStyle(document.querySelector('.mw-index-row button[data-agents-state=empty]')).borderStyle"), 'dashed');
   assert.equal(await run("document.querySelector('.mw-index-row button[data-agents-state=empty]') !== null"), true);
   assert.equal(await run("document.querySelector('.mw-index-root button[data-agents-root]') !== null && document.querySelector('.mw-index-root').innerText.includes('根目录')"), true);
   const rowBackgrounds = () => run("[...document.querySelectorAll('.mw-index-row')].slice(0,2).map(row=>getComputedStyle(row).backgroundColor)");
@@ -107,7 +99,7 @@ export async function runProjectSetScenario(ctx) {
   assert.match(await statsText(), /扫描项目\s*2/);
   assert.match(await statsText(), /非空\s*0/);
   assert.match(await statsText(), /空\s*2/);
-  assert.doesNotMatch(submenu, /根目录项目/);
+  assert.doesNotMatch(await run("document.querySelector('#mwMenu').innerText"), /根目录项目|AGENTS\\.md/);
   assert.match(await mwText(), /web/);
   const visibleIndexActions = () => run("[...document.querySelectorAll('.mw-index-row button')].filter(b=>b.checkVisibility({contentVisibilityAuto:true}) && b.getBoundingClientRect().width>0).map(b=>b.textContent)");
   assert.deepEqual(await visibleIndexActions(), ['AGENTS.md', 'AGENTS.md']);
@@ -195,9 +187,9 @@ async function runRulesIndexPage(ctx) {
 
 async function runProjectAgentsEditor(ctx) {
   const { run, wait, input, click, mwButton, mwFill, mwText, agentsPath } = ctx;
-  await click('#mwAgentsSubmenu > button:first-child');
+  await run("document.querySelector('.mw-index-root button[data-agents-root]').click()");
   await wait(() => run("!document.querySelector('#agentsPage').hidden"));
-  assert.equal(await run("!!document.querySelector('#mwMain #agentsPage') && !document.querySelector('dialog[open]') && !document.querySelector('#mwAgentsSubmenu').hidden"), true);
+  assert.equal(await run("!!document.querySelector('#mwMain #agentsPage') && !document.querySelector('dialog[open]') && document.querySelector('.mw-submenu-toggle') === null"), true);
   assert.equal(await run("document.querySelector('#agentsText').mode"), 'preview');
   assert.equal(await run("[...document.querySelectorAll('#agentsText .markdown-modes button')].map(b=>b.textContent).join('|')"), '只读预览|可视化|Markdown 源码');
   assert.equal(await run("document.querySelector('#agentsText [data-md-mode=preview]').getAttribute('aria-pressed')"), 'true');
@@ -258,8 +250,8 @@ async function runProjectAgentsEditor(ctx) {
   await wait(() => run("document.querySelector('#agentsStatus').textContent.includes('已保存')"));
   assert.match(await readFile(agentsPath, 'utf8'), /对应工作树/);
   await click('#agentsClose');
-  assert.equal(await run("document.querySelector('#mwAgentsSubmenu > button:first-child').classList.contains('is-empty')"), false);
-  assert.doesNotMatch(await run("document.querySelector('#mwAgentsSubmenu > button:first-child').innerText"), /未创建|空文件/);
+  assert.equal(await run("document.querySelector('.mw-index-root button[data-agents-root]').classList.contains('is-empty')"), false);
+  assert.doesNotMatch(await run("document.querySelector('.mw-index-root button[data-agents-root]').title"), /未创建|空文件/);
   assert.match(await run("document.querySelector('.mw-index-stats').innerText"), /非空\s*1/);
   assert.match(await run("document.querySelector('.mw-index-stats').innerText"), /空\s*1/);
   await run("document.querySelector('.mw-index-root button[data-agents-root]').click()");

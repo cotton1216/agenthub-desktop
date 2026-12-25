@@ -1,4 +1,4 @@
-import { $, make, btn } from './dom.mjs';
+import { $ } from './dom.mjs';
 import { call, run } from './api.mjs';
 import { app } from './app-state.mjs';
 import { render } from './router.mjs';
@@ -27,7 +27,6 @@ function updateFileState(id, target, file) {
   }
   app.current.agentFiles ??= {};
   app.current.agentFiles[target.path ?? app.current.root] = state;
-  indexTree();
 }
 
 function loadFile(id, file, target) {
@@ -58,7 +57,6 @@ function loadFile(id, file, target) {
 function showAgents(show) {
   agentsPage.hidden = !show;
   $('mwBody').hidden = show;
-  indexTree();
   $('mwMain').scrollTop = 0;
 }
 
@@ -139,31 +137,3 @@ $('agentsDiscard').onclick = () => {
   showAgents(false);
   next?.();
 };
-
-export function indexTree() {
-  const tree = $('mwAgentsSubmenu');
-  if (!tree) return;
-  tree.replaceChildren();
-  if (!app.current) return;
-
-  const stateLabel = { missing: '未创建', empty: '空文件', invalid: '不可读取' };
-  const addEntry = (label, projectPath) => {
-    const path = projectPath ?? app.current.root;
-    const state = app.current.agentFiles?.[path] ?? 'missing';
-    const rule = btn('', () => openAgents(projectPath));
-    rule.className = state === 'ok' ? 'mw-agent-doc' : 'mw-agent-doc is-empty';
-    if (state !== 'ok') rule.dataset.agentsState = state;
-    rule.title = path + '/AGENTS.md' + (state === 'ok' ? '' : ' · ' + stateLabel[state]);
-    const status = state === 'ok' ? '' : ' · ' + stateLabel[state];
-    rule.append(make('span', label), make('small', 'AGENTS.md' + status));
-    if (!agentsPage.hidden && agentsFile?.kind === 'agents' && agentsFile.projectPath === projectPath) rule.setAttribute('aria-current', 'true');
-    tree.append(rule);
-  };
-
-  if (app.current.root) addEntry('根目录');
-  for (const path of [...app.current.directories].filter(path => path !== app.current.root).sort((a, b) => a.localeCompare(b, 'zh-CN'))) {
-    const local = app.current.root && path.startsWith(app.current.root + '/');
-    const label = local ? path.slice(app.current.root.length + 1) : (path.split('/').at(-1) || path);
-    addEntry(label, path);
-  }
-}
