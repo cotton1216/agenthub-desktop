@@ -35,7 +35,12 @@ export async function runProjectSetScenario(ctx) {
   await click('#mwClose');
   await mwButton('Agents 列表');
   assert.match(await mwText(), /Agents 列表/);
-  assert.equal(await run("[...document.querySelectorAll('#mwMenu > button')].filter(b=>b.textContent==='Agents 列表').length"), 1);
+  assert.equal(await run("[...document.querySelectorAll('#mwMenu button')].filter(b=>b.textContent==='Agents 列表').length"), 1);
+  assert.equal(await run("document.querySelector('.mw-submenu-toggle').getAttribute('aria-expanded')"), 'true');
+  await click('.mw-submenu-toggle');
+  assert.equal(await run("document.querySelector('#mwAgentsSubmenu').hidden && document.querySelector('.mw-submenu-toggle').getAttribute('aria-expanded')==='false'"), true);
+  await click('.mw-submenu-toggle');
+  assert.equal(await run("!document.querySelector('#mwAgentsSubmenu').hidden && document.querySelector('.mw-submenu-toggle').getAttribute('aria-expanded')==='true'"), true);
   const submenu = await run("document.querySelector('#mwAgentsSubmenu').innerText");
   assert.match(submenu, /根目录\s*AGENTS\.md/);
   assert.match(submenu, /web\s*AGENTS\.md/);

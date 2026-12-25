@@ -21,6 +21,30 @@ const PAGES = [
   ['index', 'Agents 列表', showIndex],
 ];
 
+let agentsSubmenuOpen = (() => {
+  try { return localStorage.getItem('mw.agentsSubmenuOpen') !== '0'; }
+  catch { return true; }
+})();
+
+function syncAgentsSubmenu() {
+  const submenu = $('mwAgentsSubmenu');
+  const toggle = document.querySelector('.mw-submenu-toggle');
+  if (!submenu || !toggle) return;
+  submenu.hidden = !agentsSubmenuOpen;
+  const label = agentsSubmenuOpen ? '收起 AGENTS 子菜单' : '展开 AGENTS 子菜单';
+  toggle.setAttribute('aria-expanded', String(agentsSubmenuOpen));
+  toggle.setAttribute('aria-label', label);
+  toggle.title = label;
+  toggle.textContent = agentsSubmenuOpen ? '▾' : '▸';
+}
+
+function toggleAgentsSubmenu() {
+  agentsSubmenuOpen = !agentsSubmenuOpen;
+  try { localStorage.setItem('mw.agentsSubmenuOpen', agentsSubmenuOpen ? '1' : '0'); }
+  catch {}
+  syncAgentsSubmenu();
+}
+
 export async function refresh() {
   const spaces = await call('mwList');
   const select = $('mwSpaces');
@@ -63,21 +87,33 @@ function renderView() {
     return;
   }
   for (const [key, label] of PAGES) {
-    const button = btn(label, () => leaveAgents(() => {
+    const openPage = () => leaveAgents(() => {
       app.page = key;
       app.filter = null;
       app.selected = null;
       render();
-    }));
-    if (key === app.page) button.setAttribute('aria-current', 'true');
-    menu.append(button);
-    if (key === 'index') {
-      const submenu = make('div', '', 'mw-agents-submenu');
-      submenu.id = 'mwAgentsSubmenu';
-      menu.append(submenu);
+    });
+    if (key !== 'index') {
+      const button = btn(label, openPage);
+      if (key === app.page) button.setAttribute('aria-current', 'true');
+      menu.append(button);
+      continue;
     }
+    const group = make('div', '', 'mw-nav-group');
+    const row = make('div', '', 'mw-nav-row');
+    const button = btn(label, openPage);
+    if (key === app.page) button.setAttribute('aria-current', 'true');
+    const toggle = btn('', toggleAgentsSubmenu);
+    toggle.className = 'mw-submenu-toggle';
+    toggle.setAttribute('aria-controls', 'mwAgentsSubmenu');
+    row.append(button, toggle);
+    const submenu = make('div', '', 'mw-agents-submenu');
+    submenu.id = 'mwAgentsSubmenu';
+    group.append(row, submenu);
+    menu.append(group);
   }
   indexTree();
+  syncAgentsSubmenu();
   const head = make('div', '', 'bar');
   head.append(
     make('h1', app.current.name),

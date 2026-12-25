@@ -28,6 +28,23 @@
 }
 
 #mwMenu { margin-bottom: 16px; }
+.mw-nav-group { margin-top: 7px; }
+.mw-nav-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 32px;
+  gap: 4px;
+}
+.mw-nav-row > button { margin-top: 0; }
+.mw-submenu-toggle {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  padding: 0;
+  text-align: center;
+  color: #576581;
+  font-size: 12px;
+}
+.mw-submenu-toggle:hover { color: var(--blue); }
 .mw-agents-submenu {
   margin: 4px 0 10px 10px;
   padding-left: 8px;
