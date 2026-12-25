@@ -63,6 +63,12 @@ export async function runProjectSetScenario(ctx) {
   assert.equal(await run("getComputedStyle(document.querySelector('#mwAgentsSubmenu > button.is-empty')).borderStyle"), 'dashed');
   assert.equal(await run("document.querySelector('.mw-index-row button[data-agents-state=empty]') !== null"), true);
   assert.equal(await run("document.querySelector('.mw-index-root button[data-agents-root]') !== null && document.querySelector('.mw-index-root').innerText.includes('根目录')"), true);
+  const rowBackgrounds = () => run("[...document.querySelectorAll('.mw-index-row')].slice(0,2).map(row=>getComputedStyle(row).backgroundColor)");
+  const [firstRowBg, secondRowBg] = await rowBackgrounds();
+  assert.notEqual(firstRowBg, secondRowBg, 'Agents 列表行应有斑马线效果');
+  await ctx.hover('.mw-index-row:nth-child(2)');
+  assert.equal(await wait(async () => (await rowBackgrounds())[1] !== secondRowBg), true, '光标所在行高亮');
+  await ctx.moveMouse(1, 1);
   const statsText = () => run("document.querySelector('.mw-index-stats').innerText");
   assert.match(await statsText(), /扫描项目\s*2/);
   assert.match(await statsText(), /非空\s*0/);

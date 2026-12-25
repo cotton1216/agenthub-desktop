@@ -76,13 +76,27 @@ export async function createHarness() {
       });
     };
     const mwText = () => run("document.querySelector('#mwBody').innerText");
+    const moveMouse = async (x, y) => {
+      const id = ++counter;
+      await new Promise(resolve => {
+        pending.set(id, resolve);
+        ws.send(JSON.stringify({ id, method: 'Input.dispatchMouseEvent', params: { type: 'mouseMoved', x, y } }));
+      });
+    };
+    const hover = async selector => {
+      const point = await run(`(() => {
+        const box=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+        return {x:box.left+Math.min(30, box.width/2), y:box.top+box.height/2};
+      })()`);
+      await moveMouse(point.x, point.y);
+    };
 
     assert.equal(await run('typeof window.agentHub.create'), 'function');
     assert.equal(await run('typeof window.require'), 'undefined');
     assert.equal(await run("document.querySelector('#mwLayout').hidden"), false);
     await wait(() => run("typeof document.querySelector('#mwNew').onclick==='function'"));
 
-    Object.assign(context, { run, wait, text, stage, input, click, record, mwButton, mwFill, mwText });
+    Object.assign(context, { run, wait, text, stage, input, click, record, mwButton, mwFill, mwText, hover, moveMouse });
     return context;
   }
 
