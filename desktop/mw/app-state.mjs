@@ -5,6 +5,7 @@ export const app = {
   page: 'requests',
   chatThread: null,
   chatDrafts: new Map(),
+  agentSession: null,
   busy: false,
 };
 

@@ -37,7 +37,7 @@ npm ci
 npm run desktop
 ```
 
-首次启动 Electron 需要已安装对应版本的运行库。默认写入 `~/.agenthub`，可通过 `AGENTHUB_HOME` 使用独立样例目录；首次启动如检测到旧目录 `~/Library/Application Support/AgentHubDev` 会自动迁移，若新目录已有数据则保留新目录、不覆盖旧数据。这个界面不启动 HTTP 服务，不读取其他客户端会话。任务和流转记录保存在本机 SQLite；退出不会丢失。它使用独立的演练任务表，不与 Worker API 的调度任务混用。
+首次启动 Electron 需要已安装对应版本的运行库。默认写入 `~/.agenthub`，可通过 `AGENTHUB_HOME` 使用独立样例目录；首次启动如检测到旧目录 `~/Library/Application Support/AgentHubDev` 会自动迁移，若新目录已有数据则保留新目录、不覆盖旧数据。这个界面不启动 HTTP 服务，默认不读取其他客户端会话；只有在「Agent 会话」页显式开启 Codex 本地会话同步后，才会读取本机 Codex 会话文件。任务和流转记录保存在本机 SQLite；退出不会丢失。它使用独立的演练任务表，不与 Worker API 的调度任务混用。
 
 1. 新建演练，例如「核对两条模拟发布记录」。范围：只处理样例「A：已提供截图」「B：未提供截图」，不访问任何仓库或外部地址。验收标准：逐项列出 A、B 的状态，B 不得判为通过。
 2. 复制豆包任务卡，手工贴到**独立的豆包工作会话**；收到实际结果后，按顺序登记已转发并填写结论、证据。复制不会改变任务状态。
@@ -92,7 +92,7 @@ npm run desktop
 
 ## 需求驱动与本机项目索引
 
-在顶部栏右侧切换或新建项目集，当前项目集名称显示在左侧栏顶部。左侧导航提供「需求与交付」「会话」「任务看板」「WBS / WP」「Agent 团队」「规则索引」「Agents 列表」；「Agents 列表」为普通一级菜单，不设侧栏子菜单，页面内列出根目录及各已索引项目的 `AGENTS.md`；未创建、空文件或不可读取的 `AGENTS.md` 在页面行按钮上以暖色虚线和状态文字区分；页面顶部汇总扫描项目数、非空与空的数量并与标题、操作和刷新按钮放在同一行，滚动时该行保持固定，仅项目列表滚动；根目录与项目使用同一行样式，并带斑马线交替底色与悬停/聚焦行高亮。点击文件后在右侧主内容区查看和编辑，不打开弹窗。文件栏和工具栏固定，仅正文滚动；有未保存更改时，离开前须保存或明确放弃。项目集目录内按相对路径组织，其他目录归入「外部项目」。
+在顶部栏右侧切换或新建项目集，当前项目集名称显示在左侧栏顶部。左侧导航提供「需求与交付」「会话」「Agent 会话」「任务看板」「WBS / WP」「Agent 团队」「规则索引」「Agents 列表」；「Agents 列表」为普通一级菜单，不设侧栏子菜单，页面内列出根目录及各已索引项目的 `AGENTS.md`；未创建、空文件或不可读取的 `AGENTS.md` 在页面行按钮上以暖色虚线和状态文字区分；页面顶部汇总扫描项目数、非空与空的数量并与标题、操作和刷新按钮放在同一行，滚动时该行保持固定，仅项目列表滚动；根目录与项目使用同一行样式，并带斑马线交替底色与悬停/聚焦行高亮。点击文件后在右侧主内容区查看和编辑，不打开弹窗。文件栏和工具栏固定，仅正文滚动；有未保存更改时，离开前须保存或明确放弃。项目集目录内按相对路径组织，其他目录归入「外部项目」。
 
 左侧导航同时提供「规则索引」：自动扫描项目集根目录的 `index.md` 及 `index/` 下的 Markdown 文档（支持浅层子目录，跳过隐藏项、符号链接、非 Markdown 与常见依赖/构建目录），列表行与 Agents 列表共用同一索引页组件（路径、打开按钮、Markdown/状态标签依次排列），空文件与不可读取使用暖色虚线按钮和状态标签；点击后在右侧同一编辑器查看和保存；保存同样执行 256 KiB 上限、符号链接拒绝和外部修改冲突保护。
 
@@ -128,12 +128,21 @@ npm run desktop
 当前只有本机数据库与 loopback API；不含账户同步、手机端、远端推送或自动重试策略。
 
 
+## Agent 会话（Codex 本地会话同步）
+
+左侧「Agent 会话」提供 Hub 内的只读 Agent 会话列表与对话详情，第一版只接入 Codex 本地会话文件。同步**默认关闭**，需要在页面中显式点击「启用 Codex 同步」后才会读取本机会话文件，可随时「关闭同步」或输入「清空」删除已同步数据；关闭后保留的历史记录仍可查看，清空会同时关闭同步。
+
+- 会话目录依次取 `AGENTHUB_CODEX_SESSIONS`、`$CODEX_HOME/sessions`、`~/.codex/sessions`；不修改 Codex 原始文件。
+- 每次最多读取最近 30 个 `.jsonl` 文件（按文件更新时间倒序，跳过隐藏项、符号链接和超过 20 MB 的单文件）；未变化的文件按修改时间与大小跳过。
+- 只同步 `user` 与 `assistant` 文本消息，跳过系统/开发者指令、推理内容与工具调用；常见 Bearer、`sk-`、GitHub、Slack 令牌和 URL/键值形式的密码会替换为 `[已隐藏]`。单条消息最多保留 20000 字符，每个会话最多保留最近 400 条消息。
+- 数据保存在本机 Hub SQLite（`mw_agent_session`、`mw_agent_message`、`mw_setting`）；会话详情只读，不提供编辑或回写 Codex 的入口。
+
 ## 桌面界面结构
 
 - `desktop/mw/`：项目集工作台的前端源码，按职责拆分。`main.mjs` 只做启动与全局切换，`shell.mjs` 负责应用壳与导航，`app-state.mjs`、`api.mjs`、`dialog.mjs`、`agents.mjs`、`chat.mjs` 分别承载共享状态、接口调用、弹窗、AGENTS 编辑器和点对点会话。
-- `desktop/mw/pages/`：每个导航页一个模块（需求与交付、会话、任务看板、WBS / WP、Agent 团队、Agents 列表、规则索引）。
+- `desktop/mw/pages/`：每个导航页一个模块（需求与交付、会话、Agent 会话、任务看板、WBS / WP、Agent 团队、Agents 列表、规则索引）。
 - `desktop/mw/components/`：可复用的会话组件：`thread-list.mjs`（会话列表与线程切换）、`thread-composer.mjs`（输入框、提交状态与发送）、`mention-picker.mjs`（@ 提及选择与已选标签）、`thread-messages.mjs`（消息记录、翻页加载与复制转发）。
 - `desktop/styles/`：`tokens.css` 放设计变量，`base.css` 放基础元素，`components.css` 放通用组件，`layout.css` 放应用外壳，`pages/` 放各页面样式。
 - 源码由 esbuild 打包到 `desktop/generated/mw.js`，`desktop/index.html` 只引用生成物；改动 `desktop/mw/` 后运行 `npm run build:app` 或直接 `npm run desktop`。
-- `src/mw.mjs` 只负责组装 `openMw`，后端领域逻辑在 `src/mw/`：`database.mjs` 建表、`context.mjs` 提供共享查询与校验，`spaces.mjs`、`sessions.mjs`、`requirements.mjs`、`work.mjs`、`threads.mjs`、`messages.mjs` 各自负责一类业务。
+- `src/mw.mjs` 只负责组装 `openMw`，后端领域逻辑在 `src/mw/`：`database.mjs` 建表、`context.mjs` 提供共享查询与校验，`spaces.mjs`、`sessions.mjs`、`requirements.mjs`、`work.mjs`、`threads.mjs`、`messages.mjs`、`agent-sessions.mjs` 各自负责一类业务；`src/codex-sessions.mjs` 负责 Codex 会话文件枚举、解析、脱敏与上限控制。
 - `checks/desktop-smoke.mjs` 只做场景编排；`checks/smoke/harness.mjs` 管 Electron 与 CDP，`checks/smoke/scenario-*.mjs` 按项目集、需求闭环、会话、演练和真实豆包联调拆分。

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { once } from 'node:events';
@@ -8,12 +8,24 @@ import electron from 'electron';
 
 export async function createHarness() {
   const home = await mkdtemp(join(tmpdir(), 'agenthub-desktop-test-'));
+  const codexSessions = join(home, 'codex-sessions-fixture');
+  await mkdir(join(codexSessions, '2026', '12', '25'), { recursive: true });
+  const line = (timestamp, payload, type = 'response_item') => JSON.stringify({ timestamp, type, payload });
+  await writeFile(join(codexSessions, '2026', '12', '25', 'rollout-smoke-session.jsonl'), [
+    line('2026-12-25T10:00:00.000Z', { id: 'smoke-session-1', session_id: 'smoke-session-1', timestamp: '2026-12-25T10:00:00.000Z', cwd: '/tmp/fake-project', originator: 'codex_cli_rs', cli_version: '0.1.0', model_provider: 'openai' }, 'session_meta'),
+    line('2026-12-25T10:00:01.000Z', { type: 'message', role: 'developer', content: [{ type: 'input_text', text: '开发系统指令不应同步' }] }),
+    line('2026-12-25T10:00:02.000Z', { type: 'message', role: 'user', content: [{ type: 'input_text', text: '冒烟样例：核对虚构记录。' }] }),
+    line('2026-12-25T10:00:03.000Z', { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '冒烟样例：已完成核对，令牌 Bearer smoke-secret-token-1234567890 已隐藏。' }] }),
+    line('2026-12-25T10:00:04.000Z', { type: 'reasoning', summary: [] }),
+    line('2026-12-25T10:00:05.000Z', { type: 'custom_tool_call', name: 'shell', input: 'echo tool-secret' }),
+    line('2026-12-25T10:00:06.000Z', { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '补充结论：会话只读。' }] }),
+  ].join('\n') + '\n');
   const app = spawn(electron, ['--remote-debugging-port=0', '.'], {
-    env: { ...process.env, AGENTHUB_HOME: home },
+    env: { ...process.env, AGENTHUB_HOME: home, AGENTHUB_CODEX_SESSIONS: codexSessions },
     stdio: ['ignore', 'ignore', 'inherit'],
   });
   let ws;
-  const context = { home, daemon: null };
+  const context = { home, daemon: null, codexSessions };
 
   async function wait(check) {
     for (let i = 0; i < (process.argv.includes('--live-doubao') ? 1900 : 100); i++) {

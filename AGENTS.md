@@ -34,11 +34,11 @@ npm run build:editor     # 只打包 markdown-editor → desktop/generated/markd
 
 - `desktop/main.mjs`：Electron 主进程、窗口、IPC 注册；仅暴露白名单操作到 `desktop/preload.cjs`。
 - `desktop/mw/`：项目集工作台前端源码。`main.mjs` 启动，`shell.mjs` 应用壳和侧栏导航，`app-state.mjs` 共享状态，`api.mjs` 调 preload 接口，`router.mjs` 负责页面切换，`dialog.mjs` 弹窗，`agents.mjs` AGENTS.md 编辑器与文件状态，`chat.mjs` 点对点会话，`space-actions.mjs` 项目集级动作（刷新、加载等），`dom.mjs` / `constants.mjs` 放通用 DOM helper 与常量。
-- `desktop/mw/pages/`：一个导航页一个模块（`requests`、`conversations`、`board`、`plan`、`team`、`index`、`rules`），页面内不要再复制共享状态或全局导航逻辑。
+- `desktop/mw/pages/`：一个导航页一个模块（`requests`、`conversations`、`agent-sessions`、`board`、`plan`、`team`、`index`、`rules`），页面内不要再复制共享状态或全局导航逻辑。
 - `desktop/mw/components/`：可复用会话组件（`thread-list`、`thread-composer`、`mention-picker`、`thread-messages`）、共享索引页组件 `index-list`（Agents 列表与规则索引共用头部、统计、文档按钮和行结构）以及 `desktop/components/markdown-editor.*`。
 - `desktop/styles/`：`tokens.css` 设计变量，`base.css` 基础元素，`components.css` 通用组件，`layout.css` 外壳布局，`pages/` 各页面样式；新增样式放进对应层级，避免堆在 `index.html` 内联样式里。
 - `desktop/index.html`：只保留页面骨架和脚本入口，动态内容由 `desktop/mw/` 渲染。
-- `src/`：本机服务与领域逻辑。`daemon.mjs` 入口，`store.mjs`、`manual.mjs`、`doubao.mjs`、`data-home.mjs`（默认数据目录与旧目录迁移）、`project-root.mjs`、`project-index.mjs` 为支撑模块；`src/mw.mjs` 只做 `openMw` 组装，`src/mw/` 按领域拆分：`database.mjs` 建表、`context.mjs` 共享查询/校验、`spaces.mjs` 项目集与索引、`sessions.mjs` 会话、`requirements.mjs` 需求与拆解、`work.mjs` 派发/交接/验收、`threads.mjs` 线程、`messages.mjs` 消息与收件箱。
+- `src/`：本机服务与领域逻辑。`daemon.mjs` 入口，`store.mjs`、`manual.mjs`、`doubao.mjs`、`data-home.mjs`（默认数据目录与旧目录迁移）、`project-root.mjs`、`project-index.mjs`、`codex-sessions.mjs`（Codex 会话枚举、解析与脱敏）为支撑模块；`src/mw.mjs` 只做 `openMw` 组装，`src/mw/` 按领域拆分：`database.mjs` 建表、`context.mjs` 共享查询/校验、`spaces.mjs` 项目集与索引、`sessions.mjs` 会话、`requirements.mjs` 需求与拆解、`work.mjs` 派发/交接/验收、`threads.mjs` 线程、`messages.mjs` 消息与收件箱、`agent-sessions.mjs` Agent 会话同步设置与只读存取。
 - `test/`：Node 测试，一个领域/模块一组测试，使用隔离临时目录；`checks/`：桌面冒烟。`checks/desktop-smoke.mjs` 只做场景编排，`checks/smoke/harness.mjs` 管 Electron/CDP 与公共 helper，`checks/smoke/scenario-*.mjs` 按项目集、需求闭环、会话、演练、真实豆包联调拆分。
 
 新增功能时先想清楚属于哪个层级：后端领域逻辑进 `src/mw/` 对应模块并补 `test/`；前端页面逻辑进 `desktop/mw/pages/`，跨页复用的放 `desktop/mw/components/` 或 `desktop/mw/` 共享模块；对应样式放 `desktop/styles/pages/` 或 `components.css`。
@@ -64,11 +64,12 @@ npm run build:editor     # 只打包 markdown-editor → desktop/generated/markd
 - 职责链：项目总调度拆解需求并派发；Agent 管理会话在 Agent 内协调/派发；工作会话执行并上报；WP 验收权归派发时指定的 manager（只能是总调度或管理会话）。`/mw/assign` 可传 `manager` 显式指定验收负责人，默认调用者。
 - 交接只切换 WP 当前 owner：任何角色只要是当前 owner 就可发起 `offer`，目标会话可 `accept` 或 `return`；交接不自动改 manager、不自动改变其他 WP。`assign` 仅总调度/管理会话可执行，`approve`/`rework` 仅 WP manager 可执行。
 - 上报路径：Worker 可向同 Agent 管理会话或当前 WP 负责人（总调度/管理会话）上报阶段进度；Worker 之间不能直接消息；总调度与管理会话可对话全部会话。拓扑页顶部固定展示项目总调度，下方按 Agent 分组展示管理会话与工作会话；`.mw-team` 只统计 Agent 分组。
-- 数据库变更需兼容旧库：`mw_session.kind` 检查约束、`mw_wp.manager` 列与 `mw_invite.sessions` 列通过 `database.mjs` 的迁移补齐；旧 WP 无 manager 时仍回退到首次 `assign` 事件 actor。
+- 数据库变更需兼容旧库：`mw_session.kind` 检查约束、`mw_wp.manager` 列与 `mw_invite.sessions` 列通过 `database.mjs` 的迁移补齐；旧 WP 无 manager 时仍回退到首次 `assign` 事件 actor；Agent 会话同步表（`mw_setting`、`mw_agent_session`、`mw_agent_message`）使用 `CREATE TABLE IF NOT EXISTS` 兼容旧库。
 
 ## 项目集与后端行为约束
 
 - 项目集 `root` 是项目集根目录；`mw_directory` 中不得出现根目录自身，读取、扫描、查询和渲染都要过滤。
+- Agent 会话同步（Codex 本地文件）默认关闭，只能由用户显式开启；不要自动在启动、后台服务或测试中读取真实 `~/.codex/sessions`。同步只保留 `user`/`assistant` 文本、跳过系统/推理/工具调用并做脱敏，测试用 `AGENTHUB_CODEX_SESSIONS` 指向临时虚构 JSONL；限制最近 30 个文件与单文件 20 MB，且不修改 Codex 原文件。
 - 本机接口只监听 loopback，遵循 `AGENTHUB_HOME`；凭据仅存本机开发配置，不写入任务、聊天、仓库、日志或命令参数。
 - 派发、交接、验收、需求拆解、对话、上报只做真实状态记录；界面保存成功不代表对方客户端已读或已执行。不要伪造自动唤醒、自动接收或自动执行业务。
 - 任何会读取/写入用户目录或文件的接口都要校验路径、符号链接、大小限制（`AGENTS.md` 读取/保存上限 256 KiB）并给出明确错误提示。

@@ -7,6 +7,7 @@ import { setRenderer, render } from './router.mjs';
 import { leaveAgents } from './agents.mjs';
 import { requirements } from './pages/requirements.mjs';
 import { conversations } from './pages/conversations.mjs';
+import { agentSessionsPage } from './pages/agent-sessions.mjs';
 import { board } from './pages/board.mjs';
 import { plan } from './pages/plan.mjs';
 import { graph } from './pages/team.mjs';
@@ -16,6 +17,7 @@ import { rulesPage } from './pages/rules.mjs';
 const PAGES = [
   ['requests', '需求与交付', requirements],
   ['conversations', '会话', conversations],
+  ['agentSessions', 'Agent 会话', agentSessionsPage],
   ['board', '任务看板', board],
   ['plan', 'WBS / WP', plan],
   ['team', 'Agent 团队', graph],
