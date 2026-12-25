@@ -136,9 +136,9 @@ ain
 ### GitHub 云端自动打包（推荐）
 
 - **手动触发**：仓库 GitHub 页面 → `Actions` → 左侧「桌面安装包构建」→ `Run workflow`（选择 `main`）。这样不会每次 push 都消耗私有库 macOS 10 倍计费分钟。
-- **打 tag 自动打包并发布 Release**：本地打 `v*` 标签并推送（如 `git tag v0.1.0 && git push origin v0.1.0`），流水线会自动并行执行：
-  - `macos-latest`：先跑 `npm test` 门禁和 `npm run build`，再构建 **Apple Silicon（arm64）+ Intel（x64）** 的 `.dmg` 与 `.zip`（产物名 `AgentHub-0.1.0-mac-arm64.dmg`、`AgentHub-0.1.0-mac-x64.dmg` 等）；
-  - `windows-latest`：构建 **Windows x64** 的 NSIS 安装包 `.exe`（产物名 `AgentHub-Setup-0.1.0-win-x64.exe`，向导式安装、可自定义安装目录、自动建桌面快捷方式）。
+- **打 tag 自动打包并发布 Release**：本地打 `v*` 标签并推送（如 `git tag v0.1.1 && git push origin v0.1.1`），流水线会自动并行执行：
+  - `macos-latest`：先跑全量 `npm test` 单测门禁和 `npm run build`，再构建 **Apple Silicon（arm64）+ Intel（x64）** 的 `.dmg` 与 `.zip`（产物名 `AgentHub-0.1.1-mac-arm64.dmg`、`AgentHub-0.1.1-mac-x64.dmg` 等）；
+  - `windows-latest`：先跑跨平台打包配置单测门禁（仓库部分旧领域单测依赖 POSIX 路径与文件锁行为，暂不在 Windows 门禁执行），再构建 **Windows x64** 的 NSIS 安装包 `.exe`（产物名 `AgentHub-Setup-0.1.1-win-x64.exe`，向导式安装、可自定义安装目录、自动建桌面快捷方式）。
 - **产物获取**：手动触发时在对应 workflow 运行页底部 `Artifacts` 下载（保留 30 天）；打 `v*` tag 触发时，全平台构建成功后会自动创建同名 GitHub Release 并把所有 `.dmg` / `.zip` / `.exe` 上传为 Release 附件。
 - **未签名说明**：当前默认产出未签名测试包（`CSC_IDENTITY_AUTO_DISCOVERY=false`、`notarize: false`）。Mac 首次打开请右键应用选「打开」或在「系统设置 → 隐私与安全性」点「仍要打开」；Windows 若弹 SmartScreen 蓝色提示点「仍要运行」即可。后续要正式免提示分发，可在仓库 Settings → Secrets and variables → Actions 配入 Apple Developer ID 证书（`CSC_LINK`/`CSC_KEY_PASSWORD` 与公证参数）并调整 workflow 签名步骤。
 - **数据目录**：安装包运行后数据默认仍写入用户目录 `~/.agenthub`（Windows 为 `C:\Users\<用户>\.agenthub`），不会写入只读的 `.app` / 安装目录，也不会打包源码仓库数据。

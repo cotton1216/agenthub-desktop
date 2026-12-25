@@ -41,4 +41,6 @@ test('GitHub Actions 双平台 workflow 配置存在且覆盖 mac/win 与手动�
   assert.match(wf, /--win --x64/);
   assert.match(wf, /CSC_IDENTITY_AUTO_DISCOVERY: 'false'/, '默认产出未签名测试包，避免 runner 无证书时失败');
   assert.match(wf, /npm ci/);
+  assert.match(wf, /node --test test\/desktop-packaging-config\.test\.mjs/, 'Windows 门禁须运行跨平台打包配置单测');
+  assert.match(wf, /if: matrix\.platform == 'win'/, '打包配置单测须绑定 win 矩阵分支');
 });
