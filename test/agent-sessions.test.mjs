@@ -245,3 +245,22 @@ test('本地会话搜索与筛选查询只读 SQLite，支持正文摘要与特�
     assert.equal(db.setAgentAutoSync({ intervalMs: 0 }).autoSyncMs, 0);
     assert.throws(() => db.setAgentAutoSync({ intervalMs: 12345 }), /无效的自动更新间隔/);
 });
+
+test('同步 Codex 图片进 mw_agent_message.meta.images，且本地去重不受影响', t => {
+  const { codexDir, db } = setup(t);
+  const pngData = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAUAAAAC0CAIAAABqhmJGAAACcUlEQVR42u3TQQ2AQAxFwdXCCRFYwApKkIAhnHAiOFhEkNB2Mz9PQdNp83pKKlpzAglgSQBLAlgCWFJBwNfTJSUMYAlgSQBLAlgCGGAJYEkASwJYAlgSwJIAlgAGWAJYEsCSAJYABlgCWBLAkgCWAJYEsCSAJYABlgCWBLAkgCWAJQEsCWBJAEsASwJYEsASwABLAEsCWBLAEsCSAJYEsAQwwBLAkgCWBLAEMMDSCIC7maUcwGYAmxnAZgawGcAAmwFsZgCbGcBmAJsZwGYGsBnAAJsBbGYAmxnAZgADbAawmQFsZn8AnvZNUX38iftYFBXAAhhggAEWwAJYAAtggAEGGGCAAQZYAAtgASyAAQYYYIABBhhgASyAAQYYYIABBhhgASyABbAABhhggAEGGGCABbAAFsACGGCAAQYYYIABFsACGGCAAQYYYIABFsACWAALYIABBhhggAEGWAALYAEsgAEGGGCQAAYJYAEsgAEGGGCAAQYYYAEsgAWwAAYYYIABBhhggAWwAAYYYIABBhhggAWwABbAAhhggAEGGGCAARbAAlgAC2CAAQYYYIABBlgAC2CAAQYYYIABBlgAC2ABLIABBhhggAEGGGABLIAFsAAGGGCAAQYYYIAFsAAGGGCAAQYYYIAFsAAWwAIYYIABBhhggAEWwAJYAAtggAEGWAALYAEsgAEGGGCAAQYYYAEsgAWwAAYYYIABBtjMAgawGcBmBrCZAWwGMMBmAJsZwGYGsBnAZgawmQFsBjDAZgCbGcBmBrAZwACbAWxmAJsZwGYAmxnAZgawGcAAm40HWFKVAJYAlgSwJIAlgCWl7wV5OBKydszZngAAAABJRU5ErkJggg==';
+  writeSession(codexDir, {
+    extra: [line('2026-12-25T10:00:05.000Z', { type: 'message', role: 'user', content: [{ type: 'input_text', text: '带图提问' }, { type: 'input_image', image_url: pngData }] })],
+  });
+  db.setAgentSync({ enabled: true });
+  const res = db.syncAgentSessions();
+  assert.equal(res.sync.synced >= 1, true);
+  const sess = db.agentSessions().sessions.find(s => s.external_id === 'fake-session-1');
+  const detail = db.agentSession({ id: sess.id });
+  const imgMsg = detail.messages.find(m => m.body === '带图提问');
+  assert.ok(imgMsg?.meta?.images?.length === 1, 'meta.images 持久化并正确反序列化');
+  assert.ok(imgMsg.meta.images[0].src.startsWith('data:image/png;base64,'));
+  const again = db.syncAgentSessions();
+  assert.equal(again.sync.synced, 0, '二次同步跳过未变化文件不重复插入');
+  assert.equal(db.agentSession({ id: sess.id }).messages.filter(m => m.body === '带图提问').length, 1);
+});

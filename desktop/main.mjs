@@ -17,6 +17,7 @@ import { createAgentHandoff } from '../src/agent-handoff.mjs';
 import { createA2aServer } from '../src/a2a-server.mjs';
 import { createA2aClient } from '../src/a2a-client.mjs';
 import { createAgentLogoCache } from '../src/agent-logo-cache.mjs';
+import { createAgentImageCache } from '../src/agent-image-cache.mjs';
 import { listCliSessions } from '../src/cli-sessions.mjs';
 import { openManual } from '../src/manual.mjs';
 import { doubaoPrompt, findDoubao, runDoubao } from '../src/doubao.mjs';
@@ -39,6 +40,7 @@ let agentHandoff;
 let a2aServer;
 let a2aClient;
 let logoCache;
+let imageCache;
 let activeRun;
 let quitAfterStop = false;
 
@@ -57,6 +59,7 @@ else {
     const notifySessionsChanged=(reason='update',extra={})=>{try{if(win&&!win.isDestroyed())win.webContents.send('mw-agent-sessions-changed',{at:Date.now(),reason,...extra});}catch{}};
     const startCodexWatcher=()=>{try{const enabled=mw.agentSessions().enabled;if(enabled)codexWatcher?.start(mw.agentSessions().directory);else codexWatcher?.stop();}catch{}};
     logoCache=createAgentLogoCache({dataDir:home});
+    imageCache=createAgentImageCache({dataDir:home,resolveSessionCwd:id=>{try{return mw.agentSession({id})?.session?.cwd||null;}catch{return null;}}});
     a2aClient=createA2aClient({});
     agentChat=createAgentSessionChat({
       mw,
@@ -249,6 +252,7 @@ else {
         const r=await logoCache.getLogo({type:data?.type||'other',url:data?.url||''});
         return r;
       },
+      mwAgentSessionImage:data=>imageCache.load({src:data?.src||'',sessionId:data?.sessionId||''}),
       mwA2aAgents:async data=>{
         const action=data?.action||'list';
         if(action==='list')return{agents:mw.listA2aAgents(),server:a2aServer?.info()||{running:false},card:a2aServer?.card()||null};

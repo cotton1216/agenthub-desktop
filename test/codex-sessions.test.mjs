@@ -145,3 +145,25 @@ test('读取 Codex 置顶状态：只读 is_pinned，缺列或缺库安全回退
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+test('解析 Codex 图片附件：input_image 保留为 meta.images（魔数校验），纯图片消息不丢弃且拒绝伪造图片', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'codex-img-'));
+  try {
+    const file = join(folder, 'rollout-img.jsonl');
+    const good = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAUAAAAC0CAIAAABqhmJGAAACcUlEQVR42u3TQQ2AQAxFwdXCCRFYwApKkIAhnHAiOFhEkNB2Mz9PQdNp83pKKlpzAglgSQBLAlgCWFJBwNfTJSUMYAlgSQBLAlgCGGAJYEkASwJYAlgSwJIAlgAGWAJYEsCSAJYABlgCWBLAkgCWAJYEsCSAJYABlgCWBLAkgCWAJQEsCWBJAEsASwJYEsASwABLAEsCWBLAEsCSAJYEsAQwwBLAkgCWBLAEMMDSCIC7maUcwGYAmxnAZgawGcAAmwFsZgCbGcBmAJsZwGYGsBnAAJsBbGYAmxnAZgADbAawmQFsZn8AnvZNUX38iftYFBXAAhhggAEWwAJYAAtggAEGGGCAAQZYAAtgASyAAQYYYIABBhhgASyAAQYYYIABBhhgASyABbAABhhggAEGGGCABbAAFsACGGCAAQYYYIABFsACGGCAAQYYYIABFsACWAALYIABBhhggAEGWAALYAEsgAEGGGCQAAYJYAEsgAEGGGCAAQYYYAEsgAWwAAYYYIABBhhggAWwAAYYYIABBhhggAWwABbAAhhggAEGGGCAARbAAlgAC2CAAQYYYIABBlgAC2CAAQYYYIABBlgAC2ABLIABBhhggAEGGGABLIAFsAAGGGCAAQYYYIAFsAAGGGCAAQYYYIAFsAAWwAIYYIABBhhggAEWwAJYAAtggAEGWAALYAEsgAEGGGCAAQYYYAEsgAWwAAYYYIABBtjMAgawGcBmBrCZAWwGMMBmAJsZwGYGsBnAZgawmQFsBjDAZgCbGcBmBrAZwACbAWxmAJsZwGYAmxnAZgawGcAAm40HWFKVAJYAlgSwJIAlgCWl7wV5OBKydszZngAAAABJRU5ErkJggg==';
+    const fake = 'data:image/png;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==';
+    writeJsonl(file, [
+      { timestamp: '2026-12-25T11:00:00.000Z', type: 'session_meta', payload: { id: 'img-sess-1', cwd: '/tmp/fake-project' } },
+      { timestamp: '2026-12-25T11:00:01.000Z', type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '请看我贴的图' }, { type: 'input_image', image_url: good }, { type: 'input_image', image_url: fake }, { type: 'input_image', image_url: 'https://example.com/a.png' }] } },
+      { timestamp: '2026-12-25T11:00:02.000Z', type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_image', image_url: good }] } },
+    ]);
+    const parsed = parseCodexSessionFile(file);
+    assert.equal(parsed.messages.length, 2);
+    assert.equal(parsed.messages[0].text, '请看我贴的图');
+    assert.equal(parsed.messages[0].meta.images.length, 1, '非 data 或魔数伪造的 input_image 被过滤');
+    assert.ok(parsed.messages[0].meta.images[0].src.startsWith('data:image/png;base64,'));
+    assert.equal(parsed.messages[1].meta.images.length, 1, '纯图片消息也保留入库');
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});

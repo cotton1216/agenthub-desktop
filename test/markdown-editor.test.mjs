@@ -56,5 +56,8 @@ test('会话消息富文本保留换行，同时禁用活动链接、图片与�
   assert.match(html,/&lt;script&gt;/);
   assert.match(html,/markdown-preview-link/);
   assert.match(html,/图片：图/);
+  assert.match(html,/mw-md-image-slot/);
+  assert.match(html,/data-image-src="https:\/\/example\.com\/p\.png"/);
   assert.doesNotMatch(html,/<(?:a|img|script)\b/);
+  assert.doesNotMatch(renderMarkdownPreview('![图](https://example.com/p.png)'),/mw-md-image-slot/);
 });

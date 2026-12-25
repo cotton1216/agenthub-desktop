@@ -693,6 +693,42 @@ async function runAgentSessionsPage(ctx) {
   await run("document.querySelector('.mw-agent-type-tab[data-agent-type=all]').click()");
   await wait(() => run("document.querySelectorAll('.mw-agent-session-row').length >= 3"));
 
+  // 会话图片显示：input_image 同步保留为 meta.images 画廊 + Markdown 本地路径图片经安全加载器转 data: 显示 + 点击放大
+  {
+    const sampleB64 = 'iVBORw0KGgoAAAANSUhEUgAAAUAAAAC0CAIAAABqhmJGAAACcUlEQVR42u3TQQ2AQAxFwdXCCRFYwApKkIAhnHAiOFhEkNB2Mz9PQdNp83pKKlpzAglgSQBLAlgCWFJBwNfTJSUMYAlgSQBLAlgCGGAJYEkASwJYAlgSwJIAlgAGWAJYEsCSAJYABlgCWBLAkgCWAJYEsCSAJYABlgCWBLAkgCWAJQEsCWBJAEsASwJYEsASwABLAEsCWBLAEsCSAJYEsAQwwBLAkgCWBLAEMMDSCIC7maUcwGYAmxnAZgawGcAAmwFsZgCbGcBmAJsZwGYGsBnAAJsBbGYAmxnAZgADbAawmQFsZn8AnvZNUX38iftYFBXAAhhggAEWwAJYAAtggAEGGGCAAQZYAAtgASyAAQYYYIABBhhgASyAAQYYYIABBhhgASyABbAABhhggAEGGGCABbAAFsACGGCAAQYYYIABFsACGGCAAQYYYIABFsACWAALYIABBhhggAEGWAALYAEsgAEGGGCQAAYJYAEsgAEGGGCAAQYYYAEsgAWwAAYYYIABBhhggAWwAAYYYIABBhhggAWwABbAAhhggAEGGGCAARbAAlgAC2CAAQYYYIABBlgAC2CAAQYYYIABBlgAC2ABLIABBhhggAEGGGABLIAFsAAGGGCAAQYYYIAFsAAGGGCAAQYYYIAFsAAWwAIYYIABBhhggAEWwAJYAAtggAEGWAALYAEsgAEGGGCAAQYYYAEsgAWwAAYYYIABBtjMAgawGcBmBrCZAWwGMMBmAJsZwGYGsBnAZgawmQFsBjDAZgCbGcBmBrAZwACbAWxmAJsZwGYAmxnAZgawGcAAm40HWFKVAJYAlgSwJIAlgCWl7wV5OBKydszZngAAAABJRU5ErkJggg==';
+    const sampleDir = join(ctx.home, 'sample-shots');
+    await mkdir(sampleDir, { recursive: true });
+    const localPng = join(sampleDir, 'ui-check.png');
+    await writeFile(localPng, Buffer.from(sampleB64, 'base64'));
+    const l = (ts, payload, type = 'response_item') => JSON.stringify({ timestamp: ts, type, payload });
+    const imgRollout = join(ctx.home, 'codex-home-fixture', 'sessions', '2026', '12', '25', 'rollout-smoke-img.jsonl');
+    const dataUrl = 'data:image/png;base64,' + sampleB64;
+    await writeFile(imgRollout, [
+      l('2026-12-25T11:00:00.000Z', { id: 'smoke-img-session', session_id: 'smoke-img-session', timestamp: '2026-12-25T11:00:00.000Z', cwd: sampleDir, originator: 'codex_cli_rs' }, 'session_meta'),
+      l('2026-12-25T11:00:01.000Z', { id: 'msg-img-u1', type: 'message', role: 'user', content: [{ type: 'input_text', text: '请核对这张界面截图附件' }, { type: 'input_image', image_url: dataUrl }] }),
+      l('2026-12-25T11:00:02.000Z', { id: 'msg-img-a1', type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '收到，Markdown 引用本地图片：\n\n![界面验收截图](' + localPng + ')\n\n![不存在的临时图](' + join(sampleDir, 'deleted-tmp.png') + ')' }] }),
+    ].join('\n') + '\n');
+    await run("window.agentHub.mwAgentSessionsSync().then(r=>r.data)");
+    await run("document.querySelector('.mw-agent-type-tab[data-agent-type=codex]').click()");
+    await wait(() => run("[...document.querySelectorAll('.mw-agent-session-row')].some(r => r.innerText.includes('请核对这张界面截图'))"), true);
+    await run("[...document.querySelectorAll('.mw-agent-session-row')].find(r => r.innerText.includes('请核对这张界面截图'))?.click()");
+    await wait(() => run("document.querySelector('.mw-message-image-gallery .mw-md-image') !== null"), true);
+    await wait(() => run("[...document.querySelectorAll('.mw-agent-message-body img.mw-md-image')].some(im => im.src.startsWith('data:image/png;base64,') && im.complete && im.naturalWidth > 0)"), true);
+    await wait(() => run("document.querySelectorAll('.mw-md-image-error').length === 1"), true);
+    assert.equal(await run("[...document.querySelectorAll('.mw-agent-message')].some(el => el.innerText.includes('<image'))"), false, '消息正文不残留原始 <image> 标签');
+    assert.equal(await run("document.querySelectorAll('.mw-agent-message button, .mw-agent-message input, .mw-agent-message textarea').length"), 0, '带图消息卡内仍无原生按钮/输入框');
+    assert.equal(await run("[...document.querySelectorAll('.mw-message-image-gallery .mw-md-image')][0]?.naturalWidth || 0"), 320, '画廊图片真实解码宽度 320');
+    if (ctx.screenshot) {
+      await run("document.querySelector('.mw-message-image-gallery')?.scrollIntoView({ block: 'center' })");
+      await ctx.screenshot('docs/修复记录/assets/20261225-session-image-display.png');
+      await run("document.querySelector('.mw-message-image-gallery .mw-md-image')?.click()");
+      await wait(() => run("document.querySelector('dialog.mw-image-lightbox[open]') !== null"), true);
+      await ctx.screenshot('docs/修复记录/assets/20261225-session-image-lightbox.png');
+      await run("document.querySelector('dialog.mw-image-lightbox .mw-image-lightbox-close')?.click()");
+      assert.equal(await run("document.querySelector('dialog.mw-image-lightbox') === null"), true, '关闭大图弹窗后 dialog 节点移除');
+    }
+  }
+
   // 同步摘要与状态进入消息列表而不是顶部瞬时横幅
   assert.doesNotMatch(await run("document.querySelector('#mwStatus').textContent || ''"), /已同步 \d+ 个会话/);
   await mwButton('消息');

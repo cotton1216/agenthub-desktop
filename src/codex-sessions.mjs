@@ -1,4 +1,5 @@
 import { existsSync, lstatSync, realpathSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { parseDataImageUrl } from './image-safety.mjs';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -196,6 +197,21 @@ function messageText(payload) {
     .trim();
 }
 
+const MAX_CODEX_IMAGES_PER_MESSAGE = 4;
+
+function messageImages(payload) {
+  if (!Array.isArray(payload?.content)) return [];
+  const images = [];
+  for (const block of payload.content) {
+    if (!block || block.type !== 'input_image') continue;
+    const parsed = parseDataImageUrl(block.image_url);
+    if (!parsed) continue;
+    images.push({ src: parsed.dataUrl, mime: parsed.mime });
+    if (images.length >= MAX_CODEX_IMAGES_PER_MESSAGE) break;
+  }
+  return images;
+}
+
 function titleFrom(messages, fallback) {
   const first = messages.find(message => message.role === 'user') ?? messages[0];
   const flat = first?.text?.replace(/\s+/g, ' ').trim();
@@ -236,11 +252,16 @@ export function parseCodexSessionFile(file, { size, mtime } = {}) {
     const role = record.payload.role;
     if (role !== 'user' && role !== 'assistant') continue;
     const rawText = messageText(record.payload);
-    if (!rawText) continue;
+    const images = messageImages(record.payload);
+    if (!rawText && !images.length) continue;
     let text = redactSecrets(rawText);
     if (text.length > MAX_CODEX_BODY_CHARS) text = text.slice(0, MAX_CODEX_BODY_CHARS) + '\n…（内容过长，已截断）';
     firstMessageAt ??= at;
-    messages.push({ role, text, at, externalId: typeof record.payload.id === 'string' ? record.payload.id : null });
+    messages.push({
+      role, text, at,
+      externalId: typeof record.payload.id === 'string' ? record.payload.id : null,
+      ...(images.length ? { meta: { images } } : {}),
+    });
   }
   const metaAt = parseTime(meta.timestamp);
   const externalId = String(meta.id || meta.session_id || basename(file, '.jsonl'));

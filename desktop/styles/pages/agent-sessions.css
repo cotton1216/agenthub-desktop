@@ -636,3 +636,29 @@
 .mw-agent-action-btn:hover { background: var(--surface-hover); }
 .mw-agent-cancel-handoff-btn { color: var(--error-text); }
 .mw-agent-retry-handoff-btn { color: var(--link); }
+
+
+/* 会话内图片预览与放大弹窗 */
+.mw-message-content { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.mw-message-image-gallery { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; }
+.mw-md-image {
+  display: block; max-width: min(420px, 100%); max-height: 260px; width: auto; height: auto;
+  object-fit: contain; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--surface-2); cursor: zoom-in; vertical-align: middle;
+}
+.mw-md-image:hover { border-color: var(--line-accent); }
+.mw-md-image:focus-visible { outline: 2px solid var(--line-focus); outline-offset: 2px; }
+.mw-md-image-pending, .mw-md-image-error {
+  display: inline-flex; align-items: center; max-width: 100%; padding: 5px 10px; border-radius: 8px; font-size: 12px;
+  border: 1px dashed var(--line-strong); background: var(--surface-2); color: var(--muted);
+}
+.mw-md-image-error { border-style: solid; border-color: var(--warn-border); background: var(--warn-bg); color: var(--warn-text); }
+dialog.mw-image-lightbox {
+  border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--text);
+  padding: 12px 14px; max-width: 94vw; max-height: 92vh;
+}
+dialog.mw-image-lightbox::backdrop { background: var(--backdrop); }
+.mw-image-lightbox-bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 10px; }
+.mw-image-lightbox-title { font-weight: 600; font-size: 13px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mw-image-lightbox-close { flex-shrink: 0; }
+.mw-image-lightbox-img { display: block; max-width: 88vw; max-height: 80vh; object-fit: contain; margin: 0 auto; border-radius: 8px; background: var(--surface-2); }

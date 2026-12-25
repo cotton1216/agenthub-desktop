@@ -1,8 +1,24 @@
 import { make, btn } from '../dom.mjs';
 import { renderRichText } from './rich-text.mjs';
+import { renderMessageImages, hydrateMarkdownImages } from './message-images.mjs';
 import { typePill, labelPill } from './agent-type-pill.mjs';
 
 const STATUS_TEXT = { running: '运行中', completed: '已完成', failed: '失败', canceled: '已取消', interrupted: '已打断' };
+
+function messageContent(message, session) {
+  const meta = message.meta || {};
+  // 仅影响界面显示：去掉 Codex 附件占位空标签 <image ...></image>，数据库 body 与去重/搜索键保持不变
+  const text = String(message.body || '').replace(/<image\b[^>]*>\s*<\/image>/g, '').replace(/\n{3,}/g, '\n\n').trim();
+  const wrap = make('div', '', 'mw-message-content');
+  const gallery = renderMessageImages(meta.images);
+  if (gallery) wrap.append(gallery);
+  if (text) {
+    const body = renderRichText(text, 'mw-agent-message-body');
+    hydrateMarkdownImages(body, session?.id || '');
+    wrap.append(body);
+  }
+  return wrap;
+}
 
 function statusBadge(status) {
   const s = status || 'running';
@@ -47,7 +63,7 @@ export function renderSessionMessage({ message, session, typeLabel, fmtTime, han
     metaLine.append(labelPill('交接', 'handoff'), make('strong', meta.targetLabel || '目标智能体', 'mw-agent-message-subject'));
     metaLine.append(statusBadge(handoffMap?.get(meta.handoffId)?.status || meta.status || 'running'));
     if (message.at) metaLine.append(make('time', fmtTime(message.at)));
-    item.append(metaLine, renderRichText(message.body, 'mw-agent-message-body'));
+    item.append(metaLine, messageContent(message, session));
     const handoffRow = handoffMap?.get(meta.handoffId);
     const foot = make('div', '', 'mw-agent-handoff-card-foot');
     const docPath = handoffRow?.doc_path || '';
@@ -82,7 +98,7 @@ export function renderSessionMessage({ message, session, typeLabel, fmtTime, han
     metaLine.append(labelPill('回执', 'receipt'), make('strong', meta.targetLabel || '交接回执', 'mw-agent-message-subject'));
     metaLine.append(statusBadge(meta.status || 'completed'));
     if (message.at) metaLine.append(make('time', fmtTime(message.at)));
-    item.append(metaLine, renderRichText(message.body, 'mw-agent-message-body'));
+    item.append(metaLine, messageContent(message, session));
     if (meta.handoffId && (meta.status === 'failed' || meta.status === 'canceled') && onRetryHandoff) {
       const foot = make('div', '', 'mw-agent-handoff-card-foot');
       foot.append(actionLink('重试交接', 'mw-agent-retry-handoff-btn', () => onRetryHandoff(meta.handoffId)));
@@ -96,14 +112,14 @@ export function renderSessionMessage({ message, session, typeLabel, fmtTime, han
     metaLine.append(typePill(session.agent_type), make('strong', '实时执行中', 'mw-agent-message-subject'));
     metaLine.append(statusBadge('running'));
     if (message.at) metaLine.append(make('time', fmtTime(message.at)));
-    item.append(metaLine, renderRichText(message.body, 'mw-agent-message-body'));
+    item.append(metaLine, messageContent(message, session));
     return item;
   }
 
   metaLine.append(message.role === 'user' ? labelPill('用户', 'user') : typePill(session.agent_type));
   if (message.meta?.status && ['interrupted', 'failed'].includes(message.meta.status)) metaLine.append(statusBadge(message.meta.status));
   if (message.at) metaLine.append(make('time', fmtTime(message.at)));
-  item.append(metaLine, renderRichText(message.body, 'mw-agent-message-body'));
+  item.append(metaLine, messageContent(message, session));
   if (Array.isArray(meta.steps) && meta.steps.length) item.append(renderStepsDetails(meta.steps));
   return item;
 }

@@ -1,0 +1,48 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createAgentImageCache } from '../src/agent-image-cache.mjs';
+
+const PNG_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAUAAAAC0CAIAAABqhmJGAAACcUlEQVR42u3TQQ2AQAxFwdXCCRFYwApKkIAhnHAiOFhEkNB2Mz9PQdNp83pKKlpzAglgSQBLAlgCWFJBwNfTJSUMYAlgSQBLAlgCGGAJYEkASwJYAlgSwJIAlgAGWAJYEsCSAJYABlgCWBLAkgCWAJYEsCSAJYABlgCWBLAkgCWAJQEsCWBJAEsASwJYEsASwABLAEsCWBLAEsCSAJYEsAQwwBLAkgCWBLAEMMDSCIC7maUcwGYAmxnAZgawGcAAmwFsZgCbGcBmAJsZwGYGsBnAAJsBbGYAmxnAZgADbAawmQFsZn8AnvZNUX38iftYFBXAAhhggAEWwAJYAAtggAEGGGCAAQZYAAtgASyAAQYYYIABBhhgASyAAQYYYIABBhhgASyABbAABhhggAEGGGCABbAAFsACGGCAAQYYYIABFsACGGCAAQYYYIABFsACWAALYIABBhhggAEGWAALYAEsgAEGGGCQAAYJYAEsgAEGGGCAAQYYYAEsgAWwAAYYYIABBhhggAWwAAYYYIABBhhggAWwABbAAhhggAEGGGCAARbAAlgAC2CAAQYYYIABBlgAC2CAAQYYYIABBlgAC2ABLIABBhhggAEGGGABLIAFsAAGGGCAAQYYYIAFsAAGGGCAAQYYYIAFsAAWwAIYYIABBhhggAEWwAJYAAtggAEGWAALYAEsgAEGGGCAAQYYYAEsgAWwAAYYYIABBtjMAgawGcBmBrCZAWwGMMBmAJsZwGYGsBnAZgawmQFsBjDAZgCbGcBmBrAZwACbAWxmAJsZwGYAmxnAZgawGcAAm40HWFKVAJYAlgSwJIAlgCWl7wV5OBKydszZngAAAABJRU5ErkJggg==';
+const PNG_BYTES = Buffer.from(PNG_B64, 'base64');
+
+test('会话图片缓存：本地图片/相对路径读取、伪图片与缺失文件拒绝', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'agent-img-cache-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const cwd = join(root, 'project');
+  const sub = join(cwd, 'shots');
+  const { mkdirSync } = await import('node:fs');
+  mkdirSync(sub, { recursive: true });
+  writeFileSync(join(sub, 'ok.png'), PNG_BYTES);
+  writeFileSync(join(sub, 'fake.png'), 'not a real image content');
+  const cache = createAgentImageCache({ dataDir: join(root, 'data'), resolveSessionCwd: () => cwd });
+
+  const r1 = await cache.load({ src: join(sub, 'ok.png'), sessionId: 's1' });
+  assert.ok(r1.dataUrl.startsWith('data:image/png;base64,'));
+  const r2 = await cache.load({ src: 'shots/ok.png', sessionId: 's1' });
+  assert.equal(r2.dataUrl, r1.dataUrl, '相对路径按会话工作目录解析');
+  const r3 = await cache.load({ src: 'file://' + join(sub, 'ok.png'), sessionId: 's1' });
+  assert.equal(r3.dataUrl, r1.dataUrl);
+
+  await assert.rejects(cache.load({ src: join(sub, 'fake.png') }), /不是支持的图片格式/);
+  await assert.rejects(cache.load({ src: join(sub, 'gone.png') }), /不存在或临时文件已被系统清理/);
+  await assert.rejects(cache.load({ src: 'http://evil.example.com/a.png' }), /仅支持 HTTPS/);
+});
+
+test('会话图片缓存：HTTPS 远程图片下载落盘后离线可读、非图片响应拒绝', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'agent-img-remote-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  let calls = 0;
+  const fetcher = async () => { calls += 1; return { ok: true, status: 200, arrayBuffer: async () => PNG_BYTES }; };
+  const cache = createAgentImageCache({ dataDir: root, fetchImpl: fetcher });
+  const a = await cache.load({ src: 'https://img.example.com/a.png' });
+  assert.ok(a.dataUrl.startsWith('data:image/png;base64,'));
+  assert.equal(calls, 1);
+  const offline = createAgentImageCache({ dataDir: root, fetchImpl: async () => { throw new Error('offline'); } });
+  const b = await offline.load({ src: 'https://img.example.com/a.png' });
+  assert.equal(b.dataUrl, a.dataUrl, '内存清空后仍命中磁盘缓存');
+  const bad = createAgentImageCache({ dataDir: root, fetchImpl: async () => ({ ok: true, status: 200, arrayBuffer: async () => Buffer.from('<html>no</html>') }) });
+  await assert.rejects(bad.load({ src: 'https://img.example.com/not-img' }), /不是支持的图片格式/);
+});

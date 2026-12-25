@@ -35,6 +35,8 @@ import {
 const PROVIDER = 'codex';
 const ENABLED_KEY = 'agent_sync:codex:enabled';
 const LAST_SYNC_KEY = 'agent_sync:codex:last_sync';
+const PARSER_VERSION_KEY = 'agent_sync:codex:parser_version';
+const PARSER_VERSION = '2';
 const SESSION_COLUMNS = 'id,agent_type,provider,external_id,title,cwd,model_provider,originator,cli_version,started_at,updated_at,message_count,synced_at,pinned,pin_manual,source_pinned';
 
 function toMessage(row) {
@@ -156,6 +158,7 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome } = {}) {
         write('UPDATE mw_agent_session SET source_pinned=?,pinned=? WHERE id=?', sourcePinned, nextPinned, row.id);
         return true;
       };
+      const parserStale = setting(PARSER_VERSION_KEY) !== PARSER_VERSION;
       const result = {
         totalFiles: listing.total,
         handledFiles: listing.files.length,
@@ -174,7 +177,7 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome } = {}) {
           PROVIDER, file.path,
         );
         const codexTitle = codexTitles.get(resolve(file.path));
-        if (existing && existing.source_mtime === file.mtime && existing.source_size === file.size) {
+        if (existing && !parserStale && existing.source_mtime === file.mtime && existing.source_size === file.size) {
           let changed = false;
           if (codexTitle && codexTitle !== existing.title) {
             write('UPDATE mw_agent_session SET title=?,synced_at=? WHERE id=?', codexTitle, now, existing.id);
@@ -230,7 +233,7 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome } = {}) {
             seq += 1;
             write(
               'INSERT INTO mw_agent_message(session,seq,role,body,at,external_id,kind,meta) VALUES (?,?,?,?,?,?,?,?)',
-              id, seq, message.role, message.text, message.at, message.externalId, 'chat', null,
+              id, seq, message.role, message.text, message.at, message.externalId, 'chat', message.meta ? JSON.stringify(message.meta) : null,
             );
           });
           const keptLocal = localRemainder(localRows, parsed.messages);
@@ -247,7 +250,7 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome } = {}) {
         result.synced++;
         result.syncedIds.push(id);
       }
-      if (!targeted) setSetting(LAST_SYNC_KEY, now);
+      if (!targeted) { setSetting(LAST_SYNC_KEY, now); setSetting(PARSER_VERSION_KEY, PARSER_VERSION); }
       return { ...state(), sync: result };
     },
 
@@ -298,7 +301,7 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome } = {}) {
     replaceSessionMessages(id, messages, { touchUpdated = false } = {}) {
       const now = Date.now();
       const localRows = all(`SELECT role,body,at,external_id,kind,meta FROM mw_agent_message WHERE session=? AND external_id LIKE ? ORDER BY seq`, id, LOCAL_EXTERNAL_PREFIX + '%');
-      const clean = (Array.isArray(messages) ? messages : []).filter(m => m && (m.role === 'user' || m.role === 'assistant') && String(m.body ?? '').trim());
+      const clean = (Array.isArray(messages) ? messages : []).filter(m => m && (m.role === 'user' || m.role === 'assistant') && (String(m.body ?? '').trim() || m.meta?.images?.length));
       const keptLocal = localRemainder(localRows, clean);
       tx(() => {
         write('DELETE FROM mw_agent_message WHERE session=?', id);
@@ -307,7 +310,7 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome } = {}) {
           seq += 1;
           write(
             'INSERT INTO mw_agent_message(session,seq,role,body,at,external_id,kind,meta) VALUES (?,?,?,?,?,?,?,?)',
-            id, seq, m.role, String(m.body), m.at ? Number(m.at) : now, m.externalId ? String(m.externalId) : `export:${seq}`, 'chat', null,
+            id, seq, m.role, String(m.body), m.at ? Number(m.at) : now, m.externalId ? String(m.externalId) : `export:${seq}`, 'chat', m.meta ? JSON.stringify(m.meta) : null,
           );
         }
         for (const m of keptLocal) {
