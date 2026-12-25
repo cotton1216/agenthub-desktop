@@ -52,12 +52,17 @@ export async function runProjectSetScenario(ctx) {
   assert.equal(await run("document.querySelectorAll('#mwAgentsSubmenu > button.is-empty').length"), 2);
   assert.equal(await run("getComputedStyle(document.querySelector('#mwAgentsSubmenu > button.is-empty')).borderStyle"), 'dashed');
   assert.equal(await run("document.querySelector('.mw-index-row button[data-agents-state=empty]') !== null"), true);
+  assert.equal(await run("document.querySelector('.mw-index-root button[data-agents-root]') !== null && document.querySelector('.mw-index-root').innerText.includes('根目录')"), true);
+  const statsText = () => run("document.querySelector('.mw-index-stats').innerText");
+  assert.match(await statsText(), /扫描项目\s*2/);
+  assert.match(await statsText(), /非空\s*0/);
+  assert.match(await statsText(), /空\s*2/);
   assert.doesNotMatch(submenu, /根目录项目/);
   assert.match(await mwText(), /web/);
   const visibleIndexActions = () => run("[...document.querySelectorAll('.mw-index-row button')].filter(b=>b.checkVisibility({contentVisibilityAuto:true}) && b.getBoundingClientRect().width>0).map(b=>b.textContent)");
-  assert.deepEqual(await visibleIndexActions(), ['AGENTS.md']);
+  assert.deepEqual(await visibleIndexActions(), ['AGENTS.md', 'AGENTS.md']);
   await click('.mw-index-more summary');
-  assert.deepEqual(await visibleIndexActions(), ['AGENTS.md', '扫描此索引目录', '更换路径', '移出索引']);
+  assert.deepEqual(await visibleIndexActions(), ['AGENTS.md', 'AGENTS.md', '扫描此索引目录', '更换路径', '移出索引']);
   await click('.mw-index-more summary');
 
   await runProjectAgentsEditor(ctx);
@@ -113,7 +118,9 @@ async function runProjectAgentsEditor(ctx) {
   await click('#agentsClose');
   assert.equal(await run("document.querySelector('#mwAgentsSubmenu > button:first-child').classList.contains('is-empty')"), false);
   assert.doesNotMatch(await run("document.querySelector('#mwAgentsSubmenu > button:first-child').innerText"), /未创建|空文件/);
-  await mwButton('查看 / 编辑 AGENTS.md');
+  assert.match(await run("document.querySelector('.mw-index-stats').innerText"), /非空\s*1/);
+  assert.match(await run("document.querySelector('.mw-index-stats').innerText"), /空\s*1/);
+  await run("document.querySelector('.mw-index-root button[data-agents-root]').click()");
   await wait(() => run("!document.querySelector('#agentsPage').hidden"));
   await writeFile(agentsPath, '# 外部更新');
   await click('#agentsText .markdown-modes button:nth-child(2)');
@@ -129,7 +136,7 @@ async function runProjectAgentsEditor(ctx) {
   await mwButton('Agents 列表');
   const advanced = '# 高级文档\n\n| 项目 | 说明 |\n| --- | --- |\n| 1 | 样例 |\n\n<!-- 保留 -->' + '\n\n规则段落'.repeat(80);
   await writeFile(agentsPath, advanced);
-  await mwButton('查看 / 编辑 AGENTS.md');
+  await run("document.querySelector('.mw-index-root button[data-agents-root]').click()");
   await wait(() => run("!document.querySelector('#agentsPage').hidden"));
   assert.equal(await run("document.querySelector('#agentsText').mode"), 'source');
   assert.equal(await run("document.querySelector('#agentsText').value"), advanced);

@@ -1,6 +1,7 @@
 import { $, make, btn } from './dom.mjs';
 import { call, run } from './api.mjs';
 import { app } from './app-state.mjs';
+import { render } from './router.mjs';
 
 const agentsPage = $('agentsPage');
 const agentsText = $('agentsText');
@@ -28,6 +29,7 @@ function loadAgents(id, file, path) {
   agentsSave.disabled = file.revision !== null;
   agentsSave.textContent = file.revision === null ? '创建 AGENTS.md' : '保存';
   agentsStatus(file.revision === null ? '当前目录尚无 AGENTS.md。点击「创建」后才写入磁盘。' : '');
+  indexTree();
 }
 
 function showAgents(show) {
@@ -85,7 +87,9 @@ agentsSave.onclick = async () => {
   }
 };
 
-$('agentsClose').onclick = () => leaveAgents();
+$('agentsClose').onclick = () => leaveAgents(() => {
+  if (app.page === 'index') render();
+});
 
 $('agentsDiscard').onclick = () => {
   if (agentsText.readOnly) return;
