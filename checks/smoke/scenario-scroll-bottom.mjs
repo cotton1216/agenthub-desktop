@@ -81,6 +81,9 @@ export async function runScrollBottomScenario(ctx) {
     await wait(() => run("document.querySelectorAll('.mw-agent-transcript .mw-agent-message').length === 30"));
     await wait(() => run("(() => { const c=document.querySelector('.mw-agent-session-detail-pane'); return c && c.scrollHeight-c.scrollTop-c.clientHeight < 2; })()"));
     assert.match(await run("document.querySelector('.mw-agent-transcript').lastElementChild.textContent"), new RegExp('会话' + tag + '第 30 条'));
+    assert.ok(await run("(() => { const p=document.querySelector('.mw-agent-session-detail-pane'), h=document.querySelector('.mw-agent-session-detail-head'); return p.scrollTop > 100 && Math.abs(h.getBoundingClientRect().top - p.getBoundingClientRect().top) <= 2; })()"), '长消息滚动到底部后详情头部仍吸顶固定');
+    assert.ok(await run("(() => { const c = document.querySelector('.mw-agent-session-detail-head').children; return c[0].getBoundingClientRect().right <= c[1].getBoundingClientRect().left + 0.5 && c[1].getBoundingClientRect().right <= c[2].getBoundingClientRect().left + 0.5; })()"), '长标题下左右胶囊与置顶按钮互不重叠');
+    if (tag === '甲' && ctx.screenshot) await ctx.screenshot('docs/修复记录/assets/20261225-session-header-sticky.png');
   };
   await selectTag('甲');
   await selectTag('乙');

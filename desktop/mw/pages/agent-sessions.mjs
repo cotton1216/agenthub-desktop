@@ -602,23 +602,26 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     }
     const { session, messages } = currentDetail;
     const head = make('div', '', 'mw-agent-session-detail-head');
+    const meta = make('div', '', 'mw-agent-session-chips');
+    meta.append(
+      make('span', `${messages.length} 条`, 'mw-agent-chip'),
+      make('span', fmtShort(session.updated_at), 'mw-agent-chip'),
+    );
     const titleRow = make('div', '', 'mw-agent-session-detail-title');
     titleRow.append(typePill(session.agent_type), make('h3', session.title));
-    head.append(titleRow);
-    const meta = make('div', '', 'mw-agent-session-chips');
-    for (const text of [`${messages.length} 条消息`, '更新 ' + fmtTime(session.updated_at)]) meta.append(make('span', text, 'mw-agent-chip'));
+    const actions = make('div', '', 'mw-agent-session-detail-actions');
     const detailPin = pinButton(session, togglePin, 'mw-agent-detail-pin');
     if (!session.pinned) detailPin.textContent = '📌 置顶';
-    meta.append(detailPin);
+    actions.append(detailPin);
     if (session.agent_type === 'doubao') {
       const refreshBtn = btn(refreshingHistory === session.id ? '刷新中…' : '刷新历史', () => refreshHistory(session.id));
       refreshBtn.classList.add('mw-agent-history-refresh');
       refreshBtn.disabled = Boolean(refreshingHistory);
       refreshBtn.title = '从豆包 CLI 重新导出最新对话记录（平时直接读本机缓存，不自动重复拉取）';
-      meta.append(refreshBtn);
+      actions.append(refreshBtn);
     }
-    head.append(meta);
-    if (session.cwd) head.append(make('p', '工作目录：' + session.cwd, 'mw-agent-session-cwd-full'));
+    head.append(meta, titleRow, actions);
+    head.title = [session.title, session.cwd ? '工作目录：' + session.cwd : '', '更新 ' + fmtTime(session.updated_at)].filter(Boolean).join('\n');
     pane.append(head);
 
     const transcript = make('ol', '', 'mw-agent-transcript');

@@ -273,32 +273,36 @@ async function runAgentSessionsPage(ctx) {
       detailFirstIsPill: detailTitle?.firstElementChild === detailPill,
       detailPillBeforeTitle: !!dpr && !!dnr && dpr.right <= dnr.left + 0.5,
       detailName: detailName?.textContent,
-      titleGroupCenterOffset: (() => {
-        if (!dpr || !dnr) return 999;
-        const hr = detailTitle.parentElement.getBoundingClientRect();
-        return Math.abs(((dpr.left + dnr.right) / 2) - ((hr.left + hr.right) / 2));
-      })(),
-      nameCenterOffset: (() => {
-        if (!dnr) return 999;
-        const hr = detailTitle.parentElement.getBoundingClientRect();
-        return Math.abs(((dnr.left + dnr.right) / 2) - ((hr.left + hr.right) / 2));
-      })(),
     };
   })()`);
-  const { titleGroupCenterOffset, nameCenterOffset, ...pillFlags } = pillPlacement;
-  assert.deepEqual(pillFlags, {
+  assert.deepEqual(pillPlacement, {
     rowFirstIsPill: true,
     rowPillBeforeTitle: true,
     detailFirstIsPill: true,
     detailPillBeforeTitle: true,
     detailName: 'Codex 列表标题样例',
   }, '会话列表行与详情头部的类型胶囊都在会话名称前面');
-  assert.ok(titleGroupCenterOffset <= 2 && nameCenterOffset < 48, '会话名称在会话窗口顶部居中显示（类型胶囊紧贴其左侧）: ' + JSON.stringify(pillPlacement));
+  const compactHead = await run(`(() => {
+    const head = document.querySelector('.mw-agent-session-detail-head');
+    const pane = document.querySelector('.mw-agent-session-detail-pane');
+    const h = head.getBoundingClientRect(), pr = pane.getBoundingClientRect();
+    const kids = [...head.children].map(el => { const r = el.getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; });
+    return {
+      position: getComputedStyle(head).position,
+      height: h.height,
+      fontSize: parseFloat(getComputedStyle(head.querySelector('h3')).fontSize),
+      sameLine: kids.every(k => Math.abs(k.top - kids[0].top) < 2),
+      noOverlap: head.children.length === 3 && head.children[0].getBoundingClientRect().right <= head.children[1].getBoundingClientRect().left + 0.5 && head.children[1].getBoundingClientRect().right <= head.children[2].getBoundingClientRect().left + 0.5,
+      pinnedTopOffset: Math.abs(h.top - pr.top),
+      noCwdRow: !document.querySelector('.mw-agent-session-cwd-full'),
+    };
+  })()`);
+  assert.equal(compactHead.position, 'sticky', '会话详情头部吸顶固定');
+  assert.ok(compactHead.height <= 48 && compactHead.fontSize <= 14 && compactHead.sameLine && compactHead.noOverlap && compactHead.pinnedTopOffset <= 2 && compactHead.noCwdRow, '会话详情头部为单行小字紧凑布局: ' + JSON.stringify(compactHead));
   if (ctx.screenshot) {
     await run("document.querySelector('.mw-agent-session-detail-pane').scrollTop = 0");
     await new Promise(resolve => setTimeout(resolve, 120));
     await ctx.screenshot('docs/修复记录/assets/20261225-agent-session-pill.png');
-    await ctx.screenshot('docs/修复记录/assets/20261225-session-title-center.png');
     await run("document.querySelector('.mw-agent-session-detail-pane').scrollTop = document.querySelector('.mw-agent-session-detail-pane').scrollHeight");
   }
   assert.equal(await run("document.querySelector('.mw-agent-session-row').dataset.pinned"), '1', 'Codex is_pinned=1 同步为 Hub 会话置顶');

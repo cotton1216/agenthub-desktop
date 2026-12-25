@@ -114,48 +114,82 @@
   flex-direction: column;
 }
 .mw-agent-session-detail-head {
-  position: static;
-  padding: 10px 14px 8px;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 12px;
   background: var(--surface);
   border-bottom: 1px solid var(--line);
+  border-top-left-radius: 9px;
+  border-top-right-radius: 9px;
 }
 .mw-agent-session-detail-title {
+  justify-self: center;
+  min-width: 0;
+  max-width: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  margin-bottom: 8px;
+  gap: 6px;
+  margin: 0;
 }
-.mw-agent-session-detail-title .mw-agent-type-pill { flex: none; margin-top: 0; }
+.mw-agent-session-detail-title .mw-agent-type-pill {
+  flex: none;
+  margin-top: 0;
+  padding: 0 6px;
+  font-size: 11px;
+}
 .mw-agent-session-detail-title h3 {
   flex: 0 1 auto;
   min-width: 0;
   margin: 0;
-  font-size: 16px;
-  line-height: 1.45;
-  text-align: center;
-  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .mw-agent-session-chips {
+  min-width: 0;
   display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
+  flex-wrap: nowrap;
+  align-items: center;
   gap: 6px;
+  overflow: hidden;
 }
 .mw-agent-chip {
-  padding: 2px 8px;
+  flex: none;
+  padding: 0 6px;
   border: 1px solid var(--line);
   border-radius: 99px;
   background: var(--surface-2);
   color: var(--muted);
   font-size: 11px;
+  line-height: 1.6;
+  white-space: nowrap;
 }
-.mw-agent-session-cwd-full {
-  margin: 8px 0 0;
-  color: var(--muted-2);
-  font-size: 12px;
-  text-align: center;
-  overflow-wrap: anywhere;
+.mw-agent-session-detail-actions {
+  min-width: 0;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.mw-agent-detail-pin,
+.mw-agent-history-refresh {
+  flex: none;
+  padding: 1px 8px;
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+@media (max-width: 900px) {
+  .mw-agent-session-chips .mw-agent-chip:nth-child(2) { display: none; }
 }
 .mw-agent-transcript {
   list-style: none;
@@ -434,7 +468,6 @@
   font-weight: 600;
 }
 .mw-agent-detail-pin {
-  padding: 1px 10px;
   border-color: var(--line);
   background: var(--surface-2);
 }
@@ -558,10 +591,7 @@
   font-size: 12px;
   line-height: 1.45;
 }
-.mw-agent-history-refresh {
-  padding: 1px 10px;
-  font-size: 12px;
-}
+
 
 /* 智能体 Logo 与 A2A 胶囊 */
 .mw-agent-logo { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; line-height: 1; }
