@@ -114,6 +114,8 @@ else {
         ].join('\n'));
         return true;
       },
+      mwThreads:id=>mw.threads(id), mwThreadOpen:data=>mw.openThread(data), mwThreadMembers:data=>mw.threadMembers(data),
+      mwThreadRead:data=>mw.threadRead(data), mwThreadSend:data=>mw.threadSend(data),
       mwMessages:data=>mw.messages(data), mwMessage:data=>mw.message(data), mwProgress:data=>mw.progress(data), mwInbox:data=>mw.inbox(data),
       mwCopyMessage:body=>{if(typeof body!=='string' || body.length>5000) throw new Fault(400,'无效的转发内容');clipboard.writeText(body);return true;},
       mwList:()=>mw.list(), mwGet:id=>mw.get(id), mwCreate:data=>mw.create(data),

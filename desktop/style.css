@@ -62,3 +62,15 @@ dialog footer{padding:12px 20px;text-align:right;border-top:1px solid var(--line
 #mwForm .mw-path-options{grid-column:1/-1}
 #mwForm .mw-path-options input{display:inline;width:auto;margin:0 6px 0 0}
 .mw-path-options label{overflow-wrap:anywhere}
+.mw-conversations{display:grid;grid-template-columns:minmax(150px,1fr) minmax(0,3fr);gap:14px}
+.mw-conversation-list{border-right:1px solid var(--line);padding-right:12px}
+.mw-conversation-detail{min-width:0}
+.mw-conversation-history{max-height:44vh;min-height:110px;overflow:auto;margin:8px 0;padding:8px 10px 8px 24px;background:#f8faff;border:1px solid var(--line);border-radius:8px}
+.mw-conversation-history .badge{display:inline-block;margin:0 5px 5px 0;white-space:normal}
+.mw-conversation-form>button{margin:6px 8px 0 0}
+.mw-mention-chips{display:flex;gap:4px;flex-wrap:wrap}
+.mw-mention-chips button{background:#e9efff;padding:3px 8px}
+.mw-mention-picker{padding:8px;margin-top:4px;border:1px solid var(--line);border-radius:8px}
+.mw-mention-options{max-height:160px;overflow:auto}
+.mw-mention-options strong,.mw-mention-options button{display:block;margin-top:4px}
+@media(max-width:800px){.mw-conversations{grid-template-columns:1fr}.mw-conversation-list{border:0;padding:0}}

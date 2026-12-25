@@ -55,6 +55,21 @@ export function createDaemon({ filename, credentials, now, leaseMs }) {
         if(!id) throw new Fault(401,'无效的 M/W 会话凭据');
         const identity=mw.identity(id);
         if(url.pathname==='/mw/me' && req.method==='GET') return reply(200,identity);
+        if(url.pathname==='/mw/threads' && req.method==='GET') return reply(200,mw.threads(identity.user.space,identity.user));
+        const threadPath=url.pathname.match(/^\/mw\/threads\/([0-9a-f-]+)$/);
+        if(threadPath && req.method==='GET'){
+          const raw=url.searchParams.get('before');
+          const before=raw===null?undefined:Number(raw);
+          return reply(200,mw.threadRead({id:identity.user.space,thread:threadPath[1],before},identity.user));
+        }
+        if(threadPath && req.method==='POST'){
+          const data=await json(req);
+          return reply(201,mw.threadSend({...data,id:identity.user.space,thread:threadPath[1]},identity.user));
+        }
+        if(url.pathname==='/mw/inbox/ack' && req.method==='POST'){
+          const {seq}=await json(req);
+          return reply(200,mw.acknowledgeThread(identity.user,seq));
+        }
         if(url.pathname==='/mw/plan' && req.method==='POST') return reply(201,mw.submitPlan(identity.user,await json(req,256_000)));
         if(url.pathname==='/mw/work' && req.method==='POST') return reply(200,mw.executeWp(identity.user,await json(req)));
         if(url.pathname==='/mw/assign' && req.method==='POST') return reply(201,mw.assignFromPlan(identity.user,await json(req)));

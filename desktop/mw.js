@@ -4,6 +4,8 @@
   const ui=$('mwDialog');
   const form=$('mwForm');
   let current, filter, selected, busy=false, thread;
+  let chatThread=null;
+  const chatDrafts=new Map();
   const chat=$('mwChat');
   const chatForm=$('mwChatForm');
   const sessionName=id=>id?session(id)?.name??'未知会话':'我（本机操作者）';
@@ -156,12 +158,14 @@
     const markdown=new Map();
     const multiple=[];
     for(const [name,label,options] of definitions) {
-      if(options?.paths){
+      if(options?.paths||options?.items){
         const group=make('fieldset','','mw-long mw-path-options');
         group.append(make('legend',label));
-        for(const path of options.paths){
-          const row=make('label',path);
-          const checkbox=make('input');checkbox.type='checkbox';checkbox.name=name;checkbox.value=path;checkbox.checked=true;
+        const items=options.items??options.paths.map(path=>[path,path]);
+        for(const [value,label] of items){
+          const row=make('label',label);
+          const checkbox=make('input');checkbox.type='checkbox';checkbox.name=name;checkbox.value=value;
+          checkbox.checked=options.selected?options.selected.includes(value):true;
           row.prepend(checkbox);group.append(row);
         }
         multiple.push(name);form.append(group);continue;
@@ -215,7 +219,7 @@
   }
   function createSpace() {
     fields('新建项目集空间',[['name','项目集名称'],['root','项目集根目录（本机必选）','root']],async data=>{
-      current=await call('mwCreate',data);filter=null;selected=null;page='requests';await refresh();
+      current=await call('mwCreate',data);filter=null;selected=null;chatThread=null;page='requests';await refresh();
     });
   }
   async function update(name,data) {
@@ -338,6 +342,7 @@
     box.append(make('p','执行归属：'+(from?.name||'未分配')+(to?' → '+to.name+'（待确认）':'')+' · WP 负责人：'+(lead?.name??'未派发'),'muted'),
       make('p','工作范围：'+w.scope,'content'),make('p','验收标准：'+w.criteria,'content'));
     const actions=make('div','','actions');
+    actions.append(btn('打开 WP 会话',()=>run(()=>openProjectThread('wp',w.id))));
     const options=current.sessions.map(s=>[s.id,s.name+' · '+s.agent]);
     if(w.state==='planned' && !managers().length)
       box.append(make('p','已可整理 WP；派发前请在拓扑中登记项目管理会话。','muted'));
@@ -454,6 +459,7 @@
       if(r.planner)row.append(make('p','拆解会话：'+session(r.planner)?.name,'muted'));
       const actions=make('div','','actions');
       const data={requirement:r.id,revision:r.revision};
+      actions.append(btn('打开需求会话',()=>run(()=>openProjectThread('requirement',r.id))));
       if(['published','delegated'].includes(r.state)){
         if(managers().length)actions.append(btn(r.planner?'更换拆解会话':'委派拆解',()=>fields('委派需求拆解',[
           ['planner','项目管理会话',pickManager(managers())]
@@ -579,11 +585,196 @@
       },{submitLabel:'加入索引'});
     });
   }
+  async function openProjectThread(kind,context){
+    const t=await call('mwThreadOpen',{id:current.id,kind,context});
+    chatThread=t.id;
+    page='conversations';
+    render();
+  }
+  function conversations(){
+    const id=current.id;
+    const container=make('section','','mw-conversations');
+    const index=make('div','','mw-conversation-list'),detail=make('div','','mw-conversation-detail');
+    const threads=make('nav');threads.setAttribute('aria-label','项目集会话列表');
+    index.append(make('h2','会话'),btn('打开项目集讨论',()=>run(()=>openProjectThread('project'))),threads);
+    container.append(index,detail);
+    const list=async()=>{
+      try{
+        const items=await call('mwThreads',id);
+        if(!container.isConnected)return;
+        threads.replaceChildren(...items.map(t=>{
+          const label={project:'项目集',requirement:'需求',wp:'WP'}[t.kind]+' · '+t.title;
+          const row=btn(label,()=>{chatThread=t.id;render();});
+          if(t.id===chatThread)row.setAttribute('aria-current','true');
+          return row;
+        }));
+        if(!items.length)threads.append(make('p','暂无讨论。从需求、WP 或项目集打开。','muted'));
+      }catch(e){if(container.isConnected)threads.replaceChildren(make('p',e.message,'notice'));}
+    };
+    queueMicrotask(list);
+    if(!chatThread){detail.append(make('p','选择一个线程，或打开项目集讨论。','muted'));return container;}
+    const key=chatThread;
+    const draft=chatDrafts.get(key)??{text:'',mentions:[],request:null};
+    chatDrafts.set(key,draft);
+    const title=make('h2','会话'),members=make('p','','muted');
+    const contextLink=make('div','','actions');
+    const history=make('ol','','mw-conversation-history');history.setAttribute('aria-label','消息历史');
+    const status=make('p','','muted');status.setAttribute('role','status');
+    const composer=make('form','','mw-conversation-form');
+    const area=make('textarea');area.rows=3;area.maxLength=3000;area.required=true;area.value=draft.text;
+    area.setAttribute('aria-label','会话消息');area.placeholder='输入消息；输入 @ 选择具体会话';
+    const chips=make('div','','mw-mention-chips');
+    const picker=make('div','','mw-mention-picker');picker.hidden=true;
+    const search=make('input');search.placeholder='搜索 Agent 或会话';search.setAttribute('aria-label','搜索可提及会话');
+    const choicesList=make('div','','mw-mention-options');
+    picker.append(search,choicesList);
+    const send=make('button','发送消息');send.type='submit';
+    let payload,older=[],sending=false,timer,loading=false;
+    const mentionButton=btn('@ 提及会话',()=>{if(!sending)togglePicker(picker.hidden,true);});
+    const olderButton=btn('加载更早消息',async()=>{
+      const before=older.at(-1)?.seq??payload?.posts.at(-1)?.seq;
+      if(!before)return;
+      olderButton.disabled=true;
+      try{
+        const previous=await call('mwThreadRead',{id,thread:key,before});
+        older.push(...previous.posts);drawMessages();
+        olderButton.hidden=previous.posts.length<50;
+      }catch(e){status.textContent=e.message;}finally{olderButton.disabled=false;}
+    });
+    olderButton.hidden=true;
+    composer.append(chips,area,picker,mentionButton,send);
+    detail.append(title,contextLink,members,olderButton,history,status,composer);
+    function drawChips(){
+      chips.replaceChildren(...draft.mentions.map(id=>{
+        const person=payload?.members.find(s=>s.id===id);
+        const label=person?person.agent+' / '+person.name:'已移除的会话';
+        const chip=btn('@'+label+' ×',()=>{
+          if(sending)return;
+          draft.mentions=draft.mentions.filter(m=>m!==id);draft.request=null;drawChips();drawPicker();
+        });
+        chip.title='移除提及';return chip;
+      }));
+    }
+    const atTrigger=()=>/@[^@\s]{0,80}$/.exec(area.value.slice(0,area.selectionStart));
+    function togglePicker(open,focus){
+      picker.hidden=!open;
+      if(open){if(focus)search.value='';drawPicker();if(focus)search.focus();}
+    }
+    function drawPicker(){
+      if(picker.hidden)return;
+      const query=search.value.trim().toLowerCase();
+      const available=(payload?.members??[]).filter(s=>!draft.mentions.includes(s.id)&&
+        (s.agent+' '+s.name).toLowerCase().includes(query));
+      const groups=new Map();
+      for(const s of available){
+        if(!groups.has(s.agent))groups.set(s.agent,[]);
+        groups.get(s.agent).push(s);
+      }
+      choicesList.replaceChildren();
+      for(const [agent,sessions] of groups){
+        choicesList.append(make('strong',agent));
+        for(const s of sessions)choicesList.append(btn(s.name+' · '+(s.kind==='master'?'管理会话':'工作会话')+
+          ' · '+(s.paired?'已自注册':'未确认接入'),()=>{
+            if(sending)return;
+            draft.mentions.push(s.id);draft.request=null;
+            const match=atTrigger();
+            if(match)area.setRangeText('',match.index,area.selectionStart,'end');
+            draft.text=area.value;
+            togglePicker(false);drawChips();area.focus();
+          }));
+      }
+      if(!available.length)choicesList.append(make('p','没有匹配的线程成员。先用「管理参与会话」添加。','muted'));
+    }
+    area.oninput=()=>{
+      draft.text=area.value;draft.request=null;
+      const match=atTrigger();
+      if(match){search.value=match[0].slice(1);togglePicker(true);}
+      else togglePicker(false);
+    };
+    search.oninput=drawPicker;
+    picker.onkeydown=e=>{if(e.key==='Escape'){e.preventDefault();togglePicker(false);area.focus();}};
+    area.onkeydown=e=>{if(e.key==='Escape'&&!picker.hidden){e.preventDefault();togglePicker(false);}};
+    function drawMessages(){
+      const scrolledToEnd=history.scrollHeight-history.scrollTop-history.clientHeight<32;
+      const p=new Map([...older,...(payload?.posts??[])].map(post=>[post.seq,post]));
+      const allPosts=[...p.values()].sort((a,b)=>a.seq-b.seq);
+      history.replaceChildren(...allPosts.map(post=>{
+        const item=make('li','','mw-message');
+        item.append(make('small',post.sender_label+' · '+timestamp(post.at)),make('p',post.body,'content'));
+        for(const m of post.mentions){
+          const target=make('span','@'+m.display_name+' · '+(m.delivered?'Agent 已确认收到':'待收件确认'),'badge');
+          item.append(target);
+        }
+        if(!post.sender && post.mentions.some(m=>!m.delivered))item.append(btn('复制手动转发',()=>run(async()=>{
+          await call('mwCopyMessage',payload.thread.title+'\n'+post.body);
+          notify('已复制，尚未获得接收回执。');
+        })));
+        return item;
+      }));
+      if(!allPosts.length)history.append(make('li','还没有消息。可先添加参与会话，再用 @ 指定收件人。','muted'));
+      if(scrolledToEnd)history.scrollTop=history.scrollHeight;
+    }
+    async function refreshThread(initial=false){
+      if(loading)return;
+      loading=true;
+      try{
+        const result=await call('mwThreadRead',{id,thread:key});
+        if(!container.isConnected)return;
+        const previous=payload;
+        payload=result;
+        if(!previous||previous.thread.revision!==payload.thread.revision||JSON.stringify(previous.members)!==JSON.stringify(payload.members)){
+          title.textContent=payload.thread.title;
+          members.textContent='参与会话：'+(payload.members.map(s=>s.name).join('、')||'暂无（仅本机操作者可见）');
+          contextLink.replaceChildren(btn('管理参与会话',()=>{
+            fields('管理线程参与会话',[['members','选择该线程可访问的会话',{
+              items:choices(current.sessions),selected:payload.members.map(s=>s.id)
+            }]],async data=>{
+              await call('mwThreadMembers',{id,thread:key,revision:payload.thread.revision,...data});
+              await refreshThread();
+            },{submitLabel:'保存参与会话'});
+          }));
+          if(payload.thread.kind!=='project')contextLink.append(btn('返回关联'+(payload.thread.kind==='wp'?' WP':'需求'),()=>{
+            if(payload.thread.kind==='wp'){filter=null;selected=payload.thread.context;page='plan';}
+            else page='requests';
+            render();
+          }));
+          drawChips();drawPicker();
+        }
+        if(initial)olderButton.hidden=payload.posts.length<50;
+        if(!previous||JSON.stringify(previous.posts)!==JSON.stringify(payload.posts))drawMessages();
+      }catch(e){if(container.isConnected)status.textContent=e.message;}
+      finally{loading=false;}
+    }
+    composer.onsubmit=async event=>{
+      event.preventDefault();
+      if(sending||!payload)return;
+      sending=true;send.disabled=true;area.readOnly=true;
+      try{
+        draft.request??=crypto.randomUUID();
+        await call('mwThreadSend',{id,thread:key,request:draft.request,body:draft.text,mentions:draft.mentions});
+        draft.text='';draft.mentions=[];draft.request=null;area.value='';
+        drawChips();togglePicker(false);
+        status.textContent='已保存到本机；@ 提及由接入会话主动收取，未确认时不会显示送达。';
+        await refreshThread();
+        list();
+      }catch(e){status.textContent=e.message;}
+      finally{sending=false;send.disabled=false;area.readOnly=false;}
+    };
+    queueMicrotask(()=>{
+      if(!container.isConnected)return;
+      refreshThread(true);
+      timer=setInterval(()=>{
+        if(!container.isConnected){clearInterval(timer);return;}
+        refreshThread();
+      },2000);
+    });
+    return container;
+  }
   function render() {
     const body=$('mwBody'),menu=$('mwMenu');
     menu.replaceChildren();indexTree();
     if(!current){body.replaceChildren(make('h1','项目集空间'),make('p','选择本机目录创建项目集，然后发布需求。'),btn('新建项目集空间',createSpace));return;}
-    const pages=[['requests','需求与交付',requirements],['board','任务看板',board],['plan','WBS / WP',plan],['team','Agent 团队',graph],['index','项目索引',showIndex]];
+    const pages=[['requests','需求与交付',requirements],['conversations','会话',conversations],['board','任务看板',board],['plan','WBS / WP',plan],['team','Agent 团队',graph],['index','项目索引',showIndex]];
     for(const [key,label] of pages){
       const button=btn(label,()=>{page=key;filter=null;selected=null;render();});
       if(key===page)button.setAttribute('aria-current','true');
@@ -593,7 +784,7 @@
     head.append(make('h1',current.name),btn('刷新',()=>run(async()=>{current=await call('mwGet',current.id);render();})));
     body.replaceChildren(head,pages.find(p=>p[0]===page)[2]());
   }
-  $('mwSpaces').onchange=()=>run(async()=>{filter=null;selected=null;page='requests';current=await call('mwGet',$('mwSpaces').value);render();});
+  $('mwSpaces').onchange=()=>run(async()=>{filter=null;selected=null;page='requests';chatThread=null;current=await call('mwGet',$('mwSpaces').value);render();});
   $('mwNew').onclick=createSpace;
   $('mwClose').onclick=()=>ui.close();
   for (const [button,show] of [['openMw',true],['openDrill',false]]) $(button).onclick=()=>{

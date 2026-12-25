@@ -106,3 +106,19 @@ npm run desktop
 | `POST /mw/plan` | 受委派管理会话提交 `{requirement,revision,text}`，其中 text 是 WBS / WP JSON 字符串；Hub 审核前不生效。 |
 | `POST /mw/assign` | 原拆解管理会话对已确认方案中的待派发 WP 提交 `{wp,revision,target}`。 |
 | `POST /mw/work` | 执行会话以 `{wp,revision,action,target?,note?}` 提交交接（offer、accept、return）或交付（submit）。不代跑任务。 |
+
+## 会话中心（桌面本机）
+
+项目集左侧「会话」可打开项目集讨论，需求/WP 卡片也可打开对应线程。每个上下文使用同一条持久化线程。操作员通过「管理参与会话」显式允许本项目集成员读取线程历史；移出后停止访问和收取。添加会话不等于发送消息。
+
+在消息框输入 `@` 或点「@ 提及会话」，按 Agent 与具体会话选一人或多人；消息进入线程，被提及的会话才各收到一条收件箱记录。以会话 ID 投递，发送时的显示名保留。只写入本机库时显示「待收件确认」；接入客户端确认后显示「Agent 已确认收到」，不代表人类已读或 Agent 已执行。不自动唤醒厂商进程；未连接场景可以复制手动转发。
+
+| 接口 | 已绑定会话的用途 |
+| --- | --- |
+| `GET /mw/threads` | 只列出该会话获准参与的线程。 |
+| `GET /mw/threads/:id?before=<seq>` | 读取线程、参与会话和最近 50 条消息；向前分页可附游标。 |
+| `POST /mw/threads/:id` | `{request,body,mentions[]}`；由凭据确定发件方，mentions 为目标会话 ID，重试沿用原 request ID。 |
+| `GET /mw/inbox?after=<seq>` | 对话提及会附 `thread_id`、`post_id`；同属旧收件箱的单调游标。 |
+| `POST /mw/inbox/ack` | `{seq}` 确认自己的这条提及已收到；重复确认不重写时间。 |
+
+当前只有本机数据库与 loopback API；不含账户同步、手机端、远端推送或自动重试策略。

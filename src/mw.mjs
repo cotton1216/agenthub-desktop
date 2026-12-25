@@ -49,6 +49,24 @@ export function openMw(filename) {
     );
     CREATE INDEX IF NOT EXISTS mw_message_space_seq ON mw_message(space,seq);
     CREATE INDEX IF NOT EXISTS mw_message_wp_seq ON mw_message(wp,seq);
+    CREATE TABLE IF NOT EXISTS mw_thread(
+      id TEXT PRIMARY KEY,space TEXT NOT NULL REFERENCES mw_space(id),
+      kind TEXT NOT NULL CHECK(kind IN ('project','requirement','wp')), context TEXT NOT NULL,title TEXT NOT NULL,
+      created INTEGER NOT NULL, revision INTEGER NOT NULL DEFAULT 0,UNIQUE(space,kind,context)
+    );
+    CREATE TABLE IF NOT EXISTS mw_thread_member(
+      thread TEXT NOT NULL REFERENCES mw_thread(id),session TEXT NOT NULL REFERENCES mw_session(id),
+      PRIMARY KEY(thread,session)
+    );
+    CREATE TABLE IF NOT EXISTS mw_thread_post(
+      seq INTEGER PRIMARY KEY,id TEXT NOT NULL UNIQUE,thread TEXT NOT NULL REFERENCES mw_thread(id),
+      sender TEXT REFERENCES mw_session(id),sender_label TEXT NOT NULL,body TEXT NOT NULL,targets TEXT NOT NULL,at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS mw_thread_posts ON mw_thread_post(thread,seq);
+    CREATE TABLE IF NOT EXISTS mw_thread_delivery(
+      inbox INTEGER PRIMARY KEY REFERENCES mw_message(seq),post INTEGER NOT NULL REFERENCES mw_thread_post(seq),
+      target TEXT NOT NULL REFERENCES mw_session(id),display_name TEXT NOT NULL,delivered INTEGER,UNIQUE(post,target)
+    );
     CREATE TABLE IF NOT EXISTS mw_event(
       seq INTEGER PRIMARY KEY,wp TEXT NOT NULL REFERENCES mw_wp(id),action TEXT NOT NULL,actor TEXT NOT NULL REFERENCES mw_session(id),
       target TEXT REFERENCES mw_session(id),note TEXT NOT NULL,at INTEGER NOT NULL
@@ -115,6 +133,22 @@ export function openMw(filename) {
   const digest=secret=>createHash('sha256').update(secret).digest('hex');
   const secret=()=>randomBytes(32).toString('base64url');
   const requirement=(id,ref)=>one('SELECT * FROM mw_requirement WHERE space=? AND id=?',id,ref??null)??(()=>{throw missing();})();
+  const threadAt=(id,key)=>one('SELECT * FROM mw_thread WHERE space=? AND id=?',id,key??null)??(()=>{throw missing();})();
+  const threadMember=(thread,session)=>one('SELECT session FROM mw_thread_member WHERE thread=? AND session=?',thread,session);
+  const threadActor=(thread,user)=>{
+    if(user && (thread.space!==user.space || !threadMember(thread.id,user.id)))throw missing();
+  };
+  function pickedSessions(values){
+    if(!Array.isArray(values)||values.length>50||values.some(id=>typeof id!=='string'||id.length>60))
+      throw new Fault(400,'请选择最多 50 个有效会话');
+    return [...new Set(values)].sort();
+  }
+  function threadList(id,user){
+    return all(`SELECT t.*, (SELECT MAX(seq) FROM mw_thread_post p WHERE p.thread=t.id) AS last_post
+      FROM mw_thread t WHERE t.space=? AND (? IS NULL OR EXISTS (
+        SELECT 1 FROM mw_thread_member m WHERE m.thread=t.id AND m.session=?
+      )) ORDER BY last_post DESC,t.created DESC`,id,user?.id??null,user?.id??null);
+  }
   function plan(id,text,commit) {
     const roots=[];
     if (typeof text!=='string' || text.length>80_000) throw new Fault(400,'方案文本无效或过大');
@@ -264,6 +298,87 @@ export function openMw(filename) {
       this.move({id:user.space,wp:data.wp,revision:data.revision,actor:user.id,action:data.action,target:data.target,note:data.note});
       return true;
     },
+    threads(id,user){
+      space(id);
+      return threadList(id,user);
+    },
+    openThread(data){
+      return tx(()=>{
+        const {id,name}=space(data?.id);
+        const kind=data.kind,context=kind==='project'?'':data.context;
+        let title;
+        if(kind==='project')title=name+' · 项目集讨论';
+        else if(kind==='requirement')title=requirement(id,context).title;
+        else if(kind==='wp')title=(one('SELECT title FROM mw_wp WHERE space=? AND id=?',id,context??null)??(()=>{throw missing();})()).title;
+        else throw new Fault(400,'会话上下文无效');
+        write('INSERT OR IGNORE INTO mw_thread(id,space,kind,context,title,created) VALUES (?,?,?,?,?,?)',
+          randomUUID(),id,kind,context,title,Date.now());
+        return one('SELECT * FROM mw_thread WHERE space=? AND kind=? AND context=?',id,kind,context);
+      });
+    },
+    threadMembers(data){
+      return tx(()=>{
+        const {id}=space(data?.id),t=threadAt(id,data.thread);
+        if(t.revision!==data.revision)throw deny();
+        const ids=pickedSessions(data.members);
+        for(const actor of ids)if(!one('SELECT id FROM mw_session WHERE space=? AND id=?',id,actor))throw missing();
+        write('DELETE FROM mw_thread_member WHERE thread=?',t.id);
+        for(const actor of ids)write('INSERT INTO mw_thread_member VALUES (?,?)',t.id,actor);
+        write('UPDATE mw_thread SET revision=revision+1 WHERE id=?',t.id);
+        return true;
+      });
+    },
+    threadRead(data,user){
+      const {id}=space(data?.id),t=threadAt(id,data.thread);
+      threadActor(t,user);
+      const before=data.before??Number.MAX_SAFE_INTEGER;
+      if(!Number.isSafeInteger(before)||before<1)throw new Fault(400,'无效的会话游标');
+      const posts=all('SELECT seq,id,sender,sender_label,body,at FROM mw_thread_post WHERE thread=? AND seq<? ORDER BY seq DESC LIMIT 50',t.id,before);
+      return {thread:t,members:all(`SELECT s.id,s.name,s.agent,s.kind,(p.session IS NOT NULL) AS paired
+        FROM mw_thread_member m JOIN mw_session s ON s.id=m.session LEFT JOIN mw_pair p ON p.session=s.id
+        WHERE m.thread=? ORDER BY s.agent,s.name`,t.id),
+        posts:posts.map(post=>({...post,mentions:all(`SELECT target,display_name,delivered FROM mw_thread_delivery
+          WHERE post=? AND (? IS NULL OR target=? OR ?=?) ORDER BY inbox`,
+          post.seq,user?.id??null,user?.id??null,post.sender,user?.id??null)}))};
+    },
+    threadSend(data,user){
+      return tx(()=>{
+        const {id}=space(data?.id),t=threadAt(id,data.thread);
+        threadActor(t,user);
+        const sender=user?.id??null;
+        const body=required(data.body,'消息正文',3000);
+        const request=required(data.request,'消息 ID',80);
+        const mentions=pickedSessions(data.mentions??[]);
+        const previous=one('SELECT * FROM mw_thread_post WHERE id=?',request);
+        if(previous){
+          if(previous.thread!==t.id||previous.sender!==sender||previous.body!==body||previous.targets!==JSON.stringify(mentions))
+            throw new Fault(409,'消息 ID 已用于其他内容');
+          return {id:request,seq:previous.seq};
+        }
+        const recipients=mentions.map(target=>{
+          const s=one('SELECT id,agent,name FROM mw_session WHERE space=? AND id=?',id,target);
+          if(!s||s.id===sender||!threadMember(t.id,s.id))throw new Fault(403,'提及对象不是可投递的线程成员');
+          return s;
+        });
+        const at=Date.now(),label=user?user.agent+' / '+user.name:'我（本机操作者）';
+        const seq=Number(write('INSERT INTO mw_thread_post(id,thread,sender,sender_label,body,targets,at) VALUES (?,?,?,?,?,?,?)',
+          request,t.id,sender,label,body,JSON.stringify(mentions),at).lastInsertRowid);
+        for(const s of recipients){
+          const inbox=write('INSERT INTO mw_message(space,sender,recipient,body,at) VALUES (?,?,?,?,?)',id,sender,s.id,body,at).lastInsertRowid;
+          write('INSERT INTO mw_thread_delivery(inbox,post,target,display_name) VALUES (?,?,?,?)',inbox,seq,s.id,s.agent+' / '+s.name);
+        }
+        return {id:request,seq};
+      });
+    },
+    acknowledgeThread(user,inbox){
+      if(!Number.isSafeInteger(inbox)||inbox<1)throw new Fault(400,'无效的投递记录');
+      const entry=one(`SELECT d.inbox FROM mw_thread_delivery d JOIN mw_thread_post p ON p.seq=d.post
+        JOIN mw_thread t ON t.id=p.thread JOIN mw_thread_member m ON m.thread=t.id AND m.session=d.target
+        WHERE d.inbox=? AND d.target=? AND t.space=?`,inbox,user.id,user.space);
+      if(!entry)throw missing();
+      write('UPDATE mw_thread_delivery SET delivered=COALESCE(delivered,?) WHERE inbox=?',Date.now(),inbox);
+      return true;
+    },
     identity(actor) {
       const user=one('SELECT * FROM mw_session WHERE id=?',actor);
       if(!user) throw new Fault(401,'会话凭据未绑定有效会话');
@@ -279,7 +394,11 @@ export function openMw(filename) {
     },
     mailbox({space:id,id:actor},after) {
       if(!Number.isSafeInteger(after) || after<0) throw new Fault(400,'无效的消息游标');
-      return all('SELECT * FROM mw_message WHERE space=? AND recipient=? AND seq>? ORDER BY seq LIMIT 50',id,actor,after);
+      return all(`SELECT m.*,p.thread AS thread_id,p.id AS post_id FROM mw_message m
+        LEFT JOIN mw_thread_delivery d ON d.inbox=m.seq LEFT JOIN mw_thread_post p ON p.seq=d.post
+        WHERE m.space=? AND m.recipient=? AND m.seq>? AND
+          (d.inbox IS NULL OR EXISTS(SELECT 1 FROM mw_thread_member tm WHERE tm.thread=p.thread AND tm.session=m.recipient))
+        ORDER BY m.seq LIMIT 50`,id,actor,after);
     },
     sessionMessage(identity,data) {
       const {user,peers}=identity;
@@ -296,7 +415,8 @@ export function openMw(filename) {
       const before=data.before??Number.MAX_SAFE_INTEGER;
       if(!Number.isSafeInteger(before) || before<1) throw new Fault(400,'无效的消息游标');
       return all(`SELECT * FROM mw_message WHERE space=? AND seq<? AND
-        ((sender IS ? AND recipient IS ?) OR (sender IS ? AND recipient IS ?)) ORDER BY seq DESC LIMIT 50`,id,before,a,b,b,a);
+        ((sender IS ? AND recipient IS ?) OR (sender IS ? AND recipient IS ?)) AND
+        NOT EXISTS (SELECT 1 FROM mw_thread_delivery d WHERE d.inbox=mw_message.seq) ORDER BY seq DESC LIMIT 50`,id,before,a,b,b,a);
     },
     inbox(data) {
       const {id}=space(data?.id);
