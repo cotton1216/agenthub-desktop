@@ -12,7 +12,6 @@ test('常用 Markdown 以结构编辑并序列化为等价 Markdown',()=>{
 
 test('暂不支持的 Markdown 源码保留，不经可视化格式转换',()=>{
   for(const [text,reason] of [
-    ['| A | B |\n| --- | --- |\n| 1 | 2 |','表格'],
     ['<!-- keep this -->','HTML 或注释'],
     ['---\ntitle: demo\n---\n\n# Title','文档头元数据'],
     ['[link][a]\n\n[a]: https://example.com','引用式链接定义'],
@@ -22,6 +21,22 @@ test('暂不支持的 Markdown 源码保留，不经可视化格式转换',()=>{
   assert.equal(checkVisual('```html\n<!-- 这是代码 -->\n```').reason,undefined);
   assert.equal(sourceValue('# 文档\r\n第二行\r\n','# 文档\n第二行\n'),'# 文档\r\n第二行\r\n');
   assert.equal(sourceValue('# 文档\r\n','# 修订\n下一行'),'# 修订\r\n下一行');
+});
+
+test('表格与单元格内换行以可视化结构编辑并保留对齐',()=>{
+  const original='# 索引\n\n| 左 | 中 | 右 |\n| :--- | :---: | ---: |\n| a<br>b | **粗** | `c` |\n';
+  const {doc,reason}=checkVisual(original);
+  assert.equal(reason,undefined);
+  const table=doc.child(1);
+  assert.equal(table.type.name,'table');
+  assert.equal(table.firstChild.firstChild.type.name,'table_header');
+  assert.equal(table.firstChild.firstChild.attrs.align,'left');
+  assert.equal(table.firstChild.child(1).attrs.align,'center');
+  assert.equal(table.child(1).child(0).child(1).type.name,'hard_break');
+  const markdown=documentToMarkdown(doc);
+  assert.match(markdown,/\| 左 \| 中 \| 右 \|\n\| :--- \| :---: \| ---: \|/);
+  assert.match(markdown,/a<br>b \| \*\*粗\*\* \| `c`/);
+  assert.deepEqual(markdownToDocument(markdown).toJSON(),doc.toJSON());
 });
 
 test('只读预览显示表格，不生成活动链接、图片或原始 HTML',()=>{

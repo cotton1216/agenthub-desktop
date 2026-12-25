@@ -34,11 +34,11 @@ class MarkdownEditor extends HTMLElement {
   connectedCallback() {
     if(!this.#source){
       const label=this.getAttribute('editor-label')||'Markdown 内容';
-      this.#visualButton=elt('button',{type:'button'},'可视化');
-      this.#sourceButton=elt('button',{type:'button'},'Markdown 源码');
+      this.#visualButton=elt('button',{type:'button','data-md-mode':'visual'},'可视化');
+      this.#sourceButton=elt('button',{type:'button','data-md-mode':'source'},'Markdown 源码');
       this.#visualButton.onclick=()=>{if(!this.#readOnly)this.#showVisual(this.value,true);};
       this.#sourceButton.onclick=()=>{if(!this.#readOnly){this.#showSource(this.value);this.#source.focus();}};
-      this.#previewButton=elt('button',{type:'button'},'只读预览');
+      this.#previewButton=elt('button',{type:'button','data-md-mode':'preview'},'只读预览');
       this.#previewButton.onclick=()=>{
         if(this.#readOnly||this.#mode==='preview')return;
         this.#base=this.value;
@@ -49,7 +49,7 @@ class MarkdownEditor extends HTMLElement {
         this.#preview.focus();
       };
       const modes=elt('div',{class:'markdown-modes',role:'group','aria-label':'编辑模式'});
-      modes.append(this.#visualButton,this.#sourceButton,this.#previewButton);
+      modes.append(this.#previewButton,this.#visualButton,this.#sourceButton);
       this.#toolbar=elt('div',{class:'markdown-toolbar',role:'group','aria-label':'Markdown 格式'});
       this.#status=elt('p',{class:'markdown-help',role:'status'});
       this.#source=elt('textarea',{'aria-label':label+'（源码）',rows:'14',spellcheck:'false','data-md-source':''});

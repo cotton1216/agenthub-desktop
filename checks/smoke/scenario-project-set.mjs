@@ -18,7 +18,7 @@ export async function runProjectSetScenario(ctx) {
   await writeFile(join(repo, 'AGENTS.md'), '');
   await mkdir(join(root, 'index', 'sub'), { recursive: true });
   await writeFile(join(root, 'index.md'), '# 空间索引\n');
-  await writeFile(join(root, 'index', 'repos.md'), '# 仓库索引\n');
+  await writeFile(join(root, 'index', 'repos.md'), '# 仓库索引\n\n| 仓库 | 说明 |\n| --- | --- |\n| web | 样例 |\n');
   await writeFile(join(root, 'index', 'tasks.md'), '');
   await writeFile(join(root, 'index', 'sub', 'guide.md'), '# 拆分规则\n');
   await writeFile(join(root, 'index', 'ignore.txt'), '不计入索引');
@@ -169,8 +169,10 @@ async function runRulesIndexPage(ctx) {
   await run("[...document.querySelectorAll('.mw-rule-row')].find(row=>row.children[0].textContent==='index/repos.md').querySelector('button').click()");
   await wait(() => run("!document.querySelector('#agentsPage').hidden"));
   assert.equal(await run("document.querySelector('#agentsTitle').textContent"), 'index/repos.md');
-  assert.equal(await run("document.querySelector('#agentsText').value"), '# 仓库索引\n');
-  await click('#agentsText .markdown-modes button:nth-child(2)');
+  assert.equal(await run("document.querySelector('#agentsText').mode"), 'visual');
+  assert.equal(await run("document.querySelector('#agentsText .ProseMirror table th').textContent"), '仓库');
+  assert.match(await run("document.querySelector('#agentsText').value"), /\| web \| 样例 \|/);
+  await click('#agentsText .markdown-modes button[data-md-mode=source]');
   await input('#agentsText [data-md-source]', '# 仓库索引\n\n更新后的规则说明\n');
   await run("document.querySelector('#agentsText [data-md-source]').dispatchEvent(new Event('input'))");
   await click('#agentsSave');
@@ -192,6 +194,7 @@ async function runProjectAgentsEditor(ctx) {
   await wait(() => run("!document.querySelector('#agentsPage').hidden"));
   assert.equal(await run("!!document.querySelector('#mwMain #agentsPage') && !document.querySelector('dialog[open]') && !document.querySelector('#mwAgentsSubmenu').hidden"), true);
   assert.equal(await run("document.querySelector('#agentsText').mode"), 'visual');
+  assert.equal(await run("[...document.querySelectorAll('#agentsText .markdown-modes button')].map(b=>b.textContent).join('|')"), '只读预览|可视化|Markdown 源码');
   assert.equal(await run(`(()=>{
     const file=document.querySelector('#agentsTitle');
     const mode=document.querySelector('#agentsText .markdown-modes').getBoundingClientRect();
@@ -224,10 +227,17 @@ async function runProjectAgentsEditor(ctx) {
   await run("[...document.querySelectorAll('#agentsText button')].find(el=>el.textContent==='一级标题').click()");
   await wait(() => run("document.querySelector('#agentsText .ProseMirror h1')?.textContent==='项目集规则'"));
   assert.match(await run("document.querySelector('#agentsText').value"), /^# 项目集规则/);
-  await click('#agentsText .markdown-modes button:nth-child(2)');
+  await run("document.querySelector('#agentsText').value='# 表格样例\\n\\n| 左 | 右 |\\n| :--- | ---: |\\n| a<br>b | **粗** |'");
+  await wait(() => run("document.querySelector('#agentsText .ProseMirror table th')?.textContent==='左'"));
+  assert.equal(await run("document.querySelector('#agentsText').mode"), 'visual');
+  assert.equal(await run("document.querySelectorAll('#agentsText .ProseMirror table th').length"), 2);
+  assert.equal(await run("document.querySelector('#agentsText .ProseMirror td br') !== null"), true);
+  assert.equal(await run("document.querySelector('#agentsText .ProseMirror td strong')?.textContent"), '粗');
+  assert.match(await run("document.querySelector('#agentsText').value"), /\| :--- \| ---: \|/);
+  await click('#agentsText .markdown-modes button[data-md-mode=source]');
   await input('#agentsText [data-md-source]', '# 项目集规则\n\n从对应工作树实施。');
   await run("document.querySelector('[data-md-source]').dispatchEvent(new Event('input'))");
-  await click('#agentsText .markdown-modes button:first-child');
+  await click('#agentsText .markdown-modes button[data-md-mode=visual]');
   await wait(() => run("document.querySelector('#agentsText .ProseMirror p')?.textContent==='从对应工作树实施。'"));
   await click('#agentsSave');
   await wait(() => run("document.querySelector('#agentsStatus').textContent.includes('已保存')"));
@@ -240,7 +250,7 @@ async function runProjectAgentsEditor(ctx) {
   await run("document.querySelector('.mw-index-root button[data-agents-root]').click()");
   await wait(() => run("!document.querySelector('#agentsPage').hidden"));
   await writeFile(agentsPath, '# 外部更新');
-  await click('#agentsText .markdown-modes button:nth-child(2)');
+  await click('#agentsText .markdown-modes button[data-md-mode=source]');
   await input('#agentsText [data-md-source]', '# 本机草稿');
   await run("document.querySelector('#agentsText [data-md-source]').dispatchEvent(new Event('input'))");
   await click('#agentsSave');
@@ -259,7 +269,7 @@ async function runProjectAgentsEditor(ctx) {
   assert.equal(await run("document.querySelector('#agentsText').value"), advanced);
   assert.equal(await run("document.querySelector('#agentsSave').disabled"), true);
   await assertEditorScroll('#agentsText textarea');
-  await click('#agentsText .markdown-modes button:last-child');
+  await click('#agentsText .markdown-modes button[data-md-mode=preview]');
   await assertEditorScroll('#agentsText .markdown-preview');
   assert.equal(await run("document.querySelector('#agentsText .markdown-preview table td').textContent"), '1');
   assert.equal(await run("document.querySelector('#agentsText').value"), advanced);
