@@ -70,6 +70,7 @@ try {
   const mwText=()=>run("document.querySelector('#mwBody').innerText");
   assert.equal(await run("document.querySelector('#mwLayout').hidden"),false);
   await wait(()=>run("typeof document.querySelector('#mwNew').onclick==='function'"));
+  assert.equal(await run("document.querySelector('header.app-header #mwNew')?.getBoundingClientRect().width>0 && document.querySelector('#mwSpaces').hidden"),true);
   await click('#mwNew');
   const root=await realpath(await mkdir(join(home,'mw-workspace'),{recursive:true}));
   const agentsPath=join(root,'AGENTS.md');
@@ -80,6 +81,7 @@ try {
   assert.deepEqual(await spaceControl(),{inHeader:true,visible:true,selected:'M/W 项目集样例'});
   await click('#openDrill');
   assert.equal((await spaceControl()).visible,false);
+  assert.equal(await run("document.querySelector('#mwNew').getBoundingClientRect().width"),0);
   await click('#openMw');
   assert.equal((await spaceControl()).visible,true);
   await mwButton('＋ 发布需求');

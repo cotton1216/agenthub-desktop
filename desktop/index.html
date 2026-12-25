@@ -9,7 +9,7 @@
   <header class="app-header">
     <div><strong>AgentHub</strong> <span class="app-subtitle">本机协作控制台</span></div>
     <nav class="app-nav" aria-label="模块"><button id="openMw" type="button" aria-pressed="true">项目集空间</button><button id="openDrill" type="button" aria-pressed="false">接入演练</button></nav>
-    <div class="app-space-switch" id="mwSpaceSwitch" hidden><label for="mwSpaces">项目集</label><select id="mwSpaces" aria-label="切换项目集"></select></div>
+    <div class="app-space-switch" id="mwSpaceSwitch"><label for="mwSpaces" hidden>项目集</label><select id="mwSpaces" aria-label="切换项目集" hidden></select><button id="mwNew" type="button">＋ 新建项目集</button></div>
   </header>
   <div class="layout" id="drillLayout" hidden>
     <aside><div class="bar"><h2>接入演练</h2><button id="new" type="button">＋ 新建</button></div><nav id="tasks" aria-label="演练任务"></nav></aside>
@@ -36,7 +36,7 @@
     </main>
   </div>
 <div class="layout" id="mwLayout">
-  <aside><div class="bar"><h2>项目集空间</h2><button id="mwNew" type="button">＋ 新建</button></div><nav id="mwMenu" aria-label="项目集菜单"></nav><div id="mwTree"></div></aside>
+  <aside><h2>项目集空间</h2><nav id="mwMenu" aria-label="项目集菜单"></nav><div id="mwTree"></div></aside>
   <main id="mwMain"><p id="mwStatus" class="notice" role="status" hidden></p><div id="mwBody"></div></main>
 </div>
 <dialog id="mwChat" aria-labelledby="mwChatTitle">

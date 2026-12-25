@@ -49,6 +49,7 @@ dialog footer{padding:12px 20px;text-align:right;border-top:1px solid var(--line
 .mw-inbox select{margin-top:10px;max-width:100%;font:inherit}
 .app-header>.app-nav{margin-left:auto}
 .app-space-switch{margin-left:auto;min-width:0;display:flex;align-items:center;gap:8px}
+.app-space-switch #mwNew{white-space:nowrap;flex-shrink:0}
 .app-space-switch label{margin:0;white-space:nowrap;color:#576581}
 #mwSpaces{min-width:0;width:clamp(125px,20vw,270px);padding:7px;border:1px solid var(--line);border-radius:7px;background:white;color:inherit;font:inherit}
 @media(max-width:760px){.app-header .app-subtitle{display:none}}
