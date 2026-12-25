@@ -92,11 +92,11 @@ npm run desktop
 
 ## 需求驱动与本机项目索引
 
-在顶部栏右侧切换或新建项目集，当前项目集名称显示在左侧栏顶部。左侧导航提供「需求与交付」「Agent 协作」「任务看板」「WBS / WP」「规则索引」「Agents 列表」；「Agent 协作」用页内标签整合「会话」「Agent 团队」「Agent 会话」三个视图，默认打开「会话」；「Agents 列表」为普通一级菜单，不设侧栏子菜单，页面内列出根目录及各已索引项目的 `AGENTS.md`；未创建、空文件或不可读取的 `AGENTS.md` 在页面行按钮上以暖色虚线和状态文字区分；页面顶部汇总扫描项目数、非空与空的数量并与标题、操作和刷新按钮放在同一行，滚动时该行保持固定，仅项目列表滚动；根目录与项目使用同一行样式，并带斑马线交替底色与悬停/聚焦行高亮。点击文件后在右侧主内容区查看和编辑，不打开弹窗。文件栏和工具栏固定，仅正文滚动；有未保存更改时，离开前须保存或明确放弃。项目集目录内按相对路径组织，其他目录归入「外部项目」。
+在顶部栏右侧切换或新建项目集，当前项目集名称显示在左侧栏顶部。左侧导航提供「需求与交付」「Agent 协作」「消息」「任务看板」「WBS / WP」「规则索引」「Agents 列表」；「Agent 协作」只保留「Agent 团队」「Agent 会话」两个页内标签，默认打开「Agent 团队」；「消息」是持久化消息列表，集中收纳 Agent 会话同步摘要（如“已同步 X 个会话，跳过 Y 个未变化文件…”）、CLI 桥接启动/停止/失败和会话通信失败提醒，支持全部/未读/同步/桥接/会话筛选、一键标为已读与清空，30 分钟内相同摘要自动合并避免刷屏，左侧菜单项右侧以红色未读角标显示未读条数；「Agents 列表」为普通一级菜单，不设侧栏子菜单，页面内列出根目录及各已索引项目的 `AGENTS.md`；未创建、空文件或不可读取的 `AGENTS.md` 在页面行按钮上以暖色虚线和状态文字区分；页面顶部汇总扫描项目数、非空与空的数量并与标题、操作和刷新按钮放在同一行，滚动时该行保持固定，仅项目列表滚动；根目录与项目使用同一行样式，并带斑马线交替底色与悬停/聚焦行高亮。点击文件后在右侧主内容区查看和编辑，不打开弹窗。文件栏和工具栏固定，仅正文滚动；有未保存更改时，离开前须保存或明确放弃。项目集目录内按相对路径组织，其他目录归入「外部项目」。
 
 左侧导航同时提供「规则索引」：自动扫描项目集根目录的 `index.md` 及 `index/` 下的 Markdown 文档（支持浅层子目录，跳过隐藏项、符号链接、非 Markdown 与常见依赖/构建目录），列表行与 Agents 列表共用同一索引页组件（路径、打开按钮、Markdown/状态标签依次排列），空文件与不可读取使用暖色虚线按钮和状态标签；点击后在右侧同一编辑器查看和保存；保存同样执行 256 KiB 上限、符号链接拒绝和外部修改冲突保护。
 
-一级菜单（含「规则索引」「Agents 列表」）支持拖动左侧手柄排序，也可聚焦手柄后按 ↑/↓ 调整；顺序保存在本机并在重启后保持，后续新增菜单自动追加到末尾。旧版菜单顺序中的「会话」「Agent 团队」「Agent 会话」会自动合并为「Agent 协作」，保留三者中最早的位置。
+一级菜单（含「消息」「规则索引」「Agents 列表」）支持拖动左侧手柄排序，也可聚焦手柄后按 ↑/↓ 调整；顺序保存在本机并在重启后保持，后续新增菜单自动追加到末尾。旧版菜单顺序中的「会话」「Agent 团队」「Agent 会话」会自动合并为「Agent 协作」，保留三者中最早的位置。
 
 - Agents 列表支持更换索引路径和移出索引，不移动或删除磁盘文件；不再提供单独的手动选择项目入口，项目由自动扫描或「扫描根目录 / 扫描此索引目录」收录。打开软件、切换或新建项目集时会自动浅层扫描根目录并收录 Git 项目（根目录自身不重复收录；手动移出的目录不会被自动加回）；手动「扫描根目录 / 扫描此索引目录」发现的候选经勾选确认后入库。扫描两层，识别 `.git` 目录和 worktree 的 `.git` 文件，跳过隐藏项、符号链接、常见依赖及构建目录，不全盘扫描。
 - 需求与交付：发布需求 → 指定总调度或管理会话 → 提交拆解 JSON → Hub 确认后才创建 WBS / WP → 跨 Agent 派发。可人工回填，也可由接入会话提交。任务看板按任务状态分列，并可按会话筛选执行、待接手和管理归属。外部 Agent 回传后，可点「刷新」查看最新状态。
@@ -113,7 +113,7 @@ npm run desktop
 
 ## 会话中心（桌面本机）
 
-项目集左侧「Agent 协作 → 会话」可打开项目集讨论，需求/WP 卡片也可打开对应线程并自动切到「会话」标签。每个上下文使用同一条持久化线程。新线程和尚未手动管理成员的旧线程会自动补齐默认参与会话：项目集讨论纳入项目总调度与各管理会话；需求线程纳入总调度、拆解负责人与各管理会话；WP 线程纳入总调度、验收 manager、当前 owner/接手会话与各管理会话。点击「管理参与会话」手动保存后不再自动改动，移出后停止访问和收取。
+「消息」页顶部的「项目集讨论」按钮、需求卡片的「打开需求会话」和 WP 的「打开 WP 会话」会在弹窗中打开对应的持久化线程（保留消息记录、@ 提及、参与会话管理与默认贴底滚动），不再占用「Agent 协作」标签页。每个上下文使用同一条持久化线程。新线程和尚未手动管理成员的旧线程会自动补齐默认参与会话：项目集讨论纳入项目总调度与各管理会话；需求线程纳入总调度、拆解负责人与各管理会话；WP 线程纳入总调度、验收 manager、当前 owner/接手会话与各管理会话。点击「管理参与会话」手动保存后不再自动改动，移出后停止访问和收取。
 
 操作员发送时，输入框上方显示「发送后通知：…」：不 @ 任何人时按上下文默认投递——项目集讨论默认通知项目总调度（没有总调度时回退所有管理会话），需求讨论默认通知总调度与拆解负责人，WP 讨论默认通知总调度、验收 manager、当前 owner 与待接手会话；输入 `@` 或点「@ 提及会话」选择具体会话时，覆盖默认通知，只向被选会话各写入一条收件箱记录。默认对象已被移出线程成员时不再投递；没有任何默认收件人时拒绝静默发送并提示先用 @ 指定。以会话 ID 投递，发送时的显示名保留。只写入本机库时显示「待收件确认」；接入客户端主动轮询 `/mw/inbox?after=<游标>` 并确认后显示「Agent 已确认收到」，不代表人类已读或 Agent 已执行。不自动唤醒厂商进程；未连接场景可以复制手动转发。「Agent 协作 → Agent 团队」的「复制收件指令」可生成可直接粘贴给当前 Agent 会话的收件箱轮询、确认与线程回写指令；Agent 通过接口回复时 `mentions=[]` 只写入线程，不自动广播。
 
@@ -141,23 +141,37 @@ npm run desktop
 - 默认调用 `codex exec resume --all -o <临时文件> <会话> -`（stdin 传提示词，读取临时输出文件中的最终消息）或 `doubao -C <工作目录> --resume <会话> --permission-mode ask_risky -p - --output-format text`。可用 `AGENTHUB_CODEX_CLI`、`AGENTHUB_DOUBAO_CLI` 覆盖为绝对路径；不经过 shell，失败、超时（默认 10 分钟，可用 `AGENTHUB_BRIDGE_TIMEOUT_MS` 调整）和 256KB 输出上限都会给出可读错误。
 - 桥接执行结果取决于本机 CLI 的安装、登录、权限模式与版本；真实模型回合若因权限提示或网络失败，会保留失败回执，不会声称对方已执行。自动化测试只使用临时假 CLI 脚本，不调用真实 Codex/豆包 CLI。
 
-## Agent 会话（Codex 本地会话同步）
+## Agent 会话（多来源 agent_type 与直接通信）
 
-「Agent 协作 → Agent 会话」提供 Hub 内的只读 Agent 会话列表与对话详情，第一版只接入 Codex 本地会话文件。同步**默认关闭**，需要在页面中显式点击「启用 Codex 同步」后才会读取本机会话文件，可随时「关闭同步」或输入「清空」删除已同步数据；关闭后保留的历史记录仍可查看，清空会同时关闭同步。
+「Agent 协作 → Agent 会话」提供 Hub 内的 Agent 会话列表与对话详情，每个会话在 Hub 中都带有 `agent_type` 字段（`codex`、`doubao`、`workbuddy` 等，老库自动按原 `provider` 迁移补齐）：
+
+- 页头下方固定显示二级 agent 标签：`全部`、`Codex`、`豆包`、`WorkBuddy`（数据中出现其他 `agent_type` 时自动追加对应标签）。`全部` 混合展示所有类型会话并按最近更新排序；每行标题旁与详情头部显示对应配色的彩色胶囊（Codex 蓝、豆包橙、WorkBuddy 紫，其他类型绿）。
+- Codex 本地文件同步**默认关闭**，显式点击「启用 Codex 同步」后才会读取本机 Codex 会话文件，并同时通过只读 `doubao --list --limit 100 --json` 收录本机豆包会话列表（豆包不可用时仅记录提醒，不影响 Codex 同步结果）。可随时「关闭同步」或输入「清空」删除已同步数据。
+- 豆包会话打开详情时通过只读 `doubao --export <session_id>` 读取 `[{query,response}]` 历史并缓存到本机数据库；未重新同步前重复打开直接读本机缓存，避免反复起进程。导出失败但已有缓存时展示缓存并提示，没有缓存时给出明确错误。
+- 同步结果不再弹出顶部瞬时横幅，而是写入左侧「消息」列表（含 `已同步 X 个会话，跳过 Y 个未变化文件，Z 个文件超过大小上限，仅处理最近 H / T 个文件` 等摘要），点击「消息」即可回看历史摘要。
+
+### 在会话详情直接通信
+
+- 详情底部固定「与该会话通信」输入框（支持 `Ctrl/⌘ + Enter` 发送）：对 `codex` / `doubao` 会话，使用会话 `external_id` 通过 `runCliTurn` 真实续接对应本机 CLI 会话（`codex exec resume` 或 `doubao --resume`），原样传入输入文本，并优先在原会话 `cwd` 工作目录执行。
+- 发送期间显示待处理气泡和状态提示，并锁定同一会话的并发发送（重复点击返回“上一条消息还在处理中”）；收到真实 CLI 回复后把用户提问与助手回答追加到 `mw_agent_message` 并滚到最新一条。CLI 失败时保留输入草稿、明确报错，同时把失败原因写入「消息」列表，**不伪造回复或成功状态**。
+- Codex 文件后续更新重同步时，本地已追加消息与文件中已落盘的相同内容按 `role + 正文` 去重合并，尚未落盘的本地消息保留不丢。
+- `workbuddy` 等暂无公开 CLI 会话续接通道的类型支持展示胶囊、筛选与已同步记录，底部明确提示暂不支持 CLI 直接对话，不伪造通信。
+
+### Codex 同步与渲染安全约束
 
 - 会话目录依次取 `AGENTHUB_CODEX_SESSIONS`、`$CODEX_HOME/sessions`、`~/.codex/sessions`；不修改 Codex 原始文件。
 - 会话标题与 Codex 列表保持一致：只读读取 Codex 状态库 `state_*.sqlite` 的 `threads.name`；没有名称时回退 `sqlite/codex.db` 的 `local_thread_catalog.display_title`，再回退会话首条用户消息。Codex 中重命名会话后，即使会话文件没有变化，下次同步也会更新 Hub 中的标题。
 - 每次最多读取最近 30 个 `.jsonl` 文件（按文件更新时间倒序，跳过隐藏项、符号链接和超过 20 MB 的单文件）；未变化的文件按修改时间与大小跳过。
 - 只同步 `user` 与 `assistant` 文本消息，跳过系统/开发者指令、推理内容与工具调用；常见 Bearer、`sk-`、GitHub、Slack 令牌和 URL/键值形式的密码会替换为 `[已隐藏]`。单条消息最多保留 20000 字符，每个会话最多保留最近 400 条消息。
-- 数据保存在本机 Hub SQLite（`mw_agent_session`、`mw_agent_message`、`mw_setting`）；会话详情只读，不提供编辑或回写 Codex 的入口。
+- 数据保存在本机 Hub SQLite（`mw_agent_session`、`mw_agent_message`、`mw_notice`、`mw_setting`）；同步文件本身不会被修改。
 - 消息正文按只读 Markdown 富文本渲染（标题、粗体、列表、引用、行内代码、代码块、表格与分隔线），保留单行换行；原始 HTML 仅作为文本显示，链接渲染为不可点击样式，图片仅显示文字说明，不执行脚本或加载外部资源。
 
 ## 桌面界面结构
 
-- `desktop/mw/`：项目集工作台的前端源码，按职责拆分。`main.mjs` 只做启动与全局切换，`shell.mjs` 负责应用壳与导航，`menu-order.mjs` 负责一级菜单默认顺序与旧菜单迁移，`app-state.mjs`、`api.mjs`、`dialog.mjs`、`agents.mjs`、`chat.mjs` 分别承载共享状态、接口调用、弹窗、AGENTS 编辑器和点对点会话。
-- `desktop/mw/pages/`：每个导航页一个模块（需求与交付、Agent 协作、任务看板、WBS / WP、Agents 列表、规则索引）；`agent-workspace.mjs` 只负责「Agent 协作」的标签切换与状态归一，三个标签继续复用 `conversations.mjs`、`team.mjs`、`agent-sessions.mjs`。
-- `desktop/mw/components/`：可复用的会话组件：`thread-list.mjs`（会话列表与线程切换）、`thread-composer.mjs`（输入框、提交状态与发送）、`mention-picker.mjs`（@ 提及选择与已选标签）、`thread-messages.mjs`（消息记录、翻页加载与复制转发）、`rich-text.mjs`（只读 Markdown 正文渲染）；共享渲染规则在 `desktop/components/markdown-preview.mjs`（`renderMarkdownPreview` 与保留换行的 `renderMarkdownMessage`）。
+- `desktop/mw/`：项目集工作台的前端源码，按职责拆分。`main.mjs` 只做启动与全局切换，`shell.mjs` 负责应用壳与导航，`menu-order.mjs` 负责一级菜单默认顺序与旧菜单迁移，`app-state.mjs`、`api.mjs`、`dialog.mjs`、`agents.mjs`、`chat.mjs`、`thread-dialog.mjs` 分别承载共享状态、接口调用、表单弹窗、AGENTS 编辑器、点对点会话和线程会话弹窗。
+- `desktop/mw/pages/`：每个导航页一个模块（需求与交付、Agent 协作、消息、任务看板、WBS / WP、Agents 列表、规则索引）；`agent-workspace.mjs` 只负责「Agent 协作」的两个标签切换与状态归一（`team.mjs`、`agent-sessions.mjs`）；`notices.mjs` 负责持久化消息列表。
+- `desktop/mw/components/`：可复用的会话组件：`thread-detail.mjs`（线程详情、参与会话与回复区，供弹窗复用）、`thread-composer.mjs`（输入框、提交状态与发送）、`mention-picker.mjs`（@ 提及选择与已选标签）、`thread-messages.mjs`（消息记录、翻页加载与复制转发）、`rich-text.mjs`（只读 Markdown 正文渲染）；共享渲染规则在 `desktop/components/markdown-preview.mjs`（`renderMarkdownPreview` 与保留换行的 `renderMarkdownMessage`）。
 - `desktop/styles/`：`tokens.css` 放设计变量，`base.css` 放基础元素，`components.css` 放通用组件，`layout.css` 放应用外壳，`pages/` 放各页面样式。
 - 源码由 esbuild 打包到 `desktop/generated/mw.js`，`desktop/index.html` 只引用生成物；改动 `desktop/mw/` 后运行 `npm run build:app` 或直接 `npm run desktop`。
-- `src/mw.mjs` 只负责组装 `openMw`，后端领域逻辑在 `src/mw/`：`database.mjs` 建表、`context.mjs` 提供共享查询与校验，`spaces.mjs`、`sessions.mjs`、`requirements.mjs`、`work.mjs`、`threads.mjs`、`messages.mjs`、`agent-sessions.mjs`、`cli-bindings.mjs`（CLI 绑定）、`bridge.mjs`（桥接回执与领取/重试/状态）各自负责一类业务；`src/codex-sessions.mjs` 负责 Codex 会话文件枚举、解析、脱敏与上限控制，`src/cli-adapters.mjs` 负责 Codex/豆包 CLI 查找与受控调用，`src/bridge.mjs` 是运行在桌面主进程内的桥接引擎。
+- `src/mw.mjs` 只负责组装 `openMw`，后端领域逻辑在 `src/mw/`：`database.mjs` 建表、`context.mjs` 提供共享查询与校验，`spaces.mjs`、`sessions.mjs`、`requirements.mjs`、`work.mjs`、`threads.mjs`、`messages.mjs`、`agent-sessions.mjs`、`notices.mjs`（消息中心持久化）、`cli-bindings.mjs`（CLI 绑定）、`bridge.mjs`（桥接回执与领取/重试/状态）各自负责一类业务；`src/agent-session-chat.mjs` 组合同步摘要通知、豆包会话收录/历史导出与 Codex/豆包会话内 CLI 直接通信；`src/codex-sessions.mjs` 负责 Codex 会话文件枚举、解析、脱敏与上限控制，`src/cli-adapters.mjs` 负责 Codex/豆包 CLI 查找与受控调用，`src/bridge.mjs` 是运行在桌面主进程内的桥接引擎。
 - `checks/desktop-smoke.mjs` 只做场景编排；`checks/smoke/harness.mjs` 管 Electron 与 CDP，`checks/smoke/scenario-*.mjs` 按项目集、需求闭环、会话、演练和真实豆包联调拆分。
