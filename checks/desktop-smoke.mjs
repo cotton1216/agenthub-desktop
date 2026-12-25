@@ -99,8 +99,9 @@ try {
   await mwFill({});
   assert.match(await run("document.querySelector('#mwTree').innerText"),/web/);
   assert.match(await mwText(),/web/);
-  await mwButton('查看 / 编辑 AGENTS.md');
-  await wait(()=>run("document.querySelector('#agentsDialog').open"));
+  await click('#mwTree .mw-tree-root > button');
+  await wait(()=>run("!document.querySelector('#agentsPage').hidden"));
+  assert.equal(await run("!!document.querySelector('#mwMain #agentsPage') && !document.querySelector('dialog[open]') && !document.querySelector('#mwTree').hidden"),true);
   assert.equal(await run("document.querySelector('#agentsText').mode"),'visual');
   await run(`{
     const editor=document.querySelector('#agentsText .ProseMirror');
@@ -120,7 +121,7 @@ try {
   assert.match(await readFile(agentsPath,'utf8'),/对应工作树/);
   await click('#agentsClose');
   await mwButton('查看 / 编辑 AGENTS.md');
-  await wait(()=>run("document.querySelector('#agentsDialog').open"));
+  await wait(()=>run("!document.querySelector('#agentsPage').hidden"));
   await writeFile(agentsPath,'# 外部更新');
   await click('#agentsText .markdown-modes button:nth-child(2)');
   await input('#agentsText [data-md-source]','# 本机草稿');
@@ -128,13 +129,15 @@ try {
   await click('#agentsSave');
   await wait(()=>run("document.querySelector('#agentsStatus').textContent.includes('外部修改')"));
   assert.equal(await readFile(agentsPath,'utf8'),'# 外部更新');
-  await click('#agentsClose');
-  assert.equal(await run("document.querySelector('#agentsDialog').open"),true);
+  await mwButton('任务看板');
+  assert.equal(await run("!document.querySelector('#agentsPage').hidden"),true);
   await click('#agentsDiscard');
+  assert.match(await mwText(),/任务看板/);
+  await mwButton('项目索引');
   const advanced='# 高级文档\n\n| 项目 | 说明 |\n| --- | --- |\n| 1 | 样例 |\n\n<!-- 保留 -->';
   await writeFile(agentsPath,advanced);
   await mwButton('查看 / 编辑 AGENTS.md');
-  await wait(()=>run("document.querySelector('#agentsDialog').open"));
+  await wait(()=>run("!document.querySelector('#agentsPage').hidden"));
   assert.equal(await run("document.querySelector('#agentsText').mode"),'source');
   assert.equal(await run("document.querySelector('#agentsText').value"),advanced);
   assert.equal(await run("document.querySelector('#agentsSave').disabled"),true);

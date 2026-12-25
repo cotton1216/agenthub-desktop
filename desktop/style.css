@@ -38,7 +38,10 @@ dialog footer{padding:12px 20px;text-align:right;border-top:1px solid var(--line
 .mw-root{padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:#f8faff;margin:10px 0 12px}
 .mw-root .bar{flex-wrap:wrap}.mw-root button{margin-bottom:5px}
 #mwForm input[name=root]{margin-bottom:6px}
-#agentsDialog textarea{font-family:ui-monospace,monospace;min-height:150px}
+#agentsPage textarea{font-family:ui-monospace,monospace;min-height:240px}
+#agentsPage .ProseMirror{min-height:clamp(240px,51vh,560px)}
+#agentsPage .agents-actions{margin:10px 0 12px}
+#mwTree button[aria-current=true]{background:#e9efff;border-color:#90a5eb}
 #agentsSave{background:var(--blue);color:white;margin-left:8px}
 .mw-team{margin-top:12px;border:1px solid var(--line);border-radius:9px;padding:12px}
 .mw-team h3{margin:0 0 8px;font-size:15px}

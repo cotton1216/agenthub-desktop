@@ -37,7 +37,15 @@
   </div>
 <div class="layout" id="mwLayout">
   <aside><h2>项目集空间</h2><nav id="mwMenu" aria-label="项目集菜单"></nav><div id="mwTree"></div></aside>
-  <main id="mwMain"><p id="mwStatus" class="notice" role="status" hidden></p><div id="mwBody"></div></main>
+  <main id="mwMain"><p id="mwStatus" class="notice" role="status" hidden></p><div id="mwBody"></div>
+    <section id="agentsPage" aria-labelledby="agentsTitle" hidden>
+      <div class="bar"><h1 id="agentsTitle">AGENTS.md</h1><button id="agentsClose" type="button">返回</button></div>
+      <p class="content muted" id="agentsPath"></p>
+      <p id="agentsStatus" class="notice" role="status" hidden></p>
+      <div class="actions agents-actions"><button id="agentsDiscard" type="button" hidden>放弃更改</button><button id="agentsSave" type="button">保存到原文件</button></div>
+      <markdown-editor id="agentsText" editor-label="AGENTS.md"></markdown-editor>
+    </section>
+  </main>
 </div>
 <dialog id="mwChat" aria-labelledby="mwChatTitle">
   <header><strong id="mwChatTitle"></strong><button id="mwChatClose" type="button">关闭</button></header>
@@ -52,15 +60,6 @@
     <button type="submit">保存消息</button>
     <p id="mwChatStatus" role="status" hidden></p>
   </form></footer>
-</dialog>
-<dialog id="agentsDialog" aria-labelledby="agentsTitle">
-  <header><strong id="agentsTitle">项目集规则 · AGENTS.md</strong><button id="agentsClose" type="button">关闭</button></header>
-  <div class="dialog-content">
-    <p class="content muted" id="agentsPath"></p>
-    <markdown-editor id="agentsText" editor-label="AGENTS.md"></markdown-editor>
-    <p id="agentsStatus" class="notice" role="status" hidden></p>
-  </div>
-  <footer><button id="agentsDiscard" type="button" hidden>放弃更改并关闭</button><button id="agentsSave" type="button">保存到原文件</button></footer>
 </dialog>
 <dialog id="mwDialog" aria-labelledby="mwDialogTitle"><header><strong id="mwDialogTitle"></strong><button id="mwClose" type="button">关闭</button></header><form id="mwForm" class="dialog-content"></form><footer id="mwFooter"></footer></dialog>
 <dialog id="dispatch" aria-labelledby="dispatchTitle">
