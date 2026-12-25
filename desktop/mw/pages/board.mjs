@@ -11,7 +11,7 @@ function inbox() {
   box.append(make('summary', '项目管理 · 进度收件箱'));
   const select = make('select');
   select.setAttribute('aria-label', '筛选收件会话');
-  for (const [id, name] of [['', '所有管理会话'], ...choices(managers())]) {
+  for (const [id, name] of [['', '所有负责会话'], ...choices(managers())]) {
     const option = make('option', name);
     option.value = id;
     select.append(option);

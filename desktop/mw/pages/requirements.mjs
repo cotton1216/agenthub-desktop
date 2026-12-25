@@ -37,10 +37,10 @@ export function requirements() {
     if (['published', 'delegated'].includes(requirement.state)) {
       if (managers().length) {
         actions.append(btn(requirement.planner ? '更换拆解会话' : '委派拆解', () => fields('委派需求拆解', [
-          ['planner', '项目管理会话', pickManager(managers())],
+          ['planner', '拆解负责会话（总调度 / 管理会话）', pickManager(managers())],
         ], form => update('mwDelegatePlan', { ...form, ...data }))));
       } else {
-        actions.append(btn('登记或邀请管理会话', () => {
+        actions.append(btn('登记或邀请总调度 / 管理会话', () => {
           app.page = 'team';
           render();
         }));

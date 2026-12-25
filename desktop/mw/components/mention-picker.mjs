@@ -52,7 +52,7 @@ export function createMentionPicker({ textarea, draft, getMembers, isSending }) 
       choicesList.append(make('strong', agent));
       for (const member of sessions) {
         choicesList.append(btn(
-          member.name + ' · ' + (member.kind === 'master' ? '管理会话' : '工作会话') +
+          member.name + ' · ' + ({ dispatcher: '总调度', master: '管理会话', worker: '工作会话' }[member.kind] ?? member.kind) +
           ' · ' + (member.paired ? '已自注册' : '未确认接入'),
           () => {
             if (isSending()) return;

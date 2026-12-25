@@ -23,10 +23,10 @@ function taskDetail(workPackage) {
   actions.append(btn('打开 WP 会话', () => run(() => openProjectThread('wp', workPackage.id))));
   const options = app.current.sessions.map(member => [member.id, member.name + ' · ' + member.agent]);
   if (workPackage.state === 'planned' && !managers().length) {
-    box.append(make('p', '已可整理 WP；派发前请在拓扑中登记项目管理会话。', 'muted'));
+    box.append(make('p', '已可整理 WP；派发前请在拓扑中登记总调度或管理会话。', 'muted'));
   }
   if (workPackage.state === 'planned' && managers().length) {
-    actions.append(btn('派发 WP', () => fields('由项目管理会话派发 WP', [
+    actions.append(btn('派发 WP', () => fields('由总调度 / 管理会话派发 WP', [
       ['manager', '派发 / 验收负责人', pickManager(managers())],
       ['target', '执行会话（可选管理会话自己）', options],
     ], data => move(workPackage, data.manager, 'assign', data.target))));
@@ -73,7 +73,7 @@ function taskDetail(workPackage) {
     })));
   }
   if (workPackage.state === 'review' && workPackage.owner === workPackage.manager) {
-    box.append(make('p', '这是管理会话自办的 WP；此处仅登记自验，不代表独立验收。', 'muted'));
+    box.append(make('p', '这是负责会话自办的 WP；此处仅登记自验，不代表独立验收。', 'muted'));
   }
   box.append(actions);
 

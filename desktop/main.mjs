@@ -77,7 +77,9 @@ else {
         return mw.index({id:data.id,old:data.old,paths:await Promise.all(data.paths.map(workspacePath))});
       },
       mwAutoIndex:data=>mw.autoIndex(typeof data==='string'?data:data?.id),
-      mwInvite:data=>{const {code,expires}=mw.invite(data);clipboard.writeText(code);return {expires};}, mwRevokePair:data=>mw.revokePair(data),
+      mwInvite:data=>{const {code,expires}=mw.invite(data);clipboard.writeText(code);return {expires};},
+      mwInviteDispatcher:data=>{const {code,expires}=mw.inviteDispatcher(data);clipboard.writeText(code);return {expires};},
+      mwInviteAgent:data=>{const {code,expires}=mw.inviteAgent(data);clipboard.writeText(code);return {expires};}, mwRevokePair:data=>mw.revokePair(data),
       mwPublish:data=>mw.publish(data), mwDelegatePlan:data=>mw.delegatePlan(data),
       mwRequirement:data=>mw.requirement(data.id,data.requirement), mwReviewPlan:data=>mw.reviewPlan(data),
       mwManualPlan:data=>{
@@ -128,7 +130,7 @@ else {
       mwMessages:data=>mw.messages(data), mwMessage:data=>mw.message(data), mwProgress:data=>mw.progress(data), mwInbox:data=>mw.inbox(data),
       mwCopyMessage:body=>{if(typeof body!=='string' || body.length>5000) throw new Fault(400,'无效的转发内容');clipboard.writeText(body);return true;},
       mwList:()=>mw.list(), mwGet:id=>mw.get(id), mwCreate:data=>mw.create(data),
-      mwManager:data=>mw.manager(data), mwWorker:data=>mw.worker(data), mwEditSession:data=>mw.editSession(data), mwWbs:data=>mw.wbs(data), mwWp:data=>mw.wp(data),
+      mwDispatcher:data=>mw.dispatcher(data), mwManager:data=>mw.manager(data), mwWorker:data=>mw.worker(data), mwEditSession:data=>mw.editSession(data), mwWbs:data=>mw.wbs(data), mwWp:data=>mw.wp(data),
       mwImport:data=>mw.importPlan(data), mwMove:data=>mw.move(data),
       mwDirectory:async data=>{
         if (!data?.path) throw new Fault(400,'请选择目录');

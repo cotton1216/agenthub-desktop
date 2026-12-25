@@ -63,7 +63,7 @@ export function fields(title, definitions, submit, { values = {}, submitLabel = 
     }
     if (Object.hasOwn(values, name)) control.value = values[name];
     control.name = name;
-    control.required = !Array.isArray(options) || options[0]?.[1] === '请选择管理会话';
+    control.required = !Array.isArray(options) || /^请选择/.test(options[0]?.[1] ?? '');
     field.append(control);
     if (options === 'root') {
       field.append(btn('选择根目录…', async () => {

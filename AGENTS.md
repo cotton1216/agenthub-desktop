@@ -55,6 +55,15 @@ npm run build:editor     # 只打包 markdown-editor → desktop/generated/markd
 - `markdown-editor` 对表格、任务清单、引用式链接、图片、HTML/注释等不能无损往返的结构默认进入源码模式，不篡改原文；不要在预览里执行原始 HTML、打开链接或加载图片。
 - 其他页面（需求与交付、任务看板、WBS / WP、Agent 团队、会话）的「刷新」按钮统一收进各自页头，不要另起一行大标题。
 
+## 角色、接入与交接约定
+
+- 角色属于会话而非 Agent：`dispatcher`（项目总调度，每个项目集最多 1 个）、`master`（Agent 管理会话）、`worker`（工作会话）；Agent 名称只是分组标签。每个 Agent 接入包固定包含 1 个管理会话和至少 1 个工作会话，组成会话级 M/W 架构。
+- 接入分两类：`邀请总调度`（固定 dispatcher）和 `邀请 Agent 自注册`（配置 Agent、1 个管理会话名称和多个工作会话名称）。`/mw/register` 对接入包一次创建全部会话并分别签发独立 token，返回 `{agent,sessions:[{id,kind,name,token}]}`；不得让一个 token 同时具备多个角色。保留旧版单会话邀请与 `{id,token}` 返回格式兼容。
+- 职责链：项目总调度拆解需求并派发；Agent 管理会话在 Agent 内协调/派发；工作会话执行并上报；WP 验收权归派发时指定的 manager（只能是总调度或管理会话）。`/mw/assign` 可传 `manager` 显式指定验收负责人，默认调用者。
+- 交接只切换 WP 当前 owner：任何角色只要是当前 owner 就可发起 `offer`，目标会话可 `accept` 或 `return`；交接不自动改 manager、不自动改变其他 WP。`assign` 仅总调度/管理会话可执行，`approve`/`rework` 仅 WP manager 可执行。
+- 上报路径：Worker 可向同 Agent 管理会话或当前 WP 负责人（总调度/管理会话）上报阶段进度；Worker 之间不能直接消息；总调度与管理会话可对话全部会话。拓扑页顶部固定展示项目总调度，下方按 Agent 分组展示管理会话与工作会话；`.mw-team` 只统计 Agent 分组。
+- 数据库变更需兼容旧库：`mw_session.kind` 检查约束、`mw_wp.manager` 列与 `mw_invite.sessions` 列通过 `database.mjs` 的迁移补齐；旧 WP 无 manager 时仍回退到首次 `assign` 事件 actor。
+
 ## 项目集与后端行为约束
 
 - 项目集 `root` 是项目集根目录；`mw_directory` 中不得出现根目录自身，读取、扫描、查询和渲染都要过滤。
