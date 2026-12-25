@@ -13,7 +13,7 @@ node -e 'const fs=require("node:fs"),{randomBytes}=require("node:crypto");const 
 npm start
 ```
 
-另一终端需要设置相同的 `AGENTHUB_HOME`。服务只监听 `127.0.0.1:43819`，支持 `AGENTHUB_PORT` 覆盖。以对应本机开发配置内的 Bearer 凭据调用接口；不要把凭据、仓库私有信息或真实业务数据贴进任务说明。
+另一终端需要设置相同的 `AGENTHUB_HOME`。服务只监听 `127.0.0.1:43819`，支持 `AGENTHUB_PORT` 覆盖。开发时可用 `npm run dev` 启动后台，监听 `src/daemon.mjs` 及其导入的 `src/` 模块变化自动重启；生产式手动启动仍用 `npm start`。以对应本机开发配置内的 Bearer 凭据调用接口；不要把凭据、仓库私有信息或真实业务数据贴进任务说明。
 
 | 接口 | 身份 / 请求 |
 | --- | --- |

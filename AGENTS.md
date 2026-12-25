@@ -19,6 +19,7 @@ npm test                 # Node 单元/接口测试（不启动桌面、不接�
 npm run test:desktop     # 真实 Electron + CDP 桌面冒烟（先构建前端）
 npm run desktop          # 构建并启动桌面端
 npm start                # 启动本机 HTTP 服务（127.0.0.1:43819，可用 AGENTHUB_PORT 覆盖）
+npm run dev              # 开发模式启动后台，监听 src/ 变化自动重启
 npm run build:app        # 只打包 desktop/mw → desktop/generated/mw.js
 npm run build:editor     # 只打包 markdown-editor → desktop/generated/markdown-editor.js
 ```

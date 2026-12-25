@@ -7,6 +7,7 @@
   },
   "scripts": {
     "start": "node src/daemon.mjs",
+    "dev": "node --watch src/daemon.mjs",
     "test": "node --test",
     "desktop": "electron .",
     "test:desktop": "node checks/desktop-smoke.mjs",
