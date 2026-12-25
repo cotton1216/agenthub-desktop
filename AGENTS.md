@@ -61,7 +61,7 @@ npm run build:editor     # 只打包 markdown-editor → desktop/generated/markd
 - 在 Agents 列表或规则索引页面点击文档后，在右侧主内容区编辑，不弹窗；文件栏、模式栏和工具栏固定，仅正文滚动；有未保存修改时离开前必须保存或明确放弃；外部修改冲突时拒绝覆盖并保留草稿。
 - `markdown-editor` 打开文件默认选中只读预览；模式顺序为「只读预览 / 可视化 / Markdown 源码」；支持表格（含对齐与单元格内 `<br>`）可视化编辑；对任务清单、引用式链接、图片、HTML/注释（`<br>` 除外）、文档头等不能无损往返的结构点击可视化时留在源码模式，不篡改原文；不要在预览里执行原始 HTML、打开链接或加载图片。
 - 其他页面（需求与交付、任务看板、WBS / WP、Agent 团队、Agent 会话）的「刷新」按钮统一收进各自页头，不要另起一行大标题。
-- 「Agent 会话」页二级类型标签（`.mw-agent-type-tabs`）与搜索框、只看置顶、自动更新下拉必须同处一行 `.mw-agent-session-toolbar`（`flex-wrap: wrap` 仅用于窄窗折行）；同步状态与最近更新时间写入页头「同步」统计的 `title` 悬停提示，`.mw-agent-sessions-note` 仅在 Codex 目录缺失等警告场景显示，不再常驻信息行。
+- 「Agent 会话」页顶部标题统计、同步/关闭同步/清空数据/刷新按钮（`.mw-agent-session-topbar-head`）与二级类型标签、搜索框、只看置顶、自动更新下拉（`.mw-agent-session-toolbar`）统一收敛在顶部固定单行小字栏 `.mw-agent-session-topbar`（`position: sticky; top: 0`、`flex-wrap: nowrap`、控件高约 26px、字号 11–12px）；重绘只替换 `headSlot` 内容，常驻 `toolbar`/`searchInput` 不移动不重建避免输入失焦；`.mw-agent-type-tabs` 带软色背景容器（`var(--surface-accent-soft)` 底 + `var(--line-accent-strong)` 边，未选标签 `var(--surface)` 胶囊、选中标签 `var(--blue-solid)`）；同步状态与最近更新时间写入页头「同步」统计的 `title` 悬停提示，`.mw-agent-sessions-note` 仅在 Codex 目录缺失等警告场景显示，不再常驻信息行。
 - 会话消息滚动统一复用 `desktop/mw/scroll-position.mjs`：打开或切换会话默认贴底（最新一条），「加载更早消息」前插后保持原阅读锚点，用户向上翻阅时轮询/同步不强拉到底部。
 
 ## 角色、接入与交接约定

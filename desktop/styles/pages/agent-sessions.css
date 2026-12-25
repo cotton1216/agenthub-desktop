@@ -404,23 +404,29 @@
   .mw-agent-message.is-assistant { margin-right: 0; }
 }
 .mw-agent-type-tabs {
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   display: flex;
   flex-wrap: nowrap;
-  gap: 6px;
+  align-items: center;
+  gap: 3px;
   margin: 0;
+  padding: 2px 4px;
+  background: var(--surface-accent-soft);
+  border: 1px solid var(--line-accent-strong);
+  border-radius: 99px;
 }
 .mw-agent-type-tab {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   white-space: nowrap;
-  padding: 5px 11px;
+  padding: 1px 8px;
   border: 1px solid var(--line);
   border-radius: 99px;
-  font-size: 12px;
+  font-size: 11px;
+  line-height: 1.6;
   color: var(--text-2);
-  background: var(--surface-2);
+  background: var(--surface);
   cursor: pointer;
 }
 .mw-agent-type-tab:hover { background: var(--surface-hover); }
@@ -540,46 +546,124 @@
   overflow-wrap: anywhere;
 }
 
-/* 类型筛选、本地会话搜索与自动更新合并为单行工具条 */
-.mw-agent-session-toolbar {
+/* 页头标题统计、操作按钮与类型筛选/搜索/自动更新统一收敛为顶部固定单行小字栏 */
+.mw-agent-session-topbar {
   flex-shrink: 0;
+  position: sticky;
+  top: 0;
+  z-index: 3;
   display: flex;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
   margin: 0 0 8px;
+  padding: 6px 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.mw-agent-session-topbar-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+}
+.mw-agent-session-topbar-head .mw-agents-head {
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+  gap: 8px;
+  margin-bottom: 0;
+}
+.mw-agent-session-topbar-head .mw-agents-heading {
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+.mw-agent-session-topbar-head .mw-agents-heading h2 {
+  font-size: 13px;
+  white-space: nowrap;
+}
+.mw-agent-session-topbar .mw-index-stats {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 4px;
+  margin: 0;
+}
+.mw-agent-session-topbar .mw-index-stats > span {
+  padding: 0 3px;
+  font-size: 11px;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+.mw-agent-session-topbar .mw-index-stats strong { font-size: 11px; }
+.mw-agent-session-topbar-head .actions {
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  gap: 4px;
+  margin: 0;
+}
+.mw-agent-session-topbar-head .actions button {
+  padding: 2px 7px;
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.mw-agent-session-toolbar {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  margin: 0;
 }
 .mw-agent-session-search {
-  flex: 1 1 180px;
-  min-width: 140px;
-  height: 32px;
+  flex: 1 1 110px;
+  min-width: 56px;
+  height: 26px;
   margin: 0;
-  padding: 4px 10px;
-  font-size: 13px;
+  padding: 2px 8px;
+  font-size: 11px;
 }
 .mw-agent-session-pinned-filter {
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  min-height: 32px;
+  gap: 3px;
+  min-height: 26px;
   margin: 0;
   color: var(--text-2);
-  font-size: 13px;
+  font-size: 11px;
   font-weight: 400;
   white-space: nowrap;
   cursor: pointer;
 }
 .mw-agent-session-autosync {
   flex-shrink: 0;
+  height: 26px;
+  min-height: 26px;
   margin-left: 0;
-  min-height: 32px;
-  padding: 0 10px;
+  padding: 0 6px;
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--surface);
   color: var(--text-2);
-  font-size: 12px;
+  font-size: 11px;
+}
+@media (max-width: 1340px) {
+  .mw-agent-session-topbar { padding: 5px 8px; gap: 6px; }
+  .mw-agent-session-topbar .mw-index-stats { gap: 2px; }
+  .mw-agent-session-topbar .mw-index-stats > span:nth-child(3) { display: none; }
+  .mw-agent-session-topbar-head .mw-agents-head { gap: 6px; }
+  .mw-agent-session-topbar-head .actions { gap: 3px; }
+  .mw-agent-session-topbar-head .actions button { padding: 1px 3px; }
+  .mw-agent-type-tabs { padding: 2px 3px; gap: 2px; }
+  .mw-agent-type-tabs .mw-agent-type-tab { padding: 1px 5px; gap: 3px; }
+  .mw-agent-type-tabs .mw-agent-logo svg { width: 11px; height: 11px; }
+  .mw-agent-session-toolbar { gap: 4px; }
+  .mw-agent-session-search { min-width: 44px; }
+  .mw-agent-session-autosync { width: 80px; padding: 0 4px; }
+}
+@media (max-width: 1200px) {
+  .mw-agent-session-topbar-head .mw-agents-heading h2 { display: none; }
 }
 .mw-agent-session-snippet {
   display: -webkit-box;

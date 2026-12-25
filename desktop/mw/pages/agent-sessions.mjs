@@ -129,7 +129,8 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
   let filterSeq = 0;
   let statusNote = '';
   const page = make('section', '', 'mw-index-page mw-agent-sessions-page');
-  const headerHost = make('div');
+  const headerHost = make('div', '', 'mw-agent-session-topbar');
+  const headSlot = make('div', '', 'mw-agent-session-topbar-head');
   const typeTabs = make('div', '', 'mw-agent-type-tabs');
   const toolbar = make('div', '', 'mw-agent-session-toolbar');
   const searchInput = make('input', '', 'mw-agent-session-search');
@@ -151,9 +152,10 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
   typeTabs.setAttribute('role', 'tablist');
   typeTabs.setAttribute('aria-label', 'Agent 类型筛选');
   toolbar.append(typeTabs, searchInput, pinFilterLabel, autoSyncSelect);
+  headerHost.append(headSlot, toolbar);
   const noteHost = make('p', '', 'mw-agent-sessions-note');
   const body = make('div', '', 'mw-agent-sessions-body');
-  page.append(headerHost, toolbar, noteHost, body);
+  page.append(headerHost, noteHost, body);
   const handoffCtrl = createHandoffController({
     onDone: () => {
       window.dispatchEvent(new Event('mw-notices-changed'));
@@ -165,7 +167,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
       if (page.isConnected) drawBody();
     },
   });
-  headerHost.append(indexHeader({
+  headSlot.append(indexHeader({
     title,
     stats: indexStats([['会话', 0], ['消息', 0], ['同步', '加载中']]),
     actions: [btn('刷新', () => refreshNow())],
@@ -744,7 +746,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
       ['类型', new Set(state.sessions.map(s => s.agent_type || 'codex')).size],
       ['同步', state.enabled ? '已开启' : '未开启', state.enabled ? 'is-ok' : 'is-empty'],
     ]);
-    headerHost.replaceChildren(indexHeader({ title: 'Agent 会话', stats, actions }));
+    headSlot.replaceChildren(indexHeader({ title: 'Agent 会话', stats, actions }));
     typeTabs.replaceChildren(...typeOptions().map(([key, label]) => {
       const button = btn('', () => selectType(key));
       button.append(agentLogo(key === 'all' ? 'other' : key, { size: 13 }), document.createTextNode(label));

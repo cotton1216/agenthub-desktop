@@ -357,7 +357,39 @@ async function runAgentSessionsPage(ctx) {
   })()`), true, '类型标签、搜索框、只看置顶与自动更新收敛在同一行');
   assert.equal(await run("document.querySelector('.mw-agent-sessions-note').hidden"), true, '状态说明不再单独占一行');
   assert.match(await run("document.querySelector('.mw-agent-sessions-page .mw-index-stats > span:last-child').title"), /本地会话表 3 条/, '同步统计悬停提示保留本地会话表与最近更新信息');
-  if (ctx.screenshot) await ctx.screenshot('docs/修复记录/assets/20261225-agent-sessions-filter-row.png');
+  const oneLineTopbar = await run(`(() => {
+    const top = document.querySelector('.mw-agent-session-topbar');
+    const h = top?.querySelector('.mw-agents-head');
+    const bar = top?.querySelector('.mw-agent-session-toolbar');
+    const tabs = top?.querySelector('.mw-agent-type-tabs');
+    const btns = [...(h?.querySelectorAll('.actions button') || [])];
+    if (!top || !h || !bar || !tabs) return { ok: false, why: 'missing' };
+    const centerY = r => r.top + r.height / 2;
+    const hc = centerY(h.getBoundingClientRect()), bc = centerY(bar.getBoundingClientRect());
+    const btnDelta = Math.max(0, ...btns.map(b => Math.abs(centerY(b.getBoundingClientRect()) - hc)));
+    const tr = tabs.getBoundingClientRect();
+    return {
+      ok: Math.abs(hc - bc) < 4 && btnDelta < 4,
+      position: getComputedStyle(top).position,
+      wrap: getComputedStyle(top).flexWrap,
+      height: top.getBoundingClientRect().height,
+      tabsBg: getComputedStyle(tabs).backgroundColor,
+      tabsHeight: tr.height,
+      insideTopbar: top.contains(h) && top.contains(bar),
+      noHorizOverflow: top.scrollWidth <= top.clientWidth + 1, avail: top.clientWidth, need: top.scrollWidth,
+      allInside: (() => {
+        const trTop = top.getBoundingClientRect();
+        const els = [...h.querySelectorAll('.mw-agents-heading h2, .mw-index-stats > span, .actions button'), ...bar.children].filter(el => getComputedStyle(el).display !== 'none');
+        const boxes = els.map(el => el.getBoundingClientRect()).sort((a, b) => a.left - b.left);
+        return boxes.every((r, i) => r.left >= trTop.left - 0.5 && r.right <= trTop.right + 0.5 && (i === 0 || r.left >= boxes[i - 1].right - 1));
+      })(),
+    };
+  })()`);
+  assert.equal(oneLineTopbar.ok && oneLineTopbar.insideTopbar && oneLineTopbar.position === 'sticky' && oneLineTopbar.wrap === 'nowrap' && oneLineTopbar.height <= 48 && oneLineTopbar.tabsBg !== 'rgba(0, 0, 0, 0)' && oneLineTopbar.noHorizOverflow && oneLineTopbar.allInside, true, '标题统计、同步/刷新按钮、类型标签、搜索筛选合并为固定顶部单行小字栏，且类型标签栏带背景色: ' + JSON.stringify(oneLineTopbar));
+  if (ctx.screenshot) {
+    await ctx.screenshot('docs/修复记录/assets/20261225-agent-sessions-filter-row.png');
+    await ctx.screenshot('docs/修复记录/assets/20261225-agent-sessions-one-line-bar.png');
+  }
   assert.equal(await run("document.querySelectorAll('.mw-agent-session-composer textarea.mw-agent-session-input').length"), 1, '会话详情底部提供直接通信输入框');
   assert.equal(await run("getComputedStyle(document.querySelector('.mw-agent-session-composer')).position"), 'sticky');
 
