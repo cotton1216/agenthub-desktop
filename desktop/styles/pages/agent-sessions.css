@@ -477,3 +477,49 @@
   font-size: 12px;
   overflow-wrap: anywhere;
 }
+
+/* 本地会话搜索与自动更新工具条 */
+.mw-agent-session-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 8px 0 0;
+}
+.mw-agent-session-search {
+  flex: 1 1 240px;
+  min-width: 180px;
+}
+.mw-agent-session-pinned-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-2);
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.mw-agent-session-autosync {
+  margin-left: auto;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 12px;
+}
+.mw-agent-session-snippet {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin-top: 3px;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.mw-agent-history-refresh {
+  padding: 1px 10px;
+  font-size: 12px;
+}

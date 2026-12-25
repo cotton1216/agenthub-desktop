@@ -235,6 +235,55 @@ async function runAgentSessionsPage(ctx) {
     await ctx.screenshot('docs/修复记录/assets/20261225-agent-sessions-hub.png');
   }
 
+  // 本地搜索：按消息正文与只看置顶筛选，输入框保持焦点
+  assert.equal(await run("document.querySelectorAll('.mw-agent-session-search').length"), 1, '会话列表提供搜索框');
+  const countExternalCalls = async kind => {
+    let text = '';
+    try { text = await readFile(ctx.bridgeLog, 'utf8'); } catch {}
+    return text.split('\n').filter(line => line.includes('"externalCall":"' + kind + '"')).length;
+  };
+  const listCallsBeforeSearch = await countExternalCalls('list');
+  await run(`(() => { const s=document.querySelector('.mw-agent-session-search'); s.focus(); s.value='核对虚构记录'; s.dispatchEvent(new Event('input', {bubbles:true})); })()`);
+  await wait(() => run("document.querySelectorAll('.mw-agent-session-row').length === 1"), true);
+  assert.equal(await run("document.activeElement === document.querySelector('.mw-agent-session-search')"), true, '搜索结果重绘后输入框保持焦点');
+  assert.match(await run("document.querySelector('.mw-agent-session-row .mw-agent-session-snippet')?.textContent || ''"), /核对虚构记录/, '正文命中显示匹配摘要');
+  assert.match(await run("document.querySelector('.mw-agent-session-count')?.textContent || ''"), /1 \/ 3/);
+  await run(`(() => { const s=document.querySelector('.mw-agent-session-search'); s.value=''; s.dispatchEvent(new Event('input', {bubbles:true})); })()`);
+  await wait(() => run("document.querySelectorAll('.mw-agent-session-row').length === 3"), true);
+  await run("(() => { const c=document.querySelector('.mw-agent-session-pinned-only'); c.checked=true; c.dispatchEvent(new Event('change')); })()");
+  await wait(() => run("document.querySelectorAll('.mw-agent-session-row').length === 1"), true);
+  assert.match(await run("document.querySelector('.mw-agent-session-row').innerText"), /豆包历史会话二/);
+  await run("(() => { const c=document.querySelector('.mw-agent-session-pinned-only'); c.checked=false; c.dispatchEvent(new Event('change')); })()");
+  await wait(() => run("document.querySelectorAll('.mw-agent-session-row').length === 3"), true);
+
+  // 进入页面与「刷新」只读本地会话表，不重复拉起外部 CLI
+  await wait(() => run("document.querySelector('.mw-agent-session-detail') !== null && !document.querySelector('.mw-agent-session-detail .mw-agent-session-placeholder')"), true);
+  await new Promise(r => setTimeout(r, 300));
+  const listCallsBeforeReenter = await countExternalCalls('list');
+  const exportCallsBeforeReenter = await countExternalCalls('export');
+  await mwButton('Agent 团队');
+  await wait(() => run("document.querySelector('.mw-topology') !== null"));
+  await mwButton('Agent 会话');
+  await wait(() => run("document.querySelectorAll('.mw-agent-session-row').length === 3"));
+  await run("[...document.querySelectorAll('.mw-agent-sessions-page button')].find(b=>b.textContent==='刷新').click()");
+  await new Promise(r => setTimeout(r, 300));
+  assert.equal(await countExternalCalls('list'), listCallsBeforeReenter, '切换标签回来与刷新只读本地表，不触发 --list');
+  assert.equal(await countExternalCalls('export'), exportCallsBeforeReenter, '切换标签回来不重复 --export 已缓存豆包历史');
+
+  // 自动更新频率设置持久化
+  await run("(() => { const s=document.querySelector('.mw-agent-session-autosync'); s.value='0'; s.dispatchEvent(new Event('change')); })()");
+  await wait(() => run("window.agentHub.mwAgentSessions({}).then(r=>r.data.autoSyncMs === 0)"), true);
+  await run("(() => { const s=document.querySelector('.mw-agent-session-autosync'); s.value='60000'; s.dispatchEvent(new Event('change')); })()");
+  await wait(() => run("window.agentHub.mwAgentSessions({}).then(r=>r.data.autoSyncMs === 60000)"), true);
+
+  if (ctx.screenshot) {
+    await run(`(() => { const s=document.querySelector('.mw-agent-session-search'); s.focus(); s.value='核对虚构记录'; s.dispatchEvent(new Event('input', {bubbles:true})); })()`);
+    await wait(() => run("document.querySelectorAll('.mw-agent-session-row').length === 1"), true);
+    await ctx.screenshot('docs/修复记录/assets/20261225-agent-session-search.png');
+    await run(`(() => { const s=document.querySelector('.mw-agent-session-search'); s.value=''; s.dispatchEvent(new Event('input', {bubbles:true})); })()`);
+    await wait(() => run("document.querySelectorAll('.mw-agent-session-row').length === 3"), true);
+  }
+
   // 同步摘要与状态进入消息列表而不是顶部瞬时横幅
   assert.doesNotMatch(await run("document.querySelector('#mwStatus').textContent || ''"), /已同步 \d+ 个会话/);
   await mwButton('消息');

@@ -71,7 +71,9 @@ function sessionRow(session, active, onSelect, onTogglePin) {
   const cwd = make('span', '工作目录：' + baseName(session.cwd), 'mw-agent-session-cwd');
   cwd.title = session.cwd || '';
   const meta = make('span', `${session.message_count} 条 · ${fmtShort(session.updated_at)}`, 'mw-agent-session-time');
-  row.append(top, cwd, meta);
+  row.append(top, cwd);
+  if (session.snippet) row.append(make('span', '匹配内容：' + session.snippet, 'mw-agent-session-snippet'));
+  row.append(meta);
   return row;
 }
 
@@ -88,6 +90,7 @@ function onboarding(state, onEnable) {
     '在会话详情底部输入消息，可通过本机 CLI 续接对应 Codex / 豆包会话',
     '同步摘要、桥接事件和失败提醒统一收进左侧「消息」列表',
     '置顶会话排在最前：Codex 自动同步 is_pinned，所有类型也可手动置顶（手动设置不被同步覆盖）',
+    '启用同步后 Hub 维护一份本地会话表持续增量更新（默认每 1 分钟）；进入页面、刷新和搜索只查本地表，不重复拉取外部 CLI',
     `最多读取最近 ${state.maxFiles} 个会话文件（单文件不超过 ${Math.round(state.maxFileBytes / 1024 / 1024)} MB）`,
   ]) list.append(make('li', text));
   card.append(list);
@@ -115,14 +118,40 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
   let sendingFor = null;
   const drafts = new Map();
   const errors = new Map();
+  const openingDetail = new Map();
+  let query = '';
+  let pinnedOnly = false;
+  let searchTimer = null;
+  let pollTimer = null;
+  let refreshingHistory = null;
+  let filtering = false;
+  let filterSeq = 0;
   const page = make('section', '', 'mw-index-page mw-agent-sessions-page');
   const headerHost = make('div');
   const typeTabs = make('div', '', 'mw-agent-type-tabs');
+  const toolbar = make('div', '', 'mw-agent-session-toolbar');
+  const searchInput = make('input', '', 'mw-agent-session-search');
+  searchInput.type = 'search';
+  searchInput.placeholder = '搜索标题、目录、ID 或消息内容…';
+  searchInput.setAttribute('aria-label', '搜索 Agent 会话');
+  const pinFilterLabel = make('label', '', 'mw-agent-session-pinned-filter');
+  const pinFilterCheck = make('input');
+  pinFilterCheck.type = 'checkbox';
+  pinFilterCheck.className = 'mw-agent-session-pinned-only';
+  pinFilterLabel.append(pinFilterCheck, document.createTextNode(' 只看置顶'));
+  const autoSyncSelect = make('select', '', 'mw-agent-session-autosync');
+  autoSyncSelect.setAttribute('aria-label', '本地会话表自动更新频率');
+  for (const [value, label] of [[60000, '自动更新：每 1 分钟'], [300000, '自动更新：每 5 分钟'], [0, '自动更新：已暂停']]) {
+    const opt = make('option', label);
+    opt.value = String(value);
+    autoSyncSelect.append(opt);
+  }
+  toolbar.append(searchInput, pinFilterLabel, autoSyncSelect);
   typeTabs.setAttribute('role', 'tablist');
   typeTabs.setAttribute('aria-label', 'Agent 类型筛选');
   const noteHost = make('p', '', 'mw-agent-sessions-note');
   const body = make('div', '', 'mw-agent-sessions-body');
-  page.append(headerHost, typeTabs, noteHost, body);
+  page.append(headerHost, typeTabs, toolbar, noteHost, body);
   headerHost.append(indexHeader({
     title,
     stats: indexStats([['会话', 0], ['消息', 0], ['同步', '加载中']]),
@@ -132,8 +161,82 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
   body.append(make('p', '正在加载…', 'muted mw-agent-session-placeholder'));
 
   function visibleSessions() {
-    if (!state) return [];
-    return activeType === 'all' ? state.sessions : state.sessions.filter(session => (session.agent_type || 'codex') === activeType);
+    return state?.sessions || [];
+  }
+
+  const filterArgs = () => ({ query, agentType: activeType, pinnedOnly });
+
+  function stateSignature(s) {
+    if (!s) return '';
+    return [s.enabled, s.lastSyncAt, s.lastAutoSyncAt, s.totalSessions,
+      ...s.sessions.map(x => `${x.id}:${x.message_count}:${x.pinned}:${x.title}:${x.updated_at}`)].join('|');
+  }
+
+  async function loadLocalSessions({ reopenDetail = false } = {}) {
+    const seq = ++filterSeq;
+    filtering = true;
+    try {
+      const next = await call('mwAgentSessions', filterArgs());
+      if (!page.isConnected || seq !== filterSeq) return;
+      const prevSelected = selectedId;
+      state = next;
+      ensureSelection();
+      if (selectedId !== prevSelected) { detail = null; detailWarning = ''; }
+      const changed = selectedId !== prevSelected || reopenDetail || (selectedId && !detail && !openingDetail.has(selectedId));
+      draw();
+    if (selectedId && changed) await openSession(selectedId);
+      else if (selectedId && detail) {
+        try { detail = await call('mwAgentSession', { id: selectedId }); } catch {}
+        if (page.isConnected) drawBody();
+      }
+    } finally {
+      filtering = false;
+    }
+  }
+
+  function scheduleSearch() {
+    if (searchTimer) clearTimeout(searchTimer);
+    searchTimer = setTimeout(async () => {
+      searchTimer = null;
+      query = searchInput.value.trim();
+      try { await loadLocalSessions(); } catch {}
+    }, 250);
+  }
+
+  let composing = false;
+  searchInput.addEventListener('compositionstart', () => { composing = true; });
+  searchInput.addEventListener('compositionend', () => { composing = false; scheduleSearch(); });
+  searchInput.addEventListener('input', () => { if (!composing) scheduleSearch(); });
+  pinFilterCheck.addEventListener('change', async () => {
+    pinnedOnly = pinFilterCheck.checked;
+    await loadLocalSessions();
+  });
+  autoSyncSelect.addEventListener('change', async () => {
+    await run(async () => {
+      const next = await call('mwAgentSessionAutoSync', { intervalMs: Number(autoSyncSelect.value) });
+      if (page.isConnected && state) { state = { ...state, autoSyncMs: next.autoSyncMs }; drawBody(); }
+    });
+  });
+
+  async function refreshHistory(id) {
+    if (refreshingHistory) return;
+    refreshingHistory = id;
+    drawBody();
+    try {
+      const result = await call('mwAgentSessionOpen', { id, refresh: true });
+      if (!page.isConnected || selectedId !== id) return;
+      detail = { session: result.session, messages: result.messages };
+      detailWarning = result.warning || '';
+      state = await call('mwAgentSessions', filterArgs());
+      draw();
+      const pane = body.querySelector('.mw-agent-session-detail-pane');
+      if (pane) scrollToBottom(pane);
+    } catch (error) {
+      if (page.isConnected) { detailWarning = error.message; drawBody(); }
+    } finally {
+      refreshingHistory = null;
+      if (page.isConnected) drawBody();
+    }
   }
 
   function typeOptions() {
@@ -155,22 +258,26 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     app.agentSession = selectedId;
   }
 
-  async function openSession(id) {
-    const target = id;
-    loadingDetail = true;
-    detailWarning = '';
-    try {
-      const result = await call('mwAgentSessionOpen', { id: target });
-      if (!page.isConnected || selectedId !== target) return;
-      detail = { session: result.session, messages: result.messages };
-      detailWarning = result.warning || '';
-    } catch (error) {
-      if (!page.isConnected || selectedId !== target) return;
-      detail = { error: error.message };
-    } finally {
-      if (selectedId === target) loadingDetail = false;
-    }
-    drawBody();
+  function openSession(id) {
+    if (openingDetail.has(id)) return openingDetail.get(id);
+    const task = (async () => {
+      loadingDetail = true;
+      detailWarning = '';
+      try {
+        const result = await call('mwAgentSessionOpen', { id });
+        if (!page.isConnected || selectedId !== id) return;
+        detail = { session: result.session, messages: result.messages };
+        detailWarning = result.warning || '';
+      } catch (error) {
+        if (!page.isConnected || selectedId !== id) return;
+        detail = { error: error.message };
+      } finally {
+        if (selectedId === id) loadingDetail = false;
+      }
+      drawBody();
+    })();
+    openingDetail.set(id, task);
+    return task.finally(() => { if (openingDetail.get(id) === task) openingDetail.delete(id); });
   }
 
   function selectSession(id) {
@@ -183,24 +290,18 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     openSession(id);
   }
 
-  function selectType(type) {
+  async function selectType(type) {
     if (activeType === type) return;
     activeType = type;
     app.agentSessionType = type;
-    ensureSelection();
-    detail = null;
-    detailWarning = '';
-    draw();
-    if (selectedId) openSession(selectedId);
+    try { await loadLocalSessions(); } catch (error) { noteHost.textContent = error.message; }
   }
 
   async function enableSync() {
     await run(async () => {
-      state = await call('mwAgentSessionsToggle', { enabled: true });
+      await call('mwAgentSessionsToggle', { enabled: true });
       window.dispatchEvent(new Event('mw-notices-changed'));
-      ensureSelection();
-      draw();
-      if (selectedId) await openSession(selectedId);
+      await loadLocalSessions({ reopenDetail: true });
     });
   }
 
@@ -214,30 +315,27 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
 
   async function syncNow() {
     await run(async () => {
-      state = await call('mwAgentSessionsSync');
+      await call('mwAgentSessionsSync');
       window.dispatchEvent(new Event('mw-notices-changed'));
-      ensureSelection();
-      draw();
-      if (selectedId) await openSession(selectedId);
+      await loadLocalSessions({ reopenDetail: false });
     });
   }
 
   async function togglePin(session) {
     await run(async () => {
-      state = await call('mwAgentSessionPin', { id: session.id, pinned: !session.pinned });
-      const updated = state.sessions.find(item => item.id === session.id);
-      if (detail && detail.session?.id === session.id && updated) detail = { ...detail, session: updated };
-      draw();
+      await call('mwAgentSessionPin', { id: session.id, pinned: !session.pinned });
+      await loadLocalSessions({ reopenDetail: false });
     });
   }
 
   async function refreshNow() {
     await run(async () => {
-      state = await call('mwAgentSessions');
-      ensureSelection();
-      detail = null;
-      draw();
-      if (selectedId) await openSession(selectedId);
+      await loadLocalSessions({ reopenDetail: false });
+      if (!selectedId) return;
+      const target = selectedId;
+      detail = await call('mwAgentSession', { id: target });
+      if (!page.isConnected || selectedId !== target) return;
+      drawBody(true);
     });
   }
 
@@ -360,6 +458,13 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     const detailPin = pinButton(session, togglePin, 'mw-agent-detail-pin');
     if (!session.pinned) detailPin.textContent = '📌 置顶';
     meta.append(detailPin);
+    if (session.agent_type === 'doubao') {
+      const refreshBtn = btn(refreshingHistory === session.id ? '刷新中…' : '刷新历史', () => refreshHistory(session.id));
+      refreshBtn.classList.add('mw-agent-history-refresh');
+      refreshBtn.disabled = Boolean(refreshingHistory);
+      refreshBtn.title = '从豆包 CLI 重新导出最新对话记录（平时直接读本机缓存，不自动重复拉取）';
+      meta.append(refreshBtn);
+    }
     head.append(meta);
     if (session.cwd) head.append(make('p', '工作目录：' + session.cwd, 'mw-agent-session-cwd-full'));
     pane.append(head);
@@ -398,8 +503,9 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     noteHost.hidden = !state;
     if (!state) return;
     noteHost.classList.toggle('is-warn', state.enabled && !state.directoryExists);
-    const noteParts = [state.enabled ? 'Codex 同步已开启' : 'Codex 同步已关闭', '目录：' + state.directory];
-    if (state.lastSyncAt) noteParts.push('最近同步：' + fmtTime(state.lastSyncAt));
+    autoSyncSelect.value = String(state.autoSyncMs ?? 60000);
+    const noteParts = [state.enabled ? 'Codex 同步已开启' : 'Codex 同步已关闭', `本地会话表 ${state.totalSessions} 条`];
+    if (state.lastAutoSyncAt) noteParts.push('最近更新：' + fmtShort(state.lastAutoSyncAt));
     if (state.enabled && !state.directoryExists) noteParts.push('目录不存在');
     noteParts.push('置顶优先展示', '同步结果见左侧「消息」列表');
     noteHost.textContent = noteParts.join(' · ');
@@ -413,14 +519,16 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     const layout = make('div', '', 'mw-agent-sessions-layout');
     const listPane = make('div', '', 'mw-agent-session-list-pane');
     const listTitle = make('div', '', 'mw-agent-session-pane-head');
-    listTitle.append(make('strong', activeType === 'all' ? '全部会话' : typeLabel(activeType) + ' 会话'), make('span', `${visible.length} 个`, 'mw-agent-session-count'));
+    listTitle.append(make('strong', activeType === 'all' ? '全部会话' : typeLabel(activeType) + ' 会话'), make('span', query || pinnedOnly ? `${visible.length} / ${state.totalSessions} 个` : `${visible.length} 个`, 'mw-agent-session-count'));
     listPane.append(listTitle);
     if (visible.length) {
       const list = make('div', '', 'mw-agent-session-list');
       for (const session of visible) list.append(sessionRow(session, session.id === selectedId, selectSession, togglePin));
       listPane.append(list);
     } else {
-      const empty = activeType !== 'all'
+      const empty = query || pinnedOnly
+        ? `没有匹配当前搜索/筛选条件的会话（本地会话表共 ${state.totalSessions} 条）。`
+        : activeType !== 'all'
         ? `暂无 ${typeLabel(activeType)} 类型的会话记录。`
         : (state.enabled && !state.directoryExists ? '未找到 Codex 会话目录，请检查目录后重新同步。' : '还没有可展示的会话，点击“立即同步”读取最新记录。');
       listPane.append(make('p', empty, 'muted mw-agent-session-empty'));
@@ -479,21 +587,29 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
 
   async function initialLoad() {
     try {
-      state = await call('mwAgentSessions');
+      state = await call('mwAgentSessions', filterArgs());
       if (!page.isConnected) return;
-      if (state.enabled) {
-        try {
-          state = await call('mwAgentSessionsSync');
-          if (!page.isConnected) return;
-          window.dispatchEvent(new Event('mw-notices-changed'));
-        } catch {
-          state = await call('mwAgentSessions');
-          if (!page.isConnected) return;
-        }
-      }
       ensureSelection();
       draw();
       if (selectedId) await openSession(selectedId);
+      pollTimer = setInterval(async () => {
+        if (!page.isConnected) { clearInterval(pollTimer); return; }
+        if (filtering || loadingDetail || sendingFor) return;
+        try {
+          const fresh = await call('mwAgentSessions', filterArgs());
+          if (!page.isConnected || stateSignature(fresh) === stateSignature(state)) return;
+          const selectedBefore = state.sessions.find(x => x.id === selectedId);
+          state = fresh;
+          ensureSelection();
+          if (selectedId) {
+            const selectedAfter = fresh.sessions.find(x => x.id === selectedId);
+            if (selectedId !== selectedBefore?.id || selectedAfter?.message_count !== detail?.session?.message_count || selectedAfter?.updated_at !== detail?.session?.updated_at) {
+              try { detail = await call('mwAgentSession', { id: selectedId }); detailWarning = ''; } catch {}
+            }
+          }
+          drawBody();
+        } catch {}
+      }, 4000);
     } catch (error) {
       if (!page.isConnected) return;
       noteHost.hidden = false;

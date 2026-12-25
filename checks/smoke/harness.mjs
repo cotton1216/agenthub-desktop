@@ -34,6 +34,7 @@ export async function createHarness() {
 const fs = require('node:fs');
 const args = process.argv.slice(2);
 if (args.includes('--list')) {
+  if (process.env.AGENTHUB_FAKE_CLI_LOG) fs.appendFileSync(process.env.AGENTHUB_FAKE_CLI_LOG, JSON.stringify({ args, externalCall: 'list' }) + '\\n');
   process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: { type: 'session_list', count: 2, sessions: [
     { session_id: 'doubao-smoke-old-1', title: '豆包历史会话一', updated_at: '2026-12-25T10:00:00+08:00' },
     { session_id: 'doubao-smoke-old-2', title: '豆包历史会话二', updated_at: '2026-12-24T10:00:00+08:00' },
@@ -41,6 +42,7 @@ if (args.includes('--list')) {
   process.exit(0);
 }
 if (args.includes('--export')) {
+  if (process.env.AGENTHUB_FAKE_CLI_LOG) fs.appendFileSync(process.env.AGENTHUB_FAKE_CLI_LOG, JSON.stringify({ args, externalCall: 'export' }) + '\\n');
   process.stdout.write(JSON.stringify([
     { query: '豆包历史提问：整理样例', response: '豆包历史回答：已完成样例整理' },
   ]));

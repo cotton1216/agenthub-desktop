@@ -9,6 +9,7 @@ import { projectRoot, readAgents, readIndex, saveAgents, saveIndex } from '../sr
 import { openMw } from '../src/mw.mjs';
 import { createBridge } from '../src/bridge.mjs';
 import { createAgentSessionChat } from '../src/agent-session-chat.mjs';
+import { createAgentSessionSyncer } from '../src/agent-session-syncer.mjs';
 import { listCliSessions } from '../src/cli-sessions.mjs';
 import { openManual } from '../src/manual.mjs';
 import { doubaoPrompt, findDoubao, runDoubao } from '../src/doubao.mjs';
@@ -23,6 +24,7 @@ let store;
 let mw;
 let bridge;
 let agentChat;
+let agentSyncer;
 let activeRun;
 let quitAfterStop = false;
 
@@ -37,6 +39,14 @@ else {
     mw=openMw(join(home,'agenthub.sqlite'));
     bridge=createBridge({mw});
     agentChat=createAgentSessionChat({mw,fallbackWorkdir:()=>{try{return mw.list().find(space=>space.root)?.root||'';}catch{return '';}}});
+    const envAutoMs=Number(process.env.AGENTHUB_AGENT_SYNC_INTERVAL_MS);
+    agentSyncer=createAgentSessionSyncer({
+      runSync:()=>agentChat.syncAll({includeDoubao:true,notifySummary:false}),
+      shouldRun:()=>{const st=mw.agentSessions();return st.enabled&&st.autoSyncMs>0;},
+      getIntervalMs:()=>envAutoMs>0?envAutoMs:mw.agentSessions().autoSyncMs,
+      onError:error=>{try{mw.addNotice({kind:'warn',source:'sync',title:'后台自动更新会话失败',body:error?.message||'同步失败'});}catch{}},
+    });
+    agentSyncer.start();
     const runRoot = join(home,'doubao-runs');
     const workspacePath = async path => {
       if (path == null) return null;
@@ -178,7 +188,8 @@ else {
         const result=await dialog.showOpenDialog(win,{title:'选择 CLI 工作目录',properties:['openDirectory']});
         return result.canceled?null:workspacePath(result.filePaths[0]);
       },
-      mwAgentSessions:()=>mw.agentSessions(),
+      mwAgentSessions:data=>mw.agentSessions(data),
+      mwAgentSessionAutoSync:data=>{const next=mw.setAgentAutoSync(data);agentSyncer.restart();return next;},
       mwAgentSession:data=>mw.agentSession(data),
       mwAgentSessionsToggle:data=>agentChat.toggleSync(data),
       mwAgentSessionsSync:()=>agentChat.syncAll(),
@@ -248,5 +259,5 @@ else {
       bridge.stop().catch(()=>{}).finally(()=>app.quit());
     }
   });
-  app.on('will-quit',()=>{mw?.close();store?.close();});
+  app.on('will-quit',()=>{agentSyncer?.stop();mw?.close();store?.close();});
 }
