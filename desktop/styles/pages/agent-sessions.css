@@ -121,22 +121,25 @@
 }
 .mw-agent-session-detail-title {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
+  justify-content: center;
   gap: 8px;
   margin-bottom: 8px;
 }
-.mw-agent-session-detail-title .mw-agent-type-pill { margin-top: 1px; }
+.mw-agent-session-detail-title .mw-agent-type-pill { flex: none; margin-top: 0; }
 .mw-agent-session-detail-title h3 {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   margin: 0;
   font-size: 16px;
   line-height: 1.45;
+  text-align: center;
   overflow-wrap: anywhere;
 }
 .mw-agent-session-chips {
   display: flex;
   flex-wrap: wrap;
+  justify-content: center;
   gap: 6px;
 }
 .mw-agent-chip {
@@ -151,6 +154,7 @@
   margin: 8px 0 0;
   color: var(--muted-2);
   font-size: 12px;
+  text-align: center;
   overflow-wrap: anywhere;
 }
 .mw-agent-transcript {
