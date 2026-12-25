@@ -1,6 +1,7 @@
 import { $, make, btn, timestamp } from './dom.mjs';
 import { call } from './api.mjs';
 import { app, session } from './app-state.mjs';
+import { isNearBottom, preserveAfterPrepend, scrollToBottom } from './scroll-position.mjs';
 
 const chat = $('mwChat');
 const chatForm = $('mwChatForm');
@@ -35,18 +36,21 @@ export function messageRow(message, copy = false) {
 }
 
 async function loadThread(target, before) {
+  const list = $('mwChatHistory');
+  const content = list.parentElement;
   const rows = await call('mwMessages', { id: target.id, a: target.a, b: target.b, before });
   if (thread !== target || !chat.open) return;
-  const list = $('mwChatHistory');
   if (!before) {
     list.replaceChildren();
     target.latest = rows[0]?.seq ?? 0;
   }
+  const anchor = before ? { height: content.scrollHeight, top: content.scrollTop } : null;
   list.prepend(...rows.slice().reverse().map(message => messageRow(message, true)));
   if (!rows.length && !before) list.append(make('li', '暂无消息，可从任一端记录第一条。', 'muted'));
   target.before = rows.at(-1)?.seq;
   $('mwChatOlder').hidden = rows.length < 50;
-  if (!before) list.parentElement.scrollTop = list.parentElement.scrollHeight;
+  if (before && anchor) preserveAfterPrepend(content, anchor.height, anchor.top);
+  else if (!before) scrollToBottom(content);
 }
 
 export function openChat(a, b) {
@@ -76,8 +80,11 @@ setInterval(async () => {
     const rows = await call('mwMessages', { id: target.id, a: target.a, b: target.b });
     if (target === thread && chat.open && rows[0]?.seq > (target.latest ?? 0)) {
       const list = $('mwChatHistory');
+      const content = list.parentElement;
+      const stick = !target.latest || isNearBottom(content);
       if (!target.latest) list.replaceChildren();
       list.append(...rows.filter(message => message.seq > (target.latest ?? 0)).reverse().map(message => messageRow(message, true)));
+      if (stick) scrollToBottom(content);
       if (!target.before) {
         target.before = rows.at(-1)?.seq;
         $('mwChatOlder').hidden = rows.length < 50;

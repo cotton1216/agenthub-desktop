@@ -1,5 +1,6 @@
 import { make, btn, timestamp } from '../dom.mjs';
 import { call, run, notify } from '../api.mjs';
+import { isNearBottom, preserveAfterPrepend, scrollToBottom } from '../scroll-position.mjs';
 
 export function createThreadMessages({ getId, getThread, onError }) {
   const history = make('ol', '', 'mw-conversation-history');
@@ -11,11 +12,9 @@ export function createThreadMessages({ getId, getThread, onError }) {
   let older = [];
   let rendered = '';
   let loadingOlder = false;
+  let pinnedInitial = false;
 
-  function render() {
-    const scrolledToEnd = history.scrollHeight - history.scrollTop - history.clientHeight < 32;
-    const bySeq = new Map([...older, ...(payload?.posts ?? [])].map(post => [post.seq, post]));
-    const allPosts = [...bySeq.values()].sort((a, b) => a.seq - b.seq);
+  function drawPosts(allPosts) {
     history.replaceChildren(...allPosts.map(post => {
       const item = make('li', '', 'mw-message');
       item.append(make('small', post.sender_label + ' · ' + timestamp(post.at)), make('p', post.body, 'content'));
@@ -32,16 +31,37 @@ export function createThreadMessages({ getId, getThread, onError }) {
       return item;
     }));
     if (!allPosts.length) history.append(make('li', '还没有消息。发送后默认通知本线程负责会话；也可用 @ 指定收件人。', 'muted'));
-    if (scrolledToEnd) history.scrollTop = history.scrollHeight;
+  }
+
+  function render({ pinBottom = false, olderDeltaFrom = null } = {}) {
+    const prevTop = history.scrollTop;
+    const nearBottom = isNearBottom(history);
+    const bySeq = new Map([...older, ...(payload?.posts ?? [])].map(post => [post.seq, post]));
+    const allPosts = [...bySeq.values()].sort((a, b) => a.seq - b.seq);
+    drawPosts(allPosts);
+    if (pinBottom) {
+      pinnedInitial = true;
+      scrollToBottom(history);
+    } else if (olderDeltaFrom !== null) {
+      preserveAfterPrepend(history, olderDeltaFrom.height, olderDeltaFrom.top);
+    } else if (nearBottom || !pinnedInitial) {
+      scrollToBottom(history);
+      pinnedInitial = true;
+    } else {
+      history.scrollTop = prevTop;
+    }
   }
 
   function draw(nextPayload, { initial = false } = {}) {
     payload = nextPayload;
     if (initial) olderButton.hidden = (nextPayload.posts ?? []).length < 50;
     const key = JSON.stringify([older, nextPayload.posts]);
-    if (key === rendered) return;
+    if (key === rendered) {
+      if (initial && !pinnedInitial) render({ pinBottom: true });
+      return;
+    }
     rendered = key;
-    render();
+    render({ pinBottom: initial });
   }
 
   async function loadOlder() {
@@ -51,10 +71,11 @@ export function createThreadMessages({ getId, getThread, onError }) {
     olderButton.disabled = true;
     try {
       const previous = await call('mwThreadRead', { id: getId(), thread: getThread(), before });
+      const anchor = { height: history.scrollHeight, top: history.scrollTop };
       older.push(...previous.posts);
       olderButton.hidden = previous.posts.length < 50;
       rendered = '';
-      render();
+      render({ olderDeltaFrom: anchor });
     } catch (error) {
       onError?.(error.message);
     } finally {

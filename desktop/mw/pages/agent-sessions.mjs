@@ -3,6 +3,7 @@ import { call, notify, run } from '../api.mjs';
 import { app } from '../app-state.mjs';
 import { fields } from '../dialog.mjs';
 import { indexHeader, indexStats } from '../components/index-list.mjs';
+import { isNearBottom, scrollToBottom } from '../scroll-position.mjs';
 import { renderRichText } from '../components/rich-text.mjs';
 
 const providerLabel = 'Codex';
@@ -108,6 +109,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
   let selectedId = app.agentSession ?? null;
   let state = null;
   let detail = null;
+  let pinnedDetailId = null;
   const page = make('section', '', 'mw-index-page mw-agent-sessions-page');
   const headerHost = make('div');
   const noteHost = make('p', '', 'mw-agent-sessions-note');
@@ -214,6 +216,9 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
 
   function drawBody() {
     const oldList = body.querySelector('.mw-agent-session-list-pane');
+    const oldDetail = body.querySelector('.mw-agent-session-detail-pane');
+    const oldDetailTop = oldDetail?.scrollTop ?? 0;
+    const oldDetailNearBottom = isNearBottom(oldDetail);
     const scrollTop = oldList?.scrollTop ?? 0;
     body.replaceChildren();
     noteHost.hidden = !state;
@@ -254,6 +259,18 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     layout.append(listPane, detailPane);
     body.append(layout);
     listPane.scrollTop = scrollTop;
+    if (selectedId) {
+      if (pinnedDetailId !== selectedId) {
+        if (detail) {
+          pinnedDetailId = selectedId;
+          scrollToBottom(detailPane);
+        }
+      } else if (oldDetailNearBottom) {
+        scrollToBottom(detailPane);
+      } else {
+        detailPane.scrollTop = oldDetailTop;
+      }
+    }
   }
 
   function draw() {
