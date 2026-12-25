@@ -48,3 +48,26 @@ export function invitePrompt({ code, expires, agent, sessions = [] }) {
     '5. 完成后只向我汇报注册到的会话（kind、name、id）和当前身份、待办数量，不要输出 token 或邀请码。',
   ].join('\n');
 }
+
+export function inboxPrompt({ agent, sessions = [] }) {
+  const roles = { dispatcher: '总调度', master: '管理会话', worker: '工作会话' };
+  const lines = sessions.map(item => '- ' + (roles[item.kind] ?? '会话') + ' · ' + item.name + '（' + item.kind + '）');
+  return [
+    '请让当前 Agent（' + agent + '）的已接入会话持续收取 AgentHub Desktop 收件箱消息：',
+    '',
+    '已接入会话：',
+    ...(lines.length ? lines : ['- 使用你注册时保存的全部本机会话']),
+    '',
+    '请按以下步骤执行：',
+    '',
+    '1. 从你注册时保存的本机私有凭据文件读取这些会话各自的 id 与 token（通常是 ~/.agenthub/agenthub-codex.json，权限 600）；不同会话必须使用各自 token，不要把 token 输出到回复、日志或仓库。',
+    '2. 为每个会话分别维护 after 游标，定时轮询收件箱（例如每 2~5 秒；本轮对话开始前也先检查一次）：',
+    '   curl -s "http://127.0.0.1:43819/mw/inbox?after=<游标>" -H "Authorization: Bearer <该会话 token>"',
+    '3. 对每条新消息先把游标推进到最大 seq，再确认收到：',
+    '   curl -s -X POST http://127.0.0.1:43819/mw/inbox/ack -H "Authorization: Bearer <该会话 token>" -H "Content-Type: application/json" -d \'{"seq":<消息 seq>}\'',
+    '4. 消息带 thread_id 时，读取 GET /mw/threads/<thread_id>，并用同一 token 回复：',
+    '   POST /mw/threads/<thread_id> -d \'{"request":"<唯一消息ID>","body":"<回复正文>","mentions":[]}\'',
+    '   普通消息按 /mw/me 返回的身份与待办处理；Worker 只向同 Agent 管理会话或当前 WP 负责人上报，不伪造执行结果。',
+    '5. 轮询只负责收取与回写，不修改其他配置；若沙箱禁止访问本机网络，请允许访问 127.0.0.1:43819。',
+  ].join('\n');
+}

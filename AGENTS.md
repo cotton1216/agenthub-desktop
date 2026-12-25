@@ -64,6 +64,7 @@ npm run build:editor     # 只打包 markdown-editor → desktop/generated/markd
 - 职责链：项目总调度拆解需求并派发；Agent 管理会话在 Agent 内协调/派发；工作会话执行并上报；WP 验收权归派发时指定的 manager（只能是总调度或管理会话）。`/mw/assign` 可传 `manager` 显式指定验收负责人，默认调用者。
 - 交接只切换 WP 当前 owner：任何角色只要是当前 owner 就可发起 `offer`，目标会话可 `accept` 或 `return`；交接不自动改 manager、不自动改变其他 WP。`assign` 仅总调度/管理会话可执行，`approve`/`rework` 仅 WP manager 可执行。
 - 上报路径：Worker 可向同 Agent 管理会话或当前 WP 负责人（总调度/管理会话）上报阶段进度；Worker 之间不能直接消息；总调度与管理会话可对话全部会话。拓扑页顶部固定展示项目总调度，下方按 Agent 分组展示管理会话与工作会话；`.mw-team` 只统计 Agent 分组。
+- 会话线程默认参与与通知：未手动管理成员（`revision=0`）的线程在创建、读取、列表和发送时自动补齐默认成员——`project` 为总调度 + 各管理会话，`requirement` 再加拆解负责人，`wp` 再加验收 manager、当前 owner 与待接手 target；手动 `threadMembers` 保存后（`revision>0`）不得再自动补回。操作员未 @ 时的默认收件人：`project` 为总调度（无总调度回退所有管理会话），`requirement` 为总调度 + 拆解负责人，`wp` 为总调度 + 验收 manager + 当前 owner + 待接手 target，且只保留当前线程成员；没有任何默认收件人时拒绝静默发送并提示用 @。Agent API 回复 `mentions=[]` 仍只写线程、不广播；会话输入框需显示「发送后通知」对象，Agent 团队页提供「复制收件指令」生成 `/mw/inbox` 轮询与线程回写指令，但仍然不自动唤醒第三方客户端。
 - 数据库变更需兼容旧库：`mw_session.kind` 检查约束、`mw_wp.manager` 列与 `mw_invite.sessions` 列通过 `database.mjs` 的迁移补齐；旧 WP 无 manager 时仍回退到首次 `assign` 事件 actor；Agent 会话同步表（`mw_setting`、`mw_agent_session`、`mw_agent_message`）使用 `CREATE TABLE IF NOT EXISTS` 兼容旧库。
 
 ## 项目集与后端行为约束

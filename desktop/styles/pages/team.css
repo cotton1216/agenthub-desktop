@@ -64,11 +64,20 @@
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
+  flex-wrap: wrap;
 }
 .mw-team-head h3 {
   margin: 0 0 6px;
   font-size: 15px;
 }
+.mw-team-head { flex-wrap: wrap; }
+.mw-team-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.mw-team-meta button { padding: 3px 8px; font-size: 12px; }
 .mw-team-count {
   color: #576581;
   font-size: 12px;

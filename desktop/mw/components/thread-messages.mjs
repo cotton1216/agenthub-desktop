@@ -20,7 +20,7 @@ export function createThreadMessages({ getId, getThread, onError }) {
       const item = make('li', '', 'mw-message');
       item.append(make('small', post.sender_label + ' · ' + timestamp(post.at)), make('p', post.body, 'content'));
       for (const mention of post.mentions) {
-        const target = make('span', '@' + mention.display_name + ' · ' + (mention.delivered ? 'Agent 已确认收到' : '待收件确认'), 'badge');
+        const target = make('span', '通知 ' + mention.display_name + ' · ' + (mention.delivered ? 'Agent 已确认收到' : '待收件确认'), 'badge');
         item.append(target);
       }
       if (!post.sender && post.mentions.some(mention => !mention.delivered)) {
@@ -31,7 +31,7 @@ export function createThreadMessages({ getId, getThread, onError }) {
       }
       return item;
     }));
-    if (!allPosts.length) history.append(make('li', '还没有消息。可先添加参与会话，再用 @ 指定收件人。', 'muted'));
+    if (!allPosts.length) history.append(make('li', '还没有消息。发送后默认通知本线程负责会话；也可用 @ 指定收件人。', 'muted'));
     if (scrolledToEnd) history.scrollTop = history.scrollHeight;
   }
 

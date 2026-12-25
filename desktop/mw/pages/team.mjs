@@ -2,7 +2,7 @@ import { $, make, btn } from '../dom.mjs';
 import { call, run, notify } from '../api.mjs';
 import { app, session, masters, agentKey, sameTeam, pickManager, roleLabel } from '../app-state.mjs';
 import { fields } from '../dialog.mjs';
-import { invitePrompt } from '../invite-prompt.mjs';
+import { invitePrompt, inboxPrompt } from '../invite-prompt.mjs';
 import { update, refreshButton } from '../space-actions.mjs';
 import { render } from '../router.mjs';
 import { openChat } from '../chat.mjs';
@@ -87,6 +87,11 @@ export function graph() {
     }, 'Agent 接入包接入指令（含邀请码）已复制，15 分钟有效，直接粘贴给 Codex 即可。'),
   });
 
+  const copyInboxPrompt = (agent, members) => run(async () => {
+    await call('mwCopyMessage', inboxPrompt({ agent, sessions: members }));
+    notify('收件箱轮询指令已复制，粘贴给该 Agent 当前会话即可主动收取消息。');
+  });
+
   const controls = make('div', '', 'actions');
   controls.append(
     btn('邀请总调度', inviteDispatcher),
@@ -152,10 +157,10 @@ export function graph() {
 
   const command = make('section', '', 'mw-command');
   const commandHead = make('div', '', 'mw-team-head');
-  commandHead.append(
-    make('h3', '项目总调度'),
-    make('span', dispatchers.length ? '1 个会话' : '待登记', 'mw-team-count'),
-  );
+  const commandMeta = make('div', '', 'mw-team-meta');
+  commandMeta.append(make('span', dispatchers.length ? '1 个会话' : '待登记', 'mw-team-count'));
+  if (dispatchers.length) commandMeta.append(btn('复制收件指令', () => copyInboxPrompt(dispatchers[0].agent, dispatchers)));
+  commandHead.append(make('h3', '项目总调度'), commandMeta);
   command.append(
     commandHead,
     make('p', '接收需求、拆解方案并协调各 Agent 管理会话；每个项目集仅保留一个总调度会话。', 'muted'),
@@ -178,10 +183,12 @@ export function graph() {
     const leads = members.filter(member => member.kind === 'master');
     const workers = members.filter(member => member.kind === 'worker');
     const teamHead = make('div', '', 'mw-team-head');
-    teamHead.append(
-      make('h3', members[0].agent),
+    const teamMeta = make('div', '', 'mw-team-meta');
+    teamMeta.append(
       make('span', leads.length + ' 管理会话 · ' + workers.length + ' 工作会话', 'mw-team-count'),
+      btn('复制收件指令', () => copyInboxPrompt(members[0].agent, members)),
     );
+    teamHead.append(make('h3', members[0].agent), teamMeta);
     team.append(teamHead, make('p', '管理会话', 'muted'));
     const primary = make('div', '', 'mw-master');
     primary.append(...leads.map(card));

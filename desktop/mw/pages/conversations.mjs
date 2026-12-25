@@ -39,9 +39,27 @@ export function conversations() {
   const contextLink = make('div', '', 'actions');
   const status = make('p', '', 'muted');
   status.setAttribute('role', 'status');
+  const recipientHint = make('p', '', 'muted mw-recipient-hint');
+  recipientHint.setAttribute('aria-live', 'polite');
 
   let payload;
   let loading = false;
+  const memberLabel = member => member.agent + ' / ' + member.name;
+  function refreshRecipientHint() {
+    if (!payload) {
+      recipientHint.textContent = '发送后通知：正在读取参与会话…';
+      return;
+    }
+    if (draft.mentions.length) {
+      const chosen = draft.mentions.map(id => payload.members.find(member => member.id === id)).filter(Boolean);
+      recipientHint.textContent = '发送后通知：' + (chosen.length ? chosen.map(memberLabel).join('、') : '已移除的会话') + '（@ 指定）';
+      return;
+    }
+    const defaults = payload.defaultRecipients ?? [];
+    recipientHint.textContent = defaults.length
+      ? '发送后通知：' + defaults.map(memberLabel).join('、') + '（默认）'
+      : '发送后通知：无（仅保存线程记录；请添加参与会话或用 @ 指定收件人）';
+  }
 
   const messages = createThreadMessages({
     getId: () => id,
@@ -55,15 +73,16 @@ export function conversations() {
       if (!payload) throw Error('会话尚未加载完成，请稍后再试。');
       draft.request ??= crypto.randomUUID();
       await call('mwThreadSend', { id, thread: key, request: draft.request, body: draft.text, mentions: draft.mentions });
-      status.textContent = '已保存到本机；@ 提及由接入会话主动收取，未确认时不会显示送达。';
+      status.textContent = '已保存并写入通知对象的收件箱；对方客户端主动轮询并确认后才会显示已收到。';
       await refreshThread();
       loadThreads();
     },
     onError: error => { status.textContent = error.message; },
+    onDraftChange: refreshRecipientHint,
   });
   const { picker } = composer;
 
-  detail.append(titleBar, contextLink, members, messages.olderButton, messages.history, status, composer.form);
+  detail.append(titleBar, contextLink, members, messages.olderButton, messages.history, status, recipientHint, composer.form);
 
   async function refreshThread(initial = false) {
     if (loading) return;
@@ -101,6 +120,7 @@ export function conversations() {
         picker.drawPicker();
       }
       messages.draw(payload, { initial });
+      refreshRecipientHint();
     } catch (error) {
       if (container.isConnected) status.textContent = error.message;
     } finally {

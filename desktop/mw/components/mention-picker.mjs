@@ -1,6 +1,6 @@
 import { make, btn } from '../dom.mjs';
 
-export function createMentionPicker({ textarea, draft, getMembers, isSending }) {
+export function createMentionPicker({ textarea, draft, getMembers, isSending, onChange }) {
   const chips = make('div', '', 'mw-mention-chips');
   const picker = make('div', '', 'mw-mention-picker');
   picker.hidden = true;
@@ -20,6 +20,7 @@ export function createMentionPicker({ textarea, draft, getMembers, isSending }) 
         draft.request = null;
         drawChips();
         drawPicker();
+        onChange?.();
       });
       chip.title = '移除提及';
       return chip;
@@ -63,6 +64,7 @@ export function createMentionPicker({ textarea, draft, getMembers, isSending }) 
             draft.text = textarea.value;
             togglePicker(false);
             drawChips();
+            onChange?.();
             textarea.focus();
           },
         ));

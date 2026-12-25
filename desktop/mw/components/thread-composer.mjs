@@ -1,7 +1,7 @@
 import { make, btn } from '../dom.mjs';
 import { createMentionPicker } from './mention-picker.mjs';
 
-export function createThreadComposer({ draft, getMembers, onSubmit, onError }) {
+export function createThreadComposer({ draft, getMembers, onSubmit, onError, onDraftChange }) {
   const form = make('form', '', 'mw-conversation-form');
   const area = make('textarea');
   area.rows = 3;
@@ -9,11 +9,11 @@ export function createThreadComposer({ draft, getMembers, onSubmit, onError }) {
   area.required = true;
   area.value = draft.text;
   area.setAttribute('aria-label', '会话消息');
-  area.placeholder = '输入消息；输入 @ 选择具体会话';
+  area.placeholder = '输入消息；不 @ 时通知默认对象，输入 @ 可选择具体会话';
 
   let sending = false;
   const isSending = () => sending;
-  const picker = createMentionPicker({ textarea: area, draft, getMembers, isSending });
+  const picker = createMentionPicker({ textarea: area, draft, getMembers, isSending, onChange: onDraftChange });
   const mentionButton = btn('@ 提及会话', () => {
     if (!isSending()) picker.togglePicker(picker.picker.hidden, true);
   });
@@ -35,6 +35,7 @@ export function createThreadComposer({ draft, getMembers, onSubmit, onError }) {
       area.value = '';
       picker.drawChips();
       picker.togglePicker(false);
+      onDraftChange?.();
     } catch (error) {
       onError?.(error);
     } finally {
