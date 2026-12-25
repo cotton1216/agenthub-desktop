@@ -1,41 +1,28 @@
 import { make, btn } from '../dom.mjs';
-import { call, run } from '../api.mjs';
+import { call } from '../api.mjs';
 import { app, choices } from '../app-state.mjs';
 import { fields } from '../dialog.mjs';
 import { render } from '../router.mjs';
 import { openProjectThread } from '../space-actions.mjs';
 import { createThreadComposer } from '../components/thread-composer.mjs';
+import { createThreadList } from '../components/thread-list.mjs';
 import { createThreadMessages } from '../components/thread-messages.mjs';
 
 export function conversations() {
   const id = app.current.id;
   const container = make('section', '', 'mw-conversations');
-  const index = make('div', '', 'mw-conversation-list');
   const detail = make('div', '', 'mw-conversation-detail');
-  const threads = make('nav');
-  threads.setAttribute('aria-label', '项目集会话列表');
-  index.append(make('h2', '会话'), btn('打开项目集讨论', () => run(() => openProjectThread('project'))), threads);
-  container.append(index, detail);
-
-  const list = async () => {
-    try {
-      const items = await call('mwThreads', id);
-      if (!container.isConnected) return;
-      threads.replaceChildren(...items.map(item => {
-        const label = { project: '项目集', requirement: '需求', wp: 'WP' }[item.kind] + ' · ' + item.title;
-        const row = btn(label, () => {
-          app.chatThread = item.id;
-          render();
-        });
-        if (item.id === app.chatThread) row.setAttribute('aria-current', 'true');
-        return row;
-      }));
-      if (!items.length) threads.append(make('p', '暂无讨论。从需求、WP 或项目集打开。', 'muted'));
-    } catch (error) {
-      if (container.isConnected) threads.replaceChildren(make('p', error.message, 'notice'));
-    }
-  };
-  queueMicrotask(list);
+  const threadList = createThreadList({
+    threadId: id,
+    activeThread: app.chatThread,
+    onOpenProject: () => openProjectThread('project'),
+    onSelect: thread => {
+      app.chatThread = thread;
+      render();
+    },
+  });
+  container.append(threadList.element, detail);
+  const loadThreads = threadList.load;
 
   if (!app.chatThread) {
     detail.append(make('p', '选择一个线程，或打开项目集讨论。', 'muted'));
@@ -48,42 +35,33 @@ export function conversations() {
   const title = make('h2', '会话');
   const members = make('p', '', 'muted');
   const contextLink = make('div', '', 'actions');
-  const history = make('ol', '', 'mw-conversation-history');
-  history.setAttribute('aria-label', '消息历史');
   const status = make('p', '', 'muted');
   status.setAttribute('role', 'status');
 
   let payload;
-  let older = [];
-  let sending = false;
-  let timer;
   let loading = false;
 
-  const messages = createThreadMessages(history);
+  const messages = createThreadMessages({
+    getId: () => id,
+    getThread: () => key,
+    onError: message => { status.textContent = message; },
+  });
   const composer = createThreadComposer({
     draft,
     getMembers: () => payload?.members,
-    isSending: () => sending,
+    onSubmit: async () => {
+      if (!payload) throw Error('会话尚未加载完成，请稍后再试。');
+      draft.request ??= crypto.randomUUID();
+      await call('mwThreadSend', { id, thread: key, request: draft.request, body: draft.text, mentions: draft.mentions });
+      status.textContent = '已保存到本机；@ 提及由接入会话主动收取，未确认时不会显示送达。';
+      await refreshThread();
+      loadThreads();
+    },
+    onError: error => { status.textContent = error.message; },
   });
-  const { area, send, picker } = composer;
+  const { picker } = composer;
 
-  const olderButton = btn('加载更早消息', async () => {
-    const before = older.at(-1)?.seq ?? payload?.posts.at(-1)?.seq;
-    if (!before) return;
-    olderButton.disabled = true;
-    try {
-      const previous = await call('mwThreadRead', { id, thread: key, before });
-      older.push(...previous.posts);
-      messages.draw({ older, payload });
-      olderButton.hidden = previous.posts.length < 50;
-    } catch (error) {
-      status.textContent = error.message;
-    } finally {
-      olderButton.disabled = false;
-    }
-  });
-  olderButton.hidden = true;
-  detail.append(title, contextLink, members, olderButton, history, status, composer.form);
+  detail.append(title, contextLink, members, messages.olderButton, messages.history, status, composer.form);
 
   async function refreshThread(initial = false) {
     if (loading) return;
@@ -120,10 +98,7 @@ export function conversations() {
         picker.drawChips();
         picker.drawPicker();
       }
-      if (initial) olderButton.hidden = payload.posts.length < 50;
-      if (!previous || JSON.stringify(previous.posts) !== JSON.stringify(payload.posts)) {
-        messages.draw({ older, payload });
-      }
+      messages.draw(payload, { initial });
     } catch (error) {
       if (container.isConnected) status.textContent = error.message;
     } finally {
@@ -131,37 +106,10 @@ export function conversations() {
     }
   }
 
-  composer.form.onsubmit = async event => {
-    event.preventDefault();
-    if (sending || !payload) return;
-    sending = true;
-    send.disabled = true;
-    area.readOnly = true;
-    try {
-      draft.request ??= crypto.randomUUID();
-      await call('mwThreadSend', { id, thread: key, request: draft.request, body: draft.text, mentions: draft.mentions });
-      draft.text = '';
-      draft.mentions = [];
-      draft.request = null;
-      area.value = '';
-      picker.drawChips();
-      picker.togglePicker(false);
-      status.textContent = '已保存到本机；@ 提及由接入会话主动收取，未确认时不会显示送达。';
-      await refreshThread();
-      list();
-    } catch (error) {
-      status.textContent = error.message;
-    } finally {
-      sending = false;
-      send.disabled = false;
-      area.readOnly = false;
-    }
-  };
-
   queueMicrotask(() => {
     if (!container.isConnected) return;
     refreshThread(true);
-    timer = setInterval(() => {
+    const timer = setInterval(() => {
       if (!container.isConnected) {
         clearInterval(timer);
         return;

@@ -128,7 +128,7 @@ npm run desktop
 
 - `desktop/mw/`：项目集工作台的前端源码，按职责拆分。`main.mjs` 只做启动与全局切换，`shell.mjs` 负责应用壳与导航，`app-state.mjs`、`api.mjs`、`dialog.mjs`、`agents.mjs`、`chat.mjs` 分别承载共享状态、接口调用、弹窗、AGENTS 编辑器和点对点会话。
 - `desktop/mw/pages/`：每个导航页一个模块（需求与交付、会话、任务看板、WBS / WP、Agent 团队、Agents 列表）。
-- `desktop/mw/components/`：可复用的会话组件：`thread-composer.mjs`（输入框与发送）、`mention-picker.mjs`（@ 提及选择与已选标签）、`thread-messages.mjs`（消息记录与复制转发）。
+- `desktop/mw/components/`：可复用的会话组件：`thread-list.mjs`（会话列表与线程切换）、`thread-composer.mjs`（输入框、提交状态与发送）、`mention-picker.mjs`（@ 提及选择与已选标签）、`thread-messages.mjs`（消息记录、翻页加载与复制转发）。
 - `desktop/styles/`：`tokens.css` 放设计变量，`base.css` 放基础元素，`components.css` 放通用组件，`layout.css` 放应用外壳，`pages/` 放各页面样式。
 - 源码由 esbuild 打包到 `desktop/generated/mw.js`，`desktop/index.html` 只引用生成物；改动 `desktop/mw/` 后运行 `npm run build:app` 或直接 `npm run desktop`。
 - `src/mw.mjs` 只负责组装 `openMw`，后端领域逻辑在 `src/mw/`：`database.mjs` 建表、`context.mjs` 提供共享查询与校验，`spaces.mjs`、`sessions.mjs`、`requirements.mjs`、`work.mjs`、`threads.mjs`、`messages.mjs` 各自负责一类业务。

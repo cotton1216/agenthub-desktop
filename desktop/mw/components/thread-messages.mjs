@@ -1,8 +1,18 @@
 import { make, btn, timestamp } from '../dom.mjs';
 import { call, run, notify } from '../api.mjs';
 
-export function createThreadMessages(history) {
-  function draw({ older, payload }) {
+export function createThreadMessages({ getId, getThread, onError }) {
+  const history = make('ol', '', 'mw-conversation-history');
+  history.setAttribute('aria-label', '消息历史');
+  const olderButton = btn('加载更早消息', loadOlder);
+  olderButton.hidden = true;
+
+  let payload;
+  let older = [];
+  let rendered = '';
+  let loadingOlder = false;
+
+  function render() {
     const scrolledToEnd = history.scrollHeight - history.scrollTop - history.clientHeight < 32;
     const bySeq = new Map([...older, ...(payload?.posts ?? [])].map(post => [post.seq, post]));
     const allPosts = [...bySeq.values()].sort((a, b) => a.seq - b.seq);
@@ -25,5 +35,33 @@ export function createThreadMessages(history) {
     if (scrolledToEnd) history.scrollTop = history.scrollHeight;
   }
 
-  return { draw };
+  function draw(nextPayload, { initial = false } = {}) {
+    payload = nextPayload;
+    if (initial) olderButton.hidden = (nextPayload.posts ?? []).length < 50;
+    const key = JSON.stringify([older, nextPayload.posts]);
+    if (key === rendered) return;
+    rendered = key;
+    render();
+  }
+
+  async function loadOlder() {
+    const before = older.at(-1)?.seq ?? payload?.posts.at(-1)?.seq;
+    if (!before || loadingOlder) return;
+    loadingOlder = true;
+    olderButton.disabled = true;
+    try {
+      const previous = await call('mwThreadRead', { id: getId(), thread: getThread(), before });
+      older.push(...previous.posts);
+      olderButton.hidden = previous.posts.length < 50;
+      rendered = '';
+      render();
+    } catch (error) {
+      onError?.(error.message);
+    } finally {
+      loadingOlder = false;
+      olderButton.disabled = false;
+    }
+  }
+
+  return { history, olderButton, draw };
 }
