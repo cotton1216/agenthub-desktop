@@ -70,6 +70,7 @@ else {
           throw new Fault(400,'请选择有效的项目目录');
         return mw.index({id:data.id,old:data.old,paths:await Promise.all(data.paths.map(workspacePath))});
       },
+      mwAutoIndex:data=>mw.autoIndex(typeof data==='string'?data:data?.id),
       mwInvite:data=>{const {code,expires}=mw.invite(data);clipboard.writeText(code);return {expires};}, mwRevokePair:data=>mw.revokePair(data),
       mwPublish:data=>mw.publish(data), mwDelegatePlan:data=>mw.delegatePlan(data),
       mwRequirement:data=>mw.requirement(data.id,data.requirement), mwReviewPlan:data=>mw.reviewPlan(data),

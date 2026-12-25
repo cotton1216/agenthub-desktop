@@ -14,6 +14,7 @@ export function openDatabase(filename) {
     );
     DROP INDEX IF EXISTS mw_one_master;
     CREATE TABLE IF NOT EXISTS mw_directory(space TEXT NOT NULL REFERENCES mw_space(id),path TEXT NOT NULL,PRIMARY KEY(space,path));
+    CREATE TABLE IF NOT EXISTS mw_directory_skip(space TEXT NOT NULL REFERENCES mw_space(id),path TEXT NOT NULL,PRIMARY KEY(space,path));
     CREATE TABLE IF NOT EXISTS mw_wbs(
       id TEXT PRIMARY KEY,space TEXT NOT NULL REFERENCES mw_space(id),parent TEXT REFERENCES mw_wbs(id),title TEXT NOT NULL
     );

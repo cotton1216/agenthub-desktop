@@ -98,7 +98,7 @@ export function indexTree() {
 
   const top = make('details', '', 'mw-tree-root');
   top.open = true;
-  top.append(make('summary', '本机项目索引'));
+  top.append(make('summary', 'Agents 列表'));
   if (app.current.root) {
     const rule = btn('AGENTS.md', () => openAgents());
     rule.title = app.current.root + '/AGENTS.md';
@@ -117,7 +117,7 @@ export function indexTree() {
     return group;
   };
 
-  for (const path of [...app.current.directories].sort((a, b) => a.localeCompare(b, 'zh-CN'))) {
+  for (const path of [...app.current.directories].filter(path => path !== app.current.root).sort((a, b) => a.localeCompare(b, 'zh-CN'))) {
     const local = app.current.root && (path === app.current.root || path.startsWith(app.current.root + '/'));
     const parts = local
       ? (path === app.current.root ? ['根目录项目'] : path.slice(app.current.root.length + 1).split('/'))

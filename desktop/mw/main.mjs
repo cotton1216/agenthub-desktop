@@ -2,6 +2,7 @@ import { $ } from './dom.mjs';
 import { call, run } from './api.mjs';
 import { app } from './app-state.mjs';
 import { leaveAgents } from './agents.mjs';
+import { loadSpace } from './space-actions.mjs';
 import { refresh, bindShell } from './shell.mjs';
 import './chat.mjs';
 
@@ -24,6 +25,6 @@ for (const [button, show] of [['openMw', true], ['openDrill', false]]) {
 
 run(async () => {
   const [first] = await call('mwList');
-  if (first) app.current = await call('mwGet', first.id);
+  if (first) app.current = await loadSpace(first.id);
   await refresh();
 });

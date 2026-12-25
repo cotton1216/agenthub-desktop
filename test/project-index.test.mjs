@@ -32,3 +32,23 @@ test('扫描只产出浅层仓库候选；索引可加入外部目录、换路�
     assert.equal(scanProjects(external).paths[0],external);
   }finally{db.close();rmSync(home,{recursive:true,force:true});}
 });
+
+test('自动扫描根目录并排除根目录重复项',()=>{
+  const home=realpathSync(mkdtempSync(join(tmpdir(),'hub-auto-index-')));
+  const root=join(home,'workspace');
+  mkdirSync(join(root,'.git'),{recursive:true});
+  mkdirSync(join(root,'apps','api','.git'),{recursive:true});
+  mkdirSync(join(root,'web','.git'),{recursive:true});
+  const db=openMw(join(home,'db.sqlite'));
+  try{
+    const {id}=db.create({name:'自动扫描',root});
+    const found=db.autoIndex(id);
+    assert.deepEqual(new Set(found.directories), new Set([join(root,'apps','api'), join(root,'web')]));
+    assert.equal(found.directories.includes(root), false);
+    assert.equal(db.index({id,paths:[root]}).directories.includes(root), false);
+    assert.deepEqual(db.autoIndex(id).directories, found.directories);
+    db.index({id,old:join(root,'web'),paths:[]});
+    assert.deepEqual(db.autoIndex(id).directories, [join(root,'apps','api')]);
+    assert.deepEqual(new Set(db.index({id,paths:[join(root,'web')]}).directories), new Set([join(root,'apps','api'), join(root,'web')]));
+  }finally{db.close();rmSync(home,{recursive:true,force:true});}
+});

@@ -7,6 +7,10 @@ export async function update(name, data) {
   render();
 }
 
+export function loadSpace(id) {
+  return call('mwAutoIndex', { id });
+}
+
 export function move(workPackage, actor, action, target, note) {
   return update('mwMove', {
     wp: workPackage.id,

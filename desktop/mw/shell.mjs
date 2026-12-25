@@ -2,6 +2,7 @@ import { $, make, btn } from './dom.mjs';
 import { call, run } from './api.mjs';
 import { app } from './app-state.mjs';
 import { fields } from './dialog.mjs';
+import { loadSpace } from './space-actions.mjs';
 import { setRenderer, render } from './router.mjs';
 import { leaveAgents, indexTree } from './agents.mjs';
 import { requirements } from './pages/requirements.mjs';
@@ -17,7 +18,7 @@ const PAGES = [
   ['board', '任务看板', board],
   ['plan', 'WBS / WP', plan],
   ['team', 'Agent 团队', graph],
-  ['index', '项目索引', showIndex],
+  ['index', 'Agents 列表', showIndex],
 ];
 
 export async function refresh() {
@@ -40,6 +41,7 @@ function createSpace() {
     ['root', '项目集根目录（本机必选）', 'root'],
   ], async data => {
     app.current = await call('mwCreate', data);
+    app.current = await loadSpace(app.current.id);
     app.filter = null;
     app.selected = null;
     app.chatThread = null;
@@ -75,7 +77,7 @@ function renderView() {
   head.append(
     make('h1', app.current.name),
     btn('刷新', () => run(async () => {
-      app.current = await call('mwGet', app.current.id);
+      app.current = await loadSpace(app.current.id);
       render();
     })),
   );
@@ -90,7 +92,7 @@ export function bindShell() {
     const target = select.value;
     select.value = app.current.id;
     leaveAgents(() => run(async () => {
-      const next = await call('mwGet', target);
+      const next = await loadSpace(target);
       app.filter = null;
       app.selected = null;
       app.page = 'requests';

@@ -12,6 +12,9 @@ export async function runProjectSetScenario(ctx) {
   const root = await realpath(await mkdir(join(home, 'mw-workspace'), { recursive: true }));
   const agentsPath = join(root, 'AGENTS.md');
   Object.assign(ctx, { root, agentsPath });
+  await mkdir(join(root, '.git'), { recursive: true });
+  const repo = join(root, 'web');
+  await mkdir(join(repo, '.git'), { recursive: true });
   assert.deepEqual(await run('[...document.querySelectorAll(\'#mwForm [name]\')].map(el=>el.name)'), ['name', 'root']);
   await mwFill({ root, name: 'M/W 项目集样例' });
   assert.match(await mwText(), /先发布需求/);
@@ -30,14 +33,12 @@ export async function runProjectSetScenario(ctx) {
   await mwButton('准备本轮拆解');
   await wait(() => run("document.querySelector('#mwForm [name=requirements]')!==null"));
   await click('#mwClose');
-  await mwButton('项目索引');
-  assert.match(await mwText(), /本机项目索引/);
+  await mwButton('Agents 列表');
+  assert.match(await mwText(), /Agents 列表/);
   assert.doesNotMatch(await run("document.querySelector('#mwTree').innerText"), /编辑项目索引/);
-  const repo = join(root, 'web');
-  await mkdir(join(repo, '.git'), { recursive: true });
-  await mwButton('扫描根目录');
-  await mwFill({});
   assert.match(await run("document.querySelector('#mwTree').innerText"), /web/);
+  assert.equal(await run("document.querySelectorAll('#mwTree .mw-tree-root > button').length"), 1);
+  assert.doesNotMatch(await run("document.querySelector('#mwTree').innerText"), /根目录项目/);
   assert.match(await mwText(), /web/);
   const visibleIndexActions = () => run("[...document.querySelectorAll('.mw-index-row button')].filter(b=>b.checkVisibility({contentVisibilityAuto:true}) && b.getBoundingClientRect().width>0).map(b=>b.textContent)");
   assert.deepEqual(await visibleIndexActions(), ['AGENTS.md']);
@@ -109,7 +110,7 @@ async function runProjectAgentsEditor(ctx) {
   assert.equal(await run("!document.querySelector('#agentsPage').hidden"), true);
   await click('#agentsDiscard');
   assert.match(await mwText(), /任务看板/);
-  await mwButton('项目索引');
+  await mwButton('Agents 列表');
   const advanced = '# 高级文档\n\n| 项目 | 说明 |\n| --- | --- |\n| 1 | 样例 |\n\n<!-- 保留 -->' + '\n\n规则段落'.repeat(80);
   await writeFile(agentsPath, advanced);
   await mwButton('查看 / 编辑 AGENTS.md');

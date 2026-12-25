@@ -4,11 +4,12 @@ import { app } from '../app-state.mjs';
 import { fields } from '../dialog.mjs';
 import { update } from '../space-actions.mjs';
 import { openAgents } from '../agents.mjs';
+import { render } from '../router.mjs';
 
 function scanIndex(path) {
   return run(async () => {
     const result = await call('mwScan', { id: app.current.id, path });
-    const paths = result.paths.filter(dir => !app.current.directories.includes(dir)).slice(0, 100);
+    const paths = result.paths.filter(dir => dir !== app.current.root && !app.current.directories.includes(dir)).slice(0, 100);
     const note = result.truncated || result.paths.length > 100
       ? '扫描达到范围上限，可以再指定一级目录。'
       : '仅检查浅层 Git 项目，不写入文件。';
@@ -32,10 +33,14 @@ export function showIndex() {
     const path = await call('chooseWorkspace');
     if (path) await update('mwIndex', { paths: [path] });
   })));
-  title.append(make('h2', '本机项目索引'), actions);
+  title.append(make('h2', 'Agents 列表'), actions);
   box.append(title, make('p', app.current.root ?? '尚未绑定项目集根目录。', 'content muted'));
   if (!app.current.root) {
-    box.append(btn('绑定根目录', () => fields('绑定项目集根目录', [['root', '选择一个本机根目录', 'root']], data => update('mwSetRoot', data))));
+    box.append(btn('绑定根目录', () => fields('绑定项目集根目录', [['root', '选择一个本机根目录', 'root']], async data => {
+      app.current = await call('mwSetRoot', { id: app.current.id, ...data });
+      app.current = await call('mwAutoIndex', { id: app.current.id });
+      render();
+    })));
   } else {
     box.append(btn('查看 / 编辑 AGENTS.md', () => openAgents()));
   }
