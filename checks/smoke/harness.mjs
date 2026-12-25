@@ -71,12 +71,24 @@ if (args.includes('app-server')) {
         if (busyId && p.threadId === busyId) { send({ id: req.id, error: { code: -32600, message: 'thread ' + p.threadId + ' already has an active writer' } }); continue; }
         send({ id: req.id, result: { thread: { id: p.threadId } } }); continue;
       }
+      if (req.method === 'turn/interrupt') {
+        send({ id: req.id, result: {} });
+        continue;
+      }
       if (req.method === 'turn/start') {
         turnSeq += 1;
         const turnId = 'smoke-turn-' + turnSeq;
         const text = p.input?.[0]?.text || '';
         const threadId = p.threadId;
         send({ id: req.id, result: { turn: { id: turnId } } });
+        if (text.includes('SMOKE_LONG_RUNNING')) {
+          setImmediate(() => {
+            send({ method: 'item/completed', params: { threadId, turnId, item: { id: 'smoke-live-cmd', type: 'commandExecution', command: 'npm run long-smoke', status: 'completed', aggregatedOutput: 'SMOKE_LIVE_PARTIAL 已完成第一步检查' } } });
+            send({ method: 'item/agentMessage/delta', params: { threadId, turnId, itemId: 'smoke-live-msg', delta: 'SMOKE_LIVE_PARTIAL ' } });
+            send({ method: 'item/completed', params: { threadId, turnId, item: { id: 'smoke-live-msg', type: 'agentMessage', text: 'SMOKE_LIVE_PARTIAL 阶段性结果已产生，正在继续执行后续步骤' } } });
+          });
+          continue;
+        }
         setImmediate(() => {
           const marker = process.env.AGENTHUB_FAKE_CLI_FAIL_ONCE;
           if (text.includes('触发桥接失败') && marker && !fs.existsSync(marker)) {
@@ -84,7 +96,10 @@ if (args.includes('app-server')) {
             send({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'failed', error: { message: 'smoke bridge failure（退出码 7）' }, items: [] } } });
             return;
           }
-          const body = (text.includes('写锁冲突测试消息') ? '写锁冲突回复自新线程' + threadId + '：' : '') + 'Codex 桥接回复：已收到' + (text.includes('触发桥接失败') ? '重试消息' : text.includes('自动新建独立会话验证') ? '自动新建会话消息' : '消息');
+          const body = text.includes('请协助核对登录方案') ? '目标已完成登录方案核对：建议增加双因素校验' : text.trim() === 'Codex直接对话测试' ? 'Codex会话内回复：已收到直接消息' : (text.includes('写锁冲突测试消息') ? '写锁冲突回复自新线程' + threadId + '：' : '') + 'Codex 桥接回复：已收到' + (text.includes('触发桥接失败') ? '重试消息' : text.includes('自动新建独立会话验证') ? '自动新建会话消息' : '消息');
+          if (text.trim() === 'Codex直接对话测试') {
+            send({ method: 'item/completed', params: { threadId, turnId, item: { id: 'smoke-chat-cmd', type: 'commandExecution', command: 'ls docs', status: 'completed', aggregatedOutput: 'README.md' } } });
+          }
           send({ method: 'item/completed', params: { threadId, turnId, item: { type: 'agentMessage', text: body } } });
           send({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'completed', items: [{ type: 'agentMessage', text: body }] } } });
         });

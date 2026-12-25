@@ -215,6 +215,21 @@ async function runAgentSessionsPage(ctx) {
   await run("document.querySelector('.mw-agent-session-send').click()");
   await wait(() => run("document.querySelector('.mw-agent-transcript')?.innerText.includes('Codex会话内回复：已收到直接消息') && document.querySelector('.mw-agent-transcript')?.innerText.includes('Codex直接对话测试')"));
   assert.equal(await run("document.querySelectorAll('.mw-agent-message.is-pending').length"), 0);
+  {
+    const rawLog = await readFile(ctx.bridgeLog, 'utf8').catch(() => '');
+    const entries = rawLog.trim().split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+    assert(entries.some(e => e.appServer && e.method === 'turn/start' && e.params?.threadId === 'smoke-session-1'), 'Codex 直聊经 app-server turn/start 发送');
+    const directStart = entries.findIndex(e => e.appServer && e.method === 'turn/start' && e.params?.threadId === 'smoke-session-1');
+    assert(entries.some((e, i) => i > directStart && e.appServer && e.method === 'thread/unsubscribe' && e.params?.threadId === 'smoke-session-1'), 'Codex 直聊结束后调用 thread/unsubscribe 释放写锁');
+    assert(!entries.some(e => !e.appServer && e.args?.[0] === 'exec' && e.args.includes('smoke-session-1')), 'Codex 直聊不再 spawn codex exec resume');
+  }
+  const codexChatMeta = await run("window.agentHub.mwAgentSessions({ agentType: 'codex' }).then(async r => { const s = r.data.sessions.find(x => x.external_id === 'smoke-session-1'); const d = await window.agentHub.mwAgentSession({ id: s.id }); return d.data.messages.at(-1).meta; })");
+  assert.ok(codexChatMeta?.steps?.some(st => st.kind === 'tool'), 'app-server 直聊最终消息保留 commandExecution 工具步骤 meta');
+  if (ctx.screenshot) {
+    await run("(() => { const p=document.querySelector('.mw-agent-session-detail-pane'); if(p) p.scrollTop=p.scrollHeight; })()");
+    await new Promise(r => setTimeout(r, 120));
+    await ctx.screenshot('docs/修复记录/assets/20261225-codex-appserver-chat.png');
+  }
 
   // 豆包子 tab：胶囊颜色、--export 历史与直接对话
   await run("document.querySelector('.mw-agent-type-tab[data-agent-type=doubao]').click()");
@@ -348,6 +363,14 @@ async function runAgentSessionsPage(ctx) {
   const afterInterruptMsgs = await run(`window.agentHub.mwAgentSession({ id: ${JSON.stringify(sourceSessionId)} }).then(r=>r.data.messages)`);
   const interruptedRow = afterInterruptMsgs.find(m => m.meta?.status === 'interrupted');
   assert.ok(interruptedRow && interruptedRow.body.includes('SMOKE_LIVE_PARTIAL'), '打断后保留已产生的部分输出与中断状态');
+  {
+    const rawLog = await readFile(ctx.bridgeLog, 'utf8').catch(() => '');
+    const entries = rawLog.trim().split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+    const interruptAt = entries.findIndex(e => e.appServer && e.method === 'turn/interrupt' && e.params?.threadId === 'smoke-session-1');
+    assert.ok(interruptAt >= 0, '打断通过 app-server turn/interrupt 发送');
+    assert.ok(entries.some((e, i) => i > interruptAt && e.appServer && e.method === 'thread/unsubscribe' && e.params?.threadId === 'smoke-session-1'), '打断后释放 Codex 线程写锁');
+    assert(!entries.some(e => !e.appServer && e.args?.[0] === 'exec' && e.args.includes('smoke-session-1')), '长任务直聊未使用 exec resume');
+  }
   // 清理本测试新增的自动新建目标会话，避免影响后续其他场景对 3 条基线会话的预期
   await run("window.agentHub.mwAgentSessions({}).then(r=>r.data)");
   await run("document.querySelector('.mw-agent-type-tab[data-agent-type=all]').click()");
