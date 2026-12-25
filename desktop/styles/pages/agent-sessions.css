@@ -114,10 +114,8 @@
   flex-direction: column;
 }
 .mw-agent-session-detail-head {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  padding: 14px 16px 12px;
+  position: static;
+  padding: 10px 14px 8px;
   background: var(--surface);
   border-bottom: 1px solid var(--line);
 }
@@ -293,7 +291,7 @@
   box-shadow: 0 8px 28px var(--shadow);
 }
 .mw-agent-onboarding-kicker {
-  display: inline-block;
+  display: inline-flex;
   margin-bottom: 8px;
   padding: 2px 9px;
   border-radius: 99px;
@@ -421,7 +419,9 @@
 }
 .mw-agent-type-pill {
   flex-shrink: 0;
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   padding: 1px 8px;
   border-radius: 99px;
   font-size: 11px;
@@ -440,7 +440,7 @@
   position: sticky;
   bottom: 0;
   z-index: 2;
-  padding: 10px 14px 12px;
+  padding: 8px 12px 10px;
   border-top: 1px solid var(--line);
   background: var(--surface);
   backdrop-filter: blur(4px);
@@ -460,8 +460,9 @@
   width: 100%;
   box-sizing: border-box;
   resize: vertical;
-  min-height: 48px;
+  min-height: 40px;
   max-height: 160px;
+  font-size: 13px;
 }
 .mw-agent-session-composer-foot {
   display: flex;
@@ -523,3 +524,69 @@
   padding: 1px 10px;
   font-size: 12px;
 }
+
+/* 智能体 Logo 与 A2A 胶囊 */
+.mw-agent-logo { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; line-height: 1; }
+.mw-agent-logo.is-codex { color: var(--pill-codex-text); }
+.mw-agent-logo.is-doubao { color: var(--pill-doubao-text); }
+.mw-agent-logo.is-workbuddy { color: var(--pill-workbuddy-text); }
+.mw-agent-logo.is-a2a { color: var(--pill-a2a-text); }
+.mw-agent-logo.is-other { color: var(--pill-other-text); }
+.mw-agent-logo-img { display: block; border-radius: 3px; object-fit: contain; }
+.mw-agent-type-pill.is-a2a { background: var(--pill-a2a-bg); color: var(--pill-a2a-text); border-color: var(--pill-a2a-border); }
+.mw-agent-type-tab { display: inline-flex; align-items: center; gap: 5px; }
+
+/* @ 智能体交接 */
+.mw-handoff-bar { display: flex; flex-direction: column; gap: 6px; margin-bottom: 4px; }
+.mw-handoff-bar-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mw-handoff-mention-btn { font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line-accent); background: var(--surface-accent-soft); color: var(--blue); font-weight: 600; }
+.mw-handoff-mention-btn:hover, .mw-handoff-mention-btn.is-active { background: var(--surface-active); }
+.mw-handoff-tip { font-size: 12px; }
+.mw-handoff-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.mw-handoff-chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 6px 2px 9px; border-radius: 999px; background: var(--surface-accent-soft); border: 1px solid var(--line-accent); color: var(--text-strong); font-size: 12px; }
+.mw-handoff-chip-remove { border: none; background: transparent; color: var(--muted); font-size: 14px; line-height: 16px; padding: 0 2px; cursor: pointer; }
+.mw-handoff-chip-remove:hover { color: var(--danger-text); }
+.mw-handoff-picker { border: 1px solid var(--line-accent); border-radius: 10px; background: var(--surface); padding: 10px; display: flex; flex-direction: column; gap: 8px; box-shadow: 0 6px 20px var(--shadow-dialog); }
+.mw-handoff-picker-search { width: 100%; box-sizing: border-box; padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--surface); color: var(--text); font-size: 13px; }
+.mw-handoff-picker-groups { max-height: 230px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+.mw-handoff-group { display: flex; flex-direction: column; gap: 3px; }
+.mw-handoff-group-title { font-size: 11px; font-weight: 600; color: var(--muted); padding: 2px 4px; }
+.mw-handoff-target-option { width: 100%; display: flex; align-items: center; gap: 8px; text-align: left; padding: 6px 8px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--text); cursor: pointer; }
+.mw-handoff-target-option:hover { background: var(--surface-hover); }
+.mw-handoff-target-option.is-selected { background: var(--surface-accent-soft); border-color: var(--line-accent); }
+.mw-handoff-option-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.mw-handoff-option-body strong { font-size: 12px; color: var(--text-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mw-handoff-option-body .muted { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mw-handoff-selected-tag { font-size: 11px; color: var(--blue); font-weight: 600; }
+.mw-handoff-a2a-row { display: flex; gap: 6px; border-top: 1px dashed var(--line); padding-top: 8px; }
+.mw-handoff-a2a-url-input { flex: 1; min-width: 0; padding: 5px 8px; border: 1px solid var(--line-strong); border-radius: 6px; font-size: 12px; background: var(--surface); color: var(--text); }
+.mw-handoff-a2a-add-btn { font-size: 12px; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--line-accent); background: var(--surface-accent-soft); color: var(--blue); }
+.mw-handoff-self-a2a-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; }
+.mw-handoff-copy-a2a { font-size: 11px; padding: 2px 8px; border-radius: 5px; border: 1px solid var(--line); background: var(--surface-2); color: var(--text-2); }
+.mw-handoff-options { border: 1px dashed var(--line-accent); border-radius: 8px; padding: 8px 10px; background: var(--surface-2); display: flex; flex-direction: column; gap: 7px; }
+.mw-handoff-options-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.mw-handoff-options-grid input { width: 100%; box-sizing: border-box; padding: 5px 8px; border: 1px solid var(--line-strong); border-radius: 6px; font-size: 12px; background: var(--surface); color: var(--text); }
+.mw-handoff-checks { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--text-2); }
+.mw-handoff-check { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+@media (max-width: 860px) { .mw-handoff-options-grid { grid-template-columns: 1fr; } }
+
+/* 交接与回执卡片、进度与打断 */
+.mw-agent-message.is-kind-handoff { background: var(--surface-accent-soft); border-left: 3px solid var(--blue); }
+.mw-agent-message.is-kind-receipt { background: var(--message-assistant-bg); border-left: 3px solid var(--success-text); }
+.mw-agent-message.is-progress { border-style: dashed; border-color: var(--line-focus); }
+.mw-agent-status-badge { display: inline-flex; align-items: center; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; border: 1px solid transparent; line-height: 16px; }
+.mw-agent-status-badge.is-running { background: var(--warn-bg); color: var(--warn-text); border-color: var(--warn-border); }
+.mw-agent-status-badge.is-completed { background: var(--pill-other-bg); color: var(--pill-other-text); border-color: var(--success-border); }
+.mw-agent-status-badge.is-failed { background: var(--error-bg); color: var(--error-text); border-color: var(--line-soft); }
+.mw-agent-status-badge.is-canceled, .mw-agent-status-badge.is-interrupted { background: var(--badge-neutral-bg); color: var(--badge-neutral-text); border-color: var(--line-soft); }
+.mw-agent-handoff-card-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; font-size: 11px; color: var(--muted); }
+.mw-agent-handoff-docpath { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.mw-agent-jump-target-btn { color: var(--link); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; font-weight: 600; flex-shrink: 0; }
+.mw-agent-steps-details { margin-top: 6px; font-size: 12px; color: var(--muted); border-top: 1px dashed var(--line); padding-top: 5px; }
+.mw-agent-steps-details summary { cursor: pointer; font-weight: 600; color: var(--text-2); }
+.mw-agent-steps-list { margin: 6px 0 2px; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.mw-agent-steps-list li.is-failed .mw-agent-step-title { color: var(--error-text); }
+.mw-agent-step-detail { display: block; color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 640px; }
+.mw-agent-session-actions { display: inline-flex; align-items: center; gap: 8px; }
+.mw-agent-session-interrupt { padding: 5px 14px; border-radius: 7px; border: 1px solid var(--line-strong); background: var(--error-bg); color: var(--danger-text); font-weight: 600; font-size: 12px; cursor: pointer; }
+.mw-agent-session-interrupt:hover { border-color: var(--danger-text); }

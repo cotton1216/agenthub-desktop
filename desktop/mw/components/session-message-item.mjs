@@ -1,0 +1,93 @@
+import { make, btn } from '../dom.mjs';
+import { renderRichText } from './rich-text.mjs';
+import { agentLogo } from '../agent-logos.mjs';
+
+const STATUS_TEXT = { running: '运行中', completed: '已完成', failed: '失败', canceled: '已取消', interrupted: '已打断' };
+
+function statusBadge(status) {
+  const s = status || 'running';
+  const cls = ['completed', 'failed', 'canceled', 'interrupted'].includes(s) ? s : 'running';
+  return make('span', STATUS_TEXT[s] || s, `mw-agent-status-badge is-${cls}`);
+}
+
+function renderStepsDetails(steps) {
+  const details = make('details', '', 'mw-agent-steps-details');
+  const summary = make('summary', `执行过程记录（${steps.length} 项）`);
+  details.append(summary);
+  const list = make('ul', '', 'mw-agent-steps-list');
+  for (const step of steps.slice(-30)) {
+    const li = make('li', '', `is-${step.status || 'done'}`);
+    const title = step.name ? `[${step.name}] ${step.title || ''}` : (step.title || '');
+    li.append(make('span', title, 'mw-agent-step-title'));
+    if (step.detail) li.append(make('span', step.detail, 'mw-agent-step-detail'));
+    list.append(li);
+  }
+  details.append(list);
+  return details;
+}
+
+export function renderSessionMessage({ message, session, typeLabel, fmtTime, handoffMap, onOpenSession }) {
+  const kind = message.kind || 'chat';
+  const meta = message.meta || {};
+  const item = make('li', '', `mw-agent-message is-${message.role} is-kind-${kind}`);
+  item.dataset.messageKind = kind;
+  const metaLine = make('div', '', 'mw-agent-message-head');
+
+  if (kind === 'handoff') {
+    item.classList.add('is-card');
+    metaLine.append(agentLogo(meta.targetAgentType || 'other', { size: 13 }), make('strong', `交接给：${meta.targetLabel || '目标智能体'}`));
+    metaLine.append(statusBadge(handoffMap?.get(meta.handoffId)?.status || meta.status || 'running'));
+    if (message.at) metaLine.append(make('time', fmtTime(message.at)));
+    item.append(metaLine, renderRichText(message.body, 'mw-agent-message-body'));
+    const handoffRow = handoffMap?.get(meta.handoffId);
+    const foot = make('div', '', 'mw-agent-handoff-card-foot');
+    const docPath = handoffRow?.doc_path || '';
+    if (docPath) {
+      const docLabel = make('span', '交接文档：' + docPath, 'mw-agent-handoff-docpath');
+      docLabel.title = docPath;
+      foot.append(docLabel);
+    }
+    const targetSessionId = handoffRow?.target_session || meta.targetSessionId || (meta.targetKind === 'session' ? meta.targetRef : '');
+    if (targetSessionId && onOpenSession) {
+      const jump = make('span', '查看目标会话', 'mw-agent-jump-target-btn');
+      jump.setAttribute('role', 'button');
+      jump.setAttribute('tabindex', '0');
+      jump.addEventListener('click', event => { event.preventDefault(); event.stopPropagation(); onOpenSession(targetSessionId); });
+      jump.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpenSession(targetSessionId); } });
+      foot.append(jump);
+    }
+    if (foot.children.length) item.append(foot);
+    return item;
+  }
+
+  if (kind === 'receipt') {
+    item.classList.add('is-card');
+    metaLine.append(agentLogo('other', { size: 13 }), make('strong', meta.targetLabel ? `回执 · ${meta.targetLabel}` : '交接回执'));
+    metaLine.append(statusBadge(meta.status || 'completed'));
+    if (message.at) metaLine.append(make('time', fmtTime(message.at)));
+    item.append(metaLine, renderRichText(message.body, 'mw-agent-message-body'));
+    return item;
+  }
+
+  if (kind === 'progress' || meta.status === 'running') {
+    item.classList.add('is-progress');
+    metaLine.append(agentLogo(session.agent_type, { size: 13 }), make('strong', `${typeLabel(session.agent_type)} · 实时执行中`));
+    metaLine.append(statusBadge('running'));
+    if (message.at) metaLine.append(make('time', fmtTime(message.at)));
+    item.append(metaLine, renderRichText(message.body, 'mw-agent-message-body'));
+    return item;
+  }
+
+  if (message.role !== 'user') metaLine.append(agentLogo(session.agent_type, { size: 12 }));
+  metaLine.append(make('strong', message.role === 'user' ? '用户' : typeLabel(session.agent_type)));
+  if (message.meta?.status && ['interrupted', 'failed'].includes(message.meta.status)) metaLine.append(statusBadge(message.meta.status));
+  if (message.at) metaLine.append(make('time', fmtTime(message.at)));
+  item.append(metaLine, renderRichText(message.body, 'mw-agent-message-body'));
+  if (Array.isArray(meta.steps) && meta.steps.length) item.append(renderStepsDetails(meta.steps));
+  return item;
+}
+
+export function hasRunningTurn(messages, sendingFor, sessionId) {
+  if (sendingFor && sendingFor === sessionId) return true;
+  return (Array.isArray(messages) ? messages : []).some(m => m.kind === 'progress' && m.meta?.status === 'running');
+}

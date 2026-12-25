@@ -5,6 +5,9 @@ import { fields } from '../dialog.mjs';
 import { indexHeader, indexStats } from '../components/index-list.mjs';
 import { scrollToBottom } from '../scroll-position.mjs';
 import { renderRichText } from '../components/rich-text.mjs';
+import { agentLogo } from '../agent-logos.mjs';
+import { createHandoffController } from '../components/handoff-composer.mjs';
+import { renderSessionMessage, hasRunningTurn } from '../components/session-message-item.mjs';
 
 const BASE_TYPES = [
   ['all', '全部'],
@@ -18,8 +21,9 @@ const CHATABLE_TYPES = new Set(['codex', 'doubao']);
 const typeLabel = type => TYPE_LABELS[type] || type || '未知';
 const typeClass = type => (['codex', 'doubao', 'workbuddy'].includes(type) ? type : 'other');
 const typePill = type => {
-  const pill = make('span', typeLabel(type), `mw-agent-type-pill is-${typeClass(type)}`);
+  const pill = make('span', '', `mw-agent-type-pill is-${typeClass(type)}`);
   pill.dataset.agentType = type || '';
+  pill.append(agentLogo(type, { size: 12 }), document.createTextNode(typeLabel(type)));
   return pill;
 };
 
@@ -123,6 +127,11 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
   let pinnedOnly = false;
   let searchTimer = null;
   let pollTimer = null;
+  let unsubscribePush = null;
+  let pushTimer = null;
+  let liveRefreshing = false;
+  let lastLiveSignature = '';
+  let handoffMap = new Map();
   let refreshingHistory = null;
   let filtering = false;
   let filterSeq = 0;
@@ -152,6 +161,17 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
   const noteHost = make('p', '', 'mw-agent-sessions-note');
   const body = make('div', '', 'mw-agent-sessions-body');
   page.append(headerHost, typeTabs, toolbar, noteHost, body);
+  const handoffCtrl = createHandoffController({
+    onDone: () => {
+      window.dispatchEvent(new Event('mw-notices-changed'));
+      void loadLocalSessions({ reopenDetail: false });
+    },
+    onError: message => {
+      if (!selectedId) return;
+      errors.set(selectedId, message);
+      if (page.isConnected) drawBody();
+    },
+  });
   headerHost.append(indexHeader({
     title,
     stats: indexStats([['会话', 0], ['消息', 0], ['同步', '加载中']]),
@@ -184,9 +204,10 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
       if (selectedId !== prevSelected) { detail = null; detailWarning = ''; }
       const changed = selectedId !== prevSelected || reopenDetail || (selectedId && !detail && !openingDetail.has(selectedId));
       draw();
-    if (selectedId && changed) await openSession(selectedId);
+      if (selectedId && changed) await openSession(selectedId);
       else if (selectedId && detail) {
         try { detail = await call('mwAgentSession', { id: selectedId }); } catch {}
+        await loadHandoffs(selectedId);
         if (page.isConnected) drawBody();
       }
     } finally {
@@ -268,6 +289,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
         if (!page.isConnected || selectedId !== id) return;
         detail = { session: result.session, messages: result.messages };
         detailWarning = result.warning || '';
+        await loadHandoffs(id);
       } catch (error) {
         if (!page.isConnected || selectedId !== id) return;
         detail = { error: error.message };
@@ -328,15 +350,65 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     });
   }
 
+  async function loadHandoffs(sessionId) {
+    try {
+      const rows = await call('mwAgentHandoffs', { sessionId, limit: 100 });
+      handoffMap = new Map((Array.isArray(rows) ? rows : []).map(h => [h.id, h]));
+    } catch { handoffMap = new Map(); }
+  }
+
+  function liveSignature() {
+    const msgs = (detail?.messages || []).map(m => `${m.seq}:${m.kind}:${m.body.length}:${m.body.slice(-48)}:${m.meta?.status || ''}`).join('|');
+    const hos = [...handoffMap.values()].map(h => `${h.id}:${h.status}`).join('|');
+    return `${selectedId}|${msgs}|${hos}|${errors.get(selectedId || '') || ''}`;
+  }
+
+  async function refreshLive({ forceBottom = false } = {}) {
+    if (!page.isConnected || liveRefreshing || filtering) return;
+    liveRefreshing = true;
+    try {
+      const fresh = await call('mwAgentSessions', filterArgs());
+      if (!page.isConnected) return;
+      state = fresh;
+      ensureSelection();
+      if (selectedId) {
+        const target = selectedId;
+        const nextDetail = await call('mwAgentSession', { id: target }).catch(() => null);
+        if (!page.isConnected || selectedId !== target || !nextDetail) return;
+        detail = { session: nextDetail.session, messages: nextDetail.messages };
+        await loadHandoffs(target);
+      }
+      const sig = liveSignature();
+      if (sig !== lastLiveSignature || forceBottom) {
+        lastLiveSignature = sig;
+        drawBody(forceBottom);
+      }
+    } catch {} finally {
+      liveRefreshing = false;
+    }
+  }
+
   async function refreshNow() {
     await run(async () => {
       await loadLocalSessions({ reopenDetail: false });
       if (!selectedId) return;
       const target = selectedId;
       detail = await call('mwAgentSession', { id: target });
+      await loadHandoffs(target);
       if (!page.isConnected || selectedId !== target) return;
       drawBody(true);
     });
+  }
+
+  async function interruptSession(id) {
+    try {
+      await call('mwAgentSessionInterrupt', { id });
+      await new Promise(resolve => setTimeout(resolve, 120));
+      await refreshLive({ forceBottom: false });
+    } catch (error) {
+      errors.set(id, error.message || '打断失败');
+      if (page.isConnected) drawBody();
+    }
   }
 
   function clearData() {
@@ -367,19 +439,24 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
       drawBody();
       return;
     }
+    if (handoffCtrl.targetCount(sessionId) > 0) {
+      await sendHandoffMessage(sessionId, text);
+      return;
+    }
     sendingFor = sessionId;
+    drafts.set(sessionId, '');
     errors.delete(sessionId);
     drawBody(true);
     try {
       const result = await call('mwAgentSessionSend', { id: sessionId, body: text, workdir: app.current?.root });
-      drafts.set(sessionId, '');
       try {
-        const fresh = await call('mwAgentSessions');
-        if (state) state = { ...state, sessions: fresh.sessions };
+        const fresh = await call('mwAgentSessions', filterArgs());
+        if (state) state = { ...state, sessions: fresh.sessions, totalSessions: fresh.totalSessions };
       } catch {}
       if (page.isConnected && selectedId === sessionId) {
         detail = { session: result.session, messages: result.messages };
         detailWarning = '';
+        await loadHandoffs(sessionId);
         draw();
         const pane = body.querySelector('.mw-agent-session-detail-pane');
         if (pane) scrollToBottom(pane);
@@ -387,10 +464,31 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
         draw();
       }
     } catch (error) {
+      if (!drafts.get(sessionId)) drafts.set(sessionId, text);
       errors.set(sessionId, error.message);
       window.dispatchEvent(new Event('mw-notices-changed'));
+      await refreshLive();
     } finally {
       sendingFor = null;
+      if (page.isConnected) drawBody();
+    }
+  }
+
+  async function sendHandoffMessage(sessionId, text) {
+    if (handoffCtrl.isBusy()) return;
+    errors.delete(sessionId);
+    try {
+      const freshSession = detail.session;
+      await handoffCtrl.startHandoff({ session: freshSession, body: text });
+      drafts.set(sessionId, '');
+      await loadLocalSessions({ reopenDetail: false });
+      if (page.isConnected && selectedId === sessionId) {
+        detail = await call('mwAgentSession', { id: sessionId });
+        await loadHandoffs(sessionId);
+        drawBody(true);
+      }
+    } catch (error) {
+      errors.set(sessionId, error.message);
       if (page.isConnected) drawBody();
     }
   }
@@ -398,43 +496,76 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
   function renderComposer(session) {
     const box = make('form', '', 'mw-agent-session-composer');
     box.dataset.sessionId = session.id;
+    const chatable = CHATABLE_TYPES.has(session.agent_type);
+    const targetsCount = handoffCtrl.targetCount(session.id);
+    const activeTurn = hasRunningTurn(detail?.session?.id === session.id ? detail.messages : [], sendingFor, session.id);
+
     const head = make('div', '', 'mw-agent-session-composer-head');
     head.append(
-      make('strong', '与该会话通信'),
-      make('span', CHATABLE_TYPES.has(session.agent_type)
-        ? `通过本机 ${typeLabel(session.agent_type)} CLI 续接（ID：${session.external_id.slice(0, 10)}…）`
-        : `当前支持 Codex 与豆包会话直接通信，${typeLabel(session.agent_type)} 暂不支持 CLI 对话`, 'muted'),
+      make('strong', targetsCount ? `交接给 ${targetsCount} 个智能体目标` : (chatable ? '与该会话通信' : '智能体交接')),
+      make('span', chatable
+        ? `通过本机 ${typeLabel(session.agent_type)} CLI 续接（ID：${session.external_id.slice(0, 10)}…），执行过程实时同步`
+        : `当前支持 Codex 与豆包直接对话；${typeLabel(session.agent_type)} 可通过 @ 交接给其他智能体`, 'muted'),
     );
     box.append(head);
-    if (!CHATABLE_TYPES.has(session.agent_type)) {
-      box.classList.add('is-readonly-type');
-      return box;
-    }
+
+    box.append(handoffCtrl.renderBar(session, {
+      rerender: () => { if (page.isConnected) drawBody(); },
+    }));
+
     const input = make('textarea', '', 'mw-agent-session-input');
     input.rows = 2;
     input.maxLength = 20000;
     input.value = drafts.get(session.id) || '';
-    input.placeholder = `直接给这个 ${typeLabel(session.agent_type)} 会话发消息…（Ctrl/⌘ + Enter 发送）`;
+    input.placeholder = chatable
+      ? `直接给这个 ${typeLabel(session.agent_type)} 会话发消息，或点上方「@ 智能体交接」…（Ctrl/⌘ + Enter 发送）`
+      : '输入要交接给目标智能体的任务说明（先点上方「@ 智能体交接」选择目标）…';
     input.setAttribute('aria-label', '与该会话 Agent 通信的消息内容');
-    input.addEventListener('input', () => drafts.set(session.id, input.value));
+    input.addEventListener('input', event => {
+      drafts.set(session.id, input.value);
+      if (event.inputType === 'insertText' && input.value) {
+        const pos = input.selectionStart || input.value.length;
+        if (input.value[pos - 1] === '@' && (pos === 1 || /\s/.test(input.value[pos - 2]))) {
+          const draft = handoffCtrl.getDraft(session.id);
+          draft.pickerOpen = true;
+          drawBody();
+        }
+      }
+    });
     input.addEventListener('keydown', event => {
       if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
         event.preventDefault();
-        sendCurrentMessage();
+        if (handoffCtrl.targetCount(session.id) > 0) void sendHandoffMessage(session.id, input.value.trim());
+        else void sendCurrentMessage();
       }
     });
     const footer = make('div', '', 'mw-agent-session-composer-foot');
-    const status = make('span', sendingFor === session.id ? '正在调用本机 CLI 续接会话并等待回复…' : '回复来自真实 CLI 执行，不伪造送达。', 'muted mw-agent-session-send-status');
-    const send = btn(sendingFor === session.id ? '发送中…' : '发送', () => {});
+    const statusText = activeTurn
+      ? '对方正在通过本机 CLI 思考与回复（执行过程实时同步中），可随时打断…'
+      : targetsCount
+        ? `将携带上下文与交接文档派发给 ${targetsCount} 个目标，${handoffCtrl.getDraft(session.id).needReceipt ? '回执会写回当前会话' : '结果记录在本会话卡片'}`
+        : (chatable ? '回复来自真实 CLI 执行，不伪造送达。' : '请选择上方 @ 交接目标后派发任务');
+    const status = make('span', statusText, 'muted mw-agent-session-send-status');
+    const actions = make('span', '', 'mw-agent-session-actions');
+    if (activeTurn) {
+      const stop = btn('打断', () => { void interruptSession(session.id); });
+      stop.type = 'button';
+      stop.className = 'mw-agent-session-interrupt';
+      stop.title = '立即中止正在执行的 CLI 进程（已产生的部分输出会保留在本会话）';
+      actions.append(stop);
+    }
+    const send = btn(sendingFor === session.id ? '发送中…' : (targetsCount ? `派发交接（${targetsCount}）` : '发送'), () => {});
     send.type = 'submit';
     send.classList.add('mw-agent-primary', 'mw-agent-session-send');
-    send.disabled = Boolean(sendingFor);
-    footer.append(status, send);
+    send.disabled = Boolean(sendingFor || handoffCtrl.isBusy() || (!chatable && !targetsCount) || activeTurn);
+    actions.append(send);
+    footer.append(status, actions);
     box.append(input, footer);
     if (errors.has(session.id)) box.append(make('p', errors.get(session.id), 'mw-agent-session-send-error'));
     box.onsubmit = event => {
       event.preventDefault();
-      sendCurrentMessage();
+      if (handoffCtrl.targetCount(session.id) > 0) void sendHandoffMessage(session.id, input.value.trim());
+      else void sendCurrentMessage();
     };
     return box;
   }
@@ -471,21 +602,17 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
 
     const transcript = make('ol', '', 'mw-agent-transcript');
     for (const message of messages) {
-      const item = make('li', '', 'mw-agent-message is-' + message.role);
-      const metaLine = make('div', '', 'mw-agent-message-head');
-      metaLine.append(make('strong', message.role === 'user' ? '用户' : typeLabel(session.agent_type)));
-      if (message.at) metaLine.append(make('time', fmtTime(message.at)));
-      item.append(metaLine, renderRichText(message.body, 'mw-agent-message-body'));
-      transcript.append(item);
+      transcript.append(renderSessionMessage({
+        message, session, typeLabel, fmtTime, handoffMap,
+        onOpenSession: targetId => selectSession(targetId),
+      }));
     }
     if (!messages.length) {
       transcript.append(make('li', '该会话暂无文本历史，可直接在下方发送第一条消息。', 'muted mw-agent-session-placeholder'));
     }
-    if (sendingFor === session.id) {
-      const pendingUser = make('li', '', 'mw-agent-message is-user is-pending');
-      pendingUser.append(make('div', '用户 · 发送中', 'mw-agent-message-head'), renderRichText(drafts.get(session.id) || '', 'mw-agent-message-body'));
+    if (sendingFor === session.id && !messages.some(m => m.kind === 'progress' && m.meta?.status === 'running')) {
       const pendingReply = make('li', '对方正在通过本机 CLI 思考与回复，请稍候…', 'mw-agent-message is-assistant is-pending');
-      transcript.append(pendingUser, pendingReply);
+      transcript.append(pendingReply);
     }
     pane.append(transcript);
     if (detailWarning) pane.append(make('p', detailWarning, 'mw-agent-session-warn notice'));
@@ -494,6 +621,10 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
   }
 
   function drawBody(forceBottom = false) {
+    const activeEl = document.activeElement;
+    const focusRestore = activeEl && body.contains(activeEl) && (activeEl.tagName === 'TEXTAREA' || activeEl.tagName === 'INPUT')
+      ? { cls: activeEl.className, aria: activeEl.getAttribute('aria-label') || '', start: activeEl.selectionStart, end: activeEl.selectionEnd, placeholder: activeEl.getAttribute('placeholder') }
+      : null;
     const oldList = body.querySelector('.mw-agent-session-list-pane');
     const oldDetail = body.querySelector('.mw-agent-session-detail-pane');
     const oldDetailTop = oldDetail?.scrollTop ?? 0;
@@ -553,6 +684,16 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
         detailPane.scrollTop = oldDetailTop;
       }
     }
+    if (focusRestore) {
+      const candidates = [...body.querySelectorAll('textarea, input')];
+      const target = candidates.find(el => (focusRestore.aria && el.getAttribute('aria-label') === focusRestore.aria) || (focusRestore.cls && el.className === focusRestore.cls && el.getAttribute('placeholder') === focusRestore.placeholder));
+      if (target) {
+        try {
+          target.focus({ preventScroll: true });
+          if (typeof target.setSelectionRange === 'function' && focusRestore.start != null) target.setSelectionRange(focusRestore.start, focusRestore.end);
+        } catch {}
+      }
+    }
   }
 
   function draw() {
@@ -574,7 +715,8 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     ]);
     headerHost.replaceChildren(indexHeader({ title: 'Agent 会话', stats, actions }));
     typeTabs.replaceChildren(...typeOptions().map(([key, label]) => {
-      const button = btn(label, () => selectType(key));
+      const button = btn('', () => selectType(key));
+      button.append(agentLogo(key === 'all' ? 'other' : key, { size: 13 }), document.createTextNode(label));
       button.className = 'mw-agent-type-tab';
       button.dataset.agentType = key;
       button.id = `mwAgentTypeTab-${key}`;
@@ -593,8 +735,11 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
       draw();
       if (selectedId) await openSession(selectedId);
       pollTimer = setInterval(async () => {
-        if (!page.isConnected) { clearInterval(pollTimer); return; }
-        if (filtering || loadingDetail || sendingFor) return;
+        if (!page.isConnected) { clearInterval(pollTimer); unsubscribePush?.(); return; }
+        if (filtering || loadingDetail || liveRefreshing) return;
+        const hasLiveProgress = (detail?.messages || []).some(m => m.kind === 'progress' && m.meta?.status === 'running');
+        if (hasLiveProgress) { await refreshLive(); return; }
+        if (sendingFor) return;
         try {
           const fresh = await call('mwAgentSessions', filterArgs());
           if (!page.isConnected || stateSignature(fresh) === stateSignature(state)) return;
@@ -604,12 +749,23 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
           if (selectedId) {
             const selectedAfter = fresh.sessions.find(x => x.id === selectedId);
             if (selectedId !== selectedBefore?.id || selectedAfter?.message_count !== detail?.session?.message_count || selectedAfter?.updated_at !== detail?.session?.updated_at) {
-              try { detail = await call('mwAgentSession', { id: selectedId }); detailWarning = ''; } catch {}
+              try { detail = await call('mwAgentSession', { id: selectedId }); detailWarning = ''; await loadHandoffs(selectedId); } catch {}
             }
           }
           drawBody();
         } catch {}
       }, 4000);
+
+      if (window.agentHub?.onAgentSessionsChanged) {
+        unsubscribePush = window.agentHub.onAgentSessionsChanged(() => {
+          if (!page.isConnected) { unsubscribePush?.(); return; }
+          if (pushTimer) return;
+          pushTimer = setTimeout(() => {
+            pushTimer = null;
+            if (page.isConnected) void refreshLive();
+          }, 180);
+        });
+      }
     } catch (error) {
       if (!page.isConnected) return;
       noteHost.hidden = false;

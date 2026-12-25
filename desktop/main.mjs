@@ -10,6 +10,11 @@ import { openMw } from '../src/mw.mjs';
 import { createBridge } from '../src/bridge.mjs';
 import { createAgentSessionChat } from '../src/agent-session-chat.mjs';
 import { createAgentSessionSyncer } from '../src/agent-session-syncer.mjs';
+import { createCodexSessionWatcher } from '../src/codex-session-watcher.mjs';
+import { createAgentHandoff } from '../src/agent-handoff.mjs';
+import { createA2aServer } from '../src/a2a-server.mjs';
+import { createA2aClient } from '../src/a2a-client.mjs';
+import { createAgentLogoCache } from '../src/agent-logo-cache.mjs';
 import { listCliSessions } from '../src/cli-sessions.mjs';
 import { openManual } from '../src/manual.mjs';
 import { doubaoPrompt, findDoubao, runDoubao } from '../src/doubao.mjs';
@@ -25,6 +30,11 @@ let mw;
 let bridge;
 let agentChat;
 let agentSyncer;
+let codexWatcher;
+let agentHandoff;
+let a2aServer;
+let a2aClient;
+let logoCache;
 let activeRun;
 let quitAfterStop = false;
 
@@ -38,10 +48,35 @@ else {
     store.recover();
     mw=openMw(join(home,'agenthub.sqlite'));
     bridge=createBridge({mw});
-    agentChat=createAgentSessionChat({mw,fallbackWorkdir:()=>{try{return mw.list().find(space=>space.root)?.root||'';}catch{return '';}}});
+    const notifySessionsChanged=(reason='update',extra={})=>{try{if(win&&!win.isDestroyed())win.webContents.send('mw-agent-sessions-changed',{at:Date.now(),reason,...extra});}catch{}};
+    const startCodexWatcher=()=>{try{const enabled=mw.agentSessions().enabled;if(enabled)codexWatcher?.start(mw.agentSessions().directory);else codexWatcher?.stop();}catch{}};
+    logoCache=createAgentLogoCache({dataDir:home});
+    a2aClient=createA2aClient({});
+    agentChat=createAgentSessionChat({
+      mw,
+      fallbackWorkdir:()=>{try{return mw.list().find(space=>space.root)?.root||'';}catch{return '';}},
+      onChanged:info=>notifySessionsChanged(info?.reason||'chat',info||{}),
+      onEnabledChanged:enabled=>{if(!enabled)codexWatcher?.stop();else startCodexWatcher();},
+    });
+    codexWatcher=createCodexSessionWatcher({
+      isEnabled:()=>{try{return Boolean(mw.agentSessions().enabled);}catch{return false;}},
+      syncPaths:async paths=>mw.syncAgentSessions({paths}),
+      debounceMs:350,
+      onSynced:info=>notifySessionsChanged('codex-fs',info),
+      onError:error=>console.warn('[agenthub] Codex 目录监听异常：',error?.message||error),
+    });
+    startCodexWatcher();
+    agentHandoff=createAgentHandoff({mw,agentChat,a2aClient,dataDir:home,onChanged:info=>notifySessionsChanged(info?.reason||'handoff',info||{})});
+    const a2aPortRaw=process.env.AGENTHUB_A2A_PORT;
+    const a2aPort=a2aPortRaw!==undefined&&Number.isFinite(Number(a2aPortRaw))?Number(a2aPortRaw):43820;
+    a2aServer=createA2aServer({
+      mw,port:a2aPort,token:process.env.AGENTHUB_A2A_TOKEN||'',
+      runTask:({text,metadata,signal})=>agentHandoff.executeInboundTask({text,metadata,signal}),
+    });
+    a2aServer.start().then(()=>notifySessionsChanged('a2a-status')).catch(error=>console.warn('[agenthub] A2A 服务启动失败：',error?.message||error));
     const envAutoMs=Number(process.env.AGENTHUB_AGENT_SYNC_INTERVAL_MS);
     agentSyncer=createAgentSessionSyncer({
-      runSync:()=>agentChat.syncAll({includeDoubao:true,notifySummary:false}),
+      runSync:()=>agentChat.syncAll({includeDoubao:true,notifySummary:false}).then(r=>{notifySessionsChanged('autosync');return r;}),
       shouldRun:()=>{const st=mw.agentSessions();return st.enabled&&st.autoSyncMs>0;},
       getIntervalMs:()=>envAutoMs>0?envAutoMs:mw.agentSessions().autoSyncMs,
       onError:error=>{try{mw.addNotice({kind:'warn',source:'sync',title:'后台自动更新会话失败',body:error?.message||'同步失败'});}catch{}},
@@ -194,8 +229,31 @@ else {
       mwAgentSessionsToggle:data=>agentChat.toggleSync(data),
       mwAgentSessionsSync:()=>agentChat.syncAll(),
       mwAgentSessionOpen:data=>agentChat.openSession(data),
-      mwAgentSessionSend:data=>agentChat.sendMessage(data),
+      mwAgentSessionSend:data=>agentChat.sendMessage(data).catch(error=>{if(error?.status===499)return{interrupted:true,...mw.agentSession({id:data?.id})};throw error;}),
+      mwAgentSessionInterrupt:data=>agentChat.interrupt(data),
       mwAgentSessionPin:data=>mw.setAgentSessionPin(data),
+      mwAgentHandoffTargets:data=>agentHandoff.targets(data),
+      mwAgentHandoffStart:data=>agentHandoff.start(data),
+      mwAgentHandoffs:data=>agentHandoff.list(data||{}),
+      mwAgentHandoffCancel:data=>agentHandoff.cancel(data||{}),
+      mwAgentLogo:async data=>{
+        const r=await logoCache.getLogo({type:data?.type||'other',url:data?.url||''});
+        return r;
+      },
+      mwA2aAgents:async data=>{
+        const action=data?.action||'list';
+        if(action==='list')return{agents:mw.listA2aAgents(),server:a2aServer?.info()||{running:false},card:a2aServer?.card()||null};
+        if(action==='remove'){mw.removeA2aAgent(String(data?.url||''));notifySessionsChanged('a2a-agents');return{agents:mw.listA2aAgents()};}
+        if(action==='add'){
+          const {card,cardUrl}=await a2aClient.fetchAgentCard(data?.url);
+          mw.saveA2aAgent({url:card.url,name:card.name,card,iconUrl:card.iconUrl||''});
+          if(card.iconUrl){logoCache.getLogo({type:'a2a',url:card.iconUrl}).then(r=>{if(r?.dataUrl)mw.markA2aAgentLogo(card.url,true);}).catch(()=>{});}
+          notifySessionsChanged('a2a-agents');
+          return{saved:mw.listA2aAgents().find(a=>a.url===card.url)||null,agents:mw.listA2aAgents()};
+        }
+        throw new Fault(400,'未知的 A2A 智能体操作');
+      },
+      mwA2aStatus:()=>({...a2aServer.info(),card:a2aServer.card(),tokenRequired:Boolean(process.env.AGENTHUB_A2A_TOKEN)}),
       mwAgentSessionsClear:()=>mw.clearAgentSessions(),
       mwNotices:data=>mw.notices(data),
       mwNoticeSummary:()=>mw.noticeSummary(),
@@ -259,5 +317,5 @@ else {
       bridge.stop().catch(()=>{}).finally(()=>app.quit());
     }
   });
-  app.on('will-quit',()=>{agentSyncer?.stop();mw?.close();store?.close();});
+  app.on('will-quit',()=>{agentSyncer?.stop();codexWatcher?.stop();a2aServer?.stop().catch(()=>{});mw?.close();store?.close();});
 }
