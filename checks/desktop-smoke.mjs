@@ -103,10 +103,18 @@ try {
   await wait(()=>run("!document.querySelector('#agentsPage').hidden"));
   assert.equal(await run("!!document.querySelector('#mwMain #agentsPage') && !document.querySelector('dialog[open]') && !document.querySelector('#mwTree').hidden"),true);
   assert.equal(await run("document.querySelector('#agentsText').mode"),'visual');
+  assert.equal(await run(`(()=>{
+    const file=document.querySelector('#agentsTitle');
+    const mode=document.querySelector('#agentsText .markdown-modes').getBoundingClientRect();
+    const title=file.getBoundingClientRect();
+    return file.title===${JSON.stringify(agentsPath)} &&
+      !document.querySelector('#agentsPage').innerText.includes(file.title) &&
+      title.top<mode.bottom && mode.top<title.bottom;
+  })()`),true,'路径只在悬停显示，编辑模式与文件标题同排');
   const assertEditorScroll=async selector=>{
     assert.equal(await run(`(()=>{
-      const header=document.querySelector('.agents-header');
-      const controls=document.querySelector('#agentsText .markdown-controls');
+      const header=document.querySelector('#agentsTitle');
+      const controls=document.querySelector('#agentsText .markdown-modes');
       const surface=document.querySelector(${JSON.stringify(selector)});
       const main=document.querySelector('#mwMain');
       const top=header.getBoundingClientRect().top;

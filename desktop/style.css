@@ -39,23 +39,30 @@ dialog footer{padding:12px 20px;text-align:right;border-top:1px solid var(--line
 .mw-root .bar{flex-wrap:wrap}.mw-root button{margin-bottom:5px}
 #mwForm input[name=root]{margin-bottom:6px}
 #mwMain:has(#agentsPage:not([hidden])){display:flex;flex-direction:column;overflow:hidden}
-#agentsPage{flex:1;min-height:0;display:flex;flex-direction:column;gap:6px;padding:10px 12px;margin:0}
-.agents-header{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-#agentsTitle{margin:0;font-size:16px}
-#agentsPath{flex:1;min-width:0;margin:0;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.agents-actions{display:flex;gap:5px;margin-left:auto}
+#agentsPage{flex:1;min-height:0;display:grid;grid-template-columns:auto minmax(0,1fr) auto;
+  grid-template-rows:auto auto auto auto minmax(0,1fr);column-gap:10px;align-items:center;padding:10px 12px;margin:0}
+.agents-header,#agentsPage markdown-editor,#agentsPage .markdown-controls{display:contents}
+#agentsTitle{grid-area:1/1;margin:0;font-size:16px}
+.agents-actions{grid-area:1/3;display:flex;justify-content:flex-end;gap:5px}
 #agentsPage button{padding:3px 7px;font-size:12px;white-space:nowrap}
-#agentsStatus,#agentsPage .markdown-help{margin:0;font-size:12px}
-#agentsStatus{padding:4px 8px}
-#agentsPage markdown-editor{flex:1;min-height:0;display:flex;flex-direction:column;gap:6px}
-#agentsPage .markdown-controls{display:flex;align-items:flex-start;flex-wrap:wrap;gap:4px 10px}
+#agentsStatus,#agentsPage .markdown-help{grid-column:1/-1;margin:6px 0 0;font-size:12px}
+#agentsStatus{grid-row:3;padding:4px 8px}
+#agentsPage .markdown-help{grid-row:4}
 #agentsPage :is(.markdown-modes,.markdown-toolbar){gap:4px;margin:0}
-#agentsPage .markdown-modes{flex:none}
+#agentsPage .markdown-modes{grid-area:1/2}
+#agentsPage .markdown-toolbar{grid-area:2/1/3/-1;margin-top:6px}
 #agentsPage markdown-editor[data-mode=visual] .markdown-help{display:none}
-#agentsPage :is(.markdown-visual,textarea,.markdown-preview){flex:1;min-height:0;overflow:auto;margin:0}
+#agentsPage :is(.markdown-visual,textarea,.markdown-preview){grid-area:5/1/6/-1;align-self:stretch;min-height:0;overflow:auto;margin:6px 0 0}
 #agentsPage textarea{resize:none}
 #agentsPage .ProseMirror{min-height:100%}
-@media(max-width:760px){#agentsPath{order:1;flex-basis:100%}}
+@media(max-width:700px){
+  #agentsPage{grid-template-rows:auto auto auto auto auto minmax(0,1fr)}
+  #agentsPage .markdown-modes{grid-area:2/1/3/-1;margin-top:6px}
+  #agentsPage .markdown-toolbar{grid-row:3}
+  #agentsStatus{grid-row:4}
+  #agentsPage .markdown-help{grid-row:5}
+  #agentsPage :is(.markdown-visual,textarea,.markdown-preview){grid-row:6}
+}
 #mwTree button[aria-current=true]{background:#e9efff;border-color:#90a5eb}
 #agentsSave{background:var(--blue);color:white}
 .mw-team{margin-top:12px;border:1px solid var(--line);border-radius:9px;padding:12px}

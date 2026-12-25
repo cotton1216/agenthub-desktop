@@ -113,7 +113,7 @@
   }
   function loadAgents(id,file,path) {
     agentsFile={...file,id,projectPath:path};
-    $('agentsPath').textContent=$('agentsPath').title=file.path;
+    $('agentsTitle').title=file.path;
     agentsText.value=file.text;
     agentsFile.editorText=agentsText.value;
     pendingAgentsNavigation=undefined;
