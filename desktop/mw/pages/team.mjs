@@ -2,6 +2,7 @@ import { $, make, btn } from '../dom.mjs';
 import { call, run, notify } from '../api.mjs';
 import { app, session, masters, agentKey, sameTeam, pickManager, roleLabel } from '../app-state.mjs';
 import { fields } from '../dialog.mjs';
+import { invitePrompt } from '../invite-prompt.mjs';
 import { update, refreshButton } from '../space-actions.mjs';
 import { render } from '../router.mjs';
 import { openChat } from '../chat.mjs';
@@ -23,21 +24,19 @@ export function graph() {
     ], data => update(operation, data), { values: { name: fallback } });
   };
 
-  const resultLabel = (expires, usage) => {
-    const expiry = expires
-      ? new Date(expires).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
-      : '';
-    const valid = expiry ? expiry + ' 前有效，仅可使用一次' : '15 分钟内有效，仅可使用一次';
-    return '邀请码（' + usage + '；' + valid + '）';
-  };
-
-  const showInvite = ({ title, usage, code, expires }, copiedMessage) => {
-    fields(title, [
-      ['code', resultLabel(expires, usage), 'readonly'],
-    ], async () => {
-      await call('mwCopyMessage', code);
+  const showInvite = async ({ title, prompt }, copiedMessage) => {
+    try {
+      await call('mwCopyMessage', prompt);
       notify(copiedMessage);
-    }, { values: { code }, submitLabel: '复制并关闭' });
+    } catch (error) {
+      notify(error.message);
+    }
+    fields(title, [
+      ['prompt', '给 Codex 的接入指令（含一次性邀请码，直接复制发给 Codex）', 'prompt'],
+    ], async () => {
+      await call('mwCopyMessage', prompt);
+      notify(copiedMessage);
+    }, { values: { prompt }, submitLabel: '复制接入指令并关闭' });
   };
 
   const inviteDispatcher = () => fields('邀请总调度', [
@@ -45,16 +44,18 @@ export function graph() {
     ['name', '总调度会话名称'],
   ], async data => {
     const result = await call('mwInviteDispatcher', { id: app.current.id, ...data });
-    notify('总调度一次性邀请码已生成并复制到剪贴板，15 分钟有效。');
-    return result;
+    const sessions = [{ kind: 'dispatcher', name: data.name }];
+    return {
+      ...result,
+      prompt: invitePrompt({ ...result, agent: data.agent, sessions }),
+    };
   }, {
     values: { name: '项目总调度' },
     submitLabel: '生成并复制邀请',
     afterSubmit: result => showInvite({
       title: '总调度邀请已生成',
-      usage: '交给总调度会话调用 POST /mw/register 登记',
-      ...result,
-    }, '总调度一次性邀请码已复制，15 分钟有效。请仅交给对应的本机总调度会话，通过 POST /mw/register 完成登记。'),
+      prompt: result.prompt,
+    }, '总调度接入指令（含邀请码）已复制，15 分钟有效，直接粘贴给 Codex 即可。'),
   });
 
   const inviteAgent = () => fields('邀请 Agent 自注册', [
@@ -64,24 +65,26 @@ export function graph() {
   ], async data => {
     const workers = data.workers.split(/\r?\n/).map(name => name.trim()).filter(Boolean);
     if (!workers.length) throw new Error('至少填写一个工作会话名称');
+    const sessions = [
+      { kind: 'master', name: data.master },
+      ...workers.map(name => ({ kind: 'worker', name })),
+    ];
     const result = await call('mwInviteAgent', {
       id: app.current.id,
       agent: data.agent,
-      sessions: [
-        { kind: 'master', name: data.master },
-        ...workers.map(name => ({ kind: 'worker', name })),
-      ],
+      sessions,
     });
-    notify('Agent 接入包邀请码已生成并复制到剪贴板，15 分钟有效。');
-    return result;
+    return {
+      ...result,
+      prompt: invitePrompt({ ...result, agent: data.agent, sessions }),
+    };
   }, {
     values: { master: '项目管理', workers: '工作' },
     submitLabel: '生成并复制邀请',
     afterSubmit: result => showInvite({
       title: 'Agent 接入包邀请已生成',
-      usage: '交给 Agent 调用 POST /mw/register，一次创建管理会话与全部工作会话',
-      ...result,
-    }, 'Agent 接入包邀请码已复制，15 分钟有效。对方一次注册将获得管理会话与各工作会话的独立凭据。'),
+      prompt: result.prompt,
+    }, 'Agent 接入包接入指令（含邀请码）已复制，15 分钟有效，直接粘贴给 Codex 即可。'),
   });
 
   const controls = make('div', '', 'actions');

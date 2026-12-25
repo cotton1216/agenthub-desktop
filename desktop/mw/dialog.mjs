@@ -34,7 +34,7 @@ export function fields(title, definitions, submit, { values = {}, submitLabel = 
       continue;
     }
 
-    const field = make('label', label, ['long', 'root', 'markdown', 'readonly'].includes(options) ? 'mw-long' : '');
+    const field = make('label', label, ['long', 'root', 'markdown', 'readonly', 'prompt'].includes(options) ? 'mw-long' : '');
     let control;
     if (Array.isArray(options)) {
       control = make('select');
@@ -48,11 +48,11 @@ export function fields(title, definitions, submit, { values = {}, submitLabel = 
       control.setAttribute('name', name);
       control.setAttribute('editor-label', label);
       markdown.set(name, control);
-    } else if (options === 'long' || options === 'readonly') {
+    } else if (options === 'long' || options === 'readonly' || options === 'prompt') {
       control = make('textarea');
-      control.rows = 4;
-      control.maxLength = name === 'text' ? 80000 : 3000;
-      control.readOnly = options === 'readonly';
+      control.rows = options === 'prompt' ? 14 : 4;
+      control.maxLength = options === 'prompt' ? 8000 : name === 'text' ? 80000 : 3000;
+      control.readOnly = options === 'readonly' || options === 'prompt';
     } else if (options === 'root') {
       control = make('input');
       control.readOnly = true;
