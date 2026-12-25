@@ -93,12 +93,19 @@ try {
   await click('#mwClose');
   await mwButton('项目索引');
   assert.match(await mwText(),/本机项目索引/);
+  assert.doesNotMatch(await run("document.querySelector('#mwTree').innerText"),/编辑项目索引/);
   const repo=join(root,'web');
   await mkdir(join(repo,'.git'),{recursive:true});
   await mwButton('扫描根目录');
   await mwFill({});
   assert.match(await run("document.querySelector('#mwTree').innerText"),/web/);
   assert.match(await mwText(),/web/);
+  const visibleIndexActions=()=>run("[...document.querySelectorAll('.mw-index-row button')].filter(b=>b.checkVisibility({contentVisibilityAuto:true}) && b.getBoundingClientRect().width>0).map(b=>b.textContent)");
+  assert.deepEqual(await visibleIndexActions(),['AGENTS.md']);
+  await click('.mw-index-more summary');
+  assert.deepEqual(await visibleIndexActions(),['AGENTS.md','扫描此索引目录','更换路径','移出索引']);
+  await click('.mw-index-more summary');
+
   await click('#mwTree .mw-tree-root > button');
   await wait(()=>run("!document.querySelector('#agentsPage').hidden"));
   assert.equal(await run("!!document.querySelector('#mwMain #agentsPage') && !document.querySelector('dialog[open]') && !document.querySelector('#mwTree').hidden"),true);

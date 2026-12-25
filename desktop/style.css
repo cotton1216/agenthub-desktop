@@ -83,6 +83,10 @@ dialog footer{padding:12px 20px;text-align:right;border-top:1px solid var(--line
 #mwTree button{margin:4px 0;max-width:100%}
 .mw-tree-project{margin:6px 0 6px 10px}
 .mw-tree-project button{margin-left:8px!important}
+.mw-index-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px 8px;align-items:start;padding:8px 0;border-top:1px solid var(--line)}
+.mw-index-row>p{margin:3px 0 0}.mw-index-row button,.mw-index-more summary{font-size:12px;padding:3px 8px}
+.mw-index-more summary{cursor:pointer;border:1px solid var(--line);border-radius:7px;white-space:nowrap}
+.mw-index-commands{display:flex;margin-top:4px;flex-direction:column;align-items:flex-end;gap:4px}
 .mw-demand{margin:12px 0 0;padding:10px 12px;border:1px solid var(--line);border-radius:8px}
 .mw-demand h3,.mw-board-lane h3{margin:0 0 6px;font-size:14px}
 .mw-board{display:grid;grid-template-columns:repeat(5,minmax(145px,1fr));gap:10px;overflow:auto;margin:12px 0}

@@ -567,7 +567,6 @@
       row.append(rule);
       node.append(row);
     }
-    top.append(btn('编辑项目索引',()=>leaveAgents(()=>{page='index';render();})));
     tree.append(top);
   }
   function showIndex() {
@@ -583,13 +582,19 @@
     if(!current.root)box.append(btn('绑定根目录',()=>fields('绑定项目集根目录',[['root','选择一个本机根目录','root']],data=>update('mwSetRoot',data))));
     else box.append(btn('查看 / 编辑 AGENTS.md',()=>openAgents()));
     for(const path of current.directories){
-      const row=make('article','','mw-demand');row.append(make('p',path,'content'));
-      const buttons=make('div','','actions');
-      buttons.append(btn('扫描此索引目录',()=>scanIndex(path)),btn('规则文件',()=>openAgents(path)),
+      const row=make('article','','mw-index-row');
+      const label=make('p',path,'content');
+      const more=make('details','','mw-index-more');
+      const summary=make('summary','更多');
+      summary.setAttribute('aria-label','更多操作：'+path);
+      const buttons=make('div','','mw-index-commands');
+      buttons.append(btn('扫描此索引目录',()=>scanIndex(path)),
         btn('更换路径',()=>run(async()=>{
           const next=await call('chooseWorkspace');if(next)await update('mwIndex',{old:path,paths:[next]});
         })),btn('移出索引',()=>fields('从索引移除：'+path,[],()=>update('mwIndex',{old:path,paths:[]}),{submitLabel:'仅移除索引'})));
-      row.append(buttons);box.append(row);
+      buttons.addEventListener('click',e=>{if(e.target.closest('button'))more.open=false;});
+      more.append(summary,buttons);
+      row.append(label,btn('AGENTS.md',()=>openAgents(path)),more);box.append(row);
     }
     if(current.goal){
       const legacy=make('details');
