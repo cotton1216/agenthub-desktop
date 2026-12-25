@@ -71,7 +71,7 @@ function sessionRow(session, active, onSelect, onTogglePin) {
   row.dataset.pinned = session.pinned ? '1' : '0';
   if (active) row.setAttribute('aria-current', 'true');
   const top = make('div', '', 'mw-agent-session-row-top');
-  top.append(make('span', session.title, 'mw-agent-session-title'), typePill(session.agent_type), pinButton(session, onTogglePin));
+  top.append(typePill(session.agent_type), make('span', session.title, 'mw-agent-session-title'), pinButton(session, onTogglePin));
   const cwd = make('span', '工作目录：' + baseName(session.cwd), 'mw-agent-session-cwd');
   cwd.title = session.cwd || '';
   const meta = make('span', `${session.message_count} 条 · ${fmtShort(session.updated_at)}`, 'mw-agent-session-time');
@@ -582,9 +582,10 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     }
     const { session, messages } = currentDetail;
     const head = make('div', '', 'mw-agent-session-detail-head');
-    head.append(make('h3', session.title));
+    const titleRow = make('div', '', 'mw-agent-session-detail-title');
+    titleRow.append(typePill(session.agent_type), make('h3', session.title));
+    head.append(titleRow);
     const meta = make('div', '', 'mw-agent-session-chips');
-    meta.append(typePill(session.agent_type));
     for (const text of [`${messages.length} 条消息`, '更新 ' + fmtTime(session.updated_at)]) meta.append(make('span', text, 'mw-agent-chip'));
     const detailPin = pinButton(session, togglePin, 'mw-agent-detail-pin');
     if (!session.pinned) detailPin.textContent = '📌 置顶';

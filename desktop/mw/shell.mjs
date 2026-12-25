@@ -27,6 +27,66 @@ const PAGES = [
   ['index', 'Agents 列表', showIndex],
 ];
 const MENU_ORDER_KEY = 'mw.menuOrder';
+const SIDEBAR_KEY = 'mw.sidebarCollapsed';
+
+const MENU_ICONS = {
+  requests: ['M9 4h6v3H9z', 'M9 5.5H7a2 2 0 0 0-2 2V19a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7.5a2 2 0 0 0-2-2h-2', 'm9 13 2 2 4-4'],
+  team: ['M16 20v-1.5a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4V20', 'M9.5 10.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4z', 'M17 11a3 3 0 0 0 0-6', 'M22 20v-1.5a4 4 0 0 0-3-3.8'],
+  agentSessions: ['M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-5 4z', 'M8 8h8', 'M8 11.5h5'],
+  notices: ['M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9', 'M10 21h4'],
+  board: ['M4 5h16a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z', 'M9 5v15', 'M15 5v15'],
+  plan: ['M3 4h7v4H3z', 'M14 4h7v4h-7z', 'M14 16h7v4h-7z', 'M10 6h4', 'M17.5 8v8'],
+  rules: ['M5 4a2 2 0 0 1 2-2h9l3 3v15a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2z', 'M14 3v4h4', 'M9 11h6', 'M9 15h6'],
+  index: ['M6 3h8l4 4v14H6z', 'M14 3v4h4', 'M9 12h6', 'M9 16h4'],
+};
+
+function menuIcon(key) {
+  const span = make('span', '', 'mw-menu-icon');
+  span.setAttribute('aria-hidden', 'true');
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '1.8');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  for (const d of MENU_ICONS[key] || MENU_ICONS.index) {
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', d);
+    svg.append(path);
+  }
+  span.append(svg);
+  return span;
+}
+
+function loadSidebarCollapsed() {
+  try { return localStorage.getItem(SIDEBAR_KEY) === '1'; }
+  catch { return false; }
+}
+
+let sidebarCollapsed = loadSidebarCollapsed();
+
+function applySidebarCollapsed() {
+  const layout = $('mwLayout');
+  if (!layout) return;
+  layout.classList.toggle('is-sidebar-collapsed', sidebarCollapsed);
+  layout.dataset.sidebarCollapsed = String(sidebarCollapsed);
+  const toggle = $('mwSidebarToggle');
+  if (!toggle) return;
+  const label = sidebarCollapsed ? '展开菜单栏' : '收起菜单栏';
+  toggle.setAttribute('aria-expanded', String(!sidebarCollapsed));
+  toggle.setAttribute('aria-label', label);
+  toggle.title = label;
+  const icon = toggle.querySelector('.mw-sidebar-toggle-icon');
+  if (icon) icon.textContent = sidebarCollapsed ? '›' : '‹';
+}
+
+function setSidebarCollapsed(collapsed) {
+  sidebarCollapsed = Boolean(collapsed);
+  try { localStorage.setItem(SIDEBAR_KEY, sidebarCollapsed ? '1' : '0'); }
+  catch {}
+  applySidebarCollapsed();
+}
 
 function loadMenuOrder() {
   try {
@@ -113,7 +173,11 @@ function renderView() {
     });
     const item = make('div', '', 'mw-menu-item');
     item.dataset.menuKey = key;
-    const button = btn(label, openPage);
+    const button = btn('', openPage);
+    button.classList.add('mw-menu-button');
+    button.append(menuIcon(key), make('span', label, 'mw-menu-label'));
+    button.title = label;
+    button.setAttribute('aria-label', label);
     if (key === app.page) button.setAttribute('aria-current', 'true');
     item.append(dragHandle(key, label), button);
     if (key === 'notices') {
@@ -156,6 +220,10 @@ function commitMenuOrder() {
 
 export function bindShell() {
   const menu = $('mwMenu');
+  applySidebarCollapsed();
+  $('mwSidebarToggle')?.addEventListener('click', () => {
+    setSidebarCollapsed(!sidebarCollapsed);
+  });
   let dragKey = null;
   menu.addEventListener('dragstart', event => {
     const handle = event.target.closest?.('.mw-menu-drag');

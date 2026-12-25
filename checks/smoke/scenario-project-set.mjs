@@ -69,6 +69,53 @@ export async function runProjectSetScenario(ctx) {
   assert.deepEqual(await menuOrder(), ['requests', 'rules', 'team', 'agentSessions', 'notices', 'board', 'plan', 'index']);
   await dragMenu('rules', 'plan', true);
   assert.deepEqual(await menuOrder(), defaultMenuOrder);
+  const sidebarState = () => run(`(() => {
+    const layout=document.querySelector('#mwLayout');
+    const aside=layout.querySelector('aside');
+    const toggle=document.querySelector('#mwSidebarToggle');
+    const label=document.querySelector('#mwMenu .mw-menu-label');
+    const icon=document.querySelector('#mwMenu .mw-menu-icon');
+    return {
+      collapsed: layout.classList.contains('is-sidebar-collapsed'),
+      asideWidth: Math.round(aside.getBoundingClientRect().width),
+      toggleExpanded: toggle.getAttribute('aria-expanded'),
+      toggleLabel: toggle.getAttribute('aria-label'),
+      labelVisible: !!label && label.getBoundingClientRect().width>0,
+      iconVisible: !!icon && icon.getBoundingClientRect().width>0,
+      stored: localStorage.getItem('mw.sidebarCollapsed'),
+    };
+  })()`);
+  assert.deepEqual(await sidebarState(), {
+    collapsed: false, asideWidth: 230, toggleExpanded: 'true', toggleLabel: '收起菜单栏',
+    labelVisible: true, iconVisible: true, stored: null,
+  }, '侧栏默认展开并显示菜单图标与文字');
+  await click('#mwSidebarToggle');
+  const collapsedState = await sidebarState();
+  assert.equal(collapsedState.collapsed, true, '点击收起按钮后侧栏收起');
+  assert.equal(collapsedState.asideWidth, 62, '收起后侧栏收窄为图标栏');
+  assert.equal(collapsedState.toggleExpanded, 'false');
+  assert.equal(collapsedState.toggleLabel, '展开菜单栏');
+  assert.equal(collapsedState.labelVisible, false, '收起后隐藏菜单文字');
+  assert.equal(collapsedState.iconVisible, true, '收起后保留菜单图标');
+  assert.equal(collapsedState.stored, '1');
+  assert.equal(await run("document.querySelectorAll('#mwMenu > .mw-menu-item').length"), 8, '收起后仍保留全部菜单入口');
+  assert.equal(await run("document.querySelector('#mwMenu > [data-menu-key=team] > button')?.title"), 'Agent 团队');
+  if (ctx.screenshot) await ctx.screenshot('docs/修复记录/assets/20261225-sidebar-collapsed.png');
+  await run("document.querySelector('#mwMenu > [data-menu-key=team] > button').click()");
+  await wait(() => run("document.querySelector('.mw-topology') !== null"));
+  assert.equal((await sidebarState()).collapsed, true, '收起状态点击图标切页后保持收起');
+  await run('location.reload()');
+  await new Promise(resolve => setTimeout(resolve, 900));
+  await wait(() => run("document.querySelectorAll('#mwMenu > .mw-menu-item').length === 8 && document.querySelector('#mwSpaceTitle')?.textContent === 'M/W 项目集样例'"));
+  assert.equal((await sidebarState()).collapsed, true, '重载后保持侧栏收起状态');
+  assert.equal((await sidebarState()).iconVisible, true);
+  await click('#mwSidebarToggle');
+  assert.deepEqual(await sidebarState(), {
+    collapsed: false, asideWidth: 230, toggleExpanded: 'true', toggleLabel: '收起菜单栏',
+    labelVisible: true, iconVisible: true, stored: '0',
+  }, '点击展开按钮恢复完整菜单栏');
+  await mwButton('需求与交付');
+  await wait(() => run("document.body.innerText.includes('发布需求')"));
 
   await mwButton('＋ 发布需求');
   await mwFill({ title: '样例需求', body: '整理并核对虚构记录。' });
@@ -171,6 +218,36 @@ async function runAgentSessionsPage(ctx) {
   assert.match(await run("document.querySelector('.mw-agent-sessions-page .mw-index-stats').innerText"), /消息\s*3/);
   assert.match(await mwText(), /冒烟样例：核对虚构记录/);
   assert.equal(await run("document.querySelector('.mw-agent-session-row .mw-agent-session-title').textContent"), 'Codex 列表标题样例', '会话标题优先使用 Codex 列表名称');
+  const pillPlacement = await run(`(() => {
+    const top=document.querySelector('.mw-agent-session-row .mw-agent-session-row-top');
+    const rowPill=top?.querySelector('.mw-agent-type-pill');
+    const rowTitle=top?.querySelector('.mw-agent-session-title');
+    const detailTitle=document.querySelector('.mw-agent-session-detail-title');
+    const detailPill=detailTitle?.querySelector('.mw-agent-type-pill');
+    const detailName=detailTitle?.querySelector('h3');
+    const pr=rowPill?.getBoundingClientRect(), tr=rowTitle?.getBoundingClientRect();
+    const dpr=detailPill?.getBoundingClientRect(), dnr=detailName?.getBoundingClientRect();
+    return {
+      rowFirstIsPill: top?.firstElementChild === rowPill,
+      rowPillBeforeTitle: !!pr && !!tr && pr.right <= tr.left + 0.5,
+      detailFirstIsPill: detailTitle?.firstElementChild === detailPill,
+      detailPillBeforeTitle: !!dpr && !!dnr && dpr.right <= dnr.left + 0.5,
+      detailName: detailName?.textContent,
+    };
+  })()`);
+  assert.deepEqual(pillPlacement, {
+    rowFirstIsPill: true,
+    rowPillBeforeTitle: true,
+    detailFirstIsPill: true,
+    detailPillBeforeTitle: true,
+    detailName: 'Codex 列表标题样例',
+  }, '会话列表行与详情头部的类型胶囊都在会话名称前面');
+  if (ctx.screenshot) {
+    await run("document.querySelector('.mw-agent-session-detail-pane').scrollTop = 0");
+    await new Promise(resolve => setTimeout(resolve, 120));
+    await ctx.screenshot('docs/修复记录/assets/20261225-agent-session-pill.png');
+    await run("document.querySelector('.mw-agent-session-detail-pane').scrollTop = document.querySelector('.mw-agent-session-detail-pane').scrollHeight");
+  }
   assert.equal(await run("document.querySelector('.mw-agent-session-row').dataset.pinned"), '1', 'Codex is_pinned=1 同步为 Hub 会话置顶');
   assert.equal(await run("document.querySelector('.mw-agent-session-row .mw-agent-session-pin')?.getAttribute('aria-pressed')"), 'true');
   assert.equal(await run("document.querySelector('.mw-agent-detail-pin')?.classList.contains('is-pinned')"), true, '详情头部同步显示置顶按钮状态');

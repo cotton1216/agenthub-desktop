@@ -119,8 +119,17 @@
   background: var(--surface);
   border-bottom: 1px solid var(--line);
 }
-.mw-agent-session-detail-head h3 {
-  margin: 0 0 8px;
+.mw-agent-session-detail-title {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.mw-agent-session-detail-title .mw-agent-type-pill { margin-top: 1px; }
+.mw-agent-session-detail-title h3 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
   font-size: 16px;
   line-height: 1.45;
   overflow-wrap: anywhere;

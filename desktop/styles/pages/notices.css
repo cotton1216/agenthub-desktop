@@ -1,4 +1,13 @@
 .mw-menu-item[data-menu-key="notices"] { position: relative; }
+#mwLayout.is-sidebar-collapsed .mw-menu-unread {
+  top: 3px;
+  right: 0;
+  transform: none;
+  min-width: 16px;
+  padding: 0 4px;
+  font-size: 9px;
+  line-height: 16px;
+}
 .mw-menu-unread {
   position: absolute;
   right: 9px;
