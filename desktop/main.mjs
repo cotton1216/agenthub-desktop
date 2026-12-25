@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { realpath, stat } from 'node:fs/promises';
 import { dirname, resolve, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { scanProjects } from '../src/project-index.mjs';
 import { projectRoot, readAgents, saveAgents } from '../src/project-root.mjs';
 import { openMw } from '../src/mw.mjs';
 import { openManual } from '../src/manual.mjs';
@@ -51,17 +52,43 @@ else {
         '如任务涉及子仓，继续遵循该仓的 AGENTS.md 和明确分配的工作树；根目录不是写入授权。'
       ];
     };
+    const agentsRoot=arg=>{
+      const item=mw.get(typeof arg==='string'?arg:arg?.id);
+      if(typeof arg==='string'||!arg.path)return item.root;
+      if(!item.directories.includes(arg.path))throw new Fault(404,'目录未列入当前项目集索引');
+      return arg.path;
+    };
     const actions = {
+      mwScan:async data=>{
+        const space=mw.get(data.id);
+        const path=data.path??space.root;
+        if(!path || (path!==space.root&&!space.directories.includes(path)))throw new Fault(400,'请先绑定根目录或添加索引目录');
+        return scanProjects(path);
+      },
+      mwIndex:async data=>{
+        if(!Array.isArray(data.paths)||data.paths.length>100||data.paths.some(p=>typeof p!=='string'||!p))
+          throw new Fault(400,'请选择有效的项目目录');
+        return mw.index({id:data.id,old:data.old,paths:await Promise.all(data.paths.map(workspacePath))});
+      },
+      mwInvite:data=>{const {code,expires}=mw.invite(data);clipboard.writeText(code);return {expires};}, mwRevokePair:data=>mw.revokePair(data),
+      mwPublish:data=>mw.publish(data), mwDelegatePlan:data=>mw.delegatePlan(data),
+      mwRequirement:data=>mw.requirement(data.id,data.requirement), mwReviewPlan:data=>mw.reviewPlan(data),
+      mwManualPlan:data=>{
+        const requirement=mw.requirement(data.id,data.requirement);
+        const user=mw.identity(requirement.planner).user;
+        mw.submitPlan(user,data);
+        return mw.get(data.id);
+      },
       mwChooseRoot:async ()=>{
         const result=await dialog.showOpenDialog(win,{title:'选择项目集根目录',properties:['openDirectory']});
         return result.canceled?null:projectRoot(result.filePaths[0]);
       },
       mwSetRoot:data=>mw.root(data),
-      mwReadAgents:id=>readAgents(mw.get(id).root),
-      mwSaveAgents:data=>saveAgents(mw.get(data.id).root,data),
+      mwReadAgents:arg=>readAgents(agentsRoot(arg)),
+      mwSaveAgents:data=>saveAgents(agentsRoot(data),data),
       mwCopyBrief:data=>{
         const item=mw.get(data?.id);
-        const brief=required(data.requirements,'本轮需求与目标',3000);
+        const brief=required(data.requirements,'本轮需求与目标',10500);
         clipboard.writeText([
           '# 项目集需求拆解｜'+item.name,'本轮需求与目标：'+brief,...projectContext(item),
           '请分析需求并拆成多层 WBS 与可派发的 WP，明确每个 WP 的范围与可独立验收标准。仅返回 JSON；不要执行任务或修改仓库。',

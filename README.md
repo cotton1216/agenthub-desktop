@@ -89,3 +89,20 @@ npm run desktop
 - 组件入口：`desktop/components/markdown-editor.mjs`；样式：`desktop/components/markdown-editor.css`。桌面页面引入 `desktop/generated/markdown-editor.js` 和组件样式，使用 `<markdown-editor editor-label="文档标题"></markdown-editor>`。
 - 接口：通过 `element.value` 传入并获取 Markdown 字符串，监听冒泡 `input` 更新业务状态；`element.readOnly` 控制编辑锁。组件不依赖 AgentHub IPC、文件名、文件路径或保存接口；业务页面负责文件读写、冲突处理与退出确认。
 - `npm run desktop` 和 `npm run test:desktop` 会先打包组件；生成物不入库。可单独运行 `npm run build:editor`。未经修改不会重写原始 Markdown；实际可视化编辑后，部分 Markdown 的标记写法可能由序列化器规范化。
+
+## 需求驱动与本机项目索引
+
+左上切换项目集。左侧导航提供「需求与交付」「任务看板」「WBS / WP」「Agent 团队」「项目索引」；索引树显示项目集根规则和已索引项目的 `AGENTS.md`。项目集目录内按相对路径组织，其他目录归入「外部项目」。
+
+- 项目索引允许手动加入任意已选本机目录、更换索引路径和移出索引；不移动或删除磁盘文件。根目录及索引目录可按需扫描两层，识别 `.git` 目录和 worktree 的 `.git` 文件，跳过隐藏项、符号链接、常见依赖及构建目录。候选经勾选确认后才入库；不全盘扫描。
+- 需求与交付：发布需求 → 指定管理会话 → 提交拆解 JSON → Hub 确认后才创建 WBS / WP → 跨 Agent 派发。可人工回填，也可由接入会话提交。任务看板按任务状态分列，并可按会话筛选执行、待接手和管理归属。外部 Agent 回传后，可点「刷新」查看最新状态。
+- 新接入使用「Agent 团队 → 邀请 Agent 自注册」。项目集、Agent 类型及角色由邀请方选定；15 分钟内一次性使用。复制的是秘密，请只交给对应本机会话，不贴到需求、任务卡或日志。注册签发的新会话凭据单独保存；「断开 Agent 接入」撤销该自注册凭据，保留会话与历史。原静态测试凭据仍兼容，应通过开发配置移除。
+- 需要启动 loopback 后台（`npm start`），与桌面使用相同 `AGENTHUB_HOME`。开发 `credentials.json` 仍需独立的 `operator` 与 `workers` 字段，自注册不需预填 `mwSessions`。目前接口不会自动启动或唤醒第三方客户端；实际 Agent 需自行调用或由明确接入的适配器调用。
+
+| 本机接口 | 行为 |
+| --- | --- |
+| `POST /mw/register` | 用一次性邀请作 Bearer，传 `{name}`；返回 `{id,token}`，角色与项目集以邀请为准。 |
+| `GET /mw/me` | 用注册后会话凭据，读取分给自己的拆解需求、确认后可派发的 `availableWp`、现有 WP 与候选接手会话。 |
+| `POST /mw/plan` | 受委派管理会话提交 `{requirement,revision,text}`，其中 text 是 WBS / WP JSON 字符串；Hub 审核前不生效。 |
+| `POST /mw/assign` | 原拆解管理会话对已确认方案中的待派发 WP 提交 `{wp,revision,target}`。 |
+| `POST /mw/work` | 执行会话以 `{wp,revision,action,target?,note?}` 提交交接（offer、accept、return）或交付（submit）。不代跑任务。 |

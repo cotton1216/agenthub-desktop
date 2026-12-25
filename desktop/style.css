@@ -47,3 +47,18 @@ dialog footer{padding:12px 20px;text-align:right;border-top:1px solid var(--line
 .mw-team .mw-master .mw-session{background:#e9efff}
 .mw-team .mw-flow{text-align:left;padding:8px 0 0}
 .mw-inbox select{margin-top:10px;max-width:100%;font:inherit}
+#mwSpaces{max-width:100%;width:100%;padding:7px;margin:0 0 12px}
+#mwMenu{margin-bottom:16px}
+#mwTree summary{cursor:pointer;overflow-wrap:anywhere}
+#mwTree button{margin:4px 0;max-width:100%}
+.mw-tree-project{margin:6px 0 6px 10px}
+.mw-tree-project button{margin-left:8px!important}
+.mw-demand{margin:12px 0 0;padding:10px 12px;border:1px solid var(--line);border-radius:8px}
+.mw-demand h3,.mw-board-lane h3{margin:0 0 6px;font-size:14px}
+.mw-board{display:grid;grid-template-columns:repeat(5,minmax(145px,1fr));gap:10px;overflow:auto;margin:12px 0}
+.mw-board-lane{background:#f4f6fa;border:1px solid var(--line);padding:10px;min-width:0;border-radius:8px}
+.mw-board-lane button{display:block;width:100%;text-align:left;overflow-wrap:anywhere;margin-top:6px}
+.mw-board-lane small{display:block;color:#596781}
+#mwForm .mw-path-options{grid-column:1/-1}
+#mwForm .mw-path-options input{display:inline;width:auto;margin:0 6px 0 0}
+.mw-path-options label{overflow-wrap:anywhere}

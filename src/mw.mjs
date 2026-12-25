@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { projectRoot } from './project-root.mjs';
 import { Fault, required } from './store.mjs';
@@ -25,6 +25,20 @@ export function openMw(filename) {
       id TEXT PRIMARY KEY,space TEXT NOT NULL REFERENCES mw_space(id),wbs TEXT NOT NULL REFERENCES mw_wbs(id),
       title TEXT NOT NULL,scope TEXT NOT NULL,criteria TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'planned',
       owner TEXT REFERENCES mw_session(id),target TEXT REFERENCES mw_session(id),revision INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS mw_invite(
+      digest TEXT PRIMARY KEY,space TEXT NOT NULL REFERENCES mw_space(id),kind TEXT NOT NULL,agent TEXT NOT NULL,expires INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS mw_pair(
+      digest TEXT PRIMARY KEY,session TEXT NOT NULL UNIQUE REFERENCES mw_session(id)
+    );
+    CREATE TABLE IF NOT EXISTS mw_requirement(
+      id TEXT PRIMARY KEY,space TEXT NOT NULL REFERENCES mw_space(id),title TEXT NOT NULL,body TEXT NOT NULL,
+      planner TEXT REFERENCES mw_session(id),plan TEXT, state TEXT NOT NULL DEFAULT 'published',
+      revision INTEGER NOT NULL DEFAULT 0,created INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS mw_requirement_wbs(
+      requirement TEXT NOT NULL REFERENCES mw_requirement(id), wbs TEXT NOT NULL REFERENCES mw_wbs(id),PRIMARY KEY(requirement,wbs)
     );
     CREATE TABLE IF NOT EXISTS mw_message(
       seq INTEGER PRIMARY KEY,space TEXT NOT NULL REFERENCES mw_space(id),
@@ -78,16 +92,54 @@ export function openMw(filename) {
     return [name,existing?.agent??agent];
   }
   function register(id,kind,name,agent) {
-    write('INSERT INTO mw_session VALUES (?,?,?,?,?)',randomUUID(),id,kind,...sessionDetails(id,kind,name,agent));
+    const session=randomUUID();
+    write('INSERT INTO mw_session VALUES (?,?,?,?,?)',session,id,kind,...sessionDetails(id,kind,name,agent));
+    return session;
   }
   function snapshot(id) {
     return {...space(id),directories:all('SELECT path FROM mw_directory WHERE space=? ORDER BY rowid',id).map(r=>r.path),
       sessions:all("SELECT * FROM mw_session WHERE space=? ORDER BY kind,rowid",id),
+      requirements:all('SELECT id,title,body,planner,state,revision,created FROM mw_requirement WHERE space=? ORDER BY created DESC,rowid DESC',id),
+      paired:all('SELECT p.session FROM mw_pair p JOIN mw_session s ON s.id=p.session WHERE s.space=?',id).map(r=>r.session),
       wbs:all('SELECT * FROM mw_wbs WHERE space=? ORDER BY rowid',id),
       wp:all(selectWp+' WHERE w.space=? ORDER BY w.rowid',id),
       events:all('SELECT e.* FROM mw_event e JOIN mw_wp w ON w.id=e.wp WHERE w.space=? ORDER BY e.seq DESC',id)};
   }
   const deny=()=>new Fault(409,'当前角色或状态不允许此操作，请刷新核对');
+  const requirementWp=`WITH RECURSIVE allowed(wbs) AS (
+    SELECT rw.wbs FROM mw_requirement_wbs rw JOIN mw_requirement r ON r.id=rw.requirement
+    WHERE r.space=? AND r.planner=? AND r.state='planned'
+    UNION
+    SELECT child.id FROM mw_wbs child JOIN allowed parent ON child.parent=parent.wbs
+  ) SELECT wbs FROM allowed`;
+  const digest=secret=>createHash('sha256').update(secret).digest('hex');
+  const secret=()=>randomBytes(32).toString('base64url');
+  const requirement=(id,ref)=>one('SELECT * FROM mw_requirement WHERE space=? AND id=?',id,ref??null)??(()=>{throw missing();})();
+  function plan(id,text,commit) {
+    const roots=[];
+    if (typeof text!=='string' || text.length>80_000) throw new Fault(400,'方案文本无效或过大');
+    let plan;
+    try {plan=JSON.parse(text);}catch{throw new Fault(400,'请输入有效的 JSON 方案');}
+    let total=0;
+    function importNodes(nodes,parent,depth) {
+      if (!Array.isArray(nodes) || (nodes.length>0 && depth>8)) throw new Fault(400,'WBS 必须是数组，最多嵌套 8 层');
+      for (const n of nodes) {
+        if (!n || ++total>200) throw new Fault(400,'方案包含无效节点或超过 200 项');
+        const wbs=commit?addWbs(id,parent,n.title):required(n.title,'WBS 名称');
+        if(depth===1)roots.push(wbs);
+        if (!Array.isArray(n.wp??[])) throw new Fault(400,'wp 必须是数组');
+        for (const p of n.wp??[]) {
+          if (++total>200) throw new Fault(400,'方案超过 200 项');
+          if(commit)addWp(id,wbs,p);
+          else {required(p?.title,'WP 标题');required(p?.scope,'工作范围',3000);required(p?.criteria,'验收标准',3000);}
+        }
+        if(n.children!==undefined) importNodes(n.children,wbs,depth+1);
+      }
+    }
+    if(!plan?.wbs?.length)throw new Fault(400,'方案至少需要一个 WBS');
+    importNodes(plan.wbs,null,1);
+    return roots;
+  }
   return {
     close:()=>db.close(),
     list:()=>all('SELECT * FROM mw_space ORDER BY rowid DESC'),
@@ -122,30 +174,104 @@ export function openMw(filename) {
     wp(data) {const {id}=space(data?.id);addWp(id,data.wbs,data);return snapshot(id);},
     importPlan(data) {
       const {id}=space(data?.id);
-      if (typeof data.text!=='string' || data.text.length>80_000) throw new Fault(400,'方案文本无效或过大');
-      let plan;
-      try {plan=JSON.parse(data.text);}catch{throw new Fault(400,'请输入有效的 JSON 方案');}
-      let total=0;
-      function importNodes(nodes,parent,depth) {
-        if (!Array.isArray(nodes) || (nodes.length>0 && depth>8)) throw new Fault(400,'WBS 必须是数组，最多嵌套 8 层');
-        for (const n of nodes) {
-          if (!n || ++total>200) throw new Fault(400,'方案包含无效节点或超过 200 项');
-          const wbs=addWbs(id,parent,n.title);
-          if (!Array.isArray(n.wp??[])) throw new Fault(400,'wp 必须是数组');
-          for (const p of n.wp??[]) {
-            if (++total>200) throw new Fault(400,'方案超过 200 项');
-            addWp(id,wbs,p);
-          }
-          if(n.children!==undefined) importNodes(n.children,wbs,depth+1);
+      return tx(()=>{plan(id,data.text,true);return snapshot(id);});
+    },
+    index(data) {
+      const {id}=space(data?.id);
+      return tx(()=>{
+        if(data.old && !one('SELECT path FROM mw_directory WHERE space=? AND path=?',id,data.old))throw missing();
+        if(data.old)write('DELETE FROM mw_directory WHERE space=? AND path=?',id,data.old);
+        for(const path of data.paths)write('INSERT OR IGNORE INTO mw_directory VALUES (?,?)',id,path);
+        return snapshot(id);
+      });
+    },
+    invite(data){
+      return tx(()=>{
+        const {id}=space(data?.id);
+        if(!['master','worker'].includes(data.kind))throw deny();
+        const code=secret(),expires=Date.now()+15*60_000;
+        write('DELETE FROM mw_invite WHERE expires<=?',Date.now());
+        write('INSERT INTO mw_invite VALUES (?,?,?,?,?)',digest(code),id,data.kind,required(data.agent,'Agent',60),expires);
+        return {code,expires};
+      });
+    },
+    registerAgent(code,data){
+      return tx(()=>{
+        const key=digest(code);
+        const invite=one('SELECT * FROM mw_invite WHERE digest=? AND expires>?',key,Date.now());
+        if(!invite)throw new Fault(401,'邀请无效、过期或已使用');
+        const id=register(invite.space,invite.kind,data.name,invite.agent);
+        const token=secret();
+        write('INSERT INTO mw_pair VALUES (?,?)',digest(token),id);
+        write('DELETE FROM mw_invite WHERE digest=?',key);
+        return {id,token};
+      });
+    },
+    pairedSession(token){
+      if(!/^[A-Za-z0-9_-]{43}$/.test(token??''))return undefined;
+      return one('SELECT session FROM mw_pair WHERE digest=?',digest(token))?.session;
+    },
+    revokePair(data){
+      const {id}=space(data?.id);
+      write('DELETE FROM mw_pair WHERE session IN (SELECT id FROM mw_session WHERE id=? AND space=?)',data.session??null,id);
+      return snapshot(id);
+    },
+    publish(data){
+      const {id}=space(data?.id);
+      write('INSERT INTO mw_requirement(id,space,title,body,created) VALUES (?,?,?,?,?)',
+        randomUUID(),id,required(data.title,'需求标题'),required(data.body,'需求说明',10000),Date.now());
+      return snapshot(id);
+    },
+    delegatePlan(data){
+      return tx(()=>{
+        const {id}=space(data?.id),r=requirement(id,data.requirement);
+        if(!['published','delegated'].includes(r.state) || data.revision!==r.revision)throw deny();
+        if(!one("SELECT id FROM mw_session WHERE id=? AND space=? AND kind='master'",data.planner??null,id))throw missing();
+        write("UPDATE mw_requirement SET state='delegated',planner=?,revision=revision+1 WHERE id=?",data.planner,r.id);
+        return snapshot(id);
+      });
+    },
+    submitPlan(user,data){
+      return tx(()=>{
+        const r=requirement(user.space,data.requirement);
+        if(user.kind!=='master'||user.id!==r.planner||r.state!=='delegated'||data.revision!==r.revision)throw deny();
+        plan(user.space,data.text,false);
+        write("UPDATE mw_requirement SET state='review',plan=?,revision=revision+1 WHERE id=?",data.text,r.id);
+        return true;
+      });
+    },
+    reviewPlan(data){
+      return tx(()=>{
+        const {id}=space(data?.id),r=requirement(id,data.requirement);
+        if(r.state!=='review'||r.revision!==data.revision)throw deny();
+        if(data.accept===true){
+          for(const root of plan(id,r.plan,true))write('INSERT INTO mw_requirement_wbs VALUES (?,?)',r.id,root);
         }
-      }
-      return tx(()=>{if(!plan?.wbs?.length) throw new Fault(400,'方案至少需要一个 WBS');importNodes(plan.wbs,null,1);return snapshot(id);});
+        write("UPDATE mw_requirement SET state=?,plan=CASE WHEN ?='delegated' THEN NULL ELSE plan END,revision=revision+1 WHERE id=?",
+          data.accept===true?'planned':'delegated',data.accept===true?'planned':'delegated',r.id);
+        return snapshot(id);
+      });
+    },
+    requirement(id,ref){return requirement(id,ref);},
+    assignFromPlan(user,data) {
+      if(user.kind!=='master'||!one(`SELECT id FROM mw_wp WHERE id=? AND space=? AND state='planned' AND wbs IN (${requirementWp})`,
+        data.wp??null,user.space,user.space,user.id))throw deny();
+      this.move({id:user.space,wp:data.wp,revision:data.revision,actor:user.id,action:'assign',target:data.target});
+      return true;
+    },
+    executeWp(user,data){
+      if(!['offer','accept','return','submit'].includes(data.action))throw deny();
+      this.move({id:user.space,wp:data.wp,revision:data.revision,actor:user.id,action:data.action,target:data.target,note:data.note});
+      return true;
     },
     identity(actor) {
       const user=one('SELECT * FROM mw_session WHERE id=?',actor);
       if(!user) throw new Fault(401,'会话凭据未绑定有效会话');
       const item=space(user.space);
-      return {user,project:{id:item.id,name:item.name,root:item.root,agentsPath:item.root?join(item.root,'AGENTS.md'):null},
+      return {user,requirements:all("SELECT id,title,body,revision FROM mw_requirement WHERE space=? AND planner=? AND state='delegated'",user.space,user.id),
+        availableWp:user.kind==='master'?all(`SELECT id,title,scope,criteria,revision FROM mw_wp WHERE space=? AND state='planned' AND wbs IN (${requirementWp})`,user.space,user.space,user.id):[],
+        project:{id:item.id,name:item.name,root:item.root,agentsPath:item.root?join(item.root,'AGENTS.md'):null},
+        handoffTargets:all('SELECT id,name,agent,kind FROM mw_session WHERE space=? AND id<>? ORDER BY rowid',user.space,user.id),
         peers:all("SELECT id,name,agent,kind FROM mw_session WHERE space=? AND id<>? AND (kind='master' OR ?='master') ORDER BY rowid",
           user.space,user.id,user.kind),
         wp:all(`SELECT * FROM (${selectWp} WHERE w.space=?) WHERE owner=? OR target=? OR manager=?`,

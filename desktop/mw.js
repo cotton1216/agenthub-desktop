@@ -109,19 +109,19 @@
     const status=$('agentsStatus');
     status.hidden=!message;status.textContent=message;
   }
-  function loadAgents(id,file) {
-    agentsFile={...file,id};
+  function loadAgents(id,file,path) {
+    agentsFile={...file,id,projectPath:path};
     $('agentsPath').textContent=file.path;
     agentsText.value=file.text;
     agentsFile.editorText=agentsText.value;
     $('agentsDiscard').hidden=true;
     agentsSave.disabled=file.revision!==null;
     agentsSave.textContent=file.revision===null?'创建 AGENTS.md':'保存到原文件';
-    agentsStatus(file.revision===null?'根目录尚无 AGENTS.md。点击「创建」后才写入磁盘。':'');
+    agentsStatus(file.revision===null?'当前目录尚无 AGENTS.md。点击「创建」后才写入磁盘。':'');
   }
-  async function openAgents() {
+  async function openAgents(path) {
     const id=current.id;
-    loadAgents(id,await call('mwReadAgents',id));
+    loadAgents(id,await call('mwReadAgents',{id,path}),path);
     agentsDialog.showModal();
   }
   agentsText.oninput=()=>{
@@ -132,9 +132,9 @@
     if(agentsSave.disabled)return;
     agentsSave.disabled=true;agentsText.readOnly=true;
     try{
-      const {id,revision}=agentsFile;
+      const {id,revision,projectPath}=agentsFile;
       const text=agentsText.value;
-      loadAgents(id,await call('mwSaveAgents',{id,revision,text}));
+      loadAgents(id,await call('mwSaveAgents',{id,path:projectPath,revision,text}),projectPath);
       agentsStatus('已保存到本机原文件。');
     }catch(e){agentsStatus(e.message);agentsSave.disabled=false;}
     finally{agentsText.readOnly=false;}
@@ -153,14 +153,29 @@
     $('mwDialogTitle').textContent=title;
     const feedback=make('p','','notice');feedback.hidden=true;feedback.setAttribute('role','status');
     form.replaceChildren(feedback);
+    const markdown=new Map();
+    const multiple=[];
     for(const [name,label,options] of definitions) {
-      const field=make('label',label,['long','root'].includes(options)?'mw-long':'');
+      if(options?.paths){
+        const group=make('fieldset','','mw-long mw-path-options');
+        group.append(make('legend',label));
+        for(const path of options.paths){
+          const row=make('label',path);
+          const checkbox=make('input');checkbox.type='checkbox';checkbox.name=name;checkbox.value=path;checkbox.checked=true;
+          row.prepend(checkbox);group.append(row);
+        }
+        multiple.push(name);form.append(group);continue;
+      }
+      const field=make('label',label,['long','root','markdown','readonly'].includes(options)?'mw-long':'');
       let control;
       if(Array.isArray(options)){
         control=make('select');
         for(const [v,t] of options){const op=make('option',t);op.value=v;control.append(op);}
-      }else if(options==='long') {
-        control=make('textarea');control.rows=4;control.maxLength=name==='text'?80000:3000;
+      }else if(options==='markdown'){
+        control=make('markdown-editor');control.setAttribute('name',name);control.setAttribute('editor-label',label);
+        markdown.set(name,control);
+      }else if(options==='long'||options==='readonly') {
+        control=make('textarea');control.rows=4;control.maxLength=name==='text'?80000:3000;control.readOnly=options==='readonly';
       }else if(options==='root'){
         control=make('input');control.readOnly=true;control.placeholder='尚未选择根目录';
       }else{control=make('input');control.maxLength=120;}
@@ -178,7 +193,12 @@
       event.preventDefault();
       if(busy)return;
       busy=true;feedback.hidden=true;save.disabled=true;
-      try {await submit(Object.fromEntries(new FormData(form)));ui.close();}
+      try {
+        const fields=new FormData(form),data=Object.fromEntries(fields);
+        for(const [name,editor] of markdown)data[name]=editor.value;
+        for(const name of multiple)data[name]=fields.getAll(name);
+        await submit(data);ui.close();
+      }
       catch(e){feedback.hidden=false;feedback.textContent=e.message;}
       finally{busy=false;save.disabled=false;}
     };
@@ -187,15 +207,15 @@
   async function refresh() {
     const spaces=await call('mwList');
     $('mwSpaces').replaceChildren(...spaces.map(s=>{
-      const b=btn(s.name,()=>run(async()=>{filter=null;selected=null;current=await call('mwGet',s.id);await refresh();}));
-      if(s.id===current?.id)b.setAttribute('aria-current','true');
-      return b;
+      const option=make('option',s.name);option.value=s.id;return option;
     }));
+    $('mwSpaces').hidden=!spaces.length;
+    if(current)$('mwSpaces').value=current.id;
     render();
   }
   function createSpace() {
     fields('新建项目集空间',[['name','项目集名称'],['root','项目集根目录（本机必选）','root']],async data=>{
-      current=await call('mwCreate',data);filter=null;selected=null;await refresh();
+      current=await call('mwCreate',data);filter=null;selected=null;page='requests';await refresh();
     });
   }
   async function update(name,data) {
@@ -215,6 +235,12 @@
       ],data=>update(isManager?'mwManager':'mwWorker',data));
     };
     const controls=make('div','','actions');
+    controls.append(btn('邀请 Agent 自注册',()=>fields('邀请 Agent 自注册',[
+      ['agent','所属 Agent'],['kind','限定角色',[['worker','工作会话'],['master','项目管理会话']]]
+    ],async data=>{
+      await call('mwInvite', {id:current.id,...data});
+      notify('一次性邀请码已复制，15 分钟有效。仅交给对应 Agent，通过本机 POST /mw/register 完成登记。');
+    },{submitLabel:'生成并复制邀请'})));
     controls.append(btn('＋ 登记项目管理会话',()=>register('master')),btn('＋ 登记 Worker',()=>register('worker')));
     head.append(make('h2','Agent 团队 · Master / Worker 拓扑'),controls);
     box.append(head);
@@ -223,7 +249,7 @@
       const count=current.wp.filter(w=>w.owner===s.id && w.state!=='done').length;
       const pending=current.wp.filter(w=>w.target===s.id && w.state==='handoff').length;
       const b=btn((s.kind==='master'?'项目管理 · ':'Worker · ')+s.name,()=>{
-        filter=filter===s.id?null:s.id;selected=null;render();
+        filter=s.id;selected=null;page='board';render();
       });
       b.className='mw-session';
       b.setAttribute('aria-pressed',String(filter===s.id));
@@ -243,6 +269,7 @@
           ui.close();openChat(s.id,data.manager);
         });
       }));
+      if(current.paired.includes(s.id))actions.append(btn('断开 Agent 接入',()=>fields('撤销 '+s.name+' 的自注册凭据',[],()=>update('mwRevokePair',{session:s.id}),{submitLabel:'撤销凭据'})));
       node.append(b,actions);
       return node;
     };
@@ -272,7 +299,7 @@
       links.append(make('span','待接手'));
       for(const w of handoffs) links.append(btn(
         session(w.owner).name+' → '+session(w.target).name+' · '+w.title,
-        ()=>{filter=null;selected=w.id;render();}
+        ()=>{filter=null;selected=w.id;page='plan';render();}
       ));
       box.append(links);
     }
@@ -295,7 +322,7 @@
         const rows=await call('mwInbox',{id:current.id,recipient:select.value||null});
         list.replaceChildren(...rows.map(m=>{
           const row=messageRow(m);
-          row.append(btn('查看 WP',()=>{filter=null;selected=m.wp;render();$('mwBody').querySelector('.mw-detail')?.scrollIntoView({block:'nearest'});}),
+          row.append(btn('查看 WP',()=>{filter=null;selected=m.wp;page='plan';render();$('mwBody').querySelector('.mw-detail')?.scrollIntoView({block:'nearest'});}),
             btn('打开对话',()=>openChat(m.recipient,m.sender)));
           return row;
         }));
@@ -408,29 +435,165 @@
     else area.append(make('section','选择一个 WP，查看范围、验收标准、交接和历史。','muted'));
     return area;
   }
-  function render() {
-    const body=$('mwBody');
-    if(!current){body.replaceChildren(make('h1','项目集空间'),make('p','项目集可包含多个 Agent 团队，每个团队可登记多位项目管理会话与工作会话。'),btn('新建项目集空间',createSpace));return;}
+  function requirements() {
+    const box=make('section');
     const head=make('div','','bar');
-    head.append(make('h1',current.name),make('span','本机记录 · 人工确认','badge'));
-    const intro=make('section');
-    const root=make('div','','mw-root');
-    const rootBar=make('div','','bar');
-    rootBar.append(make('h2','项目集根目录'),current.root?
-      btn('查看 / 编辑 AGENTS.md',()=>run(openAgents)):
-      btn('绑定根目录',()=>fields('绑定现有项目集根目录',[['root','选择一个本机根目录','root']],data=>update('mwSetRoot',data))));
-    root.append(rootBar,make('p',current.root||'此项目集尚未绑定本机根目录；任务和历史已保留。','content muted'));
-    if(current.root)root.append(make('p','Master、Worker 从这里找到项目集规则；具体实施仍按任务指定的仓库或工作树。','muted'));
-    intro.append(root);
+    head.append(make('h2','需求与交付'),btn('＋ 发布需求',()=>fields('发布项目集需求',[
+      ['title','需求标题'],['body','需求、范围及验收目标','markdown']
+    ],data=>update('mwPublish',data),{submitLabel:'发布'})));
+    box.append(head);
+    if(!current.requirements.length)box.append(make('p','先发布需求，再委派管理会话拆解；审核方案后才生成 WBS 与 WP。','muted'));
+    const states={published:'待委派拆解',delegated:'待提交拆解',review:'待确认方案',planned:'已生成 WBS / WP'};
+    for(const r of current.requirements){
+      const row=make('article','','mw-demand');
+      const title=make('div','','bar');
+      title.append(make('h3',r.title),make('span',states[r.state],'badge'));row.append(title);
+      const details=make('details');
+      details.append(make('summary','查看需求正文'),make('p',r.body,'content'));
+      row.append(details);
+      if(r.planner)row.append(make('p','拆解会话：'+session(r.planner)?.name,'muted'));
+      const actions=make('div','','actions');
+      const data={requirement:r.id,revision:r.revision};
+      if(['published','delegated'].includes(r.state)){
+        if(managers().length)actions.append(btn(r.planner?'更换拆解会话':'委派拆解',()=>fields('委派需求拆解',[
+          ['planner','项目管理会话',pickManager(managers())]
+        ],form=>update('mwDelegatePlan',{...form,...data}))));
+        else actions.append(btn('登记或邀请管理会话',()=>{page='team';render();}));
+      }
+      if(r.state==='delegated')actions.append(
+        btn('复制需求拆解指令',()=>run(async()=>{
+          await call('mwCopyBrief',{id:current.id,requirements:r.title+'\n'+r.body});
+          notify('已复制拆解指令，未启动外部会话。');
+        })),
+        btn('人工回填拆解',()=>fields('回填拆解方案',[['text','WBS / WP JSON','long']],form=>update('mwManualPlan',{...data,...form})))
+      );
+      if(r.state==='review')actions.append(
+        btn('查看并确认方案',()=>run(async()=>{
+          const result=await call('mwRequirement',{id:current.id,requirement:r.id});
+          fields('确认拆解方案',[['text','WBS / WP JSON（只读）','readonly']],
+            ()=>update('mwReviewPlan',{...data,accept:true}),{values:{text:result.plan},submitLabel:'确认并生成 WBS / WP'});
+        })),
+        btn('退回重做',()=>fields('退回拆解方案',[],()=>update('mwReviewPlan',{...data,accept:false}),{submitLabel:'确认退回'}))
+      );
+      if(r.state==='planned')actions.append(btn('打开 WBS / WP',()=>{filter=null;page='plan';render();}));
+      row.append(actions);box.append(row);
+    }
+    return box;
+  }
+  function board() {
+    const container=make('section');
+    const head=make('div','','bar'),select=make('select');
+    select.setAttribute('aria-label','按会话筛选任务');
+    for(const [id,name] of [['','全部会话'],...choices(current.sessions)]){
+      const option=make('option',name);option.value=id;select.append(option);
+    }
+    select.value=filter??'';
+    select.onchange=()=>{filter=select.value||null;render();};
+    head.append(make('h2','任务看板'),select);container.append(head);
+    const columns=make('div','','mw-board');
+    const visible=current.wp.filter(w=>!filter||[w.owner,w.target,w.manager].includes(filter));
+    for(const [key,label] of Object.entries(state)){
+      const matches=visible.filter(w=>w.state===key);
+      const lane=make('div','','mw-board-lane');
+      lane.append(make('h3',label+' · '+matches.length));
+      if(!matches.length)lane.append(make('p','暂无 WP','muted'));
+      for(const w of matches){
+        const b=btn(w.title,()=>{selected=w.id;filter=null;page='plan';render();});
+        b.append(make('small',session(w.owner)?.name??'未分配'));
+        lane.append(b);
+      }
+      columns.append(lane);
+    }
+    container.append(columns,inbox());return container;
+  }
+  function indexTree(){
+    const tree=$('mwTree');
+    tree.replaceChildren();
+    if(!current)return;
+    const top=make('details','','mw-tree-root');top.open=true;
+    top.append(make('summary','本机项目索引'));
+    if(current.root){
+      const rule=btn('AGENTS.md',()=>run(()=>openAgents()));
+      rule.title=current.root+'/AGENTS.md';top.append(rule);
+    }
+    const groups=new Map();
+    const grouped=(parent,label,key)=>{
+      if(groups.has(key))return groups.get(key);
+      const group=make('details','','mw-tree-project');group.open=true;
+      group.append(make('summary',label));parent.append(group);groups.set(key,group);return group;
+    };
+    for(const path of [...current.directories].sort((a,b)=>a.localeCompare(b,'zh-CN'))){
+      const local=current.root&&(path===current.root||path.startsWith(current.root+'/'));
+      const parts=local?(path===current.root?['根目录项目']:path.slice(current.root.length+1).split('/')):[path.split('/').at(-1)||path];
+      let node=local?top:grouped(top,'外部项目','external');
+      let key='local';
+      for(const label of parts.slice(0,-1)){
+        key+='/'+label;node=grouped(node,label,key);
+      }
+      const row=make('details','','mw-tree-project');
+      row.append(make('summary',parts.at(-1)));
+      row.title=path;
+      row.append(btn('AGENTS.md',()=>run(()=>openAgents(path))));
+      node.append(row);
+    }
+    top.append(btn('编辑项目索引',()=>{page='index';render();}));
+    tree.append(top);
+  }
+  function showIndex() {
+    const box=make('section');
+    const title=make('div','','bar'),actions=make('div','','actions');
+    if(current.root)actions.append(btn('扫描根目录',()=>scanIndex(current.root)));
+    actions.append(btn('＋ 选择本机项目',()=>run(async()=>{
+      const path=await call('chooseWorkspace');
+      if(path)await update('mwIndex',{paths:[path]});
+    })));
+    title.append(make('h2','本机项目索引'),actions);
+    box.append(title,make('p',current.root??'尚未绑定项目集根目录。','content muted'));
+    if(!current.root)box.append(btn('绑定根目录',()=>fields('绑定项目集根目录',[['root','选择一个本机根目录','root']],data=>update('mwSetRoot',data))));
+    else box.append(btn('查看 / 编辑 AGENTS.md',()=>run(()=>openAgents())));
+    for(const path of current.directories){
+      const row=make('article','','mw-demand');row.append(make('p',path,'content'));
+      const buttons=make('div','','actions');
+      buttons.append(btn('扫描此索引目录',()=>scanIndex(path)),btn('规则文件',()=>run(()=>openAgents(path))),
+        btn('更换路径',()=>run(async()=>{
+          const next=await call('chooseWorkspace');if(next)await update('mwIndex',{old:path,paths:[next]});
+        })),btn('移出索引',()=>fields('从索引移除：'+path,[],()=>update('mwIndex',{old:path,paths:[]}),{submitLabel:'仅移除索引'})));
+      row.append(buttons);box.append(row);
+    }
     if(current.goal){
       const legacy=make('details');
       legacy.append(make('summary','查看创建时的历史需求'),make('p',current.goal,'content'));
-      intro.append(legacy);
+      box.append(legacy);
     }
-    intro.append(make('h2','关联的本机项目目录'),make('p',current.directories.join('\n')||'尚未关联目录','content muted'),
-      btn('添加项目目录',()=>run(async()=>{const path=await call('chooseWorkspace');if(path)await update('mwDirectory',{path});})));
-    body.replaceChildren(head,intro,graph(),inbox(),plan());
+    return box;
   }
+  function scanIndex(path){
+    return run(async()=>{
+      const result=await call('mwScan',{id:current.id,path});
+      const paths=result.paths.filter(dir=>!current.directories.includes(dir)).slice(0,100);
+      const note=result.truncated||result.paths.length>100?'扫描达到范围上限，可以再指定一级目录。':'仅检查浅层 Git 项目，不写入文件。';
+      if(!paths.length){notify('没有发现新的 Git 项目。'+note);return;}
+      fields('确认加入项目索引',[['paths',note,{paths}]],async data=>{
+        if(!data.paths.length)throw Error('请至少勾选一项。');
+        await update('mwIndex',data);
+      },{submitLabel:'加入索引'});
+    });
+  }
+  function render() {
+    const body=$('mwBody'),menu=$('mwMenu');
+    menu.replaceChildren();indexTree();
+    if(!current){body.replaceChildren(make('h1','项目集空间'),make('p','选择本机目录创建项目集，然后发布需求。'),btn('新建项目集空间',createSpace));return;}
+    const pages=[['requests','需求与交付',requirements],['board','任务看板',board],['plan','WBS / WP',plan],['team','Agent 团队',graph],['index','项目索引',showIndex]];
+    for(const [key,label] of pages){
+      const button=btn(label,()=>{page=key;filter=null;selected=null;render();});
+      if(key===page)button.setAttribute('aria-current','true');
+      menu.append(button);
+    }
+    const head=make('div','','bar');
+    head.append(make('h1',current.name),btn('刷新',()=>run(async()=>{current=await call('mwGet',current.id);render();})));
+    body.replaceChildren(head,pages.find(p=>p[0]===page)[2]());
+  }
+  $('mwSpaces').onchange=()=>run(async()=>{filter=null;selected=null;page='requests';current=await call('mwGet',$('mwSpaces').value);render();});
   $('mwNew').onclick=createSpace;
   $('mwClose').onclick=()=>ui.close();
   for (const [button,show] of [['openMw',true],['openDrill',false]]) $(button).onclick=()=>{

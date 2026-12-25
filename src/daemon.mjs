@@ -6,13 +6,13 @@ import { pathToFileURL } from 'node:url';
 import { openMw } from './mw.mjs';
 import { openStore, Fault, required } from './store.mjs';
 
-async function json(req) {
+async function json(req,limit=16_384) {
   if (req.headers['content-type']?.split(';')[0] !== 'application/json') throw new Fault(415,'要求 JSON');
   let text = '';
   req.setEncoding('utf8');
   for await (const chunk of req) {
     text += chunk;
-    if (Buffer.byteLength(text) > 16_384) throw new Fault(413,'请求过大');
+    if (Buffer.byteLength(text) > limit) throw new Fault(413,'请求过大');
   }
   let result;
   try { result = JSON.parse(text); } catch { throw new Fault(400,'无效 JSON'); }
@@ -35,7 +35,7 @@ export function createDaemon({ filename, credentials, now, leaseMs }) {
   const agents = new Set(entries.map(([name]) => name));
   const store = openStore(filename, { now, leaseMs });
   const mwTokens=new Map(mwEntries.map(([id,token])=>[token,id]));
-  const mw=mwTokens.size?openMw(filename):null;
+  const mw=openMw(filename);
   const server = createServer({ requestTimeout: 10_000 }, async (req,res) => {
     const reply = (status, body) => {
       res.writeHead(status, {'content-type':'application/json; charset=utf-8','cache-control':'no-store'});
@@ -47,10 +47,17 @@ export function createDaemon({ filename, credentials, now, leaseMs }) {
       const token = req.headers.authorization?.match(/^Bearer (\S+)$/)?.[1];
       const url = new URL(req.url,'http://127.0.0.1');
       if(url.pathname.startsWith('/mw/')){
-        const id=mwTokens.get(token);
+        if(url.pathname==='/mw/register' && req.method==='POST'){
+          if(!/^[A-Za-z0-9_-]{43}$/.test(token??''))throw new Fault(401,'需要一次性邀请');
+          return reply(201,mw.registerAgent(token,await json(req)));
+        }
+        const id=mwTokens.get(token)??mw.pairedSession(token);
         if(!id) throw new Fault(401,'无效的 M/W 会话凭据');
         const identity=mw.identity(id);
         if(url.pathname==='/mw/me' && req.method==='GET') return reply(200,identity);
+        if(url.pathname==='/mw/plan' && req.method==='POST') return reply(201,mw.submitPlan(identity.user,await json(req,256_000)));
+        if(url.pathname==='/mw/work' && req.method==='POST') return reply(200,mw.executeWp(identity.user,await json(req)));
+        if(url.pathname==='/mw/assign' && req.method==='POST') return reply(201,mw.assignFromPlan(identity.user,await json(req)));
         if(url.pathname==='/mw/inbox' && req.method==='GET'){
           const after=url.searchParams.get('after')??'0';
           if(!/^\d+$/.test(after))throw new Fault(400,'无效的消息游标');
