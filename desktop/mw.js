@@ -98,7 +98,11 @@
   function notify(message){$('mwStatus').hidden=!message;$('mwStatus').textContent=message;}
   async function run(fn) {if(busy)return;busy=true;notify('');try{await fn();}catch(e){notify(e.message);}finally{busy=false;}}
   const session=id=>current.sessions.find(s=>s.id===id);
-  const master=()=>current.sessions.find(s=>s.kind==='master');
+  const managers=()=>current.sessions.filter(s=>s.kind==='master');
+  const agentKey=agent=>agent.trim().normalize('NFKC').toLowerCase();
+  const sameTeam=(a,b)=>agentKey(a.agent)===agentKey(b.agent);
+  const choices=sessions=>sessions.map(s=>[s.id,s.name+' · '+s.agent]);
+  const pickManager=sessions=>sessions.length>1?[['','请选择管理会话'],...choices(sessions)]:choices(sessions);
   const agentsDialog=$('agentsDialog'),agentsText=$('agentsText'),agentsSave=$('agentsSave');
   let agentsFile;
   function agentsStatus(message) {
@@ -161,7 +165,7 @@
       }else if(options==='root'){
         control=make('input');control.readOnly=true;control.placeholder='尚未选择根目录';
       }else{control=make('input');control.maxLength=120;}
-      control.name=name;control.required=!Array.isArray(options);
+      control.name=name;control.required=!Array.isArray(options)||options[0]?.[1]==='请选择管理会话';
       field.append(control);
       if(options==='root')field.append(btn('选择根目录…',async()=>{
         try{const path=await call('mwChooseRoot');if(path)control.value=path;}
@@ -190,7 +194,7 @@
     render();
   }
   function createSpace() {
-    fields('新建项目集空间',[['name','项目集名称'],['root','项目集根目录（本机必选）','root'],['goal','需求与目标','long'],['master','Master 主会话名'],['agent','Master 所用 Agent（如 Codex）']],async data=>{
+    fields('新建项目集空间',[['name','项目集名称'],['root','项目集根目录（本机必选）','root'],['goal','需求与目标','long'],['master','首个项目管理会话名'],['agent','所在 Agent（如 Codex）']],async data=>{
       current=await call('mwCreate',data);filter=null;selected=null;await refresh();
     });
   }
@@ -204,14 +208,20 @@
   function graph() {
     const box=make('section','','mw-topology');
     const head=make('div','','bar');
-    head.append(make('h2','Master / Worker 拓扑'),btn('＋ 登记 Worker',()=>fields('登记 Worker 工作会话',[
-      ['name','工作会话名'],['agent','所用 Agent（如 豆包工作、WorkBuddy、Codex）']
-    ],data=>update('mwWorker',data))));
+    const register=kind=>{
+      const isManager=kind==='master',name=isManager?'项目管理':'工作';
+      fields('登记'+name+'会话',[
+        ['name',name+'会话名'],['agent','所在 Agent（与同组会话使用同一名称）']
+      ],data=>update(isManager?'mwManager':'mwWorker',data));
+    };
+    const controls=make('div','','actions');
+    controls.append(btn('＋ 登记项目管理会话',()=>register('master')),btn('＋ 登记 Worker',()=>register('worker')));
+    head.append(make('h2','Agent 团队 · Master / Worker 拓扑'),controls);
     box.append(head);
     const card=s=>{
       const count=current.wp.filter(w=>w.owner===s.id && w.state!=='done').length;
       const pending=current.wp.filter(w=>w.target===s.id && w.state==='handoff').length;
-      const b=btn((s.kind==='master'?'Master · ':'Worker · ')+s.name,()=>{
+      const b=btn((s.kind==='master'?'项目管理 · ':'Worker · ')+s.name,()=>{
         filter=filter===s.id?null:s.id;selected=null;render();
       });
       b.className='mw-session';
@@ -223,16 +233,36 @@
       actions.append(btn('复制会话 ID',()=>run(async()=>{
         await call('mwCopyMessage',s.id);notify('已复制会话 ID（不是凭据）。');
       })));
-      if(s.kind==='worker')actions.append(btn('与 Master 对话',()=>openChat(s.id,master().id)));
+      const teamManagers=managers().filter(m=>sameTeam(s,m));
+      if(s.kind==='worker' && teamManagers.length)actions.append(btn('与本 Agent 管理者对话',()=>{
+        if(teamManagers.length===1)openChat(s.id,teamManagers[0].id);
+        else fields('选择管理会话',[['manager','管理会话',pickManager(teamManagers)]],async data=>{
+          ui.close();openChat(s.id,data.manager);
+        });
+      }));
       node.append(b,actions);
       return node;
     };
-    const primary=make('div','','mw-master');primary.append(card(master()));box.append(primary);
-    box.append(make('p','↓  Master 派发与协调 · Worker 可交给其他已登记会话  ↓','mw-flow'));
-    const workers=make('div','','mw-workers');
-    workers.append(...current.sessions.filter(s=>s.kind==='worker').map(card));
-    if(!workers.children.length) workers.append(make('p','暂无 Worker。Master 也可以自己执行 WP。','muted'));
-    box.append(workers);
+    const teams=new Map();
+    for(const s of current.sessions){
+      const key=agentKey(s.agent);
+      if(!teams.has(key))teams.set(key,[]);
+      teams.get(key).push(s);
+    }
+    for(const members of teams.values()){
+      const team=make('div','','mw-team');
+      const leads=members.filter(s=>s.kind==='master'),workers=members.filter(s=>s.kind==='worker');
+      team.append(make('h3',members[0].agent),make('p','项目管理会话','muted'));
+      const primary=make('div','','mw-master');
+      primary.append(...leads.map(card));
+      if(!leads.length)primary.append(make('p','本 Agent 尚未登记项目管理会话。','muted'));
+      team.append(primary,make('p','↓  分工、协调与进度反馈','mw-flow'),make('p','工作会话','muted'));
+      const lane=make('div','','mw-workers');
+      lane.append(...workers.map(card));
+      if(!workers.length)lane.append(make('p','暂无 Worker，项目管理会话也可执行 WP。','muted'));
+      team.append(lane);
+      box.append(team);
+    }
     const handoffs=current.wp.filter(w=>w.state==='handoff');
     if(handoffs.length){
       const links=make('div','','actions mw-handoffs');
@@ -247,14 +277,19 @@
   }
   function inbox() {
     const box=make('details','','mw-inbox');
-    box.append(make('summary','Master 进度收件箱'));
+    box.append(make('summary','项目管理 · 进度收件箱'));
+    const select=make('select');
+    select.setAttribute('aria-label','筛选收件会话');
+    for(const [id,name] of [['','所有管理会话'],...choices(managers())]){
+      const option=make('option',name);option.value=id;select.append(option);
+    }
     const list=make('ol');
-    box.append(list);
-    box.ontoggle=async()=>{
+    box.append(select,list);
+    const load=async()=>{
       if(!box.open)return;
       list.replaceChildren(make('li','正在读取……','muted'));
       try{
-        const rows=await call('mwInbox',{id:current.id});
+        const rows=await call('mwInbox',{id:current.id,recipient:select.value||null});
         list.replaceChildren(...rows.map(m=>{
           const row=messageRow(m);
           row.append(btn('查看 WP',()=>{filter=null;selected=m.wp;render();$('mwBody').querySelector('.mw-detail')?.scrollIntoView({block:'nearest'});}),
@@ -264,26 +299,30 @@
         if(!rows.length)list.append(make('li','暂无 Worker 上报。','muted'));
       }catch(e){list.replaceChildren(make('li',e.message));}
     };
+    box.ontoggle=select.onchange=load;
     return box;
   }
   function taskDetail(w) {
     const box=make('section','','mw-detail');box.append(make('h2',w.title+' · '+state[w.state]));
-    const from=session(w.owner),to=session(w.target);
-    box.append(make('p','执行归属：'+(from?.name||'未分配')+(to?' → '+to.name+'（待确认）':''),'muted'),
+    const from=session(w.owner),to=session(w.target),lead=session(w.manager);
+    box.append(make('p','执行归属：'+(from?.name||'未分配')+(to?' → '+to.name+'（待确认）':'')+' · WP 负责人：'+(lead?.name??'未派发'),'muted'),
       make('p','工作范围：'+w.scope,'content'),make('p','验收标准：'+w.criteria,'content'));
     const actions=make('div','','actions');
     const options=current.sessions.map(s=>[s.id,s.name+' · '+s.agent]);
-    if(w.state==='planned') actions.append(btn('派发 WP',()=>fields('Master 派发 WP',[
-      ['target','执行会话（可选 Master 自己）',options]
-    ],data=>move(w,master().id,'assign',data.target))));
+    if(w.state==='planned') actions.append(btn('派发 WP',()=>fields('由项目管理会话派发 WP',[
+      ['manager','派发 / 验收负责人',pickManager(managers())],
+      ['target','执行会话（可选管理会话自己）',options]
+    ],data=>move(w,data.manager,'assign',data.target))));
     if(w.state==='active') {
-      if(from.kind==='worker')actions.append(btn('向 Master 上报',()=>fields('上报阶段进度 · '+from.name,[
+      const recipients=managers().filter(m=>m.id===w.manager || sameTeam(m,from));
+      if(from.kind==='worker' && recipients.length)actions.append(btn('向管理会话上报',()=>fields('上报阶段进度 · '+from.name,[
+        ['recipient','收件管理会话',pickManager(recipients)],
         ['phase','上报类型',[['进展','进展'],['阻塞','阻塞'],['里程碑','里程碑']]],
         ['body','本轮已完成、下一步、风险或证据','long']
       ],async data=>{
-        await call('mwMessage',{id:current.id,wp:w.id,revision:w.revision,sender:from.id,recipient:master().id,...data});
+        await call('mwMessage',{id:current.id,wp:w.id,revision:w.revision,sender:from.id,...data});
         render();
-        notify('上报已保存：Master 进度收件箱可见；已接入的 Master 可主动读取。');
+        notify('上报已保存：对应管理会话可读取。');
       })));
       const receivers=options.filter(([id])=>id!==w.owner);
       if(receivers.length) actions.append(btn('交给其他会话',()=>fields(from.name+' 发起交接',[
@@ -297,14 +336,14 @@
       actions.append(btn('登记接手',()=>run(()=>move(w,w.target,'accept'))),
         btn('登记退回',()=>fields(to.name+' 退回交接',[['note','退回原因','long']],data=>move(w,w.target,'return',null,data.note))));
     }
-    if(w.state==='review') for(const [action,label] of [['approve','登记验收通过'],['rework','登记退回整改']])
-      actions.append(btn(label,()=>fields('由操作者记录 Master 验收结论',[['note','核对结论与依据','long']],data=>move(w,master().id,action,null,data.note))));
+    if(w.state==='review' && lead) for(const [action,label] of [['approve','登记验收通过'],['rework','登记退回整改']])
+      actions.append(btn(label,()=>fields('记录验收结论 · '+lead.name,[['note','核对结论与依据','long']],data=>move(w,lead.id,action,null,data.note))));
     if(['active','handoff'].includes(w.state)) actions.append(btn(w.target?'复制交接卡':'复制任务卡',()=>run(async()=>{
       await call('mwCopyTask',{id:current.id,wp:w.id,revision:w.revision});
       notify('已复制，请核对内容后发给对应会话。Hub 未自动发送。');
     })));
-    if(w.state==='review' && w.owner===master().id)
-      box.append(make('p','这是 Master 自办的 WP；此处仅登记 Master 自验，不代表独立验收。','muted'));
+    if(w.state==='review' && w.owner===w.manager)
+      box.append(make('p','这是管理会话自办的 WP；此处仅登记自验，不代表独立验收。','muted'));
     box.append(actions);
     const progress=make('ol');
     box.append(make('h2','阶段进度'),progress);
@@ -338,7 +377,7 @@
     if(current.wbs.length)controls.append(btn('＋ WP',()=>fields('新建工作包',[['wbs','所属 WBS',current.wbs.map(w=>[w.id,w.title])],
       ['title','WP 标题'],['scope','工作范围','long'],['criteria','验收标准','long']],data=>update('mwWp',data))));
     box.append(controls);
-    const wpNodes=current.wp.filter(w=>!filter||w.owner===filter||w.target===filter);
+    const wpNodes=current.wp.filter(w=>!filter||w.owner===filter||w.target===filter||w.manager===filter);
     const seen=new Set();
     function branch(parent){
       const list=make('ul','','mw-tree');
@@ -364,7 +403,7 @@
   }
   function render() {
     const body=$('mwBody');
-    if(!current){body.replaceChildren(make('h1','项目集空间'),make('p','一个项目集只有一位 Master；Master 和 Worker 均可执行 WP。'),btn('新建项目集空间',createSpace));return;}
+    if(!current){body.replaceChildren(make('h1','项目集空间'),make('p','项目集可包含多个 Agent 团队，每个团队可登记多位项目管理会话与工作会话。'),btn('新建项目集空间',createSpace));return;}
     const head=make('div','','bar');
     head.append(make('h1',current.name),make('span','本机记录 · 人工确认','badge'));
     const intro=make('section');intro.append(make('p',current.goal,'content'));

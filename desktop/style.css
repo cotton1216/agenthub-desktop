@@ -40,3 +40,10 @@ dialog footer{padding:12px 20px;text-align:right;border-top:1px solid var(--line
 #mwForm input[name=root]{margin-bottom:6px}
 #agentsDialog textarea{font-family:ui-monospace,monospace;min-height:150px}
 #agentsSave{background:var(--blue);color:white;margin-left:8px}
+.mw-team{margin-top:12px;border:1px solid var(--line);border-radius:9px;padding:12px}
+.mw-team h3{margin:0 0 8px;font-size:15px}
+.mw-team .mw-master{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:8px;padding:0}
+.mw-team .mw-master button{min-width:0}
+.mw-team .mw-master .mw-session{background:#e9efff}
+.mw-team .mw-flow{text-align:left;padding:8px 0 0}
+.mw-inbox select{margin-top:10px;max-width:100%;font:inherit}

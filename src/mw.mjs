@@ -16,7 +16,7 @@ export function openMw(filename) {
       id TEXT PRIMARY KEY,space TEXT NOT NULL REFERENCES mw_space(id),kind TEXT NOT NULL CHECK(kind IN ('master','worker')),
       name TEXT NOT NULL,agent TEXT NOT NULL,UNIQUE(space,name)
     );
-    CREATE UNIQUE INDEX IF NOT EXISTS mw_one_master ON mw_session(space) WHERE kind='master';
+    DROP INDEX IF EXISTS mw_one_master;
     CREATE TABLE IF NOT EXISTS mw_directory(space TEXT NOT NULL REFERENCES mw_space(id),path TEXT NOT NULL,PRIMARY KEY(space,path));
     CREATE TABLE IF NOT EXISTS mw_wbs(
       id TEXT PRIMARY KEY,space TEXT NOT NULL REFERENCES mw_space(id),parent TEXT REFERENCES mw_wbs(id),title TEXT NOT NULL
@@ -39,6 +39,7 @@ export function openMw(filename) {
       seq INTEGER PRIMARY KEY,wp TEXT NOT NULL REFERENCES mw_wp(id),action TEXT NOT NULL,actor TEXT NOT NULL REFERENCES mw_session(id),
       target TEXT REFERENCES mw_session(id),note TEXT NOT NULL,at INTEGER NOT NULL
     );
+    CREATE INDEX IF NOT EXISTS mw_event_wp_action ON mw_event(wp,action,seq);
   `);
   const one=(sql,...args)=>db.prepare(sql).get(...args);
   const all=(sql,...args)=>db.prepare(sql).all(...args);
@@ -64,11 +65,23 @@ export function openMw(filename) {
     write('INSERT INTO mw_wp(id,space,wbs,title,scope,criteria) VALUES (?,?,?,?,?,?)',randomUUID(),id,wbs,
       required(entry?.title,'WP 标题'),required(entry?.scope,'工作范围',3000),required(entry?.criteria,'验收标准',3000));
   };
+  // 派发事件就是 WP 的管理归属；既有任务无需重写数据。
+  const selectWp=`SELECT w.*,(SELECT actor FROM mw_event WHERE wp=w.id AND action='assign' ORDER BY seq LIMIT 1) AS manager FROM mw_wp w`;
+  const agentKey=agent=>agent.trim().normalize('NFKC').toLowerCase();
+  const sameAgent=(a,b)=>agentKey(a.agent)===agentKey(b.agent);
+  function register(id,kind,name,agent) {
+    name=required(name,kind==='master'?'管理会话名称':'工作会话名称');
+    agent=required(agent,'Agent',60);
+    if(one('SELECT id FROM mw_session WHERE space=? AND name=?',id,name))throw new Fault(409,'当前项目集已存在同名会话');
+    const existing=all('SELECT DISTINCT agent FROM mw_session WHERE space=? ORDER BY rowid',id)
+      .find(item=>sameAgent(item,{agent}));
+    write('INSERT INTO mw_session VALUES (?,?,?,?,?)',randomUUID(),id,kind,name,existing?.agent??agent);
+  }
   function snapshot(id) {
     return {...space(id),directories:all('SELECT path FROM mw_directory WHERE space=? ORDER BY rowid',id).map(r=>r.path),
       sessions:all("SELECT * FROM mw_session WHERE space=? ORDER BY kind,rowid",id),
       wbs:all('SELECT * FROM mw_wbs WHERE space=? ORDER BY rowid',id),
-      wp:all('SELECT * FROM mw_wp WHERE space=? ORDER BY rowid',id),
+      wp:all(selectWp+' WHERE w.space=? ORDER BY w.rowid',id),
       events:all('SELECT e.* FROM mw_event e JOIN mw_wp w ON w.id=e.wp WHERE w.space=? ORDER BY e.seq DESC',id)};
   }
   const deny=()=>new Fault(409,'当前角色或状态不允许此操作，请刷新核对');
@@ -81,18 +94,17 @@ export function openMw(filename) {
         const id=randomUUID();
         write('INSERT INTO mw_space VALUES (?,?,?)',id,required(data?.name,'项目集名称'),required(data?.goal,'项目集目标',2000));
         bindRoot(id,data?.root);
-        write("INSERT INTO mw_session VALUES (?,?,'master',?,?)",randomUUID(),id,required(data?.master,'主会话名称'),required(data?.agent,'主 Agent',60));
+        register(id,'master',data?.master,data?.agent);
         return snapshot(id);
       });
     },
     root(data) {return tx(()=>{bindRoot(data?.id,data?.root);return snapshot(data.id);});},
     directory(id,path) {space(id);write('INSERT OR IGNORE INTO mw_directory VALUES (?,?)',id,path);return snapshot(id);},
+    manager(data) {
+      return tx(()=>{const {id}=space(data?.id);register(id,'master',data.name,data.agent);return snapshot(id);});
+    },
     worker(data) {
-      const {id}=space(data?.id);
-      const name=required(data?.name,'工作会话名称');
-      if(one('SELECT id FROM mw_session WHERE space=? AND name=?',id,name)) throw new Fault(409,'当前项目集已存在同名会话');
-      write("INSERT INTO mw_session VALUES (?,?,'worker',?,?)",randomUUID(),id,name,required(data?.agent,'Agent',60));
-      return snapshot(id);
+      return tx(()=>{const {id}=space(data?.id);register(id,'worker',data.name,data.agent);return snapshot(id);});
     },
     wbs(data) {const {id}=space(data?.id);addWbs(id,data.parent,data.title);return snapshot(id);},
     wp(data) {const {id}=space(data?.id);addWp(id,data.wbs,data);return snapshot(id);},
@@ -124,7 +136,8 @@ export function openMw(filename) {
       return {user,project:{id:item.id,name:item.name,root:item.root,agentsPath:item.root?join(item.root,'AGENTS.md'):null},
         peers:all("SELECT id,name,agent,kind FROM mw_session WHERE space=? AND id<>? AND (kind='master' OR ?='master') ORDER BY rowid",
           user.space,user.id,user.kind),
-        wp:all('SELECT * FROM mw_wp WHERE space=? AND (owner=? OR target=?) ORDER BY rowid',user.space,user.id,user.id)};
+        wp:all(`SELECT * FROM (${selectWp} WHERE w.space=?) WHERE owner=? OR target=? OR manager=?`,
+          user.space,user.id,user.id,user.id)};
     },
     mailbox({space:id,id:actor},after) {
       if(!Number.isSafeInteger(after) || after<0) throw new Fault(400,'无效的消息游标');
@@ -149,7 +162,9 @@ export function openMw(filename) {
     },
     inbox(data) {
       const {id}=space(data?.id);
-      return all('SELECT * FROM mw_message WHERE space=? AND phase IS NOT NULL ORDER BY seq DESC LIMIT 30',id);
+      const recipient=data.recipient??null;
+      if(recipient && !one("SELECT id FROM mw_session WHERE space=? AND id=? AND kind='master'",id,recipient)) throw missing();
+      return all('SELECT * FROM mw_message WHERE space=? AND phase IS NOT NULL AND (? IS NULL OR recipient=?) ORDER BY seq DESC LIMIT 30',id,recipient,recipient);
     },
     progress(data) {
       const {id}=space(data?.id);
@@ -166,11 +181,12 @@ export function openMw(filename) {
         if(a===b) throw deny();
         const wp=data.wp??null,phase=data.phase??null;
         if(wp!==null){
-          const task=one('SELECT * FROM mw_wp WHERE id=? AND space=?',wp,id);
+          const task=one(selectWp+' WHERE w.id=? AND w.space=?',wp,id);
           if(!task) throw missing();
           if(!['进展','阻塞','里程碑'].includes(phase)) throw new Fault(400,'请选择有效的上报类型');
           if(sender?.kind!=='worker' || recipient?.kind!=='master' ||
-             task.owner!==a || task.state!=='active' || task.revision!==data.revision) throw deny();
+             task.owner!==a || task.state!=='active' || task.revision!==data.revision ||
+             (task.manager!==b && !sameAgent(sender,recipient))) throw deny();
         }else if(phase!==null) throw deny();
         write('INSERT INTO mw_message(space,sender,recipient,wp,phase,body,at) VALUES (?,?,?,?,?,?,?)',
           id,a,b,wp,phase,required(data.body,'消息内容',3000),Date.now());
@@ -180,7 +196,7 @@ export function openMw(filename) {
     move(data) {
       return tx(()=>{
         const {id}=space(data?.id);
-        const task=one('SELECT * FROM mw_wp WHERE id=? AND space=?',data.wp??null,id);
+        const task=one(selectWp+' WHERE w.id=? AND w.space=?',data.wp??null,id);
         const actor=one('SELECT * FROM mw_session WHERE id=? AND space=?',data.actor??null,id);
         if(!task || !actor) throw missing();
         if(task.revision!==data.revision) throw deny();
@@ -213,7 +229,7 @@ export function openMw(filename) {
             note=required(data.note,'交付说明及证据',3000);state='review';break;
           case 'approve':
           case 'rework':
-            if(state!=='review' || !isMaster) throw deny();
+            if(state!=='review' || !isMaster || task.manager!==actor.id) throw deny();
             note=required(data.note,'验收结论',2000);
             state=data.action==='approve'?'done':'active';break;
           default:throw deny();

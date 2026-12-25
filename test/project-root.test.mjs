@@ -39,11 +39,20 @@ test('旧项目集保留原 ID，无须迁移原目录；可后补绑定唯一�
   const filename=join(home,'old.sqlite');
   try{
     const seed=new DatabaseSync(filename);
-    seed.exec("CREATE TABLE mw_space(id TEXT PRIMARY KEY,name TEXT NOT NULL,goal TEXT NOT NULL); INSERT INTO mw_space VALUES ('old','历史项目集','原目标')");
+    seed.exec(`
+      CREATE TABLE mw_space(id TEXT PRIMARY KEY,name TEXT NOT NULL,goal TEXT NOT NULL);
+      INSERT INTO mw_space VALUES ('old','历史项目集','原目标');
+      CREATE TABLE mw_session(id TEXT PRIMARY KEY, space TEXT NOT NULL,kind TEXT NOT NULL,name TEXT NOT NULL,agent TEXT NOT NULL);
+      CREATE UNIQUE INDEX mw_one_master ON mw_session(space) WHERE kind='master';
+      INSERT INTO mw_session VALUES ('m','old','master','旧管理者','Codex');
+    `);
     seed.close();
     const db=openMw(filename);
     try{
       assert.equal(db.get('old').root,null);
+      const added=db.manager({id:'old',name:'新管理者',agent:'codex'});
+      assert.deepEqual(added.sessions.map(s=>[s.name,s.agent]),[['旧管理者','Codex'],['新管理者','Codex']]);
+      assert.equal(added.sessions[0].id,'m');
       const root=mkdirSync(join(home,'workspace'),{recursive:true});
       const bound=db.root({id:'old',root});
       assert.equal(bound.id,'old');

@@ -27,7 +27,10 @@ test('项目集拆解、Master 自办、跨空间隔离与 Worker 接续持久�
     db.directory(id,'/demo/api');
     const w1=db.worker({id,name:'实现',agent:'豆包工作'}).sessions[1];
     const w2=db.worker({id,name:'接续',agent:'WorkBuddy'}).sessions[2];
-    assert.equal(db.get(id).sessions.filter(s=>s.kind==='master').length,1);
+    const second=db.manager({id,name:'另一位 Codex 管理者',agent:'codex'}).sessions.find(s=>s.name==='另一位 Codex 管理者');
+    const doubao=db.manager({id,name:'豆包管理者',agent:'豆包工作'}).sessions.find(s=>s.name==='豆包管理者');
+    assert.equal(second.agent,'Codex');
+    assert.equal(db.get(id).sessions.filter(s=>s.kind==='master').length,3);
     const wp={title:'实现 WP',scope:'只处理样例',criteria:'结果可复查'};
     const importPlan=wbs=>db.importPlan({id,text:JSON.stringify({wbs})});
     assert.throws(()=>importPlan([{title:'有效节点',wp:[wp]},{title:'无效节点',wp:{}}]),/必须是数组/);
@@ -43,7 +46,13 @@ test('项目集拆解、Master 自办、跨空间隔离与 Worker 接续持久�
     assert.throws(()=>move(w1,'assign',{target:w1.id}),/不允许/);
     assert.throws(()=>move(master,'assign',{target:foreign.sessions[0].id}),/不在当前项目集/);
     assert.equal(move(master,'assign',{target:master.id},self).owner,master.id);
-    assert.equal(move(master,'assign',{target:w1.id}).owner,w1.id);
+    const assigned=move(master,'assign',{target:w1.id});
+    assert.equal(assigned.owner,w1.id);
+    assert.equal(assigned.manager,master.id);
+    assert.equal(db.identity(master.id).wp.some(w=>w.id===task.id),true);
+    db.sessionMessage(db.identity(w1.id),{to:doubao.id,wp:task.id,phase:'进展',revision:1,body:'本组进度'});
+    assert.throws(()=>db.sessionMessage(db.identity(w1.id),{to:second.id,wp:task.id,phase:'进展',revision:1,body:'误投'}),/不允许/);
+    assert.deepEqual(db.inbox({id,recipient:doubao.id}).map(m=>m.body),['本组进度']);
     db.sessionMessage(db.identity(w1.id),{to:master.id,wp:task.id,phase:'进展',revision:1,body:'第一阶段证据'});
     db.sessionMessage(db.identity(master.id),{to:w1.id,body:'Master 确认'});
     assert.throws(()=>db.sessionMessage(db.identity(foreign.sessions[0].id),{to:w1.id,body:'跨空间'}),/不在当前项目集/);
@@ -58,6 +67,7 @@ test('项目集拆解、Master 自办、跨空间隔离与 Worker 接续持久�
     assert.throws(()=>move(w1,'submit',{note:'旧人提交'}),/不允许/);
     assert.equal(move(w2,'submit',{note:'交付 B'}).state,'review');
     assert.throws(()=>move(w2,'approve',{note:'自验'}),/不允许/);
+    assert.throws(()=>move(second,'approve',{note:'其他管理者代验'}),/不允许/);
     assert.equal(move(master,'approve',{note:'证据通过'}).state,'done');
     db.close();db=openMw(filename);
     const after=db.get(id);

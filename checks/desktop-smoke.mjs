@@ -95,14 +95,21 @@ try {
     await mwButton('＋ 登记 Worker');
     await mwFill({name,agent});
   }
-  assert.equal(await run("document.querySelectorAll('.mw-session').length"),3);
+  for(const [name,agent] of [['Codex 协管','Codex'],['豆包主会话','豆包工作']]){
+    await mwButton('＋ 登记项目管理会话');
+    await mwFill({name,agent});
+  }
+  assert.equal(await run("document.querySelectorAll('.mw-session').length"),5);
+  assert.equal(await run("document.querySelectorAll('.mw-team').length"),3);
+  assert.equal(await run("document.querySelector('.mw-team .mw-master').querySelectorAll('.mw-session').length"),2);
   await mwButton('导入 WBS / WP');
   await mwFill({text:JSON.stringify({wbs:[{title:'阶段',wp:[{title:'样例 WP',scope:'整理虚构记录',criteria:'逐项核对'}]}]})});
   await mwButton('样例 WP · 待派发');
   const [space]= (await run('window.agentHub.mwList()')).data;
-  const [master,w1,w2]= (await run(`window.agentHub.mwGet(${JSON.stringify(space.id)})`)).data.sessions;
+  const sessions=(await run(`window.agentHub.mwGet(${JSON.stringify(space.id)})`)).data.sessions;
+  const [master,w1,w2]=['计划主会话','实现会话','接续会话'].map(name=>sessions.find(s=>s.name===name));
   await mwButton('派发 WP');
-  await mwFill({target:w1.id});
+  await mwFill({manager:master.id,target:w1.id});
   assert.match(await mwText(),/执行归属：实现会话/);
   const key=()=>randomBytes(32).toString('base64url');
   const masterKey=key(),workerKey=key(),otherKey=key();
@@ -122,8 +129,8 @@ try {
   assert.equal(project.root,root);
   assert.equal(project.agentsPath,agentsPath);
   assert.equal(assigned.title,'样例 WP');
-  await mwButton('向 Master 上报');
-  await mwFill({phase:'进展',body:'第一轮：已核对样例 A'});
+  await mwButton('向管理会话上报');
+  await mwFill({recipient:master.id,phase:'进展',body:'第一轮：已核对样例 A'});
   assert.match((await request('/mw/inbox',masterKey))[0].body,/核对样例 A/);
   await request('/mw/messages',otherKey,{to:master.id,wp:assigned.id,phase:'阻塞',revision:assigned.revision,body:'非归属上报'},409);
   await request('/mw/messages',workerKey,{to:w2.id,body:'越过 M/W 通道'},404);

@@ -80,6 +80,7 @@ else {
         clipboard.writeText([
           '# '+item.name+'｜'+wp.title, 'WP：'+wp.id,'接收会话：'+recipient.name+' · '+recipient.agent,
           wp.target?'类型：接手邀请，请先确认接手；复制不等于完成交接。':'类型：执行任务卡；请回传进展、结果和验收证据。',
+          ...(wp.manager?['WP 管理会话：'+item.sessions.find(s=>s.id===wp.manager)?.name]:[]),
           ...projectContext(item),'工作范围：'+wp.scope,'验收标准：'+wp.criteria,
           ...(note?['交接说明：'+note]:[])
         ].join('\n'));
@@ -88,7 +89,7 @@ else {
       mwMessages:data=>mw.messages(data), mwMessage:data=>mw.message(data), mwProgress:data=>mw.progress(data), mwInbox:data=>mw.inbox(data),
       mwCopyMessage:body=>{if(typeof body!=='string' || body.length>5000) throw new Fault(400,'无效的转发内容');clipboard.writeText(body);return true;},
       mwList:()=>mw.list(), mwGet:id=>mw.get(id), mwCreate:data=>mw.create(data),
-      mwWorker:data=>mw.worker(data), mwWbs:data=>mw.wbs(data), mwWp:data=>mw.wp(data),
+      mwManager:data=>mw.manager(data), mwWorker:data=>mw.worker(data), mwWbs:data=>mw.wbs(data), mwWp:data=>mw.wp(data),
       mwImport:data=>mw.importPlan(data), mwMove:data=>mw.move(data),
       mwDirectory:async data=>{
         if (!data?.path) throw new Fault(400,'请选择目录');
