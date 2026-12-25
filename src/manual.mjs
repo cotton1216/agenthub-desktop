@@ -3,6 +3,10 @@ import { randomUUID } from 'node:crypto';
 import { Fault, required } from './store.mjs';
 
 const next = new Map([
+  ['auto-start', ['ready','doubao_running','operator']],
+  ['auto-result', ['doubao_running','review_ready','doubao-cli']],
+  ['auto-failed', ['doubao_running','doubao_check','system']],
+  ['auto-reset', ['doubao_check','ready','operator']],
   ['forward-doubao', ['ready','await_doubao','operator']],
   ['doubao-result', ['await_doubao','review_ready','doubao']],
   ['forward-workbuddy', ['review_ready','await_workbuddy','operator']],
@@ -46,7 +50,7 @@ export function openManual(filename) {
       if (!rule) throw new Fault(400,'无效操作');
       const [previous, state, source] = rule;
       const comment = source === 'operator' ? null : required(summary,'结论',1800);
-      const proof = source === 'operator' ? null : required(evidence, '证据', 1800);
+      const proof = source === 'operator' ? null : required(evidence, '证据', action === 'auto-result' ? 16_000 : 1800);
       db.exec('BEGIN IMMEDIATE');
       try {
         const result = db.prepare('UPDATE manual_task SET state=?, revision=revision+1 WHERE id=? AND state=? AND revision=?')
@@ -59,11 +63,15 @@ export function openManual(filename) {
         return item;
       } catch (error) { db.exec('ROLLBACK'); throw error; }
     },
-    card(id) {
+    recover() {
+      for (const task of db.prepare("SELECT id,revision FROM manual_task WHERE state='doubao_running'").all())
+        this.transition({...task,action:'auto-failed',summary:'上次桌面进程未完成回填',evidence:'先核对豆包侧会话；中台不会自动重派。'});
+    },
+    card(id, manual = true) {
       const t = get(id);
       const review = ['review_ready','await_workbuddy'].includes(t.state);
       if (!review && !['ready','await_doubao'].includes(t.state)) throw new Fault(409,'当前阶段无需转发');
-      const output = t.history.findLast(e => e.action === 'doubao-result');
+      const output = t.history.findLast(e => ['doubao-result','auto-result'].includes(e.action));
       const feedback = t.history.findLast(e => e.action === 'return');
       return [
         '# AgentHub 任务卡｜' + (review ? 'WorkBuddy 独立验收' : '豆包工作执行'),
@@ -72,7 +80,7 @@ export function openManual(filename) {
           '', '请逐项核对验收标准；证据不足则退回，不推断通过。回传：通过/退回、结论、可核对的证据。'] :
           [...(feedback ? ['', '上轮退回原因：'+feedback.summary, '对应证据：'+feedback.evidence] : []),
           '', '请在任务范围内执行，回传：结论、可核对的证据、未完成事项（如有）。']),
-        '', '这是人工转发的任务卡；未经另行批准，不执行外部写入或变更共享分支。'
+        '', manual ? '这是人工转发的任务卡；未经另行批准，不执行外部写入或变更共享分支。' : '这是自动派发的纯文本演练任务。'
       ].join('\n');
     }
   };

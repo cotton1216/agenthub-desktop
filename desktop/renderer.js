@@ -1,9 +1,9 @@
 const el = id => document.getElementById(id);
 const api = window.agentHub;
-const stages = {ready:'待转发给豆包',await_doubao:'待回填豆包结果',review_ready:'待转发给 WorkBuddy',await_workbuddy:'待回填 WorkBuddy 验收',done:'已验收'};
-const actionNames = {'forward-doubao':'登记已人工转发给豆包', 'doubao-result':'人工回填豆包结果',
+const stages = {doubao_running:'豆包自动执行中',doubao_check:'豆包执行待核对',ready:'待转发给豆包',await_doubao:'待回填豆包结果',review_ready:'待转发给 WorkBuddy',await_workbuddy:'待回填 WorkBuddy 验收',done:'已验收'};
+const actionNames = {'auto-start':'启动豆包 CLI 新任务','auto-result':'自动回收豆包结果','auto-failed':'自动执行未完成','auto-reset':'人工确认恢复派发','forward-doubao':'登记已人工转发给豆包', 'doubao-result':'人工回填豆包结果',
   'forward-workbuddy':'登记已人工转发给 WorkBuddy', pass:'人工回填验收通过', return:'人工回填验收退回'};
-let item, busy = false;
+let item, preview, busy = false;
 const node = (tag,text) => {const n = document.createElement(tag);if(text)n.textContent=text;return n;};
 const button = (text,fn) => {const b=node('button',text);b.type='button';b.onclick=fn;return b;};
 const notice = text => {el('notice').textContent=text;el('notice').hidden=!text;};
@@ -20,6 +20,7 @@ async function renderList() {
   el('tasks').replaceChildren(...items.map(t=>{
     const b=button(t.title,()=>run(async()=>show(await value(api.get(t.id)))));
     b.append(node('small',stages[t.state]));
+    if (t.state==='doubao_running') b.dataset.running='';
     if (t.id===item?.id) b.setAttribute('aria-current','true');
     return b;
   }));
@@ -54,9 +55,21 @@ function renderStage(t) {
     const actions=node('div'); actions.className='actions';
     const copy=button('复制任务卡',()=>run(async()=>{await value(api.copyCard(t.id));notice('已复制。请手动粘贴到对应客户端。');}));
     copy.id='copy'; actions.append(copy);
+    if (t.state === 'ready') {
+      const auto = button('自动派发给豆包',()=>run(async()=>{
+        preview=await value(api.previewDoubao(t.id));
+        el('dispatchPrompt').textContent=preview.prompt;
+        el('dispatch').showModal();
+      }));
+      auto.id='autoDispatch';
+      actions.prepend(auto);
+    }
     if (forward) actions.append(button('登记已转发',()=>run(()=>transition(t,forward))));
     pane.append(actions);
   }
+  if (t.state === 'doubao_running') pane.append(node('p','正在等待豆包 CLI 回传。此时不会重复派发，也不会退出中台。'));
+  if (t.state === 'doubao_check') pane.append(node('p','请先确认豆包侧的上次任务已结束或未启动。确认后可重试或改用手动转发。'),
+    button('已核对，恢复派发',()=>run(()=>transition(t,'auto-reset'))));
   if (waiting) {
     const form=node('form');
     for (const [name,title] of [['summary','结论'],['evidence','可核对的证据']]) {
@@ -74,3 +87,18 @@ function renderStage(t) {
 el('new').onclick=()=>run(()=>show(null));
 el('create').onsubmit=event=>{event.preventDefault();const fields=Object.fromEntries(new FormData(event.currentTarget));run(async()=>show(await value(api.create(fields))));};
 run(async()=>{const [first]=await value(api.list());await show(first ? await value(api.get(first.id)) : null);});
+
+el('dispatchCancel').onclick=()=>el('dispatch').close();
+el('dispatchConfirm').onclick=()=>run(async()=>{
+  el('dispatch').close();
+  const {id,revision}=preview;
+  await show(await value(api.dispatchDoubao({id,revision})));
+});
+setInterval(()=>{
+  if (busy) return;
+  if (item?.state==='doubao_running') run(async()=>{
+    const updated=await value(api.get(item.id));
+    if(updated.revision!==item.revision) await show(updated);
+  });
+  else if (el('tasks').querySelector('[data-running]')) run(renderList);
+},900);

@@ -12,7 +12,7 @@ const app = spawn(electron,['--remote-debugging-port=0','.'],{
 });
 let ws;
 async function wait(check) {
-  for(let i=0;i<100;i++) {
+  for(let i=0;i<(process.argv.includes("--live-doubao") ? 1900 : 100);i++) {
     const value = await check();
     if(value) return value;
     await new Promise(r=>setTimeout(r,70));
@@ -71,6 +71,28 @@ try {
   await stage('已验收');
   assert.equal(await run("document.querySelectorAll('#history li').length"),4);
   console.log('桌面烟测通过：真实 Electron IPC、创建、转发登记、豆包回填、WorkBuddy 回填及历史');
+  if (process.argv.includes('--live-doubao')) {
+    await click('#new');
+    await wait(()=>run("!document.querySelector('#create').hidden"));
+    await input('#create [name=title]','AgentHub 虚构文本：自动派发验证');
+    await input('#create [name=scope]','仅处理虚构字符串 AGENTHUB_READY，不使用工具。');
+    await input('#create [name=criteria]','只回复 AGENTHUB_READY。');
+    await click('#create button');
+    await stage('待转发给豆包');
+    await click('#autoDispatch');
+    await wait(()=>run("document.querySelector('#dispatch').open"));
+    await click('#dispatchCancel');
+    assert.equal(await text(),'待转发给豆包');
+    await click('#autoDispatch');
+    await wait(()=>run("document.querySelector('#dispatch').open"));
+    await click('#dispatchConfirm');
+    await stage('豆包自动执行中');
+    await wait(async()=>['待转发给 WorkBuddy','豆包执行待核对'].includes(await text()));
+    assert.equal(await text(),'待转发给 WorkBuddy',await run("document.querySelector('#history').innerText"));
+    assert.match(await run("document.querySelector('#history').innerText"),/AGENTHUB_READY/);
+    console.log('真实豆包 CLI 验收通过：确认派发、新会话、结果回填、待独立验收');
+  }
+
 } finally {
   ws?.close();
   if (app.exitCode === null && app.signalCode === null) {
