@@ -12,3 +12,6 @@ dialog[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto}dialog::bac
 .dialog-content{padding:14px 20px;overflow:auto}.dialog-content pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f4f6fa;padding:10px}
 dialog footer{padding:12px 20px;text-align:right;border-top:1px solid var(--line)}
 #dispatchConfirm,#autoDispatch{background:var(--blue);color:white}
+
+.workspace-field{padding:10px 12px;margin:0 0 12px;border:1px solid var(--line);border-radius:7px}
+.workspace-field .actions{margin:5px 0 8px}.workspace-field p:last-child{margin-bottom:0}.workspace-actions{margin-top:0}

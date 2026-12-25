@@ -14,11 +14,18 @@
       <p id="notice" role="status" class="notice" hidden></p>
       <form id="create" hidden>
         <label>任务标题<input name="title" maxlength="120" required placeholder="例如：整理交接卡样例"></label>
+        <div class="workspace-field">
+          <strong>本机项目空间</strong>
+          <div class="actions"><button id="chooseWorkspace" type="button">选择项目目录</button><button id="clearWorkspace" type="button" hidden>改为独立演练</button></div>
+          <p id="newWorkspace" class="content" aria-live="polite">独立演练（不关联项目目录）</p>
+          <p class="muted">关联目录仅用于本机任务归档，不会作为自动执行目录或随任务卡发送。</p>
+        </div>
         <div class="columns"><label>任务范围<textarea name="scope" required maxlength="1800" rows="5"></textarea></label>
         <label>验收标准<textarea name="criteria" required maxlength="1800" rows="5"></textarea></label></div>
         <button type="submit">创建演练</button>
       </form>
       <section id="detail" hidden>
+        <section><div class="bar"><h2>本机项目空间</h2><div class="actions workspace-actions"><button type="button" id="changeWorkspace">更换目录</button><button type="button" id="detachWorkspace">改为独立演练</button></div></div><p id="taskWorkspace" class="content"></p></section>
         <div class="columns"><section><h2>任务范围</h2><p id="scope" class="content"></p></section><section><h2>验收标准</h2><p id="criteria" class="content"></p></section></div>
         <section id="current"></section><section><h2>流转记录</h2><ol id="history"></ol></section>
       </section>
@@ -28,6 +35,7 @@
   <header><strong id="dispatchTitle">确认自动派发给豆包</strong><button id="dispatchCancel" type="button">取消</button></header>
   <div class="dialog-content">
     <p>下方内容将通过已登录的豆包 CLI 发给豆包，并启动一个新会话。只允许纯文本演练；运行目录为 AgentHub 为本次任务创建的空目录，不使用真实项目目录。不要发送密钥、源码或其他敏感数据。</p>
+    <p class="content" id="dispatchWorkspace"></p>
     <pre id="dispatchPrompt" tabindex="0"></pre>
   </div>
   <footer><button id="dispatchConfirm" type="button">确认派发</button></footer>

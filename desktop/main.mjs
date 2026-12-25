@@ -1,5 +1,6 @@
-import { app, BrowserWindow, clipboard, ipcMain } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain } from 'electron';
 import { mkdirSync } from 'node:fs';
+import { realpath, stat } from 'node:fs/promises';
 import { dirname, resolve, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { openManual } from '../src/manual.mjs';
@@ -22,13 +23,29 @@ else {
     mkdirSync(home,{recursive:true,mode:0o700});
     store = openManual(join(home,'agenthub.sqlite'));
     store.recover();
+    const runRoot = join(home,'doubao-runs');
+    const workspacePath = async path => {
+      if (path == null) return null;
+      if (typeof path !== 'string' || !path || path !== resolve(path)) throw new Fault(400,'请选择有效的本机目录');
+      try {
+        const normalized = await realpath(path);
+        if ((await stat(normalized)).isDirectory()) return normalized;
+      } catch {}
+      throw new Fault(400,'项目目录不存在或不可访问');
+    };
     const preview = id => {
       const task = store.get(id);
       if (task.state !== 'ready') throw new Fault(409,'当前阶段不能自动派发');
-      return {id, revision:task.revision, prompt:doubaoPrompt(store.card(id,false))};
+      return {id, revision:task.revision, workspace:task.workspace, runRoot, prompt:doubaoPrompt(store.card(id,false))};
     };
     const actions = {
-      list:()=>store.list(), get:id=>store.get(id), create:data=>store.create(data),
+      list:()=>store.list(), get:id=>store.get(id),
+      create:async data=>store.create({...data,workspace:await workspacePath(data?.workspace)}),
+      chooseWorkspace:async ()=>{
+        const result=await dialog.showOpenDialog(win,{title:'选择本机项目空间',properties:['openDirectory']});
+        return result.canceled ? null : workspacePath(result.filePaths[0]);
+      },
+      changeWorkspace:async data=>store.changeWorkspace({...data,workspace:await workspacePath(data?.workspace)}),
       transition:data=>{
         if (String(data?.action).startsWith('auto-') && data.action !== 'auto-reset') throw new Fault(400,'不允许直接修改自动执行状态');
         return store.transition(data);
@@ -40,7 +57,7 @@ else {
         const request = preview(data?.id);
         if (request.revision !== data.revision) throw new Fault(409,'任务已变化，请重新确认发送内容');
         const running = store.transition({...request,action:'auto-start'});
-        activeRun = runDoubao({cli,root:join(home,'doubao-runs'),prompt:request.prompt}).then(
+        activeRun = runDoubao({cli,root:runRoot,prompt:request.prompt}).then(
           result=>store.transition({id:running.id,revision:running.revision,action:'auto-result',
             summary:'豆包 CLI 已回传文本 · 会话 ' + result.session,evidence:result.text}),
           error=>store.transition({id:running.id,revision:running.revision,action:'auto-failed',

@@ -36,3 +36,17 @@ test('豆包执行→WorkBuddy 退回→豆包整改→独立验收，重启保�
   assert.deepEqual(store.get(item.id), item);
   assert.equal(item.history.length,8);
 });
+
+test('现有任务可关联项目空间，修改会使旧派发确认失效，路径不进入任务卡', t => {
+  const store=openManual(':memory:');
+  t.after(()=>store.close());
+  const previous=store.create({title:'原演练',scope:'纯文本',criteria:'结果齐全'});
+  assert.equal(previous.workspace,null);
+  const updated=store.changeWorkspace({...previous,workspace:'/local/fixture-project'});
+  assert.equal(store.get(previous.id).workspace,'/local/fixture-project');
+  assert.doesNotMatch(store.card(previous.id),/fixture-project/);
+  assert.doesNotMatch(store.card(previous.id,false),/fixture-project/);
+  assert.throws(()=>store.transition({...previous,action:'auto-start'}),{status:409});
+  const running=store.transition({...updated,action:'auto-start'});
+  assert.throws(()=>store.changeWorkspace({...running,workspace:null}),{status:409});
+});

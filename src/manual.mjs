@@ -24,6 +24,10 @@ export function openManual(filename) {
       id TEXT PRIMARY KEY, title TEXT NOT NULL, scope TEXT NOT NULL,
       criteria TEXT NOT NULL, state TEXT NOT NULL, revision INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS manual_workspace(
+      task TEXT PRIMARY KEY REFERENCES manual_task(id),
+      path TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS manual_event(
       id INTEGER PRIMARY KEY, task TEXT NOT NULL REFERENCES manual_task(id),
       action TEXT NOT NULL, source TEXT NOT NULL, summary TEXT, evidence TEXT,
@@ -33,7 +37,17 @@ export function openManual(filename) {
   const get = id => {
     const item = db.prepare('SELECT * FROM manual_task WHERE id=?').get(id);
     if (!item) throw new Fault(404,'任务不存在');
-    return { ...item, history:db.prepare('SELECT * FROM manual_event WHERE task=? ORDER BY id').all(id) };
+    return { ...item, workspace:db.prepare('SELECT path FROM manual_workspace WHERE task=?').get(id)?.path || null,
+      history:db.prepare('SELECT * FROM manual_event WHERE task=? ORDER BY id').all(id) };
+  };
+  const transaction = fn => {
+    db.exec('BEGIN IMMEDIATE');
+    try { const result = fn(); db.exec('COMMIT'); return result; }
+    catch (error) { db.exec('ROLLBACK'); throw error; }
+  };
+  const setWorkspace = (id, path) => {
+    if (path === null) db.prepare('DELETE FROM manual_workspace WHERE task=?').run(id);
+    else db.prepare('INSERT INTO manual_workspace VALUES (?,?) ON CONFLICT(task) DO UPDATE SET path=excluded.path').run(id,path);
   };
   return {
     list: () => db.prepare('SELECT * FROM manual_task ORDER BY rowid DESC LIMIT 100').all(),
@@ -41,9 +55,20 @@ export function openManual(filename) {
     close: () => db.close(),
     create(data) {
       const id = randomUUID();
-      db.prepare("INSERT INTO manual_task VALUES (?,?,?,?,'ready',0)").run(
-        id, required(data?.title,'标题',120), required(data?.scope,'任务范围',1800), required(data?.criteria,'验收标准',1800));
-      return get(id);
+      return transaction(()=>{
+        db.prepare("INSERT INTO manual_task VALUES (?,?,?,?,'ready',0)").run(
+          id, required(data?.title,'标题',120), required(data?.scope,'任务范围',1800), required(data?.criteria,'验收标准',1800));
+        setWorkspace(id,data.workspace ?? null);
+        return get(id);
+      });
+    },
+    changeWorkspace({id, revision, workspace}) {
+      return transaction(()=>{
+        const updated = db.prepare("UPDATE manual_task SET revision=revision+1 WHERE id=? AND state='ready' AND revision=?").run(id,revision);
+        if (!updated.changes) throw new Fault(409,'仅可在待转发阶段修改项目空间，请刷新后重试');
+        setWorkspace(id,workspace ?? null);
+        return get(id);
+      });
     },
     transition({id, revision, action, summary, evidence}) {
       const rule = next.get(action);

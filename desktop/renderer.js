@@ -3,7 +3,13 @@ const api = window.agentHub;
 const stages = {doubao_running:'豆包自动执行中',doubao_check:'豆包执行待核对',ready:'待转发给豆包',await_doubao:'待回填豆包结果',review_ready:'待转发给 WorkBuddy',await_workbuddy:'待回填 WorkBuddy 验收',done:'已验收'};
 const actionNames = {'auto-start':'启动豆包 CLI 新任务','auto-result':'自动回收豆包结果','auto-failed':'自动执行未完成','auto-reset':'人工确认恢复派发','forward-doubao':'登记已人工转发给豆包', 'doubao-result':'人工回填豆包结果',
   'forward-workbuddy':'登记已人工转发给 WorkBuddy', pass:'人工回填验收通过', return:'人工回填验收退回'};
-let item, preview, busy = false;
+let item, preview, draftWorkspace = null, busy = false;
+const workspaceLabel = path => path || '独立演练（不关联项目目录）';
+function showDraftWorkspace(path) {
+  draftWorkspace = path;
+  el('newWorkspace').textContent = workspaceLabel(path);
+  el('clearWorkspace').hidden = !path;
+}
 const node = (tag,text) => {const n = document.createElement(tag);if(text)n.textContent=text;return n;};
 const button = (text,fn) => {const b=node('button',text);b.type='button';b.onclick=fn;return b;};
 const notice = text => {el('notice').textContent=text;el('notice').hidden=!text;};
@@ -32,12 +38,15 @@ async function show(task) {
   el('state').hidden = !task;
   el('detail').hidden = !task;
   if (task) {
+    el('taskWorkspace').textContent=workspaceLabel(task.workspace);
+    el('changeWorkspace').hidden=task.state!=='ready';
+    el('detachWorkspace').hidden=task.state!=='ready' || !task.workspace;
     el('scope').textContent=task.scope;
     el('criteria').textContent=task.criteria;
     el('history').replaceChildren(...task.history.map(e=>node('li',new Date(e.created).toLocaleString()+' · '+actionNames[e.action]+
       (e.summary?'\n结论：'+e.summary+'\n证据：'+e.evidence:''))));
     renderStage(task);
-  } else el('create').reset();
+  } else {el('create').reset();showDraftWorkspace(null);}
   await renderList();
   el('create').hidden = Boolean(task);
 }
@@ -58,6 +67,8 @@ function renderStage(t) {
     if (t.state === 'ready') {
       const auto = button('自动派发给豆包',()=>run(async()=>{
         preview=await value(api.previewDoubao(t.id));
+        el('dispatchWorkspace').textContent='任务关联：'+workspaceLabel(preview.workspace)+
+          '\n实际运行：在 '+preview.runRoot+' 下新建独立空目录（不是上述关联目录）。';
         el('dispatchPrompt').textContent=preview.prompt;
         el('dispatch').showModal();
       }));
@@ -84,8 +95,20 @@ function renderStage(t) {
   }
   if (t.state==='done') pane.append(node('p','独立验收已经回填。可在下方核对各阶段记录。'));
 }
+el('chooseWorkspace').onclick=()=>run(async()=>{
+  const path=await value(api.chooseWorkspace());
+  if (path) showDraftWorkspace(path);
+});
+el('clearWorkspace').onclick=()=>showDraftWorkspace(null);
+el('changeWorkspace').onclick=()=>run(async()=>{
+  const path=await value(api.chooseWorkspace());
+  if (path) await show(await value(api.changeWorkspace({id:item.id,revision:item.revision,workspace:path})));
+});
+el('detachWorkspace').onclick=()=>run(async()=>{
+  await show(await value(api.changeWorkspace({id:item.id,revision:item.revision,workspace:null})));
+});
 el('new').onclick=()=>run(()=>show(null));
-el('create').onsubmit=event=>{event.preventDefault();const fields=Object.fromEntries(new FormData(event.currentTarget));run(async()=>show(await value(api.create(fields))));};
+el('create').onsubmit=event=>{event.preventDefault();const fields=Object.fromEntries(new FormData(event.currentTarget));run(async()=>show(await value(api.create({...fields,workspace:draftWorkspace}))));};
 run(async()=>{const [first]=await value(api.list());await show(first ? await value(api.get(first.id)) : null);});
 
 el('dispatchCancel').onclick=()=>el('dispatch').close();
