@@ -76,6 +76,12 @@ try {
   assert.deepEqual(await run("[...document.querySelectorAll('#mwForm [name]')].map(el=>el.name)"),['name','root']);
   await mwFill({root,name:'M/W 项目集样例'});
   assert.match(await mwText(),/先发布需求/);
+  const spaceControl=()=>run("({inHeader:!!document.querySelector('header.app-header #mwSpaces'),visible:!document.querySelector('#mwSpaceSwitch').hidden,selected:document.querySelector('#mwSpaces').selectedOptions[0]?.textContent})");
+  assert.deepEqual(await spaceControl(),{inHeader:true,visible:true,selected:'M/W 项目集样例'});
+  await click('#openDrill');
+  assert.equal((await spaceControl()).visible,false);
+  await click('#openMw');
+  assert.equal((await spaceControl()).visible,true);
   await mwButton('＋ 发布需求');
   await mwFill({title:'样例需求',body:'整理并核对虚构记录。'});
   assert.match(await mwText(),/待委派拆解/);

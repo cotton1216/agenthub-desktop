@@ -213,7 +213,7 @@
     $('mwSpaces').replaceChildren(...spaces.map(s=>{
       const option=make('option',s.name);option.value=s.id;return option;
     }));
-    $('mwSpaces').hidden=!spaces.length;
+    $('mwSpaceSwitch').hidden=!spaces.length||$('mwLayout').hidden;
     if(current)$('mwSpaces').value=current.id;
     render();
   }
@@ -789,6 +789,7 @@
   $('mwClose').onclick=()=>ui.close();
   for (const [button,show] of [['openMw',true],['openDrill',false]]) $(button).onclick=()=>{
     $('mwLayout').hidden=!show;$('drillLayout').hidden=show;
+    $('mwSpaceSwitch').hidden=!show||!$('mwSpaces').options.length;
     $('openMw').setAttribute('aria-pressed',String(show));$('openDrill').setAttribute('aria-pressed',String(!show));
   };
   run(async()=>{const [first]=await call('mwList');if(first)current=await call('mwGet',first.id);await refresh();});
