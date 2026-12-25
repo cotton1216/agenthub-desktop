@@ -111,6 +111,112 @@ if (args.includes('app-server')) {
   process.stdin.resume();
   return;
 }
+if (args[0] === 'acp') {
+  const logAcp = obj => {
+    if (process.env.AGENTHUB_FAKE_CLI_LOG) fs.appendFileSync(process.env.AGENTHUB_FAKE_CLI_LOG, JSON.stringify({ args, acp: true, ...obj }) + '\\n');
+  };
+  logAcp({ method: '__acp_process_start' });
+  let buf = '';
+  let permSeq = 500;
+  let msgSeq = 0;
+  const perms = new Map();
+  const openPrompts = new Map();
+  const send = obj => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...obj }) + '\\n');
+  const chunk = (sessionId, messageId, text) => send({ method: 'session/update', params: { sessionId, update: { sessionUpdate: 'agent_message_chunk', messageId, content: { type: 'text', text } } } });
+  process.stdin.on('data', c => {
+    buf += c.toString('utf8');
+    let i;
+    while ((i = buf.indexOf('\\n')) >= 0) {
+      const line = buf.slice(0, i); buf = buf.slice(i + 1);
+      if (!line.trim()) continue;
+      const msg = JSON.parse(line);
+      if (!msg.method && msg.id !== undefined) {
+        const perm = perms.get(msg.id);
+        if (perm) {
+          perms.delete(msg.id);
+          logAcp({ method: 'session/request_permission:response', params: { sessionId: perm.sessionId, result: msg.result } });
+          if (msg.result?.outcome?.outcome === 'selected' && String(msg.result.outcome.optionId || '').startsWith('allow')) {
+            chunk(perm.sessionId, 'm-perm-' + (msgSeq++), '豆包ACP权限自动放行回复');
+            openPrompts.delete(perm.sessionId);
+            send({ id: perm.promptId, result: { stopReason: 'end_turn' } });
+          }
+        }
+        continue;
+      }
+      if (msg.method === 'session/cancel') {
+        logAcp({ method: 'session/cancel', params: msg.params || {} });
+        const sid = msg.params?.sessionId;
+        const open = openPrompts.get(sid);
+        if (open) {
+          openPrompts.delete(sid);
+          send({ id: open.id, result: { stopReason: 'cancelled' } });
+        }
+        continue;
+      }
+      if (!msg.method || msg.id === undefined) continue;
+      const p = msg.params || {};
+      logAcp({ method: msg.method, params: p });
+      if (msg.method === 'initialize') {
+        if (!p.clientInfo || !p.clientInfo.name) { send({ id: msg.id, error: { code: -32602, message: 'clientInfo.name required' } }); continue; }
+        send({ id: msg.id, result: { protocolVersion: 1, agentInfo: { name: 'smoke-doubao', version: '2.41.1' }, agentCapabilities: { loadSession: true, sessionCapabilities: { list: {} } }, authMethods: [] } });
+        continue;
+      }
+      if (msg.method === 'session/list') {
+        send({ id: msg.id, result: { sessions: [
+          { sessionId: 'conversation-doubao-smoke-old-1', cwd: '/tmp', title: '豆包历史会话一' },
+          { sessionId: 'conversation-doubao-smoke-old-2', cwd: '/tmp', title: '豆包历史会话二' },
+        ] } });
+        continue;
+      }
+      if (msg.method === 'session/new') {
+        const sid = 'doubao-acp-smoke-' + Date.now() + '-' + (++msgSeq);
+        send({ id: msg.id, result: { sessionId: sid, modes: { currentModeId: 'bypass_permissions' } } });
+        continue;
+      }
+      if (msg.method === 'session/load') {
+        if (!p.cwd || !p.cwd.startsWith('/') || !Array.isArray(p.mcpServers)) { send({ id: msg.id, error: { code: -32602, message: 'invalid load params' } }); continue; }
+        chunk(p.sessionId, 'replay-a', '烟测历史重放OLD_MARKER_一');
+        chunk(p.sessionId, 'replay-b', '烟测历史重放OLD_MARKER_二');
+        send({ id: msg.id, result: { modes: { currentModeId: 'auto', availableModes: [{ id: 'default' }, { id: 'auto' }, { id: 'bypass_permissions' }] } } });
+        continue;
+      }
+      if (msg.method === 'session/set_mode' || msg.method === 'session/set_config_option') {
+        send({ id: msg.id, result: {} });
+        continue;
+      }
+      if (msg.method === 'session/prompt') {
+        const sid = p.sessionId;
+        const text = (p.prompt && p.prompt[0] && p.prompt[0].text) || '';
+        openPrompts.set(sid, { id: msg.id });
+        if (text.includes('SMOKE_DOUBAO_ACP_LONG')) {
+          send({ method: 'session/update', params: { sessionId: sid, update: { sessionUpdate: 'tool_call', toolCallId: 'acp-long-t', title: '模拟长任务', kind: 'execute', rawInput: { command: 'sleep 90' }, status: 'in_progress' } } });
+          chunk(sid, 'm-long', 'SMOKE_ACP_PARTIAL 豆包实时阶段输出');
+          continue;
+        }
+        if (text.includes('豆包ACP权限测试')) {
+          const permId = permSeq++;
+          perms.set(permId, { promptId: msg.id, sessionId: sid });
+          send({ id: permId, method: 'session/request_permission', params: { sessionId: sid, toolCall: { toolCallId: 'perm-tc', title: '执行权限测试命令' }, options: [{ optionId: 'reject_once', name: '拒绝', kind: 'reject_once' }, { optionId: 'allow_once', name: '允许一次', kind: 'allow_once' }] } });
+          continue;
+        }
+        if (text.includes('豆包直接对话测试')) {
+          send({ method: 'session/update', params: { sessionId: sid, update: { sessionUpdate: 'tool_call', toolCallId: 'acp-t1', title: 'ls docs', kind: 'execute', rawInput: { command: 'ls docs' }, status: 'in_progress' } } });
+          send({ method: 'session/update', params: { sessionId: sid, update: { sessionUpdate: 'tool_call_update', toolCallId: 'acp-t1', status: 'completed', rawOutput: 'README.md' } } });
+          chunk(sid, 'm-basic', '豆包会话内回复：');
+          chunk(sid, 'm-basic', '已收到直接消息');
+        } else {
+          chunk(sid, 'm-cont-' + (msgSeq++), '豆包ACP续接回复：已收到多轮流式消息');
+        }
+        openPrompts.delete(sid);
+        send({ id: msg.id, result: { stopReason: 'end_turn' } });
+        continue;
+      }
+      send({ id: msg.id, result: {} });
+    }
+  });
+  process.stdin.resume();
+  return;
+}
 const input = fs.readFileSync(0, 'utf8');
 if (process.env.AGENTHUB_FAKE_CLI_LOG) fs.appendFileSync(process.env.AGENTHUB_FAKE_CLI_LOG, JSON.stringify({ args, cwd: process.cwd() }) + '\\n');
 const failed = () => {

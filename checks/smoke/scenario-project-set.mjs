@@ -357,6 +357,51 @@ async function runAgentSessionsPage(ctx) {
   await run("document.querySelector('.mw-agent-session-send').click()");
   await wait(() => run("document.querySelector('.mw-agent-transcript')?.innerText.includes('豆包会话内回复：已收到直接消息')"));
 
+  // 豆包直聊走常驻 ACP 通道：session/load 续接 + 重放隔离 + 权限自动应答 + 单进程复用 + session/cancel 打断
+  const doubaoRowInfo = await run("window.agentHub.mwAgentSessions({ agentType: 'doubao' }).then(r=>r.data.sessions.find(x=>x.title==='豆包历史会话一'))");
+  assert.ok(doubaoRowInfo && doubaoRowInfo.external_id === 'doubao-smoke-old-1', '获取豆包目标会话本地记录');
+  await run(`(() => { const r=[...document.querySelectorAll('.mw-agent-session-row')].find(el=>el.innerText.includes('豆包历史会话一')); r?.click(); })()`);
+  await wait(() => run("document.querySelector('.mw-agent-session-detail-head .mw-agent-type-pill')?.textContent === '豆包' && document.querySelector('.mw-agent-transcript')?.innerText.includes('豆包会话内回复：已收到直接消息')"));
+
+  // 发第二条消息验证权限自动应答与历史重放不混入
+  await run("(() => { const input=document.querySelector('.mw-agent-session-input'); input.value='豆包ACP权限测试'; input.dispatchEvent(new Event('input')); })()");
+  await run("document.querySelector('.mw-agent-session-send').click()");
+  await wait(() => run("document.querySelector('.mw-agent-transcript')?.innerText.includes('豆包ACP权限自动放行回复') && document.querySelector('.mw-agent-session-interrupt') === null"));
+  assert.ok(!(await run("document.querySelector('.mw-agent-transcript')?.innerText || ''")).includes('烟测历史重放OLD_MARKER'), 'session/load 重放历史不会混入本轮对话气泡或进度');
+
+  await run("(() => { const input=document.querySelector('.mw-agent-session-input'); input.value='豆包ACP第三轮消息'; input.dispatchEvent(new Event('input')); })()");
+  await run("document.querySelector('.mw-agent-session-send').click()");
+  await wait(() => run("document.querySelector('.mw-agent-transcript')?.innerText.includes('豆包ACP续接回复：已收到多轮流式消息') && document.querySelector('.mw-agent-session-interrupt') === null"));
+
+  if (ctx.screenshot) {
+    await run("(() => { const p=document.querySelector('.mw-agent-session-detail-pane'); if(p) p.scrollTop=p.scrollHeight; })()");
+    await new Promise(r => setTimeout(r, 120));
+    await ctx.screenshot('docs/修复记录/assets/20261225-doubao-acp-chat.png');
+  }
+
+  // 通过 UI 触发长任务并打断，验证 session/cancel 与部分输出保留
+  await run("(() => { const input=document.querySelector('.mw-agent-session-input'); input.value='SMOKE_DOUBAO_ACP_LONG 长任务'; input.dispatchEvent(new Event('input')); })()");
+  await run("document.querySelector('.mw-agent-session-send').click()");
+  await wait(() => run("document.querySelector('.mw-agent-session-interrupt') !== null && document.querySelector('.mw-agent-transcript')?.innerText.includes('SMOKE_ACP_PARTIAL')"), true);
+  await run("document.querySelector('.mw-agent-session-interrupt').click()");
+  await wait(() => run("document.querySelector('.mw-agent-status-badge.is-interrupted') !== null && document.querySelector('.mw-agent-session-interrupt') === null"), true);
+  const doubaoMsgsAfterStop = await run(`window.agentHub.mwAgentSession({ id: ${JSON.stringify(doubaoRowInfo.id)} }).then(r=>r.data.messages)`);
+  assert.ok(doubaoMsgsAfterStop.some(m => m.meta?.status === 'interrupted' && m.body.includes('SMOKE_ACP_PARTIAL')), '豆包 ACP 打断后保留部分输出');
+  {
+    const rawLog = await readFile(ctx.bridgeLog, 'utf8').catch(() => '');
+    const entries = rawLog.trim().split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+    const acpEntries = entries.filter(e => e.acp);
+    assert.equal(acpEntries.filter(e => e.method === '__acp_process_start').length, 1, '多轮豆包直聊只启动一个常驻 doubao acp serve 进程');
+    assert.equal(acpEntries.filter(e => e.method === 'initialize').length, 1, '常驻 ACP 进程只握手一次');
+    const loadCalls = acpEntries.filter(e => e.method === 'session/load');
+    assert.equal(loadCalls.length, 1, '同一 ACP 会话只 session/load 一次，后续轮次直接 session/prompt');
+    assert.equal(loadCalls[0].params.sessionId, 'conversation-doubao-smoke-old-1', '外部 conversationId 正确映射到 ACP sessionId 加载');
+    const permResp = acpEntries.find(e => e.method === 'session/request_permission:response');
+    assert.equal(permResp?.params?.result?.outcome?.optionId, 'allow_once', '权限请求自动应答 allow_once 不挂起');
+    assert.ok(acpEntries.some(e => e.method === 'session/cancel'), '打断通过 ACP session/cancel 下发');
+    assert.ok(!entries.some(e => !e.acp && !e.appServer && Array.isArray(e.args) && e.args.includes('-p')), '豆包直聊未回退到旧 -p 单次进程通道');
+  }
+
   // WorkBuddy 筛选 tab 显示空态而不伪造会话
   await run("document.querySelector('.mw-agent-type-tab[data-agent-type=workbuddy]').click()");
   await wait(() => run("document.querySelectorAll('.mw-agent-session-row').length === 0 && document.querySelector('.mw-agent-session-empty')?.textContent.includes('WorkBuddy')"));
