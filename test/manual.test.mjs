@@ -1,0 +1,38 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { openManual } from '../src/manual.mjs';
+
+test('豆包执行→WorkBuddy 退回→豆包整改→独立验收，重启保留历史', t => {
+  const folder = mkdtempSync(join(tmpdir(),'agenthub-manual-'));
+  const file=join(folder,'dev.sqlite');
+  let store=openManual(file);
+  t.after(()=>{store.close();rmSync(folder,{force:true,recursive:true});});
+  let item=store.create({title:'演练',scope:'仅处理虚构样本',criteria:'匹配两条证据'});
+  const move=(action, fields={})=>{item=store.transition({id:item.id,revision:item.revision,action,...fields});};
+  const evidence={summary:'样例结果',evidence:'样例截图 A'};
+  assert.match(store.card(item.id),/豆包工作执行/);
+  assert.equal(store.get(item.id).state,'ready');
+  assert.throws(()=>move('pass',evidence),{status:409});
+  move('forward-doubao');
+  assert.throws(()=>move('doubao-result',{summary:'缺证据'}),{status:400});
+  move('doubao-result',evidence);
+  assert.match(store.card(item.id),/WorkBuddy 独立验收[\s\S]*样例截图 A/);
+  move('forward-workbuddy');
+  move('return',{summary:'遗漏第二条',evidence:'只有 A'});
+  assert.match(store.card(item.id),/上轮退回原因：遗漏第二条/);
+  assert.throws(()=>store.transition({id:item.id,revision:0,action:'forward-doubao'}),{status:409});
+  move('forward-doubao');
+  move('doubao-result',{summary:'已补齐',evidence:'A / B'});
+  move('forward-workbuddy');
+  move('pass',{summary:'逐项核对通过',evidence:'A / B 均存在'});
+  assert.equal(item.state,'done');
+  assert.throws(()=>store.card(item.id),{status:409});
+  store.close();
+  store=openManual(file);
+  assert.equal(store.list().length,1);
+  assert.deepEqual(store.get(item.id), item);
+  assert.equal(item.history.length,8);
+});

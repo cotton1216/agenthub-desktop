@@ -2,6 +2,17 @@
   "name": "agenthub-desktop",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.13.0" },
-  "scripts": { "start": "node src/daemon.mjs", "test": "node --test" }
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "start": "node src/daemon.mjs",
+    "test": "node --test",
+    "desktop": "electron .",
+    "test:desktop": "node checks/desktop-smoke.mjs"
+  },
+  "devDependencies": {
+    "electron": "44.7.0"
+  },
+  "main": "desktop/main.mjs"
 }
