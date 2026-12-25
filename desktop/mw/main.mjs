@@ -4,8 +4,10 @@ import { app } from './app-state.mjs';
 import { leaveAgents } from './agents.mjs';
 import { loadSpace } from './space-actions.mjs';
 import { refresh, bindShell } from './shell.mjs';
+import { initTheme } from './theme.mjs';
 import './chat.mjs';
 
+initTheme();
 bindShell();
 $('mwClose').onclick = () => $('mwDialog').close();
 

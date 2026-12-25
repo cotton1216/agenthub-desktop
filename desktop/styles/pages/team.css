@@ -5,7 +5,7 @@
 }
 .mw-flow {
   text-align: center;
-  color: #576581;
+  color: var(--muted);
   padding: 10px 0 2px;
 }
 .mw-workers {
@@ -15,19 +15,19 @@
 }
 .mw-master button {
   min-width: min(100%, 230px);
-  background: #e9efff;
+  background: var(--surface-active);
 }
 
-.mw-session small { display: block; color: #465877; }
+.mw-session small { display: block; color: var(--text-3); }
 
 .mw-handoffs {
   align-items: center;
-  color: #864b0c;
+  color: var(--warn-text-strong);
   border-top: 1px solid var(--line);
   padding-top: 10px;
 }
 .mw-handoffs button {
-  background: #fff6e7;
+  background: var(--warn-surface);
   overflow-wrap: anywhere;
   text-align: left;
 }
@@ -37,7 +37,7 @@
   border: 1px solid var(--line);
   border-radius: 9px;
   padding: 8px;
-  background: #f8faff;
+  background: var(--surface-subtle);
 }
 .mw-node .mw-session { width: 100%; }
 .mw-node-actions { justify-content: center; margin-top: 6px; }
@@ -57,7 +57,7 @@
   padding: 0;
 }
 .mw-team .mw-master button { min-width: 0; }
-.mw-team .mw-master .mw-session { background: #e9efff; }
+.mw-team .mw-master .mw-session { background: var(--surface-active); }
 .mw-team .mw-flow { text-align: left; padding: 8px 0 0; }
 .mw-team-head {
   display: flex;
@@ -79,16 +79,16 @@
 }
 .mw-team-meta button { padding: 3px 8px; font-size: 12px; }
 .mw-team-count {
-  color: #576581;
+  color: var(--muted);
   font-size: 12px;
   white-space: nowrap;
 }
 .mw-command {
   margin-top: 12px;
-  border: 1px solid #bed0f5;
+  border: 1px solid var(--command-border);
   border-radius: 10px;
   padding: 12px;
-  background: linear-gradient(180deg, #f2f7ff 0%, #f9fbff 100%);
+  background: linear-gradient(180deg, var(--gradient-start) 0%, var(--gradient-end) 100%);
 }
 .mw-command > p:first-of-type {
   margin: 0 0 8px;
@@ -99,11 +99,11 @@
   gap: 8px;
 }
 .mw-dispatcher .mw-node {
-  background: #fff;
-  border-color: #c9d9f8;
+  background: var(--surface);
+  border-color: var(--line-accent);
 }
 .mw-dispatcher .mw-node .mw-session {
-  background: #dfeaff;
+  background: var(--surface-active-strong);
 }
 .mw-dispatcher .mw-flow {
   margin: 0;
@@ -120,18 +120,18 @@
   gap: 12px;
   flex-wrap: wrap;
   margin-top: 12px;
-  border: 1px solid #c9d9f8;
+  border: 1px solid var(--line-accent);
   border-radius: 10px;
   padding: 10px 12px;
-  background: #f6f9ff;
+  background: var(--surface-accent-softer);
 }
 .mw-bridge-info { min-width: 0; flex: 1 1 320px; }
 .mw-bridge-info h3 { margin: 0 0 4px; font-size: 14px; }
 .mw-bridge-info p { margin: 0; font-size: 12px; line-height: 1.55; }
 .mw-bridge-actions { align-items: center; flex-shrink: 0; flex-wrap: wrap; }
-.mw-bridge-auto-toggle { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: #3a4963; white-space: nowrap; cursor: pointer; }
-.mw-bridge-badge { background: #eef1f6; color: #4a5870; }
-.mw-bridge-badge.is-on { background: #e3f5ea; color: #17603a; }
+.mw-bridge-auto-toggle { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text-3); white-space: nowrap; cursor: pointer; }
+.mw-bridge-badge { background: var(--badge-neutral-bg); color: var(--badge-neutral-text); }
+.mw-bridge-badge.is-on { background: var(--bridge-active-bg); color: var(--bridge-active-text); }
 .mw-bridge-actions button:disabled { opacity: .45; cursor: not-allowed; }
 
 .mw-cli-binding {
@@ -147,11 +147,11 @@
 .mw-cli-binding-text {
   flex: 1 1 100%;
   min-width: 0;
-  color: #3e5578;
+  color: var(--text-3);
   font-size: 12px;
   overflow-wrap: anywhere;
 }
-.mw-cli-binding-text.is-empty { color: #8a96aa; }
+.mw-cli-binding-text.is-empty { color: var(--subtle); }
 .mw-cli-binding button { font-size: 12px; padding: 4px 8px; }
 
 .mw-bridge-receipt {
@@ -162,12 +162,12 @@
   margin-top: 6px;
   padding: 6px 8px;
   border-radius: 7px;
-  background: #eef4ff;
-  color: #2c4585;
+  background: var(--surface-accent-soft);
+  color: var(--badge-text);
   font-size: 12px;
   line-height: 1.45;
 }
 .mw-bridge-receipt[hidden] { display: none; }
-.mw-bridge-receipt.is-failed { background: #fff1e6; color: #864b0c; }
+.mw-bridge-receipt.is-failed { background: var(--warn-surface-soft); color: var(--warn-text-strong); }
 .mw-bridge-receipt-text { flex: 1 1 140px; min-width: 0; overflow-wrap: anywhere; }
 .mw-bridge-receipt .mw-bridge-retry { font-size: 12px; padding: 4px 8px; flex-shrink: 0; }

@@ -92,7 +92,8 @@ npm run desktop
 
 ## 需求驱动与本机项目索引
 
-在顶部栏右侧切换或新建项目集，当前项目集名称显示在左侧栏顶部。左侧导航提供「需求与交付」「Agent 协作」「消息」「任务看板」「WBS / WP」「规则索引」「Agents 列表」；「Agent 协作」只保留「Agent 团队」「Agent 会话」两个页内标签，默认打开「Agent 团队」；「消息」是持久化消息列表，集中收纳 Agent 会话同步摘要（如“已同步 X 个会话，跳过 Y 个未变化文件…”）、CLI 桥接启动/停止/失败和会话通信失败提醒，支持全部/未读/同步/桥接/会话筛选、一键标为已读与清空，30 分钟内相同摘要自动合并避免刷屏，左侧菜单项右侧以红色未读角标显示未读条数；「Agents 列表」为普通一级菜单，不设侧栏子菜单，页面内列出根目录及各已索引项目的 `AGENTS.md`；未创建、空文件或不可读取的 `AGENTS.md` 在页面行按钮上以暖色虚线和状态文字区分；页面顶部汇总扫描项目数、非空与空的数量并与标题、操作和刷新按钮放在同一行，滚动时该行保持固定，仅项目列表滚动；根目录与项目使用同一行样式，并带斑马线交替底色与悬停/聚焦行高亮。点击文件后在右侧主内容区查看和编辑，不打开弹窗。文件栏和工具栏固定，仅正文滚动；有未保存更改时，离开前须保存或明确放弃。项目集目录内按相对路径组织，其他目录归入「外部项目」。
+顶部栏右侧可切换界面主题（浅色 / 深色 / 系统，默认浅色并记住本机选择）、切换或新建项目集；当前项目集名称显示在左侧栏顶部。左侧导航提供「需求与交付」「Agent 协作」「消息」「任务看板」「WBS / WP」「规则索引」「Agents 列表」；「Agent 协作」只保留「Agent 团队」「Agent 会话」两个页内标签，默认打开「Agent 团队」；「消息」是持久化消息列表，集中收纳 Agent 会话同步摘要（如“已同步 X 个会话，跳过 Y 个未变化文件…”）、CLI 桥接启动/停止/失败和会话通信失败提醒，支持全部/未读/同步/桥接/会话筛选、一键标为已读与清空，30 分钟内相同摘要自动合并避免刷屏，左侧菜单项右侧以红色未读角标显示未读条数；「Agents 列表」为普通一级菜单，不设侧栏子菜单，页面内列出根目录及各已索引项目的 `AGENTS.md`；未创建、空文件或不可读取的 `AGENTS.md` 在页面行按钮上以暖色虚线和状态文字区分；页面顶部汇总扫描项目数、非空与空的数量并与标题、操作和刷新按钮放在同一行，滚动时该行保持固定，仅项目列表滚动；根目录与项目使用同一行样式，并带斑马线交替底色与悬停/聚焦行高亮。点击文件后在右侧主内容区查看和编辑，不打开弹窗。文件栏和工具栏固定，仅正文滚动；有未保存更改时，离开前须保存或明确放弃。项目集目录内按相对路径组织，其他目录归入「外部项目」。
+ain
 
 左侧导航同时提供「规则索引」：自动扫描项目集根目录的 `index.md` 及 `index/` 下的 Markdown 文档（支持浅层子目录，跳过隐藏项、符号链接、非 Markdown 与常见依赖/构建目录），列表行与 Agents 列表共用同一索引页组件（路径、打开按钮、Markdown/状态标签依次排列），空文件与不可读取使用暖色虚线按钮和状态标签；点击后在右侧同一编辑器查看和保存；保存同样执行 256 KiB 上限、符号链接拒绝和外部修改冲突保护。
 
@@ -171,7 +172,9 @@ npm run desktop
 - `desktop/mw/`：项目集工作台的前端源码，按职责拆分。`main.mjs` 只做启动与全局切换，`shell.mjs` 负责应用壳与导航，`menu-order.mjs` 负责一级菜单默认顺序与旧菜单迁移，`app-state.mjs`、`api.mjs`、`dialog.mjs`、`agents.mjs`、`chat.mjs`、`thread-dialog.mjs` 分别承载共享状态、接口调用、表单弹窗、AGENTS 编辑器、点对点会话和线程会话弹窗。
 - `desktop/mw/pages/`：每个导航页一个模块（需求与交付、Agent 协作、消息、任务看板、WBS / WP、Agents 列表、规则索引）；`agent-workspace.mjs` 只负责「Agent 协作」的两个标签切换与状态归一（`team.mjs`、`agent-sessions.mjs`）；`notices.mjs` 负责持久化消息列表。
 - `desktop/mw/components/`：可复用的会话组件：`thread-detail.mjs`（线程详情、参与会话与回复区，供弹窗复用）、`thread-composer.mjs`（输入框、提交状态与发送）、`mention-picker.mjs`（@ 提及选择与已选标签）、`thread-messages.mjs`（消息记录、翻页加载与复制转发）、`rich-text.mjs`（只读 Markdown 正文渲染）；共享渲染规则在 `desktop/components/markdown-preview.mjs`（`renderMarkdownPreview` 与保留换行的 `renderMarkdownMessage`）。
-- `desktop/styles/`：`tokens.css` 放设计变量，`base.css` 放基础元素，`components.css` 放通用组件，`layout.css` 放应用外壳，`pages/` 放各页面样式。
+- 主题切换：页头右侧的「浅色 / 深色 / 系统」由 `desktop/mw/theme.mjs` 管理，偏好保存在 `localStorage: mw.theme`（默认浅色，`system` 跟随系统外观并响应系统变化）；`desktop/theme-init.js` 在首帧前设置 `html[data-theme]`，避免刷新闪烁。`desktop/styles/tokens.css` 同时维护浅色与深色两套语义变量，所有页面、弹窗、表单控件和 Markdown 编辑器的颜色都引用这些变量。
+- `desktop/styles/`：`tokens.css` 放设计变量（含浅色与深色主题），`base.css` 放基础元素，`components.css` 放通用组件，`layout.css` 放应用外壳，`pages/` 放各页面样式。
+ain
 - 源码由 esbuild 打包到 `desktop/generated/mw.js`，`desktop/index.html` 只引用生成物；改动 `desktop/mw/` 后运行 `npm run build:app` 或直接 `npm run desktop`。
 - `src/mw.mjs` 只负责组装 `openMw`，后端领域逻辑在 `src/mw/`：`database.mjs` 建表、`context.mjs` 提供共享查询与校验，`spaces.mjs`、`sessions.mjs`、`requirements.mjs`、`work.mjs`、`threads.mjs`、`messages.mjs`、`agent-sessions.mjs`、`notices.mjs`（消息中心持久化）、`cli-bindings.mjs`（CLI 绑定）、`bridge.mjs`（桥接回执与领取/重试/状态）各自负责一类业务；`src/agent-session-chat.mjs` 组合同步摘要通知、豆包会话收录/历史导出与 Codex/豆包会话内 CLI 直接通信；`src/codex-sessions.mjs` 负责 Codex 会话文件枚举、解析、脱敏与上限控制，`src/cli-adapters.mjs` 负责 Codex/豆包 CLI 查找与受控调用，`src/bridge.mjs` 是运行在桌面主进程内的桥接引擎。
 - `checks/desktop-smoke.mjs` 只做场景编排；`checks/smoke/harness.mjs` 管 Electron 与 CDP，`checks/smoke/scenario-*.mjs` 按项目集、需求闭环、会话、演练和真实豆包联调拆分。

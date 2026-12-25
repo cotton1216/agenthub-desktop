@@ -7,7 +7,7 @@
   margin: 12px 0;
 }
 .mw-board-lane {
-  background: #f4f6fa;
+  background: var(--surface-tint);
   border: 1px solid var(--line);
   padding: 10px;
   min-width: 0;
@@ -20,4 +20,4 @@
   overflow-wrap: anywhere;
   margin-top: 6px;
 }
-.mw-board-lane small { display: block; color: #596781; }
+.mw-board-lane small { display: block; color: var(--muted); }

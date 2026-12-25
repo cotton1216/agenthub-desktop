@@ -51,7 +51,7 @@
 }
 #agentsPage textarea { resize: none; }
 #agentsPage .ProseMirror { min-height: 100%; }
-#agentsSave { background: var(--blue); color: white; }
+#agentsSave { background: var(--blue-solid); border-color: var(--blue-solid); color: var(--on-accent); }
 
 @media (max-width: 700px) {
   #agentsPage { grid-template-rows: auto auto auto auto auto minmax(0, 1fr); }

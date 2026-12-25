@@ -29,27 +29,27 @@
   padding: 4px;
   border: 1px solid var(--line);
   border-radius: 10px;
-  background: #e9eef7;
+  background: var(--surface-tabs);
 }
 .mw-agent-tab {
   padding: 6px 16px;
   border: 1px solid transparent;
   border-radius: 7px;
   background: transparent;
-  color: #576581;
+  color: var(--muted);
   line-height: 1.4;
 }
 .mw-agent-tab:hover {
   border-color: transparent;
-  background: #f5f8ff;
-  color: #233457;
+  background: var(--surface-hover-soft);
+  color: var(--text-strong);
 }
 .mw-agent-tab[aria-selected="true"] {
-  border-color: #c7d4f5;
-  background: #fff;
+  border-color: var(--line-tab);
+  background: var(--surface);
   color: var(--blue);
   font-weight: 600;
-  box-shadow: 0 1px 2px #18253c14;
+  box-shadow: 0 1px 2px var(--text)14;
 }
 .mw-agent-tab:focus-visible {
   outline: 2px solid var(--blue);

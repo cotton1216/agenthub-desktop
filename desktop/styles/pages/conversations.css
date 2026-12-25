@@ -14,7 +14,7 @@
   overflow: auto;
   margin: 8px 0;
   padding: 8px 10px 8px 24px;
-  background: #f8faff;
+  background: var(--surface-subtle);
   border: 1px solid var(--line);
   border-radius: 8px;
 }
@@ -25,7 +25,7 @@
 }
 .mw-conversation-form > button { margin: 6px 8px 0 0; }
 .mw-mention-chips { display: flex; gap: 4px; flex-wrap: wrap; }
-.mw-mention-chips button { background: #e9efff; padding: 3px 8px; }
+.mw-mention-chips button { background: var(--surface-active); padding: 3px 8px; }
 .mw-mention-picker {
   padding: 8px;
   margin-top: 4px;
