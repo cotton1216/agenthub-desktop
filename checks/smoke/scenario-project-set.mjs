@@ -37,6 +37,7 @@ export async function runProjectSetScenario(ctx) {
   assert.match(await mwText(), /Agents 列表/);
   assert.equal(await run("[...document.querySelectorAll('#mwMenu button')].filter(b=>b.textContent==='Agents 列表').length"), 1);
   assert.equal(await run("document.querySelector('.mw-submenu-toggle').getAttribute('aria-expanded')"), 'true');
+  assert.equal(await run("['overflowY','overscrollBehavior'].map(key=>getComputedStyle(document.querySelector('#mwAgentsSubmenu'))[key]).join(',')"), 'auto,contain');
   await click('.mw-submenu-toggle');
   assert.equal(await run("document.querySelector('#mwAgentsSubmenu').hidden && document.querySelector('.mw-submenu-toggle').getAttribute('aria-expanded')==='false'"), true);
   await click('.mw-submenu-toggle');
