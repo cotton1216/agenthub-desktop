@@ -1,0 +1,113 @@
+.mw-menu-item[data-menu-key="notices"] { position: relative; }
+.mw-menu-unread {
+  position: absolute;
+  right: 9px;
+  top: 50%;
+  transform: translateY(-50%);
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 99px;
+  background: #e5484d;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 17px;
+  text-align: center;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.mw-notices-page { gap: 0; }
+.mw-notice-filters {
+  flex-shrink: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 2px 0 10px;
+}
+.mw-notice-filter[aria-selected="true"] {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: #fff;
+}
+.mw-notice-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 2px 2px 12px 0;
+  scrollbar-gutter: stable;
+}
+.mw-notice-empty { padding: 20px 4px; }
+.mw-notice-card {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-left: 4px solid #9db4de;
+  border-radius: 10px;
+  background: #fff;
+  cursor: default;
+}
+.mw-notice-card.is-unread {
+  background: #f8fbff;
+  border-color: #c6d7f8;
+  border-left-color: var(--blue);
+}
+.mw-notice-card.is-warn { border-left-color: #e59a23; }
+.mw-notice-card.is-error { border-left-color: #e5484d; }
+.mw-notice-card.is-success { border-left-color: #2f9e6e; }
+.mw-notice-card h3 {
+  margin: 6px 0 4px;
+  font-size: 14px;
+  color: #18253c;
+}
+.mw-notice-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.mw-notice-source,
+.mw-notice-kind,
+.mw-notice-unread-tag {
+  padding: 1px 8px;
+  border-radius: 99px;
+  font-size: 11px;
+  background: #eef2f8;
+  color: #4b5a75;
+}
+.mw-notice-kind.is-success { background: #e8f7ef; color: #1d7a4f; }
+.mw-notice-kind.is-warn { background: #fff4dd; color: #8a5300; }
+.mw-notice-kind.is-error { background: #fdecec; color: #c72c31; }
+.mw-notice-unread-tag { background: #eef4ff; color: var(--blue); font-weight: 600; }
+.mw-notice-time { margin-left: auto; font-size: 12px; color: #77859d; }
+.mw-notice-body {
+  margin: 0;
+  color: #35445f;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.mw-notice-card > button { margin-top: 8px; }
+
+.mw-thread-dialog {
+  width: min(860px, calc(100vw - 40px));
+  max-height: calc(100vh - 60px);
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 18px 50px rgba(20, 32, 60, .22);
+}
+.mw-thread-dialog::backdrop { background: rgba(18, 28, 48, .32); }
+.mw-thread-dialog > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+  background: #f8faff;
+}
+.mw-thread-dialog #mwThreadDialogBody { padding: 12px 16px 16px; }
+.mw-thread-dialog .mw-conversation-history { max-height: 42vh; }

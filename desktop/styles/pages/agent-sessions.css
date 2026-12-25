@@ -345,3 +345,86 @@
   .mw-agent-message.is-user { margin-left: 0; }
   .mw-agent-message.is-assistant { margin-right: 0; }
 }
+.mw-agent-type-tabs {
+  flex-shrink: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 2px 0 8px;
+}
+.mw-agent-type-tab {
+  padding: 4px 13px;
+  border-radius: 99px;
+  font-size: 12px;
+  background: #f4f7fc;
+}
+.mw-agent-type-tab[aria-selected="true"] {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: #fff;
+}
+.mw-agent-session-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.mw-agent-session-row-top .mw-agent-session-title { flex: 1; min-width: 0; }
+.mw-agent-type-pill {
+  flex-shrink: 0;
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 99px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.mw-agent-type-pill.is-codex { background: #e8f0ff; color: #1d4ed8; border: 1px solid #c7dbff; }
+.mw-agent-type-pill.is-doubao { background: #ffefe8; color: #c2410c; border: 1px solid #ffd5c2; }
+.mw-agent-type-pill.is-workbuddy { background: #f1ebff; color: #6d28d9; border: 1px solid #e0d2ff; }
+.mw-agent-type-pill.is-other { background: #e9f7f0; color: #18794e; border: 1px solid #c5ebd5; }
+
+.mw-agent-transcript { flex: 1; }
+.mw-agent-message.is-pending { opacity: .78; border-style: dashed; }
+.mw-agent-session-composer {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  padding: 10px 14px 12px;
+  border-top: 1px solid var(--line);
+  background: rgba(255, 255, 255, .97);
+  backdrop-filter: blur(4px);
+}
+.mw-agent-session-composer.is-readonly-type { background: #fafbfd; }
+.mw-agent-session-composer-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: #233457;
+}
+.mw-agent-session-input {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  min-height: 48px;
+  max-height: 160px;
+}
+.mw-agent-session-composer-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 6px;
+}
+.mw-agent-session-send-status { font-size: 11px; }
+.mw-agent-session-send-error {
+  margin: 6px 0 0;
+  color: #c72c31;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}

@@ -1,18 +1,16 @@
 import { make, btn } from '../dom.mjs';
 import { app } from '../app-state.mjs';
 import { render } from '../router.mjs';
-import { conversations } from './conversations.mjs';
 import { graph } from './team.mjs';
 import { agentSessionsPage } from './agent-sessions.mjs';
 
 export const AGENT_TABS = [
-  ['conversations', '会话', () => conversations()],
   ['team', 'Agent 团队', () => graph({ embedded: true })],
-  ['agentSessions', 'Agent 会话', () => agentSessionsPage({ title: 'Codex 本地会话' })],
+  ['agentSessions', 'Agent 会话', () => agentSessionsPage({ title: 'Agent 会话' })],
 ];
 
 export function normalizeAgentTab(tab) {
-  return AGENT_TABS.some(([key]) => key === tab) ? tab : 'conversations';
+  return AGENT_TABS.some(([key]) => key === tab) ? tab : 'team';
 }
 
 export function agentWorkspace() {

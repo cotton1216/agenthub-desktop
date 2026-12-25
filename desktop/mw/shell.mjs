@@ -11,11 +11,14 @@ import { board } from './pages/board.mjs';
 import { plan } from './pages/plan.mjs';
 import { showIndex } from './pages/index.mjs';
 import { rulesPage } from './pages/rules.mjs';
+import { noticesPage } from './pages/notices.mjs';
+import { closeThreadDialog } from './thread-dialog.mjs';
 import { DEFAULT_MENU_ORDER, AGENT_PAGE_KEYS, normalizeMenuOrder } from './menu-order.mjs';
 
 const PAGES = [
   ['requests', '需求与交付', requirements],
   ['agent', 'Agent 协作', agentWorkspace],
+  ['notices', '消息', noticesPage],
   ['board', '任务看板', board],
   ['plan', 'WBS / WP', plan],
   ['rules', '规则索引', rulesPage],
@@ -79,7 +82,7 @@ function createSpace() {
     app.selected = null;
     app.chatThread = null;
     app.page = 'requests';
-    app.agentTab = 'conversations';
+    app.agentTab = 'team';
     await refresh();
   });
 }
@@ -89,6 +92,9 @@ function renderView() {
   const menu = $('mwMenu');
   if (AGENT_PAGE_KEYS.includes(app.page)) {
     app.agentTab = app.page;
+    app.page = 'agent';
+  } else if (app.page === 'conversations') {
+    app.agentTab = 'team';
     app.page = 'agent';
   }
   const spaceTitle = $('mwSpaceTitle');
@@ -115,9 +121,32 @@ function renderView() {
     const button = btn(label, openPage);
     if (key === app.page) button.setAttribute('aria-current', 'true');
     item.append(dragHandle(key, label), button);
+    if (key === 'notices') {
+      const badge = make('span', '', 'mw-menu-unread');
+      badge.dataset.menuBadge = 'notices';
+      badge.hidden = true;
+      item.append(badge);
+    }
     menu.append(item);
   }
   body.replaceChildren(PAGES.find(page => page[0] === app.page)[2]());
+  refreshNoticesBadge();
+}
+
+export async function refreshNoticesBadge() {
+  const badge = document.querySelector('[data-menu-badge="notices"]');
+  if (!badge) return;
+  try {
+    const summary = await call('mwNoticeSummary');
+    if (!badge.isConnected) return;
+    badge.hidden = !summary.unread;
+    badge.textContent = summary.unread > 99 ? '99+' : String(summary.unread || '');
+  } catch {}
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('mw-notices-changed', refreshNoticesBadge);
+  setInterval(refreshNoticesBadge, 10000);
 }
 
 setRenderer(renderView);
@@ -196,7 +225,7 @@ export function bindShell() {
       app.filter = null;
       app.selected = null;
       app.page = 'requests';
-      app.agentTab = 'conversations';
+      app.agentTab = 'team';
       app.chatThread = null;
       app.current = next;
       select.value = next.id;
@@ -204,4 +233,6 @@ export function bindShell() {
     }));
   };
   $('mwNew').onclick = () => leaveAgents(createSpace);
+  $('mwThreadDialogClose').onclick = () => closeThreadDialog();
+  $('mwThreadDialog').addEventListener('cancel', event => { event.preventDefault(); closeThreadDialog(); });
 }

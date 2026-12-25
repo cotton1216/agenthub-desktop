@@ -15,6 +15,7 @@
   <link rel="stylesheet" href="styles/pages/board.css">
   <link rel="stylesheet" href="styles/pages/index.css">
   <link rel="stylesheet" href="styles/pages/conversations.css">
+  <link rel="stylesheet" href="styles/pages/notices.css">
   <link rel="stylesheet" href="styles/pages/agent-sessions.css">
   <link rel="stylesheet" href="styles/pages/agent-workspace.css">
   <link rel="stylesheet" href="components/markdown-editor.css">
@@ -67,6 +68,10 @@
       <p id="agentsStatus" class="notice" role="status" hidden></p>
       <markdown-editor id="agentsText" editor-label="AGENTS.md"></markdown-editor>
     </section>
+    <dialog id="mwThreadDialog" class="mw-thread-dialog" aria-labelledby="mwThreadDialogTitle">
+      <header><strong id="mwThreadDialogTitle">线程会话</strong><button id="mwThreadDialogClose" type="button">关闭</button></header>
+      <div id="mwThreadDialogBody"></div>
+    </dialog>
   </main>
 </div>
 <dialog id="mwChat" aria-labelledby="mwChatTitle">

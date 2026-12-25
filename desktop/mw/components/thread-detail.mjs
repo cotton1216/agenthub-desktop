@@ -2,39 +2,17 @@ import { make, btn } from '../dom.mjs';
 import { call } from '../api.mjs';
 import { app, choices } from '../app-state.mjs';
 import { fields } from '../dialog.mjs';
-import { render } from '../router.mjs';
-import { openProjectThread, refreshButton } from '../space-actions.mjs';
-import { createThreadComposer } from '../components/thread-composer.mjs';
-import { createThreadList } from '../components/thread-list.mjs';
-import { createThreadMessages } from '../components/thread-messages.mjs';
+import { createThreadComposer } from './thread-composer.mjs';
+import { createThreadMessages } from './thread-messages.mjs';
 
-export function conversations() {
+export function createThreadDetail({ threadId, onNavigate } = {}) {
   const id = app.current.id;
-  const container = make('section', '', 'mw-conversations');
-  const detail = make('div', '', 'mw-conversation-detail');
-  const threadList = createThreadList({
-    threadId: id,
-    activeThread: app.chatThread,
-    onOpenProject: () => openProjectThread('project'),
-    onSelect: thread => {
-      app.chatThread = thread;
-      render();
-    },
-  });
-  container.append(threadList.element, detail);
-  const loadThreads = threadList.load;
-
-  if (!app.chatThread) {
-    detail.append(make('p', '选择一个线程，或打开项目集讨论。', 'muted'));
-    return container;
-  }
-
-  const key = app.chatThread;
+  const key = threadId;
+  const container = make('div', '', 'mw-conversation-detail');
   const draft = app.chatDrafts.get(key) ?? { text: '', mentions: [], request: null };
   app.chatDrafts.set(key, draft);
   const title = make('h2', '会话');
   const titleBar = make('div', '', 'bar');
-  titleBar.append(title, refreshButton());
   const members = make('p', '', 'muted');
   const contextLink = make('div', '', 'actions');
   const status = make('p', '', 'muted');
@@ -44,14 +22,17 @@ export function conversations() {
 
   let payload;
   let loading = false;
+  let disposed = false;
+  let timer = null;
   const memberLabel = member => member.agent + ' / ' + member.name;
+
   function refreshRecipientHint() {
     if (!payload) {
       recipientHint.textContent = '发送后通知：正在读取参与会话…';
       return;
     }
     if (draft.mentions.length) {
-      const chosen = draft.mentions.map(id => payload.members.find(member => member.id === id)).filter(Boolean);
+      const chosen = draft.mentions.map(memberId => payload.members.find(member => member.id === memberId)).filter(Boolean);
       recipientHint.textContent = '发送后通知：' + (chosen.length ? chosen.map(memberLabel).join('、') : '已移除的会话') + '（@ 指定）';
       return;
     }
@@ -75,21 +56,24 @@ export function conversations() {
       await call('mwThreadSend', { id, thread: key, request: draft.request, body: draft.text, mentions: draft.mentions });
       status.textContent = '已保存并写入通知对象的收件箱；对方客户端主动轮询并确认后才会显示已收到。';
       await refreshThread();
-      loadThreads();
     },
     onError: error => { status.textContent = error.message; },
     onDraftChange: refreshRecipientHint,
   });
   const { picker } = composer;
 
-  detail.append(titleBar, contextLink, members, messages.olderButton, messages.history, status, recipientHint, composer.form);
+  titleBar.append(title, btn('刷新', () => refreshThread()));
+  detailAppend();
+  function detailAppend() {
+    container.append(titleBar, contextLink, members, messages.olderButton, messages.history, status, recipientHint, composer.form);
+  }
 
   async function refreshThread(initial = false) {
-    if (loading) return;
+    if (loading || disposed) return;
     loading = true;
     try {
       const result = await call('mwThreadRead', { id, thread: key });
-      if (!container.isConnected) return;
+      if (disposed) return;
       const previous = payload;
       payload = result;
       if (!previous || previous.thread.revision !== payload.thread.revision || JSON.stringify(previous.members) !== JSON.stringify(payload.members)) {
@@ -113,7 +97,7 @@ export function conversations() {
             } else {
               app.page = 'requests';
             }
-            render();
+            onNavigate?.();
           }));
         }
         picker.drawChips();
@@ -122,22 +106,28 @@ export function conversations() {
       messages.draw(payload, { initial });
       refreshRecipientHint();
     } catch (error) {
-      if (container.isConnected) status.textContent = error.message;
+      if (!disposed) status.textContent = error.message;
     } finally {
       loading = false;
     }
   }
 
+  function dispose() {
+    disposed = true;
+    clearInterval(timer);
+  }
+
   queueMicrotask(() => {
-    if (!container.isConnected) return;
+    if (disposed || !container.isConnected) return;
     refreshThread(true);
-    const timer = setInterval(() => {
-      if (!container.isConnected) {
+    timer = setInterval(() => {
+      if (disposed || !container.isConnected) {
         clearInterval(timer);
         return;
       }
       refreshThread();
     }, 2000);
   });
-  return container;
+
+  return { element: container, refresh: refreshThread, dispose };
 }

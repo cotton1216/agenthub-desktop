@@ -2,6 +2,7 @@ import { btn } from './dom.mjs';
 import { call, run } from './api.mjs';
 import { app } from './app-state.mjs';
 import { render } from './router.mjs';
+import { openThreadDialog } from './thread-dialog.mjs';
 
 export async function update(name, data) {
   app.current = await call(name, { id: app.current.id, ...data });
@@ -33,7 +34,6 @@ export function move(workPackage, actor, action, target, note) {
 export async function openProjectThread(kind, context) {
   const thread = await call('mwThreadOpen', { id: app.current.id, kind, context });
   app.chatThread = thread.id;
-  app.page = 'agent';
-  app.agentTab = 'conversations';
-  render();
+  openThreadDialog(thread.id);
+  return thread;
 }

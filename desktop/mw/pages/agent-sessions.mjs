@@ -1,12 +1,27 @@
 import { make, btn } from '../dom.mjs';
-import { call, notify, run } from '../api.mjs';
+import { call, run } from '../api.mjs';
 import { app } from '../app-state.mjs';
 import { fields } from '../dialog.mjs';
 import { indexHeader, indexStats } from '../components/index-list.mjs';
-import { isNearBottom, scrollToBottom } from '../scroll-position.mjs';
+import { scrollToBottom } from '../scroll-position.mjs';
 import { renderRichText } from '../components/rich-text.mjs';
 
-const providerLabel = 'Codex';
+const BASE_TYPES = [
+  ['all', '全部'],
+  ['codex', 'Codex'],
+  ['doubao', '豆包'],
+  ['workbuddy', 'WorkBuddy'],
+];
+const TYPE_LABELS = { codex: 'Codex', doubao: '豆包', workbuddy: 'WorkBuddy' };
+const CHATABLE_TYPES = new Set(['codex', 'doubao']);
+
+const typeLabel = type => TYPE_LABELS[type] || type || '未知';
+const typeClass = type => (['codex', 'doubao', 'workbuddy'].includes(type) ? type : 'other');
+const typePill = type => {
+  const pill = make('span', typeLabel(type), `mw-agent-type-pill is-${typeClass(type)}`);
+  pill.dataset.agentType = type || '';
+  return pill;
+};
 
 const fmtTime = at => at ? new Date(at).toLocaleString('zh-CN', { hour12: false }) : '—';
 const fmtShort = at => at ? new Date(at).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }) : '—';
@@ -15,80 +30,34 @@ const baseName = path => {
   const parts = path.split(/[\\/]/).filter(Boolean);
   return parts.at(-1) || path;
 };
-const totalMessages = state => state.sessions.reduce((sum, session) => sum + Number(session.message_count || 0), 0);
-
-function syncNotice(sync) {
-  if (!sync) return '';
-  const parts = [`已同步 ${sync.synced} 个会话`];
-  if (sync.skipped) parts.push(`跳过 ${sync.skipped} 个未变化文件`);
-  if (sync.renamed) parts.push(`更新 ${sync.renamed} 个标题`);
-  if (sync.tooLarge) parts.push(`${sync.tooLarge} 个文件超过大小上限`);
-  if (sync.truncated) parts.push(`仅处理最近 ${sync.handledFiles} / ${sync.totalFiles} 个文件`);
-  if (sync.errors?.length) parts.push(`${sync.errors.length} 个文件读取失败`);
-  return parts.join('，');
-}
+const totalMessages = sessions => sessions.reduce((sum, session) => sum + Number(session.message_count || 0), 0);
 
 function sessionRow(session, active, onSelect) {
   const row = btn('', () => onSelect(session.id));
   row.classList.add('mw-agent-session-row');
+  row.dataset.agentType = session.agent_type || 'codex';
   if (active) row.setAttribute('aria-current', 'true');
-  const title = make('span', session.title, 'mw-agent-session-title');
+  const top = make('div', '', 'mw-agent-session-row-top');
+  top.append(make('span', session.title, 'mw-agent-session-title'), typePill(session.agent_type));
   const cwd = make('span', '工作目录：' + baseName(session.cwd), 'mw-agent-session-cwd');
   cwd.title = session.cwd || '';
-  const meta = make('span', `${providerLabel} · ${session.message_count} 条 · ${fmtShort(session.updated_at)}`, 'mw-agent-session-time');
-  row.append(title, cwd, meta);
+  const meta = make('span', `${session.message_count} 条 · ${fmtShort(session.updated_at)}`, 'mw-agent-session-time');
+  row.append(top, cwd, meta);
   return row;
-}
-
-function sessionDetail(detail) {
-  const pane = make('div', '', 'mw-agent-session-detail');
-  if (!detail) {
-    pane.append(make('p', '正在读取会话内容…', 'muted mw-agent-session-placeholder'));
-    return pane;
-  }
-  if (detail.error) {
-    pane.append(make('p', detail.error, 'notice'));
-    return pane;
-  }
-  const { session, messages } = detail;
-  const head = make('div', '', 'mw-agent-session-detail-head');
-  head.append(make('h3', session.title));
-  const meta = make('div', '', 'mw-agent-session-chips');
-  const chips = [providerLabel, `${messages.length} 条消息`, '更新 ' + fmtTime(session.updated_at)];
-  for (const text of chips) meta.append(make('span', text, 'mw-agent-chip'));
-  head.append(meta);
-  if (session.cwd) head.append(make('p', '工作目录：' + session.cwd, 'mw-agent-session-cwd-full'));
-  pane.append(head);
-
-  if (!messages.length) {
-    pane.append(make('p', '该会话没有可展示的用户或助手文本消息。', 'muted mw-agent-session-placeholder'));
-    return pane;
-  }
-  const transcript = make('ol', '', 'mw-agent-transcript');
-  for (const message of messages) {
-    const item = make('li', '', 'mw-agent-message is-' + message.role);
-    const metaLine = make('div', '', 'mw-agent-message-head');
-    metaLine.append(make('strong', message.role === 'user' ? '用户' : providerLabel));
-    if (message.at) metaLine.append(make('time', fmtTime(message.at)));
-    const body = renderRichText(message.body, 'mw-agent-message-body');
-    item.append(metaLine, body);
-    transcript.append(item);
-  }
-  pane.append(transcript);
-  return pane;
 }
 
 function onboarding(state, onEnable) {
   const panel = make('div', '', 'mw-agent-sessions-onboarding');
   const card = make('div', '', 'mw-agent-onboarding-card');
-  card.append(make('span', 'Codex 本地会话 · 只读', 'mw-agent-onboarding-kicker'));
-  card.append(make('h3', '把 Codex 对话同步到本机 Hub'));
-  card.append(make('p', '默认关闭，显式开启后才会读取本机 Codex 会话文件；原文件不会被修改。'));
+  card.append(make('span', 'Codex 本地会话 · 同步与通信', 'mw-agent-onboarding-kicker'));
+  card.append(make('h3', '把本机 Agent 会话同步到 Hub'));
+  card.append(make('p', 'Codex 同步默认关闭，显式开启后读取本机 Codex 会话文件并收录豆包会话列表；原文件不会被修改。'));
   const list = make('ul', '', 'mw-agent-onboarding-points');
   for (const text of [
-    '只同步用户与 Codex 助手文本，跳过系统指令、推理内容和工具调用',
-    '常见令牌、密码等敏感片段自动脱敏',
-    '数据只保存在本机 Hub 数据库，可随时关闭同步或清空',
+    '每个会话带有 agent_type 字段，用彩色胶囊区分 Codex、豆包、WorkBuddy 等来源',
+    '只同步用户与助手文本，跳过系统指令、推理内容和工具调用，并自动脱敏',
+    '在会话详情底部输入消息，可通过本机 CLI 续接对应 Codex / 豆包会话',
+    '同步摘要、桥接事件和失败提醒统一收进左侧「消息」列表',
     `最多读取最近 ${state.maxFiles} 个会话文件（单文件不超过 ${Math.round(state.maxFileBytes / 1024 / 1024)} MB）`,
   ]) list.append(make('li', text));
   card.append(list);
@@ -107,41 +76,69 @@ function onboarding(state, onEnable) {
 
 export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
   let selectedId = app.agentSession ?? null;
+  let activeType = app.agentSessionType || 'all';
   let state = null;
   let detail = null;
+  let detailWarning = '';
   let pinnedDetailId = null;
+  let loadingDetail = false;
+  let sendingFor = null;
+  const drafts = new Map();
+  const errors = new Map();
   const page = make('section', '', 'mw-index-page mw-agent-sessions-page');
   const headerHost = make('div');
+  const typeTabs = make('div', '', 'mw-agent-type-tabs');
+  typeTabs.setAttribute('role', 'tablist');
+  typeTabs.setAttribute('aria-label', 'Agent 类型筛选');
   const noteHost = make('p', '', 'mw-agent-sessions-note');
   const body = make('div', '', 'mw-agent-sessions-body');
-  page.append(headerHost, noteHost, body);
+  page.append(headerHost, typeTabs, noteHost, body);
   headerHost.append(indexHeader({
     title,
     stats: indexStats([['会话', 0], ['消息', 0], ['同步', '加载中']]),
     actions: [btn('刷新', () => refreshNow())],
   }));
-  noteHost.textContent = '正在读取本机 Codex 会话同步状态…';
+  noteHost.textContent = '正在读取 Agent 会话同步状态…';
   body.append(make('p', '正在加载…', 'muted mw-agent-session-placeholder'));
 
+  function visibleSessions() {
+    if (!state) return [];
+    return activeType === 'all' ? state.sessions : state.sessions.filter(session => (session.agent_type || 'codex') === activeType);
+  }
+
+  function typeOptions() {
+    const present = new Set((state?.sessions || []).map(session => session.agent_type || 'codex'));
+    const options = [...BASE_TYPES];
+    for (const type of [...present].sort()) {
+      if (type && !options.some(([key]) => key === type)) options.push([type, typeLabel(type)]);
+    }
+    return options;
+  }
+
   function ensureSelection() {
-    if (!state) return;
-    if (selectedId && state.sessions.some(session => session.id === selectedId)) {
+    const visible = visibleSessions();
+    if (selectedId && visible.some(session => session.id === selectedId)) {
       app.agentSession = selectedId;
       return;
     }
-    selectedId = state.sessions[0]?.id ?? null;
+    selectedId = visible[0]?.id ?? null;
     app.agentSession = selectedId;
   }
 
   async function openSession(id) {
     const target = id;
+    loadingDetail = true;
+    detailWarning = '';
     try {
-      const result = await call('mwAgentSession', { id: target });
+      const result = await call('mwAgentSessionOpen', { id: target });
       if (!page.isConnected || selectedId !== target) return;
-      detail = result;
+      detail = { session: result.session, messages: result.messages };
+      detailWarning = result.warning || '';
     } catch (error) {
       if (!page.isConnected || selectedId !== target) return;
       detail = { error: error.message };
+    } finally {
+      if (selectedId === target) loadingDetail = false;
     }
     drawBody();
   }
@@ -151,15 +148,26 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     selectedId = id;
     app.agentSession = id;
     detail = null;
+    detailWarning = '';
     drawBody();
     openSession(id);
   }
 
+  function selectType(type) {
+    if (activeType === type) return;
+    activeType = type;
+    app.agentSessionType = type;
+    ensureSelection();
+    detail = null;
+    detailWarning = '';
+    draw();
+    if (selectedId) openSession(selectedId);
+  }
+
   async function enableSync() {
     await run(async () => {
-      const next = await call('mwAgentSessionsToggle', { enabled: true });
-      state = next;
-      notify(next.sync ? syncNotice(next.sync) : '已开启 Codex 本地会话同步');
+      state = await call('mwAgentSessionsToggle', { enabled: true });
+      window.dispatchEvent(new Event('mw-notices-changed'));
       ensureSelection();
       draw();
       if (selectedId) await openSession(selectedId);
@@ -169,16 +177,15 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
   async function disableSync() {
     await run(async () => {
       state = await call('mwAgentSessionsToggle', { enabled: false });
-      notify('已关闭 Codex 本地会话同步，已同步记录仍保留');
+      window.dispatchEvent(new Event('mw-notices-changed'));
       draw();
     });
   }
 
   async function syncNow() {
     await run(async () => {
-      const next = await call('mwAgentSessionsSync');
-      state = next;
-      notify(syncNotice(next.sync));
+      state = await call('mwAgentSessionsSync');
+      window.dispatchEvent(new Event('mw-notices-changed'));
       ensureSelection();
       draw();
       if (selectedId) await openSession(selectedId);
@@ -208,25 +215,151 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
         selectedId = null;
         app.agentSession = null;
         detail = null;
-        notify('已清空已同步的 Agent 会话，并关闭同步');
+        errors.clear();
         draw();
       },
     });
   }
 
-  function drawBody() {
+  async function sendCurrentMessage() {
+    if (!detail?.session || sendingFor) return;
+    const sessionId = detail.session.id;
+    const text = String(drafts.get(sessionId) || '').trim();
+    if (!text) {
+      errors.set(sessionId, '请输入消息内容');
+      drawBody();
+      return;
+    }
+    sendingFor = sessionId;
+    errors.delete(sessionId);
+    drawBody(true);
+    try {
+      const result = await call('mwAgentSessionSend', { id: sessionId, body: text, workdir: app.current?.root });
+      drafts.set(sessionId, '');
+      try {
+        const fresh = await call('mwAgentSessions');
+        if (state) state = { ...state, sessions: fresh.sessions };
+      } catch {}
+      if (page.isConnected && selectedId === sessionId) {
+        detail = { session: result.session, messages: result.messages };
+        detailWarning = '';
+        draw();
+        const pane = body.querySelector('.mw-agent-session-detail-pane');
+        if (pane) scrollToBottom(pane);
+      } else if (page.isConnected) {
+        draw();
+      }
+    } catch (error) {
+      errors.set(sessionId, error.message);
+      window.dispatchEvent(new Event('mw-notices-changed'));
+    } finally {
+      sendingFor = null;
+      if (page.isConnected) drawBody();
+    }
+  }
+
+  function renderComposer(session) {
+    const box = make('form', '', 'mw-agent-session-composer');
+    box.dataset.sessionId = session.id;
+    const head = make('div', '', 'mw-agent-session-composer-head');
+    head.append(
+      make('strong', '与该会话通信'),
+      make('span', CHATABLE_TYPES.has(session.agent_type)
+        ? `通过本机 ${typeLabel(session.agent_type)} CLI 续接（ID：${session.external_id.slice(0, 10)}…）`
+        : `当前支持 Codex 与豆包会话直接通信，${typeLabel(session.agent_type)} 暂不支持 CLI 对话`, 'muted'),
+    );
+    box.append(head);
+    if (!CHATABLE_TYPES.has(session.agent_type)) {
+      box.classList.add('is-readonly-type');
+      return box;
+    }
+    const input = make('textarea', '', 'mw-agent-session-input');
+    input.rows = 2;
+    input.maxLength = 20000;
+    input.value = drafts.get(session.id) || '';
+    input.placeholder = `直接给这个 ${typeLabel(session.agent_type)} 会话发消息…（Ctrl/⌘ + Enter 发送）`;
+    input.setAttribute('aria-label', '与该会话 Agent 通信的消息内容');
+    input.addEventListener('input', () => drafts.set(session.id, input.value));
+    input.addEventListener('keydown', event => {
+      if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+        event.preventDefault();
+        sendCurrentMessage();
+      }
+    });
+    const footer = make('div', '', 'mw-agent-session-composer-foot');
+    const status = make('span', sendingFor === session.id ? '正在调用本机 CLI 续接会话并等待回复…' : '回复来自真实 CLI 执行，不伪造送达。', 'muted mw-agent-session-send-status');
+    const send = btn(sendingFor === session.id ? '发送中…' : '发送', () => {});
+    send.type = 'submit';
+    send.classList.add('mw-agent-primary', 'mw-agent-session-send');
+    send.disabled = Boolean(sendingFor);
+    footer.append(status, send);
+    box.append(input, footer);
+    if (errors.has(session.id)) box.append(make('p', errors.get(session.id), 'mw-agent-session-send-error'));
+    box.onsubmit = event => {
+      event.preventDefault();
+      sendCurrentMessage();
+    };
+    return box;
+  }
+
+  function sessionDetail(currentDetail) {
+    const pane = make('div', '', 'mw-agent-session-detail');
+    if (!currentDetail) {
+      pane.append(make('p', loadingDetail ? '正在读取会话内容…' : '请选择一个会话查看对话。', 'muted mw-agent-session-placeholder'));
+      return pane;
+    }
+    if (currentDetail.error) {
+      pane.append(make('p', currentDetail.error, 'notice'));
+      return pane;
+    }
+    const { session, messages } = currentDetail;
+    const head = make('div', '', 'mw-agent-session-detail-head');
+    head.append(make('h3', session.title));
+    const meta = make('div', '', 'mw-agent-session-chips');
+    meta.append(typePill(session.agent_type));
+    for (const text of [`${messages.length} 条消息`, '更新 ' + fmtTime(session.updated_at)]) meta.append(make('span', text, 'mw-agent-chip'));
+    head.append(meta);
+    if (session.cwd) head.append(make('p', '工作目录：' + session.cwd, 'mw-agent-session-cwd-full'));
+    pane.append(head);
+
+    const transcript = make('ol', '', 'mw-agent-transcript');
+    for (const message of messages) {
+      const item = make('li', '', 'mw-agent-message is-' + message.role);
+      const metaLine = make('div', '', 'mw-agent-message-head');
+      metaLine.append(make('strong', message.role === 'user' ? '用户' : typeLabel(session.agent_type)));
+      if (message.at) metaLine.append(make('time', fmtTime(message.at)));
+      item.append(metaLine, renderRichText(message.body, 'mw-agent-message-body'));
+      transcript.append(item);
+    }
+    if (!messages.length) {
+      transcript.append(make('li', '该会话暂无文本历史，可直接在下方发送第一条消息。', 'muted mw-agent-session-placeholder'));
+    }
+    if (sendingFor === session.id) {
+      const pendingUser = make('li', '', 'mw-agent-message is-user is-pending');
+      pendingUser.append(make('div', '用户 · 发送中', 'mw-agent-message-head'), renderRichText(drafts.get(session.id) || '', 'mw-agent-message-body'));
+      const pendingReply = make('li', '对方正在通过本机 CLI 思考与回复，请稍候…', 'mw-agent-message is-assistant is-pending');
+      transcript.append(pendingUser, pendingReply);
+    }
+    pane.append(transcript);
+    if (detailWarning) pane.append(make('p', detailWarning, 'mw-agent-session-warn notice'));
+    pane.append(renderComposer(session));
+    return pane;
+  }
+
+  function drawBody(forceBottom = false) {
     const oldList = body.querySelector('.mw-agent-session-list-pane');
     const oldDetail = body.querySelector('.mw-agent-session-detail-pane');
     const oldDetailTop = oldDetail?.scrollTop ?? 0;
-    const oldDetailNearBottom = isNearBottom(oldDetail);
+    const oldNearBottom = !oldDetail || (oldDetail.scrollHeight - oldDetail.clientHeight - oldDetailTop < 32);
     const scrollTop = oldList?.scrollTop ?? 0;
     body.replaceChildren();
     noteHost.hidden = !state;
     if (!state) return;
     noteHost.classList.toggle('is-warn', state.enabled && !state.directoryExists);
-    const noteParts = [state.enabled ? '同步已开启' : '同步已关闭', '目录：' + state.directory];
+    const noteParts = [state.enabled ? 'Codex 同步已开启' : 'Codex 同步已关闭', '目录：' + state.directory];
     if (state.lastSyncAt) noteParts.push('最近同步：' + fmtTime(state.lastSyncAt));
     if (state.enabled && !state.directoryExists) noteParts.push('目录不存在');
+    noteParts.push('同步结果见左侧「消息」列表');
     noteHost.textContent = noteParts.join(' · ');
 
     if (!state.enabled && !state.sessions.length) {
@@ -234,38 +367,37 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
       return;
     }
 
+    const visible = visibleSessions();
     const layout = make('div', '', 'mw-agent-sessions-layout');
     const listPane = make('div', '', 'mw-agent-session-list-pane');
     const listTitle = make('div', '', 'mw-agent-session-pane-head');
-    listTitle.append(make('strong', '会话列表'), make('span', `${state.sessions.length} 个`, 'mw-agent-session-count'));
+    listTitle.append(make('strong', activeType === 'all' ? '全部会话' : typeLabel(activeType) + ' 会话'), make('span', `${visible.length} 个`, 'mw-agent-session-count'));
     listPane.append(listTitle);
-    if (state.sessions.length) {
+    if (visible.length) {
       const list = make('div', '', 'mw-agent-session-list');
-      for (const session of state.sessions) {
-        list.append(sessionRow(session, session.id === selectedId, selectSession));
-      }
+      for (const session of visible) list.append(sessionRow(session, session.id === selectedId, selectSession));
       listPane.append(list);
     } else {
-      const empty = make('p', state.enabled && !state.directoryExists
-        ? '未找到 Codex 会话目录，请检查目录后重新同步。'
-        : '还没有可展示的 Codex 会话，点击“立即同步”读取最新记录。', 'muted mw-agent-session-empty');
-      listPane.append(empty);
+      const empty = activeType !== 'all'
+        ? `暂无 ${typeLabel(activeType)} 类型的会话记录。`
+        : (state.enabled && !state.directoryExists ? '未找到 Codex 会话目录，请检查目录后重新同步。' : '还没有可展示的会话，点击“立即同步”读取最新记录。');
+      listPane.append(make('p', empty, 'muted mw-agent-session-empty'));
     }
 
     const detailPane = make('div', '', 'mw-agent-session-detail-pane');
     if (selectedId) detailPane.append(sessionDetail(detail));
-    else detailPane.append(make('p', '选择一个会话查看只读对话。', 'muted mw-agent-session-placeholder'));
+    else detailPane.append(make('p', '选择一个会话查看对话记录并直接通信。', 'muted mw-agent-session-placeholder'));
 
     layout.append(listPane, detailPane);
     body.append(layout);
     listPane.scrollTop = scrollTop;
     if (selectedId) {
-      if (pinnedDetailId !== selectedId) {
-        if (detail) {
+      if (forceBottom || pinnedDetailId !== selectedId) {
+        if (detail || forceBottom) {
           pinnedDetailId = selectedId;
           scrollToBottom(detailPane);
         }
-      } else if (oldDetailNearBottom) {
+      } else if (oldNearBottom) {
         scrollToBottom(detailPane);
       } else {
         detailPane.scrollTop = oldDetailTop;
@@ -283,12 +415,23 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     }
     if (state.sessions.length) actions.push(btn('清空数据', clearData));
     actions.push(btn('刷新', refreshNow));
+    const visible = visibleSessions();
     const stats = indexStats([
-      ['会话', state.sessions.length],
-      ['消息', totalMessages(state)],
+      ['会话', visible.length],
+      ['消息', totalMessages(visible)],
+      ['类型', new Set(state.sessions.map(s => s.agent_type || 'codex')).size],
       ['同步', state.enabled ? '已开启' : '未开启', state.enabled ? 'is-ok' : 'is-empty'],
     ]);
     headerHost.replaceChildren(indexHeader({ title: 'Agent 会话', stats, actions }));
+    typeTabs.replaceChildren(...typeOptions().map(([key, label]) => {
+      const button = btn(label, () => selectType(key));
+      button.className = 'mw-agent-type-tab';
+      button.dataset.agentType = key;
+      button.id = `mwAgentTypeTab-${key}`;
+      button.setAttribute('role', 'tab');
+      button.setAttribute('aria-selected', String(activeType === key));
+      return button;
+    }));
     drawBody();
   }
 
@@ -300,9 +443,8 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
         try {
           state = await call('mwAgentSessionsSync');
           if (!page.isConnected) return;
-          notify(syncNotice(state.sync));
-        } catch (error) {
-          notify(error.message);
+          window.dispatchEvent(new Event('mw-notices-changed'));
+        } catch {
           state = await call('mwAgentSessions');
           if (!page.isConnected) return;
         }
