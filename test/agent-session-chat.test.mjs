@@ -189,3 +189,51 @@ test('豆包会话可直接续接通信，workbuddy 类型明确拒绝且不伪�
     reopened.close();
   }
 });
+
+test('本地缓存优先：豆包已有本地消息后同步再多次打开也不重复 --export，刷新历史才拉取；同步单飞且后台不刷成功通知', async t => {
+  let listCalls = 0;
+  const { db, chat, state } = setup(t, {
+    listDoubao: async () => {
+      listCalls++;
+      await new Promise(r => setTimeout(r, 30));
+      return [{ adapter: 'doubao', cliSession: '10000000000000001', title: '豆包样例会话', updatedAt: 1760000000000 }];
+    },
+  });
+  db.setAgentSync({ enabled: true });
+  // 单飞：并发两次 syncAll 只执行一次 listDoubao
+  const [r1, r2] = await Promise.all([chat.syncAll(), chat.syncAll()]);
+  assert.equal(listCalls, 1, '并发同步共用同一个在途 Promise');
+  assert(r1.sessions.length >= 1 && r2.sessions.length >= 1);
+
+  const doubao = db.agentSessions().sessions.find(s => s.agent_type === 'doubao');
+  await chat.openSession({ id: doubao.id });
+  assert.equal(state.exportCalls, 1);
+  // 同步元数据（会改变 synced_at）后再次打开仍走本地缓存
+  await chat.syncAll();
+  const reopened = await chat.openSession({ id: doubao.id });
+  assert.equal(state.exportCalls, 1, '同步后再次打开不重新导出豆包历史');
+  assert(reopened.messages.length >= 2);
+  await chat.openSession({ id: doubao.id, refresh: true });
+  assert.equal(state.exportCalls, 2, '显式 refresh 才重新导出');
+
+  const noticeCountBefore = db.notices({ source: 'sync' }).rows.length;
+  await chat.syncAll({ notifySummary: false });
+  assert.equal(db.notices({ source: 'sync' }).rows.length, noticeCountBefore, '后台自动更新成功不写消息中心');
+  assert(db.getAgentSetting('agent_sync:last_auto_sync_at'), '后台更新记录最近更新时间');
+});
+
+test('豆包未缓存会话并发 openSession 共用同一次 --export 单飞任务', async t => {
+  let exports = 0;
+  const { chat, db } = setup(t, {
+    runExport: async () => {
+      exports++;
+      await new Promise(r => setTimeout(r, 60));
+      return [{ role: 'user', body: '并发问' }, { role: 'assistant', body: '并发答' }];
+    },
+  });
+  await chat.toggleSync({ enabled: true });
+  const doubaoId = db.agentSessions().sessions.find(s => s.agent_type === 'doubao').id;
+  const results = await Promise.all(Array.from({ length: 4 }, () => chat.openSession({ id: doubaoId })));
+  assert.equal(exports, 1, '并发首次打开只导出一次豆包历史');
+  assert.equal(results[0].messages.length, 2);
+});

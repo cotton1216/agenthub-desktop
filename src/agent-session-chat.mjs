@@ -129,32 +129,42 @@ export function createAgentSessionChat({
   const inFlight = new Set();
   const record = data => { try { mw.addNotice?.(data); } catch {} };
 
-  async function syncAll({ includeDoubao = true } = {}) {
-    const current = mw.agentSessions();
-    if (!current.enabled) throw new Fault(409, '请先启用 Codex 本地会话同步');
-    const next = mw.syncAgentSessions();
-    let doubaoCount = 0;
-    if (includeDoubao) {
-      try {
-        const list = await listDoubao({ env });
-        for (const item of list) {
-          mw.upsertExternalSession({
-            agentType: 'doubao',
-            externalId: item.cliSession,
-            title: item.title,
-            updatedAt: item.updatedAt,
-          });
-          doubaoCount++;
+  let syncInFlight = null;
+
+  function syncAll({ includeDoubao = true, notifySummary = true } = {}) {
+    if (syncInFlight) return syncInFlight;
+    syncInFlight = (async () => {
+      const current = mw.agentSessions();
+      if (!current.enabled) throw new Fault(409, '请先启用 Codex 本地会话同步');
+      const next = mw.syncAgentSessions();
+      let doubaoCount = 0;
+      if (includeDoubao) {
+        try {
+          const list = await listDoubao({ env });
+          for (const item of list) {
+            mw.upsertExternalSession({
+              agentType: 'doubao',
+              externalId: item.cliSession,
+              title: item.title,
+              updatedAt: item.updatedAt,
+            });
+            doubaoCount++;
+          }
+        } catch (error) {
+          const message = error instanceof Fault ? error.message : (error.message || '读取失败');
+          record({ kind: 'warn', source: 'sync', title: '豆包会话列表读取失败', body: message });
         }
-      } catch (error) {
-        const message = error instanceof Fault ? error.message : (error.message || '读取失败');
-        record({ kind: 'warn', source: 'sync', title: '豆包会话列表读取失败', body: message });
       }
-    }
-    const summary = formatSyncSummary(next.sync, doubaoCount);
-    const hasWarn = Boolean(next.sync.tooLarge || next.sync.truncated || next.sync.errors?.length);
-    record({ kind: hasWarn ? 'warn' : 'success', source: 'sync', title: 'Agent 会话同步', body: summary });
-    return { ...mw.agentSessions(), sync: next.sync, doubaoCount, notice: summary };
+      const summary = formatSyncSummary(next.sync, doubaoCount);
+      mw.setAgentSetting('agent_sync:last_auto_sync_at', Date.now());
+      mw.setAgentSetting('agent_sync:last_auto_summary', summary);
+      if (notifySummary) {
+        const hasWarn = Boolean(next.sync.tooLarge || next.sync.truncated || next.sync.errors?.length);
+        record({ kind: hasWarn ? 'warn' : 'success', source: 'sync', title: 'Agent 会话同步', body: summary });
+      }
+      return { ...mw.agentSessions(), sync: next.sync, doubaoCount, notice: summary };
+    })().finally(() => { syncInFlight = null; });
+    return syncInFlight;
   }
 
   async function toggleSync({ enabled }) {
@@ -174,27 +184,35 @@ export function createAgentSessionChat({
     }
   }
 
+  const exportInFlight = new Map();
+
   async function openSession({ id, refresh = false } = {}) {
-    const detail = mw.agentSession({ id });
+    let detail = mw.agentSession({ id });
     if (detail.session.agent_type !== 'doubao') return { ...detail, warning: '' };
-    const key = `agent_session_export_synced:${detail.session.id}`;
-    const marker = String(detail.session.synced_at);
-    if (!refresh && detail.messages.length && mw.getAgentSetting(key) === marker) {
-      return { ...detail, warning: '' };
+    if (!refresh && detail.messages.length) return { ...detail, warning: '' };
+    const running = exportInFlight.get(detail.session.id);
+    if (running) {
+      try { await running; } catch {}
+      detail = mw.agentSession({ id });
+      if (detail.messages.length) return { ...detail, warning: '' };
     }
-    if (!refresh && mw.getAgentSetting(key) === marker) return { ...detail, warning: '' };
-    try {
+    const task = (async () => {
       const bin = resolve('doubao', env);
       const cwd = validWorkdir([detail.session.cwd, fallbackWorkdir, homedir()]);
       const messages = await runExport({ bin, cliSession: detail.session.external_id, workdir: cwd, env });
-      const updated = mw.replaceSessionMessages(detail.session.id, messages);
-      mw.setAgentSetting(key, String(updated.session.synced_at));
+      return mw.replaceSessionMessages(detail.session.id, messages);
+    })();
+    exportInFlight.set(detail.session.id, task);
+    try {
+      const updated = await task;
       return { ...updated, warning: '' };
     } catch (error) {
       const message = error instanceof Fault ? error.message : (error.message || '导出失败');
       if (detail.messages.length) return { ...detail, warning: '豆包历史刷新失败，展示本机缓存：' + message };
       record({ kind: 'error', source: 'conversation', title: '会话历史读取失败', body: `${detail.session.title}：${message}` });
       throw new Fault(502, '读取豆包会话历史失败：' + message);
+    } finally {
+      if (exportInFlight.get(detail.session.id) === task) exportInFlight.delete(detail.session.id);
     }
   }
 

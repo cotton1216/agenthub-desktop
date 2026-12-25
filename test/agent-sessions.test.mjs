@@ -214,3 +214,34 @@ test('旧库缺少置顶列时重开自动补齐迁移', t => {
   const pinned = reopened.setAgentSessionPin({ id: session.id, pinned: true });
   assert.equal(pinned.sessions[0].pinned, 1);
 });
+
+test('本地会话搜索与筛选查询只读 SQLite，支持正文摘要与特殊字符转义', t => {
+  const rootDir = mkdtempSync(join(tmpdir(), 'hub-search-only-'));
+  const dir = join(rootDir, 'codex');
+  mkdirSync(dir, { recursive: true });
+  const db = openMw(join(rootDir, 's.sqlite'), { agentSessions: { codexSessionsDir: dir, codexHome: rootDir } });
+  t.after(() => { try { db.close(); } catch {} rmSync(rootDir, { recursive: true, force: true }); });
+    db.upsertExternalSession({ agentType: 'doubao', externalId: 'db-alpha-1', title: '季度目标规划', updatedAt: 100 });
+    db.replaceSessionMessages('doubao:db-alpha-1', [{ role: 'user', body: '这里有一段独特的暗号蓝色鲸鱼讨论进度 100%' }]);
+    db.upsertExternalSession({ agentType: 'codex', externalId: 'cx-beta-2', title: '修复登录异常', updatedAt: 200 });
+    db.upsertExternalSession({ agentType: 'doubao', externalId: 'db-gamma-3', title: '季度目标复盘', updatedAt: 300 });
+    db.setAgentSessionPin({ id: 'doubao:db-gamma-3', pinned: true });
+
+    assert.equal(db.agentSessions({ query: '季度目标' }).sessions.length, 2, '按标题模糊匹配');
+    assert.equal(db.agentSessions({ query: 'db-alpha' }).sessions.length, 1, '按 external_id 匹配');
+    assert.equal(db.agentSessions({ query: '蓝色鲸鱼' }).sessions.length, 1, '按消息正文匹配');
+    const bodyHit = db.agentSessions({ query: '蓝色鲸鱼' }).sessions[0];
+    assert.match(bodyHit.snippet, /蓝色鲸鱼/, '正文命中返回匹配片段');
+    assert.equal(db.agentSessions({ query: '蓝色鲸鱼' }).sessions[0].external_id, 'db-alpha-1');
+    assert.equal(db.agentSessions({ query: '100%' }).sessions.length, 1, '百分号字面量转义不误匹配');
+    assert.equal(db.agentSessions({ query: 'db_alpha' }).sessions.length, 0, '下划线不作为通配符');
+    assert.equal(db.agentSessions({ query: '季度目标', agentType: 'doubao', pinnedOnly: true }).sessions.length, 1, '组合类型与只看置顶');
+    assert.equal(db.agentSessions({ query: '季度目标', agentType: 'codex' }).sessions.length, 0);
+    assert.equal(db.agentSessions({ query: '不存在的词xyz' }).sessions.length, 0);
+
+    const defAuto = db.agentSessions().autoSyncMs;
+    assert.equal(defAuto, 60000, '默认每分钟自动更新');
+    assert.equal(db.setAgentAutoSync({ intervalMs: 300000 }).autoSyncMs, 300000);
+    assert.equal(db.setAgentAutoSync({ intervalMs: 0 }).autoSyncMs, 0);
+    assert.throws(() => db.setAgentAutoSync({ intervalMs: 12345 }), /无效的自动更新间隔/);
+});

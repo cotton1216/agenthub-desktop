@@ -57,21 +57,68 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome } = {}) {
     return { session, messages };
   }
 
-  function state() {
-    const sessions = all(`SELECT ${SESSION_COLUMNS} FROM mw_agent_session ORDER BY pinned DESC, updated_at DESC, id DESC`);
+  function autoSyncMs() {
+    const raw = setting('agent_sync:auto_interval_ms');
+    if (raw === undefined || raw === null || raw === '') return 60_000;
+    return Number(raw) || 0;
+  }
+
+  function snippetFor(sessionId, query) {
+    const pattern = '%' + query.replace(/[\\%_]/g, ch => '\\' + ch) + '%';
+    const row = one(`SELECT body FROM mw_agent_message WHERE session=? AND body LIKE ? ESCAPE '\\' ORDER BY seq LIMIT 1`, sessionId, pattern);
+    if (!row?.body) return '';
+    const text = String(row.body).replace(/\s+/g, ' ').trim();
+    const idx = text.toLowerCase().indexOf(query.toLowerCase());
+    const start = idx > 0 ? Math.max(0, idx - 28) : 0;
+    const slice = text.slice(start, start + 110);
+    return (start > 0 ? '…' : '') + slice + (start + 110 < text.length ? '…' : '');
+  }
+
+  function state(params = {}) {
+    const opts = typeof params === 'string' ? { query: params } : (params || {});
+    const q = String(opts.query || '').trim().slice(0, 200);
+    const type = typeof opts.agentType === 'string' && opts.agentType ? opts.agentType : 'all';
+    const pinnedOnly = Boolean(opts.pinnedOnly);
+    const where = [];
+    const args = [];
+    if (type !== 'all') { where.push('agent_type=?'); args.push(type); }
+    if (pinnedOnly) where.push('pinned=1');
+    if (q) {
+      const pattern = '%' + q.replace(/[\\%_]/g, ch => '\\' + ch) + '%';
+      where.push(`(title LIKE ? ESCAPE '\\' OR COALESCE(cwd,'') LIKE ? ESCAPE '\\' OR external_id LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM mw_agent_message m WHERE m.session=mw_agent_session.id AND m.body LIKE ? ESCAPE '\\'))`);
+      args.push(pattern, pattern, pattern, pattern);
+    }
+    const sql = `SELECT ${SESSION_COLUMNS} FROM mw_agent_session${where.length ? ' WHERE ' + where.join(' AND ') : ''} ORDER BY pinned DESC, updated_at DESC, id DESC`;
+    const sessions = all(sql, ...args);
+    if (q) {
+      const lower = q.toLowerCase();
+      for (const row of sessions) {
+        const hitMeta = String(row.title || '').toLowerCase().includes(lower)
+          || String(row.cwd || '').toLowerCase().includes(lower)
+          || String(row.external_id || '').toLowerCase().includes(lower);
+        row.snippet = hitMeta ? '' : snippetFor(row.id, q);
+      }
+    }
     return {
       enabled: enabled(),
       directory: directory(),
       directoryExists: directoryExists(),
       lastSyncAt: Number(setting(LAST_SYNC_KEY)) || null,
+      autoSyncMs: autoSyncMs(),
+      lastAutoSyncAt: Number(setting('agent_sync:last_auto_sync_at')) || null,
+      lastAutoSummary: setting('agent_sync:last_auto_summary') || '',
       maxFiles: MAX_CODEX_FILES,
       maxFileBytes: MAX_CODEX_FILE_BYTES,
+      totalSessions: Number(one('SELECT COUNT(*) AS c FROM mw_agent_session')?.c || 0),
+      query: q,
+      agentType: type,
+      pinnedOnly,
       sessions,
     };
   }
 
   return {
-    agentSessions: () => state(),
+    agentSessions: params => state(params),
 
     agentSession(data) {
       const id = typeof data === 'string' ? data : data?.id;
@@ -189,6 +236,13 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome } = {}) {
       }
       setSetting(LAST_SYNC_KEY, now);
       return { ...state(), sync: result };
+    },
+
+    setAgentAutoSync(data) {
+      const ms = Number(data?.intervalMs);
+      if (![0, 60_000, 300_000].includes(ms)) throw new Fault(400, '无效的自动更新间隔');
+      setSetting('agent_sync:auto_interval_ms', ms);
+      return state();
     },
 
     setAgentSessionPin(data) {
