@@ -160,12 +160,24 @@ ain
 - 发送期间显示待处理气泡和状态提示，并锁定同一会话的并发发送（重复点击返回“上一条消息还在处理中”）；收到真实 CLI 回复后把用户提问与助手回答追加到 `mw_agent_message` 并滚到最新一条。CLI 失败时保留输入草稿、明确报错，同时把失败原因写入「消息」列表，**不伪造回复或成功状态**。
 - Codex 文件后续更新重同步时，本地已追加消息与文件中已落盘的相同内容按 `role + 正文` 去重合并，尚未落盘的本地消息保留不丢。
 - `workbuddy` 等暂无公开 CLI 会话续接通道的类型支持展示胶囊、筛选与已同步记录，底部明确提示暂不支持 CLI 直接对话，不伪造通信。
+- **CLI 执行过程实时同步与「打断」**：Hub 内发起的每一轮 CLI 回合在开始时即写入用户提问与一条 `kind=progress`（`meta.status=running`）的进度卡片，随后按行解析 Codex 事件或豆包 `stream-json` 事件，节流（默认 200ms）更新当前阶段文本、工具执行步骤与输出摘要到本机会话表；主进程通过 `mw-agent-sessions-changed` 事件主动推送前端，前端只读本地表刷新（不触发 `--list`/`--export`），实时重绘会保留输入框焦点、光标与草稿。运行中输入区右侧出现「打断」按钮，点击立即中止并杀掉该 CLI 进程组；中止、超时或失败时已产生的部分文本会保留在进度卡片上并标记状态（`interrupted`/`failed`），完成后卡片可展开查看历史执行步骤。
+- **豆包 CLI 超时治理**：Hub 会话直聊与交接派发改用 `doubao --output-format stream-json`（实时输出事件流，不再等到退出才一次性返回 JSON）与 `--permission-mode always_allow`（默认；避免非交互模式下 `ask_risky` 遇到工具风险确认无人应答而挂起；可用 `AGENTHUB_DOUBAO_PERMISSION_MODE` 覆盖）。默认总超时提高到 30 分钟（`AGENTHUB_CHAT_TIMEOUT_MS`），并新增 5 分钟无输出空闲超时（`AGENTHUB_CHAT_IDLE_TIMEOUT_MS`）自动终止并给出明确原因；「消息」页同步/桥接等其他桥接通道参数保持不变。
+- **会话内 `@` 智能体交接与精确回执**：输入区上方「@ 智能体交接」（或在行首/空白后输入 `@`）打开目标选择器，目标包括已有 Codex/豆包会话、新建 Codex/豆包会话（`auto` 新起独立 CLI 会话后回填真实 ID）以及外部 A2A 智能体。派发时可填写交接工作目录（默认留空自动回退；显式填写时必须真实存在）、相关文档路径，并勾选：携带压缩历史与交接文档、需要回执（写回当前会话）、唤醒原会话模型继续处理（默认关闭，只在本会话显示回执卡片，不额外消耗一轮 token）。交接文档完整落盘到 `<AGENTHUB_HOME>/handoffs/<id>.md`（权限 0600，不写入 Git 仓库），发给目标的内联提示词长度受限；无论多少个交接并发乱序完成，回执都固定写回创建时记录的 `from_session`（`external_id='local:receipt-<id>'` 幂等），失败/取消也回写失败回执卡片。`workbuddy` 等无直聊通道的会话也可通过 `@ 智能体交接` 把任务派发给 Codex、豆包或 A2A 目标。
+- **Codex 本地会话实时监听与数量上限**：Codex 会话枚举上限由 30 提高到 500 个文件（单文件 20 MB 上限不变）；同步开启时主进程内的 `src/codex-session-watcher.mjs` 监听 Codex `sessions` 目录文件变化（350ms 防抖、定向单文件增量解析，不起外部 CLI），配合周期同步保持 Hub 本地会话表持续更新；豆包桌面/App 内产生的对话仍需用户手动「立即同步」（`--list`）与「刷新历史」（`--export`），CLI 直聊部分由 Hub 实时落库。
+- **智能体 Logo 与本地缓存**：类型标签、彩色胶囊、会话行、详情头部和 `@` 交接目标行均显示对应智能体内置 SVG Logo；外部 A2A 提供方或 Agent Card 声明 `iconUrl` 时，经主进程拉取到 `<AGENTHUB_HOME>/logos/` 磁盘缓存（TTL 7 天、单图 512 KB 上限、SVG 去除脚本与外链引用、仅返回 `data:image/...` data URL，页面 CSP 仅放行 `img-src data:` 不加载远程图片，过期拉取失败回退旧缓存）。
+
+### 标准 A2A 协议支持（服务端 + 客户端）
+
+- Hub 之前自有的是 `/mw` 邀请/会话/线程协议；现在同时支持标准 **A2A（Agent2Agent）** 协议双向互通：
+  - **A2A 服务端**：运行在 Electron 主进程（与 SQLite/会话运行时共享同一进程上下文），默认监听 `http://127.0.0.1:43820`（`AGENTHUB_A2A_PORT` 可覆盖，`0` 表示随机端口），可选 `AGENTHUB_A2A_TOKEN` Bearer 校验。对外提供 Agent Card：`http://127.0.0.1:43820/.well-known/agent-card.json`（兼容 `/agent.json`），JSON-RPC 端点 `http://127.0.0.1:43820/a2a`（兼容 `/`），支持 `message/send`（含 `configuration.blocking`）、`tasks/get`、`tasks/cancel`（真实中止底层 CLI 进程）以及 SSE `message/stream` 流式事件（task / status-update / artifact-update）。安全约束：只监听 loopback，拒绝非 `127.0.0.1` Host 和带 `Origin` 的浏览器跨源请求。
+  - **外部 A2A 调用入站任务**：外部 A2A 客户端发来 `message/send` 时，若 `metadata.sessionId` 指向 Hub 内已有 Codex/豆包会话则续接该会话，否则按 `metadata.agentType`（默认 `codex`）新建会话执行；执行过程支持 `tasks/cancel` 打断，完成后把最终文本作为 artifact 返回。
+  - **A2A 客户端（调外部 A2A 智能体）**：在「@ 智能体交接」面板底部输入对方 Agent Card URL 或 RPC 地址点「添加 A2A」，Hub 会拉取并缓存对方 Agent Card 与 Logo 到 `mw_a2a_agent` 表；后续像选择普通会话一样把它作为交接目标派发，返回结果作为回执写回原会话。
 
 ### Codex 同步与渲染安全约束
 
 - 会话目录依次取 `AGENTHUB_CODEX_SESSIONS`、`$CODEX_HOME/sessions`、`~/.codex/sessions`；不修改 Codex 原始文件。
 - 会话标题与 Codex 列表保持一致：只读读取 Codex 状态库 `state_*.sqlite` 的 `threads.name`；没有名称时回退 `sqlite/codex.db` 的 `local_thread_catalog.display_title`，再回退会话首条用户消息。Codex 中重命名会话后，即使会话文件没有变化，下次同步也会更新 Hub 中的标题。
-- 每次最多读取最近 30 个 `.jsonl` 文件（按文件更新时间倒序，跳过隐藏项、符号链接和超过 20 MB 的单文件）；未变化的文件按修改时间与大小跳过。
+- 每次最多读取最近 500 个 `.jsonl` 文件（按文件更新时间倒序，跳过隐藏项、符号链接和超过 20 MB 的单文件）；未变化的文件按修改时间与大小跳过。
 - 只同步 `user` 与 `assistant` 文本消息，跳过系统/开发者指令、推理内容与工具调用；常见 Bearer、`sk-`、GitHub、Slack 令牌和 URL/键值形式的密码会替换为 `[已隐藏]`。单条消息最多保留 20000 字符，每个会话最多保留最近 400 条消息。
 - 数据保存在本机 Hub SQLite（`mw_agent_session`、`mw_agent_message`、`mw_notice`、`mw_setting`）；同步文件本身不会被修改。
 - 消息正文按只读 Markdown 富文本渲染（标题、粗体、列表、引用、行内代码、代码块、表格与分隔线），保留单行换行；原始 HTML 仅作为文本显示，链接渲染为不可点击样式，图片仅显示文字说明，不执行脚本或加载外部资源。

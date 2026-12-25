@@ -102,10 +102,18 @@ const failed = () => {
 if (args[0] === 'exec') {
   if (failed()) { process.stderr.write('smoke bridge failure'); process.exit(7); }
   const out = args[args.indexOf('-o') + 1];
-  const body = input.includes('Codex直接对话测试') ? 'Codex会话内回复：已收到直接消息' : 'Codex 桥接回复：已收到' + (input.includes('触发桥接失败') ? '重试消息' : input.includes('自动新建独立会话验证') ? '自动新建会话消息' : '消息');
+  if (input.includes('SMOKE_LONG_RUNNING')) {
+    process.stdout.write(JSON.stringify({ type: 'thread.started', thread_id: 'smoke-long-thread' }) + '\\n');
+    process.stdout.write(JSON.stringify({ type: 'item.completed', item: { id: 'step-live-1', type: 'command_execution', command: 'npm run long-smoke', status: 'completed', aggregated_output: 'SMOKE_LIVE_PARTIAL 已完成第一步检查' } }) + '\\n');
+    process.stdout.write(JSON.stringify({ type: 'item.completed', item: { id: 'msg-live-1', type: 'agent_message', text: 'SMOKE_LIVE_PARTIAL 阶段性结果已产生，正在继续执行后续步骤' } }) + '\\n');
+    setInterval(() => {}, 1000);
+    return;
+  }
+  const body = input.includes('请协助核对登录方案') ? '目标已完成登录方案核对：建议增加双因素校验' : input.includes('Codex直接对话测试') ? 'Codex会话内回复：已收到直接消息' : 'Codex 桥接回复：已收到' + (input.includes('触发桥接失败') ? '重试消息' : input.includes('自动新建独立会话验证') ? '自动新建会话消息' : '消息');
   fs.writeFileSync(out, body);
-  if (!args.includes('resume')) {
+  if (!args.includes('resume') || input.includes('请协助核对登录方案')) {
     process.stdout.write(JSON.stringify({ type: 'thread.started', thread_id: 'smoke-codex-created-' + Date.now() }) + '\\n');
+    process.stdout.write(JSON.stringify({ type: 'item.completed', item: { id: 'smoke-step-1', type: 'command_execution', command: 'ls docs', status: 'completed', aggregated_output: 'README.md' } }) + '\\n');
     process.stdout.write(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: body } }) + '\\n');
   }
 } else {
@@ -119,7 +127,7 @@ if (args[0] === 'exec') {
   const app = spawn(electron, ['--remote-debugging-port=0', '.'], {
     env: {
       ...process.env, AGENTHUB_HOME: home, CODEX_HOME: codexHome, AGENTHUB_CODEX_SESSIONS: codexSessions,
-      AGENTHUB_CODEX_CLI: fakeCli, AGENTHUB_DOUBAO_CLI: fakeCli,
+      AGENTHUB_CODEX_CLI: fakeCli, AGENTHUB_DOUBAO_CLI: fakeCli, AGENTHUB_A2A_PORT: '0',
       AGENTHUB_FAKE_CLI_LOG: bridgeLog, AGENTHUB_FAKE_CLI_FAIL_ONCE: join(home, 'bridge-fail-once'),
     },
     stdio: ['ignore', 'ignore', 'inherit'],
@@ -212,9 +220,9 @@ if (args[0] === 'exec') {
       await writeFile(file, Buffer.from(result.result.data, 'base64'));
     };
 
-    assert.equal(await run('typeof window.agentHub.create'), 'function');
+    await wait(() => run("typeof window.agentHub?.create === 'function'"));
     assert.equal(await run('typeof window.require'), 'undefined');
-    assert.equal(await run("document.querySelector('#mwLayout').hidden"), false);
+    await wait(() => run("document.querySelector('#mwLayout')?.hidden === false"));
     await wait(() => run("typeof document.querySelector('#mwNew').onclick==='function'"));
 
     Object.assign(context, { run, wait, text, stage, input, click, record, mwButton, mwFill, mwText, hover, moveMouse, screenshot });

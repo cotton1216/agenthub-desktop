@@ -284,6 +284,68 @@ async function runAgentSessionsPage(ctx) {
     await wait(() => run("document.querySelectorAll('.mw-agent-session-row').length === 3"), true);
   }
 
+  // 智能体 Logo、@ 交接回执、A2A 自连接与实时进度打断
+  await run("document.querySelector('.mw-agent-type-tab[data-agent-type=codex]').click()");
+  await wait(() => run("document.querySelectorAll('.mw-agent-session-row').length === 1"));
+  await run("document.querySelector('.mw-agent-session-row[data-agent-type=\"codex\"]').click()");
+  await wait(() => run("document.querySelector('.mw-agent-session-detail-head .mw-agent-type-pill')?.textContent === 'Codex'"));
+  assert.ok(await run("document.querySelectorAll('.mw-agent-type-tab .mw-agent-logo svg').length >= 4"), '类型标签显示内置智能体 Logo');
+  assert.ok(await run("document.querySelector('.mw-agent-type-pill .mw-agent-logo svg') !== null"), '会话胶囊显示 Logo');
+
+  // 本机 A2A 服务已在 Electron 主进程启动，添加自身为外部 A2A 智能体验证 Agent Card 拉取与列表缓存
+  const selfA2a = await run("window.agentHub.mwA2aStatus().then(r=>r.data)");
+  assert.ok(selfA2a.running && selfA2a.url && selfA2a.cardUrl, '桌面端 A2A 服务已启动并返回地址');
+  const cardHttp = await fetch(selfA2a.cardUrl).then(r => r.json());
+  assert.equal(cardHttp.url, selfA2a.url);
+  await run(`window.agentHub.mwA2aAgents({ action: 'add', url: ${JSON.stringify(selfA2a.url)} }).then(r=>r.data)`);
+  const a2aListAfterAdd = await run("window.agentHub.mwA2aAgents({ action: 'list' }).then(r=>r.data.agents)");
+  assert.equal(a2aListAfterAdd.length, 1, '外部 A2A 联系人已持久化到本机表');
+
+  await run("document.querySelector('.mw-handoff-mention-btn').click()");
+  await wait(() => run("document.querySelectorAll('.mw-handoff-target-option').length >= 4"));
+  assert.ok(await run("[...document.querySelectorAll('.mw-handoff-target-option[data-kind=\"a2a\"] .mw-agent-logo')].length === 1"), 'A2A 候选目标带 Logo');
+  await run("document.querySelector('.mw-handoff-target-option[data-kind=\"new\"][data-ref=\"new:codex\"]').click()");
+  assert.equal(await run("document.querySelectorAll('.mw-handoff-chip').length"), 1, '选择目标后生成 chip');
+  assert.ok(await run("document.querySelector('.mw-handoff-options') !== null"), '选中交接目标后显示交接选项面板');
+
+  const sourceSessionId = await run("document.querySelector('.mw-handoff-bar')?.dataset.sessionId");
+  assert.ok(sourceSessionId, '获取交接来源会话 ID');
+  await run("(() => { const t=document.querySelector('.mw-agent-session-input'); t.value='HANDOFF_SMOKE 请协助核对登录方案'; t.dispatchEvent(new Event('input')); })()");
+  assert.match(await run("document.querySelector('.mw-agent-session-send')?.textContent || ''"), /派发交接/);
+  await run("document.querySelector('.mw-agent-session-send').click()");
+  await wait(() => run("[...document.querySelectorAll('[data-message-kind=\"receipt\"]')].some(el => el.innerText.includes('目标已完成登录方案核对'))"), true);
+  await wait(() => run("document.querySelector('[data-message-kind=\"handoff\"] .mw-agent-status-badge.is-completed') !== null"), true);
+  const handoffSourceMsgs = await run(`window.agentHub.mwAgentSession({ id: ${JSON.stringify(sourceSessionId)} }).then(r=>r.data.messages)`);
+  assert.ok(handoffSourceMsgs.some(m => m.kind === 'handoff'), '来源会话持久化交接卡');
+  assert.ok(handoffSourceMsgs.some(m => m.kind === 'receipt' && m.meta?.status === 'completed' && m.body.includes('目标已完成登录方案核对')), '回执准确写回原会话');
+
+  if (ctx.screenshot) {
+    await run("(() => { const p=document.querySelector('.mw-agent-session-detail-pane'); if(p) p.scrollTop=p.scrollHeight-70; })()");
+    await new Promise(r => setTimeout(r, 150));
+    await ctx.screenshot('docs/修复记录/assets/20261225-agent-handoff-a2a.png');
+  }
+
+  // 执行过程实时同步到 Hub，且支持一键打断
+  await run("(() => { const t=document.querySelector('.mw-agent-session-input'); t.value='SMOKE_LONG_RUNNING 执行长任务'; t.dispatchEvent(new Event('input')); })()");
+  await run("document.querySelector('.mw-agent-session-send').click()");
+  await wait(() => run("document.querySelector('.mw-agent-session-interrupt') !== null"), true);
+  await wait(() => run("document.querySelector('.mw-agent-transcript')?.innerText.includes('SMOKE_LIVE_PARTIAL')"), true);
+  assert.ok(await run("document.querySelector('.mw-agent-message.is-progress') !== null"), '运行中的会话显示实时进度卡片');
+  if (ctx.screenshot) {
+    await run("(() => { const p=document.querySelector('.mw-agent-session-detail-pane'); if(p) p.scrollTop=p.scrollHeight-70; })()");
+    await new Promise(r => setTimeout(r, 150));
+    await ctx.screenshot('docs/修复记录/assets/20261225-cli-live-progress.png');
+  }
+  await run("document.querySelector('.mw-agent-session-interrupt').click()");
+  await wait(() => run("document.querySelector('.mw-agent-status-badge.is-interrupted') !== null && document.querySelector('.mw-agent-session-interrupt') === null"), true);
+  const afterInterruptMsgs = await run(`window.agentHub.mwAgentSession({ id: ${JSON.stringify(sourceSessionId)} }).then(r=>r.data.messages)`);
+  const interruptedRow = afterInterruptMsgs.find(m => m.meta?.status === 'interrupted');
+  assert.ok(interruptedRow && interruptedRow.body.includes('SMOKE_LIVE_PARTIAL'), '打断后保留已产生的部分输出与中断状态');
+  // 清理本测试新增的自动新建目标会话，避免影响后续其他场景对 3 条基线会话的预期
+  await run("window.agentHub.mwAgentSessions({}).then(r=>r.data)");
+  await run("document.querySelector('.mw-agent-type-tab[data-agent-type=all]').click()");
+  await wait(() => run("document.querySelectorAll('.mw-agent-session-row').length >= 3"));
+
   // 同步摘要与状态进入消息列表而不是顶部瞬时横幅
   assert.doesNotMatch(await run("document.querySelector('#mwStatus').textContent || ''"), /已同步 \d+ 个会话/);
   await mwButton('消息');
