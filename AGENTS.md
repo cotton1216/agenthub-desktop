@@ -1,0 +1,92 @@
+# AgentHub Desktop — 项目协作说明
+
+本文件是 AgentHub Desktop 仓库的根目录 `AGENTS.md`，供参与本项目的开发者与 Coding Agent 阅读。它同时会被桌面端「Agents 列表」读取和编辑，请保持为合法 UTF-8 Markdown，不要把凭据、令牌或真实业务数据写进来。
+
+## 项目定位
+
+- AgentHub Desktop 是本机协作控制台：Electron 桌面壳 + 原生 HTML/CSS/JS 前端，使用 Node.js 内置 SQLite 做本机持久化，用本机 loopback HTTP 服务承载 Worker / 项目集通信协议。
+- 独立于 ADP，不自动启动或唤醒豆包、Codex、WorkBuddy 等第三方客户端；所有跨客户端流转都需要用户明确触发或对应 Agent 主动调用接口。
+- 入口文档见 `README.md`；本文件只记录开发时必须遵守的结构、流程和约束，功能细节以 `README.md` 为准。
+
+## 技术栈与常用命令
+
+- 运行环境：Node.js >= 22.13，`package.json` 为 ESM（`"type": "module"`）。
+- 依赖：Electron 44.7.0、esbuild 0.28.2、ProseMirror、markdown-it；后端 loopback 服务只用 Node 内置模块和 SQLite。
+- 运行与构建：
+
+```sh
+npm test                 # Node 单元/接口测试（不启动桌面、不接触真实仓库）
+npm run test:desktop     # 真实 Electron + CDP 桌面冒烟（先构建前端）
+npm run desktop          # 构建并启动桌面端
+npm start                # 启动本机 HTTP 服务（127.0.0.1:43819，可用 AGENTHUB_PORT 覆盖）
+npm run build:app        # 只打包 desktop/mw → desktop/generated/mw.js
+npm run build:editor     # 只打包 markdown-editor → desktop/generated/markdown-editor.js
+```
+
+- `desktop/generated/` 是构建产物，不入库；改动 `desktop/mw/` 或组件后必须重新构建或直接运行带 `pre*` 钩子的脚本。
+- 桌面端使用独立数据目录：默认 `~/Library/Application Support/AgentHubDev`，测试和验收必须用临时 `AGENTHUB_HOME`，不要污染用户真实数据。
+- `npm run test:desktop -- --live-doubao` 会创建真实豆包会话，仅在明确要求真实联调时运行。
+
+## 代码结构与架构约束
+
+不要把所有逻辑堆进一个文件；按职责拆分并保持单一入口。
+
+- `desktop/main.mjs`：Electron 主进程、窗口、IPC 注册；仅暴露白名单操作到 `desktop/preload.cjs`。
+- `desktop/mw/`：项目集工作台前端源码。`main.mjs` 启动，`shell.mjs` 应用壳和侧栏导航，`app-state.mjs` 共享状态，`api.mjs` 调 preload 接口，`router.mjs` 负责页面切换，`dialog.mjs` 弹窗，`agents.mjs` AGENTS.md 编辑器与子菜单，`chat.mjs` 点对点会话，`space-actions.mjs` 项目集级动作（刷新、加载等），`dom.mjs` / `constants.mjs` 放通用 DOM helper 与常量。
+- `desktop/mw/pages/`：一个导航页一个模块（`requests`、`conversations`、`board`、`plan`、`team`、`index`），页面内不要再复制共享状态或全局导航逻辑。
+- `desktop/mw/components/`：可复用会话组件（`thread-list`、`thread-composer`、`mention-picker`、`thread-messages`）以及 `desktop/components/markdown-editor.*`。
+- `desktop/styles/`：`tokens.css` 设计变量，`base.css` 基础元素，`components.css` 通用组件，`layout.css` 外壳布局，`pages/` 各页面样式；新增样式放进对应层级，避免堆在 `index.html` 内联样式里。
+- `desktop/index.html`：只保留页面骨架和脚本入口，动态内容由 `desktop/mw/` 渲染。
+- `src/`：本机服务与领域逻辑。`daemon.mjs` 入口，`store.mjs`、`manual.mjs`、`doubao.mjs`、`project-root.mjs`、`project-index.mjs` 为支撑模块；`src/mw.mjs` 只做 `openMw` 组装，`src/mw/` 按领域拆分：`database.mjs` 建表、`context.mjs` 共享查询/校验、`spaces.mjs` 项目集与索引、`sessions.mjs` 会话、`requirements.mjs` 需求与拆解、`work.mjs` 派发/交接/验收、`threads.mjs` 线程、`messages.mjs` 消息与收件箱。
+- `test/`：Node 测试，一个领域/模块一组测试，使用隔离临时目录；`checks/`：桌面冒烟。`checks/desktop-smoke.mjs` 只做场景编排，`checks/smoke/harness.mjs` 管 Electron/CDP 与公共 helper，`checks/smoke/scenario-*.mjs` 按项目集、需求闭环、会话、演练、真实豆包联调拆分。
+
+新增功能时先想清楚属于哪个层级：后端领域逻辑进 `src/mw/` 对应模块并补 `test/`；前端页面逻辑进 `desktop/mw/pages/`，跨页复用的放 `desktop/mw/components/` 或 `desktop/mw/` 共享模块；对应样式放 `desktop/styles/pages/` 或 `components.css`。
+
+## 项目集空间与 Agents 列表约定
+
+- 侧栏顶部显示当前项目集名称并替换固定文案「项目集空间」；导航组只保留一个「Agents 列表」入口，其子菜单直接列出根目录与各已索引项目的 `AGENTS.md`，支持展开/收起并在剩余高度独立滚动。
+- `AGENTS.md` 状态：`missing` 未创建、`empty` 空文件、`invalid` 不可读取、`ok` 正常。非 `ok` 状态在侧边子菜单和右侧行按钮用暖色虚线与状态文字区分；保存后即时更新状态和统计。
+- Agents 列表使用固定头部 + 独立滚动列表：滚动长列表时标题、统计徽标（扫描项目 / 非空 / 空）、「扫描根目录 / 扫描此索引目录」和「刷新」行保持不动，只滚动项目行。项目行采用斑马线交替底色，悬停或键盘聚焦时整行高亮并在左侧显示蓝色标记。
+- 根目录与普通项目使用同一行样式（根目录带「根目录」标签），不要回退成大号路径 + 独立「查看 / 编辑 AGENTS.md」按钮的旧布局。
+- 不再提供「＋ 选择本机项目」手动入口；项目由打开软件/切换/新建/刷新/绑定根目录时自动浅层扫描 + 手动「扫描根目录 / 扫描此索引目录」确认收录。自动扫描必须排除根目录自身、隐藏项、符号链接、常见依赖和构建目录；不要全盘扫描。
+- 通过「移出索引 / 更换路径」移除的目录写入跳过记录，后续自动扫描不得再加回；重新手动加入时清除跳过记录。移除/更换索引只改本机记录，不移动或删除磁盘文件。
+- 侧栏子菜单点击 `AGENTS.md` 后在右侧主内容区编辑，不弹窗；文件栏、模式栏和工具栏固定，仅正文滚动；有未保存修改时离开前必须保存或明确放弃；外部修改冲突时拒绝覆盖并保留草稿。
+- `markdown-editor` 对表格、任务清单、引用式链接、图片、HTML/注释等不能无损往返的结构默认进入源码模式，不篡改原文；不要在预览里执行原始 HTML、打开链接或加载图片。
+- 其他页面（需求与交付、任务看板、WBS / WP、Agent 团队、会话）的「刷新」按钮统一收进各自页头，不要另起一行大标题。
+
+## 项目集与后端行为约束
+
+- 项目集 `root` 是项目集根目录；`mw_directory` 中不得出现根目录自身，读取、扫描、查询和渲染都要过滤。
+- 本机接口只监听 loopback，遵循 `AGENTHUB_HOME`；凭据仅存本机开发配置，不写入任务、聊天、仓库、日志或命令参数。
+- 派发、交接、验收、需求拆解、对话、上报只做真实状态记录；界面保存成功不代表对方客户端已读或已执行。不要伪造自动唤醒、自动接收或自动执行业务。
+- 任何会读取/写入用户目录或文件的接口都要校验路径、符号链接、大小限制（`AGENTS.md` 读取/保存上限 256 KiB）并给出明确错误提示。
+
+## 开发流程（必须遵守）
+
+1. **先建工作树**：新任务或代码改动在 `~/worktrees/wt-agenthub-desktop-<功能名>` 中进行，分支从当前 `main` 切出；主工作树 `/Users/binny/workspace-sdd/agenthub-desktop` 保持在 `main`，不要在主干直接试错。
+2. **安装依赖不复用污染**：工作树没有 `node_modules` 时可临时 `ln -s /Users/binny/workspace-sdd/agenthub-desktop/node_modules node_modules`；提交前删除软链接，并确保 `desktop/generated/` 等构建产物未入库。
+3. **小步提交**：每完成一个可验证的小步就提交到功能分支，提交信息用简洁中文说明用户可见变化，例如「Agents 列表增加斑马线与悬停行高亮」。
+4. **测试通过再合并**：至少运行 `npm test` 与 `npm run test:desktop`；改动 UI 时同步增加或更新 `checks/smoke/` 断言，并重新生成 `docs/修复记录/assets/` 对应截图。通过后在主工作树 `git merge --ff-only <功能分支>` 合入 `main`。
+5. **不改写历史**：不要 `git reset --hard`、不要强推、不要覆盖他人分支或在其他工作树中做跨任务改动；合并前先确认 `main` 未被其他会话推进（被推进时先 rebase/同步功能分支并重跑测试）。
+6. **不虚报完成**：测试失败先定位根因，修复后再跑；无法完成时如实说明阻塞与影响范围。
+
+## 测试与验收
+
+- 单元测试：`npm test`，覆盖 `test/` 下 daemon / 演练 / Markdown 编辑器 / 项目集 / 线程 / 项目索引 / 项目根逻辑。
+- 桌面冒烟：`npm run test:desktop`，使用独立临时 SQLite 与 Electron 实例；会通过 CDP 验证真实布局、IPC、按钮、悬停状态和流程。测试中不得写系统剪贴板、不得访问厂商客户端或真实仓库。
+- UI 改动必须验证真实渲染效果：标题/统计/刷新是否同排、固定头部滚动行为、长列表滚动、悬停/聚焦高亮、斑马线、空状态样式、窄屏是否溢出。必要时在独立 `AGENTHUB_HOME` 下截图目视检查。
+- 截图放 `docs/修复记录/assets/日期-简短名称.png`，文件名与修复记录对应；截图应使用临时虚构数据，不包含真实客户/仓库路径。
+- 涉及真实豆包联调时只在用户明确要求下运行 `npm run test:desktop -- --live-doubao`，默认测试不联网、不启动豆包。
+
+## 文档与修复记录
+
+- 项目文档统一放 `docs/` 下按用途分类；操作类备忘录放 `docs/备忘录/`，修复记录放 `docs/修复记录/`。
+- 修复 bug 后必须新增或更新 `docs/修复记录/日期-简短标题.md`，并在 `docs/修复记录/README.md` 登记；记录至少包含：症状、根因、改动、验证、风险与回滚。有报错页、落地页或后台配置截图时附在 `docs/修复记录/assets/` 并在文中引用。
+- 用户可感知的行为变化同步更新 `README.md`；新增或调整架构/工作流约束时同步更新本 `AGENTS.md`。
+- 待办任务记录到 `docs/待办/` 并在 `docs/待办/README.md` 维护索引与进展（当前项目尚未建立待办目录时，需要时再创建，不要散落在工作区根目录）。
+
+## 数据与隐私
+
+- 不把令牌、`credentials.json`、真实仓库私有信息、客户数据或真实业务记录写进代码、注释、测试夹具、任务描述或提交历史。
+- 测试和演示使用虚构样例与临时目录；需要分享任务卡/提示词时先提醒用户核对可外发范围。
+- 改动涉及 `AGENTHUB_HOME` 下已有数据时优先向后兼容，数据库结构变更要有迁移/容错处理并在测试中覆盖重启或旧数据场景。
