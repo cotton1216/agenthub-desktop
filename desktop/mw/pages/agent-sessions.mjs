@@ -171,7 +171,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
   }
   typeTabs.setAttribute('role', 'tablist');
   typeTabs.setAttribute('aria-label', 'Agent 类型筛选');
-  toolbar.append(typeTabs, searchInput, pinFilterLabel, autoSyncSelect);
+  toolbar.append(autoSyncSelect);
   const unreadFilterLabel = make('label', '', 'mw-agent-session-unread-filter');
   const unreadFilterCheck = make('input');
   unreadFilterCheck.type = 'checkbox';
@@ -194,7 +194,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
   });
   headSlot.append(indexHeader({
     title,
-    stats: indexStats([['会话', 0], ['消息', 0], ['同步', '加载中']]),
+    stats: indexStats([['同步', '加载中']]),
     actions: [btn('刷新', () => refreshNow())],
   }));
   noteHost.textContent = '正在读取 Agent 会话同步状态…';
@@ -738,11 +738,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     const syncStat = headerHost.querySelector('.mw-index-stats > span:last-child');
     if (syncStat) syncStat.title = statusNote;
 
-    if (!state.enabled && !state.sessions.length) {
-      body.append(onboarding(state, enableSync));
-      return;
-    }
-
+    const isOnboarding = !state.enabled && !state.sessions.length;
     const visible = visibleSessions();
     const layout = make('div', '', 'mw-agent-sessions-layout');
     const listPane = make('div', '', 'mw-agent-session-list-pane');
@@ -757,8 +753,23 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     }
     listTools.append(unreadFilterLabel, make('span', query || pinnedOnly || unreadOnly ? `${visible.length} / ${state.totalSessions} 个` : `${visible.length} 个`, 'mw-agent-session-count'));
     listTitle.append(listTools);
-    listPane.append(listTitle);
-    if (visible.length) {
+    const listFilters = make('div', '', 'mw-agent-session-list-filters');
+    const listStats = make('div', '', 'mw-agent-list-stats');
+    for (const [label, value] of [['会话', visible.length], ['消息', totalMessages(visible)]]) {
+      const item = make('span');
+      item.append(document.createTextNode(label + ' '), make('strong', String(value)));
+      listStats.append(item);
+    }
+    listFilters.append(listStats, typeTabs);
+    const listSearchRow = make('div', '', 'mw-agent-list-search-row');
+    listSearchRow.append(searchInput, pinFilterLabel);
+    listFilters.append(listSearchRow);
+    const listHeader = make('div', '', 'mw-agent-session-list-header');
+    listHeader.append(listTitle, listFilters);
+    listPane.append(listHeader);
+    if (isOnboarding) {
+      listPane.append(make('p', '启用同步后在此展示本机 Agent 会话。', 'muted mw-agent-session-empty'));
+    } else if (visible.length) {
       const list = make('div', '', 'mw-agent-session-list');
       for (const session of visible) list.append(sessionRow(session, session.id === selectedId, selectSession, togglePin));
       listPane.append(list);
@@ -772,7 +783,8 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     }
 
     const detailPane = make('div', '', 'mw-agent-session-detail-pane');
-    if (selectedId) detailPane.append(sessionDetail(detail));
+    if (isOnboarding) detailPane.append(onboarding(state, enableSync));
+    else if (selectedId) detailPane.append(sessionDetail(detail));
     else detailPane.append(make('p', '选择一个会话查看对话记录并直接通信。', 'muted mw-agent-session-placeholder'));
 
     layout.append(listPane, detailPane);
@@ -814,9 +826,6 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     actions.push(btn('刷新', refreshNow));
     const visible = visibleSessions();
     const stats = indexStats([
-      ['会话', visible.length],
-      ['消息', totalMessages(visible)],
-      ['类型', new Set(state.sessions.map(s => s.agent_type || 'codex')).size],
       ['同步', state.enabled ? '已开启' : '未开启', state.enabled ? 'is-ok' : 'is-empty'],
     ]);
     headSlot.replaceChildren(indexHeader({ title: 'Agent 会话', stats, actions }));

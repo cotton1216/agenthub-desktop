@@ -254,8 +254,8 @@ async function runAgentSessionsPage(ctx) {
   await run("document.querySelector('.mw-agent-type-tab[data-agent-type=codex]').click()");
   await wait(() => run("document.querySelectorAll('.mw-agent-session-row').length === 1 && document.querySelector('.mw-agent-transcript') !== null"));
   assert.equal(await run("document.querySelector('.mw-agent-session-row .mw-agent-type-pill.is-codex')?.textContent"), 'Codex');
-  assert.match(await run("document.querySelector('.mw-agent-sessions-page .mw-index-stats').innerText"), /会话\s*1/);
-  assert.match(await run("document.querySelector('.mw-agent-sessions-page .mw-index-stats').innerText"), /消息\s*3/);
+  assert.match(await run("document.querySelector('.mw-agent-session-list-pane .mw-agent-list-stats').innerText"), /会话\s*1/);
+  assert.match(await run("document.querySelector('.mw-agent-session-list-pane .mw-agent-list-stats').innerText"), /消息\s*3/);
   assert.match(await mwText(), /冒烟样例：核对虚构记录/);
   assert.equal(await run("document.querySelector('.mw-agent-session-row .mw-agent-session-title').textContent"), 'Codex 列表标题样例', '会话标题优先使用 Codex 列表名称');
   const pillPlacement = await run(`(() => {
@@ -342,55 +342,56 @@ async function runAgentSessionsPage(ctx) {
   assert.equal(await run(`(()=>{
     const list=document.querySelector('.mw-agent-session-list-pane');
     const detail=document.querySelector('.mw-agent-session-detail-pane');
-    const head=document.querySelector('.mw-agent-sessions-page .mw-agents-head');
+    const top=document.querySelector('.mw-agent-session-topbar');
+    const head=top?.querySelector('.mw-agents-head');
     const tabs=document.querySelector('.mw-agent-type-tabs');
-    return getComputedStyle(list).overflowY==='auto' && getComputedStyle(detail).overflowY==='auto' && !list.contains(head) && !list.contains(tabs);
-  })()`), true, 'Agent 会话页固定页头与类型标签、列表与详情独立滚动');
+    return getComputedStyle(list).overflowY==='auto' && getComputedStyle(detail).overflowY==='auto' && !list.contains(head) && list.contains(tabs) && !top.contains(tabs);
+  })()`), true, '类型筛选移入左侧会话列表，同步操作留在顶部工具栏，列表与详情独立滚动');
   assert.equal(await run(`(() => {
-    const bar=document.querySelector('.mw-agent-session-toolbar');
-    const tabs=bar?.querySelector('.mw-agent-type-tabs');
-    const search=bar?.querySelector('.mw-agent-session-search');
-    const pinned=bar?.querySelector('.mw-agent-session-pinned-filter');
-    const auto=bar?.querySelector('.mw-agent-session-autosync');
-    if (!tabs || !search || !pinned || !auto) return false;
-    const boxes=[tabs, search, pinned, auto].map(el=>el.getBoundingClientRect());
-    const centers=boxes.map(r=>r.top + r.height/2);
-    return Math.max(...centers)-Math.min(...centers)<4
-      && Math.max(...boxes.map(r=>r.bottom))-Math.min(...boxes.map(r=>r.top))<40
-      && Math.max(...boxes.map(r=>r.bottom))>Math.min(...boxes.map(r=>r.top))
-      && tabs.firstElementChild?.classList.contains('mw-agent-type-tab');
-  })()`), true, '类型标签、搜索框、只看置顶与自动更新收敛在同一行');
+    const list=document.querySelector('.mw-agent-session-list-pane');
+    const tabs=list?.querySelector('.mw-agent-type-tabs');
+    const search=list?.querySelector('.mw-agent-session-search');
+    const pinned=list?.querySelector('.mw-agent-session-pinned-filter');
+    const stats=list?.querySelector('.mw-agent-list-stats');
+    if (!tabs || !search || !pinned || !stats) return false;
+    const tr=tabs.getBoundingClientRect(), sr=search.getBoundingClientRect(), pr=pinned.getBoundingClientRect();
+    const tabsBg=getComputedStyle(tabs).backgroundColor;
+    return stats.textContent.includes('会话') && stats.textContent.includes('消息')
+      && tr.bottom <= sr.top + 1
+      && Math.abs((sr.top+sr.height/2)-(pr.top+pr.height/2)) < 4
+      && tabs.firstElementChild?.classList.contains('mw-agent-type-tab')
+      && tabsBg !== 'rgba(0, 0, 0, 0)'
+      && list.scrollWidth <= list.clientWidth + 1;
+  })()`), true, '会话/消息统计、类型标签、搜索框与只看置顶全部收敛在左侧会话列表且类型标签栏带背景色');
   assert.equal(await run("document.querySelector('.mw-agent-sessions-note').hidden"), true, '状态说明不再单独占一行');
   assert.match(await run("document.querySelector('.mw-agent-sessions-page .mw-index-stats > span:last-child').title"), /本地会话表 3 条/, '同步统计悬停提示保留本地会话表与最近更新信息');
   const oneLineTopbar = await run(`(() => {
     const top = document.querySelector('.mw-agent-session-topbar');
     const h = top?.querySelector('.mw-agents-head');
     const bar = top?.querySelector('.mw-agent-session-toolbar');
-    const tabs = top?.querySelector('.mw-agent-type-tabs');
+    const auto = bar?.querySelector('.mw-agent-session-autosync');
     const btns = [...(h?.querySelectorAll('.actions button') || [])];
-    if (!top || !h || !bar || !tabs) return { ok: false, why: 'missing' };
+    if (!top || !h || !bar || !auto) return { ok: false, why: 'missing' };
     const centerY = r => r.top + r.height / 2;
     const hc = centerY(h.getBoundingClientRect()), bc = centerY(bar.getBoundingClientRect());
     const btnDelta = Math.max(0, ...btns.map(b => Math.abs(centerY(b.getBoundingClientRect()) - hc)));
-    const tr = tabs.getBoundingClientRect();
     return {
       ok: Math.abs(hc - bc) < 4 && btnDelta < 4,
       position: getComputedStyle(top).position,
       wrap: getComputedStyle(top).flexWrap,
       height: top.getBoundingClientRect().height,
-      tabsBg: getComputedStyle(tabs).backgroundColor,
-      tabsHeight: tr.height,
-      insideTopbar: top.contains(h) && top.contains(bar),
+      noTabsInTop: !top.querySelector('.mw-agent-type-tabs') && !top.querySelector('.mw-agent-session-search'),
       noHorizOverflow: top.scrollWidth <= top.clientWidth + 1, avail: top.clientWidth, need: top.scrollWidth,
+      autoWidth: auto.getBoundingClientRect().width,
       allInside: (() => {
         const trTop = top.getBoundingClientRect();
-        const els = [...h.querySelectorAll('.mw-agents-heading h2, .mw-index-stats > span, .actions button'), ...bar.children].filter(el => getComputedStyle(el).display !== 'none');
+        const els = [...h.querySelectorAll('.mw-index-stats > span, .actions button'), auto].filter(el => getComputedStyle(el).display !== 'none');
         const boxes = els.map(el => el.getBoundingClientRect()).sort((a, b) => a.left - b.left);
         return boxes.every((r, i) => r.left >= trTop.left - 0.5 && r.right <= trTop.right + 0.5 && (i === 0 || r.left >= boxes[i - 1].right - 1));
       })(),
     };
   })()`);
-  assert.equal(oneLineTopbar.ok && oneLineTopbar.insideTopbar && oneLineTopbar.position === 'sticky' && oneLineTopbar.wrap === 'nowrap' && oneLineTopbar.height <= 48 && oneLineTopbar.tabsBg !== 'rgba(0, 0, 0, 0)' && oneLineTopbar.noHorizOverflow && oneLineTopbar.allInside, true, '标题统计、同步/刷新按钮、类型标签、搜索筛选合并为固定顶部单行小字栏，且类型标签栏带背景色: ' + JSON.stringify(oneLineTopbar));
+  assert.equal(oneLineTopbar.ok && oneLineTopbar.noTabsInTop && oneLineTopbar.position === 'sticky' && oneLineTopbar.wrap === 'nowrap' && oneLineTopbar.height <= 48 && oneLineTopbar.noHorizOverflow && oneLineTopbar.autoWidth >= 120 && oneLineTopbar.allInside, true, '顶部固定单行工具栏仅保留同步状态、同步/刷新按钮与自动更新，且不换行不重叠: ' + JSON.stringify(oneLineTopbar));
   if (ctx.screenshot) {
     await ctx.screenshot('docs/修复记录/assets/20261225-agent-sessions-filter-row.png');
     await ctx.screenshot('docs/修复记录/assets/20261225-agent-sessions-one-line-bar.png');

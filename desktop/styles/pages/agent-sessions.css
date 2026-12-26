@@ -816,3 +816,78 @@ dialog.mw-image-lightbox::backdrop { background: var(--backdrop); }
   cursor: pointer;
 }
 
+
+/* 顶部工具栏聚焦同步动作，筛选与统计移入左侧会话列表固定头部 */
+.mw-agent-session-toolbar {
+  margin-left: auto;
+}
+.mw-agent-session-list-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: 0 -6px;
+  padding: 0 6px;
+  background: var(--surface);
+}
+.mw-agent-session-list-header .mw-agent-session-pane-head {
+  position: static;
+}
+.mw-agent-session-list-filters {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 2px 8px;
+  border-bottom: 1px solid var(--line);
+}
+.mw-agent-list-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+.mw-agent-list-stats > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface-2);
+  line-height: 1.7;
+  white-space: nowrap;
+}
+.mw-agent-list-stats strong {
+  color: var(--text-strong);
+  font-weight: 600;
+}
+.mw-agent-session-list-filters .mw-agent-type-tabs {
+  width: 100%;
+  box-sizing: border-box;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+.mw-agent-session-list-filters .mw-agent-type-tab {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+}
+.mw-agent-list-search-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.mw-agent-list-search-row .mw-agent-session-search {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+}
+.mw-agent-session-autosync {
+  width: auto;
+  min-width: 136px;
+}
+.mw-agent-session-detail-pane > .mw-agent-sessions-onboarding {
+  box-sizing: border-box;
+  padding: 12px 14px 20px;
+}

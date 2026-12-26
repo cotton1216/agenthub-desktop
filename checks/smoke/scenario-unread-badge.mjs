@@ -63,9 +63,10 @@ export async function runUnreadBadgeScenario(ctx) {
   await wait(() => run("document.querySelector('#mwAgentTypeTab-all')?.getAttribute('aria-selected') === 'true'"));
   assert.equal(await run(`(() => {
     const top = document.querySelector('.mw-agent-session-topbar');
-    const search = top.querySelector('.mw-agent-session-search');
-    return top.scrollWidth <= top.clientWidth + 1 && search.getBoundingClientRect().width >= 40;
-  })()`), true, '存在未读角标时顶部仍单行不横向溢出且搜索框不被挤压');
+    const lp = document.querySelector('.mw-agent-session-list-pane');
+    const search = lp.querySelector('.mw-agent-session-search');
+    return top.scrollWidth <= top.clientWidth + 1 && lp.scrollWidth <= lp.clientWidth + 1 && search.getBoundingClientRect().width >= 80;
+  })()`), true, '存在未读角标时顶部单行与左侧筛选区均无横向溢出且搜索框完整可用');
 
   // 截图前明确选中 keeper，保证 alpha(1)/beta(2) 两个未读会话角标同时入镜
   if (await run(`!${rowSelector('smoke-unread-keeper')}?.getAttribute('aria-current')`)) {
