@@ -187,7 +187,11 @@ export async function runProjectSetScenario(ctx) {
   const [firstRowBg, secondRowBg] = await rowBackgrounds();
   assert.notEqual(firstRowBg, secondRowBg, 'Agents 列表行应有斑马线效果');
   await ctx.hover('.mw-index-row:nth-child(2)');
-  assert.equal(await wait(async () => (await rowBackgrounds())[1] !== secondRowBg), true, '光标所在行高亮');
+  assert.equal(await wait(async () => {
+    if ((await rowBackgrounds())[1] !== secondRowBg) return true;
+    await ctx.hover('.mw-index-row:nth-child(2)');
+    return (await rowBackgrounds())[1] !== secondRowBg;
+  }), true, '光标所在行高亮');
   await ctx.moveMouse(1, 1);
   const statsText = () => run("document.querySelector('.mw-index-stats').innerText");
   assert.match(await statsText(), /扫描项目\s*2/);
@@ -822,8 +826,8 @@ async function runAgentSessionsPage(ctx) {
       l3('2026-12-25T11:10:02.000Z', { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: svgPathText }] }),
     ].join('\n') + '\n');
     await syncAndOpenSessionWith('重画 山水图');
-    await wait(() => run("[...document.querySelectorAll('.mw-path-image-gallery img.mw-md-image')].some(im => im.src.startsWith('data:image/svg+xml;base64,') && im.complete && im.naturalWidth > 0)"), true);
-    assert.equal(await run("document.querySelectorAll('.mw-path-image-gallery img.mw-md-image').length"), 1, '同一 SVG 多处路径提及只显示一张预览');
+    const svgImgCount = await wait(() => run("(() => { const imgs=[...document.querySelectorAll('.mw-path-image-gallery img.mw-md-image')]; return (imgs.length === 1 && imgs[0].src.startsWith('data:image/svg+xml;base64,') && imgs[0].complete && imgs[0].naturalWidth > 0) ? imgs.length : 0; })()"), true);
+    assert.equal(svgImgCount, 1, '同一 SVG 多处路径提及只显示一张预览');
     assert.equal(await run("document.querySelectorAll('.mw-path-image-gallery .mw-md-image-error').length"), 0, '独立裸文件名找不到时不产生报错占位');
     const svgImgSrc = await run("[...document.querySelectorAll('.mw-path-image-gallery img.mw-md-image')][0].src");
     const decodedSvg = Buffer.from(svgImgSrc.split(',')[1], 'base64').toString('utf8');

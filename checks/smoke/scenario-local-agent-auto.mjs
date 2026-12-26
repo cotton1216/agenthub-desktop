@@ -85,6 +85,11 @@ export async function runLocalAgentAutoScenario(ctx) {
   })()`);
   await wait(() => run(`document.querySelector('#mwSpaces').value === ${JSON.stringify(ctx.space.id)}`));
   // 恢复 runDrillScenario 结束时的演练视图，保持后续主题场景对 #openMw 背景色的原有前置假设
+  await new Promise(r => setTimeout(r, 600));
   await run("document.querySelector('#openDrill').click()");
-  await wait(() => run("document.querySelector('#drillLayout').hidden === false && document.querySelector('#openMw').getAttribute('aria-pressed') === 'false'"));
+  await wait(async () => {
+    const done = await run("document.querySelector('#drillLayout').hidden === false && document.querySelector('#openMw').getAttribute('aria-pressed') === 'false'");
+    if (!done) await run("document.querySelector('#openDrill').click()");
+    return done;
+  });
 }

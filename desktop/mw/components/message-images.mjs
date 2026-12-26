@@ -85,6 +85,8 @@ export function renderMessageImages(images) {
  * 在消息容器底部渲染文本中提取出的图片路径预览；与已有画廊按最终 dataUrl 去重。
  * 绝对/带目录路径加载失败显示占位提示；纯文件名候选找不到时静默忽略（避免噪音）。
  */
+const pathImageCache = new Map(); // sessionId|src -> dataUrl（成功结果缓存，重绘时同步挂载避免闪烁）
+
 export function hydratePathImages(container, paths, sessionId, existingGallery = null) {
   if (!Array.isArray(paths) || !paths.length) return;
   const seen = new Set();
@@ -93,6 +95,12 @@ export function hydratePathImages(container, paths, sessionId, existingGallery =
   container.append(gallery);
 
   for (const src of paths) {
+    const cacheKey = `${sessionId || ''}|${src}`;
+    if (pathImageCache.has(cacheKey)) {
+      const cached = pathImageCache.get(cacheKey);
+      if (!seen.has(cached)) { seen.add(cached); gallery.append(makeZoomableImg(cached, src.split('/').pop() || src)); }
+      continue;
+    }
     const wrapSpan = make('span', '', 'mw-md-image-pending');
     wrapSpan.textContent = '加载图片中…';
     gallery.append(wrapSpan);
@@ -100,7 +108,8 @@ export function hydratePathImages(container, paths, sessionId, existingGallery =
       .then(res => {
         const dataUrl = res?.dataUrl || '';
         if (!SAFE_DATA_IMG.test(dataUrl)) throw new Error('图片数据无效');
-        if (seen.has(dataUrl)) { wrapSpan.remove(); }
+        pathImageCache.set(cacheKey, dataUrl);
+        if (seen.has(dataUrl) || !wrapSpan.isConnected) { if (wrapSpan.isConnected) wrapSpan.remove(); }
         else {
           seen.add(dataUrl);
           wrapSpan.replaceWith(makeZoomableImg(dataUrl, src.split('/').pop() || src));
@@ -108,6 +117,7 @@ export function hydratePathImages(container, paths, sessionId, existingGallery =
         cleanupGallery();
       })
       .catch(() => {
+        if (!wrapSpan.isConnected) return;
         if (!src.includes('/')) { wrapSpan.remove(); }
         else {
           wrapSpan.className = 'mw-md-image-error';

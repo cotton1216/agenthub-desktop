@@ -88,10 +88,10 @@ export async function runUnreadBadgeScenario(ctx) {
   assert(pillDiag.every(d => d.unread && d.hasPill && !d.pillHidden && d.pw >= 18 && d.ph >= 16 && d.insideRow), '未读行必须渲染可见且位于行内的红色未读胶囊');
   if (screenshot) await screenshot('docs/修复记录/assets/20261225-agent-unread-badge.png');
 
-  // 筛选测试放在截图后（筛选会自动选中首个未读会话并触发查看清零）
+  // 筛选测试放在截图后（只看未读仅过滤列表，不自动打开会话清零）
   // 「只看未读」筛选只保留未读会话，取消筛选恢复
   await run("document.querySelector('.mw-agent-session-unread-only').click()");
-  await wait(() => run("(() => { const rows = [...document.querySelectorAll('.mw-agent-session-row')]; return rows.length > 0 && rows.length <= 2 && rows.every(r => Number(r.dataset.unread || 0) > 0); })()"));
+  await wait(() => run("(() => { const rows = [...document.querySelectorAll('.mw-agent-session-row')]; return rows.length > 0 && rows.every(r => Number(r.dataset.unread || 0) > 0); })()"));
   assert.equal(await run("[...document.querySelectorAll('.mw-agent-session-row')].every(r => Number(r.dataset.unread || 0) > 0)"), true, '只看未读时列表全部带未读数');
   await run("document.querySelector('.mw-agent-session-unread-only').click()");
   await wait(() => run(`Boolean(${rowSelector('smoke-unread-keeper')})`));

@@ -300,6 +300,14 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
       app.agentSession = selectedId;
       return;
     }
+    if (unreadOnly) {
+      // 「只看未读」只做列表过滤：当前详情若仍在查看（刚被标记已读被筛出列表）保持打开；
+      // 否则置空显示空态提示，绝不自动打开其他未读会话导致连锁已读清零。
+      if (selectedId && detail?.session?.id === selectedId) { app.agentSession = selectedId; return; }
+      selectedId = null;
+      app.agentSession = null;
+      return;
+    }
     selectedId = visible[0]?.id ?? null;
     app.agentSession = selectedId;
   }
