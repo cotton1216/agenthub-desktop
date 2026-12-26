@@ -331,7 +331,7 @@ test('同一 Codex 线程多个 rollout 分段合并去重：旧段绝不覆盖�
   assert.equal(noName.sessions[0].title, '压缩前的真实需求');
 
   const raw = new DatabaseSync(join(root, 'test.sqlite'), { readOnly: true });
-  assert.equal(raw.prepare("SELECT value FROM mw_setting WHERE key='agent_sync:codex:parser_version'").get().value, '3');
+  assert.equal(raw.prepare("SELECT value FROM mw_setting WHERE key='agent_sync:codex:parser_version'").get().value, '4');
   assert.ok(raw.prepare('SELECT source_signature FROM mw_agent_session WHERE id=?').get(`codex:${tid}`).source_signature.includes(newPath));
   raw.close();
 });
@@ -359,4 +359,47 @@ test('旧库缺少 source_signature 列时自动迁移并一次性重扫修复�
   const healed = reopened.syncAgentSessions();
   assert.equal(healed.sync.synced, 1, 'parser_version 过旧触发一次性重扫，不依赖空签名');
   assert.equal(healed.sessions[0].title, '请帮我核对虚构记录');
+});
+
+test('超过 20MB 的 Codex 长会话不再被丢弃：尾部增量解析最近消息、签名缓存幂等、追加内容实时入库', t => {
+  const { codexDir, db } = setup(t);
+  db.setAgentSync({ enabled: true });
+  db.syncAgentSessions(); // 先做一次全量同步写入最新 parser_version
+  const dir = join(codexDir, '2026', '12', '15');
+  mkdirSync(dir, { recursive: true });
+  const id = '019c1234-5678-7890-abcd-ef1234567890';
+  const file = join(dir, `rollout-2026-12-15T10-00-00-${id}.jsonl`);
+  const padText = 'x'.repeat(1024 * 1024); // 1MB 填充块用于快速造出超 20MB 文件
+  const lines = [
+    line('2026-12-15T10:00:00.000Z', { id, session_id: id, timestamp: '2026-12-15T10:00:00.000Z', cwd: '/tmp/long-proj', originator: 'Codex Desktop' }, 'session_meta'),
+  ];
+  // 造 24 行含 1MB 大字段的非消息记录（developer 噪音或 function_call_output），文件体积约 24MB
+  for (let i = 0; i < 24; i += 1) {
+    lines.push(line(`2026-12-15T10:0${i % 10}:00.000Z`, { type: 'function_call_output', call_id: `c${i}`, output: padText }));
+  }
+  lines.push(line('2026-12-27T02:30:00.000Z', { id: 'msg-first-1', type: 'message', role: 'user', content: [{ type: 'input_text', text: '大文件最新提问A' }] }));
+  lines.push(line('2026-12-27T02:30:05.000Z', { id: 'msg-assist-1', type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '大文件最新回复A' }] }));
+  writeFileSync(file, lines.join('\n') + '\n');
+
+  const r1 = db.syncAgentSessions({ paths: [file] });
+  assert.equal(r1.sync.tooLarge, 0, '超限大文件不再计入丢弃上限告警');
+  assert.ok(r1.sync.largeTail >= 1, '标记了尾部增量解析');
+  assert.equal(r1.sync.synced, 1);
+  const d1 = db.agentSession({ id: `codex:${id}` });
+  assert.ok(d1.messages.some(m => m.body === '大文件最新提问A'), '大文件尾部新提问已入库');
+  assert.ok(d1.messages.some(m => m.body === '大文件最新回复A'), '大文件尾部新回复已入库');
+
+  // 文件未变时再次同步走签名缓存 skip，不重复写
+  const r2 = db.syncAgentSessions({ paths: [file] });
+  assert.equal(r2.sync.synced, 0);
+
+  // 追加新消息后再次同步，新内容立即入库且不重复旧消息
+  const appendLine = line('2026-12-27T02:31:10.000Z', { id: 'msg-assist-2', type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '追加的新回复B' }] }) + '\n';
+  writeFileSync(file, appendLine, { flag: 'a' });
+  const r3 = db.syncAgentSessions({ paths: [file] });
+  assert.equal(r3.sync.synced, 1);
+  const d3 = db.agentSession({ id: `codex:${id}` });
+  assert.equal(d3.messages.filter(m => m.body === '大文件最新回复A').length, 1, '旧回复不重复');
+  assert.equal(d3.messages.filter(m => m.body === '追加的新回复B').length, 1, '追加回复已实时入库');
+  assert.equal(d3.session.external_id, id, '会话归属到正确的 meta.session_id');
 });
