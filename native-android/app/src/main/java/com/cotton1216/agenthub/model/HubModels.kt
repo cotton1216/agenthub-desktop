@@ -29,6 +29,13 @@ data class SessionItem(
     }
 }
 
+data class MessageFile(
+    val name: String,
+    val path: String,
+    val size: Long,
+    val mime: String
+)
+
 data class MessageItem(
     val id: String,
     val seq: Long,
@@ -39,7 +46,8 @@ data class MessageItem(
     val status: String,         // meta.status: running / completed / interrupted / failed / ''
     val stepCount: Int,
     val forked: Boolean,
-    val images: List<String>    // data:image/... base64 内联图
+    val images: List<String>,   // data:image/... base64、http(s) 或本机图片路径
+    val files: List<MessageFile> = emptyList()
 ) {
     val isUser: Boolean get() = role == "user"
     val isRunningProgress: Boolean get() = kind == "progress" && status == "running"
@@ -58,7 +66,17 @@ data class MessageItem(
                         is String -> item
                         else -> ""
                     }
-                    if (src.startsWith("data:image/")) imgs.add(src)
+                    if (src.isNotEmpty()) imgs.add(src)
+                }
+            }
+            val files = mutableListOf<MessageFile>()
+            val farr = meta?.optJSONArray("files")
+            if (farr != null) {
+                for (i in 0 until farr.length()) {
+                    val fo = farr.optJSONObject(i) ?: continue
+                    val fname = fo.optString("name")
+                    val fpath = fo.optString("path")
+                    if (fname.isNotEmpty() && fpath.isNotEmpty()) files.add(MessageFile(fname, fpath, fo.optLong("size", 0), fo.optString("mime")))
                 }
             }
             return MessageItem(
@@ -71,7 +89,8 @@ data class MessageItem(
                 status = meta?.optString("status").orEmpty(),
                 stepCount = meta?.optJSONArray("steps")?.length() ?: 0,
                 forked = meta?.optBoolean("forked", false) == true,
-                images = imgs
+                images = imgs,
+                files = files
             )
         }
     }

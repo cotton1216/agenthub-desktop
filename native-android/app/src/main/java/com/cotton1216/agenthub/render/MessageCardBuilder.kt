@@ -79,8 +79,24 @@ object MessageCardBuilder {
 
         // 正文块
         val bodyCol = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        renderBlocks(ctx, sessionId, bodyCol, msg.body, msg.images, onChanged)
+        // 自动生成的附件占位文本（如纯图片时的 [图片] xxx.png）不再重复显示成文字行
+        val nonEmptyLines = msg.body.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        val onlyPlaceholderText = nonEmptyLines.isNotEmpty() && nonEmptyLines.all { it.startsWith("[图片] ") || it.startsWith("[文件] ") }
+        val effectiveBody = if (onlyPlaceholderText) "" else msg.body
+        if (effectiveBody.isNotBlank()) {
+            renderBlocks(ctx, sessionId, bodyCol, effectiveBody, msg.images, onChanged)
+        } else {
+            for (src in msg.images) {
+                bodyCol.addView(buildImageView(ctx, sessionId, src), vmatchWrap(top = ctx.dp(6), bottom = ctx.dp(4)))
+            }
+        }
         card.addView(bodyCol, vmatchWrap(top = ctx.dp(6)))
+
+        // 非图片附件渲染为文件卡片（PDF/Excel/PPT/Word/ZIP 等）
+        val nonImageFiles = msg.files.filter { !isImageFileName(it.name, it.mime) }
+        for (f in nonImageFiles) {
+            card.addView(buildFileCard(ctx, f), vmatchWrap(top = ctx.dp(6), bottom = ctx.dp(2)))
+        }
 
         if (isUser) {
             val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -353,4 +369,53 @@ object MessageCardBuilder {
         dialog.setContentView(iv)
         dialog.show()
     }
+
+    private fun buildFileCard(ctx: android.content.Context, f: com.cotton1216.agenthub.model.MessageFile): View {
+        val (tagText, tagBg, tagFg) = fileBadgeStyle(f.name)
+        val card = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(ctx.dp(10), ctx.dp(9), ctx.dp(12), ctx.dp(9))
+            background = roundBg(ctx.colorRes(R.color.ah_surface), ctx.dp(10).toFloat(), ctx.colorRes(R.color.ah_line), ctx.dp(1))
+        }
+        card.addView(TextView(ctx).apply {
+            text = tagText
+            textSize = 11f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setTextColor(tagFg)
+            gravity = Gravity.CENTER
+            background = roundBg(tagBg, ctx.dp(7).toFloat())
+        }, LinearLayout.LayoutParams(ctx.dp(42), ctx.dp(42)))
+
+        val info = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        info.addView(TextView(ctx).apply {
+            text = f.name
+            textSize = 13.5f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setSingleLine(true)
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setTextColor(ctx.colorRes(R.color.ah_text))
+        })
+        info.addView(TextView(ctx).apply {
+            text = formatFileSize(f.size)
+            textSize = 11.5f
+            setTextColor(ctx.colorRes(R.color.ah_muted))
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ctx.dp(2) })
+        card.addView(info, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = ctx.dp(10) })
+
+        card.setOnClickListener {
+            android.app.AlertDialog.Builder(ctx)
+                .setTitle(f.name)
+                .setMessage("大小：${formatFileSize(f.size)}\n已保存到电脑：\n${f.path}")
+                .setPositiveButton("复制路径") { _, _ ->
+                    val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("file path", f.path))
+                    Toast.makeText(ctx, "路径已复制", Toast.LENGTH_SHORT).show()
+                }
+                .setNegativeButton("关闭", null)
+                .show()
+        }
+        return card
+    }
+
 }

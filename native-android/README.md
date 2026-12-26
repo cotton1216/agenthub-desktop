@@ -6,8 +6,9 @@
 
 - 扫码（ZXing）、粘贴完整配对链接或手动配对码配对；支持局域网直连（`ws://<host>:<port>/ws`）与公网中继（`wss://ah-relay.kfxh.work/ws/mobile` + `connect-host`）双通道。
 - 自动持久化 `mobileToken` 与 `afterSeq` 事件序号，断线指数退避重连（1s→15s），20s 心跳、60s 无包自动重连。
-- 三 Tab（会话 / 通知 / 我的）、类型筛选胶囊、只看未读、搜索、未读红角标、置顶标记与下拉刷新；顶部连接状态与「立即同步」。
+- QQ 风格通栏会话列表（正圆类型头像 + 右上角未读角标、标题+右端时间、摘要+消息数、置顶底色区分）+ 三 Tab（会话 / 通知 / 我的）、类型筛选胶囊、只看未读、搜索与下拉刷新；适配状态栏/导航栏/软键盘安全区。
 - 详情页：类型胶囊在前 + 单行标题 + 置顶（无消息数）；支持 Markdown（标题/粗体/列表/引用/链接）、代码块语法着色与横向滚动（一键复制）、XML 标签高亮卡片、自动规划 XML 卡片（静默/需通知）、图片（HTTP 图 Glide、base64 内联图、本机路径 `mwAgentSessionImage` 拉取）与点击放大全屏预览；`meta.forked` 显示「分支代执行」胶囊；发送（`clientMsgId` 幂等、最长 15 分钟流式同步）与打断。
+- **发送图片与文件**：详情页输入框左侧「＋」选择图片或文件（PDF/Word/Excel/PPT/ZIP 等），可多选（≤9 个、单文件 ≤30MB），后台分块上传（WS 分片幂等重试）后随消息发送给 Codex/豆包；消息内图片直接预览、非图片显示扩展名徽章文件卡片。需桌面端后端已包含 `mwAgentUploadChunk`。
 - **App 内检查更新**：
   - 默认读取清单 `https://ah-relay.kfxh.work/dl/native-android-version.json`；
   - 对比 `BuildConfig.VERSION_CODE` 发现新版本后弹更新说明，支持后台线程下载进度展示、流式 **SHA-256 校验**、Android 8+ `REQUEST_INSTALL_PACKAGES` 未知来源安装授权引导，最后通过 `FileProvider` 调系统安装器覆盖安装；

@@ -27,7 +27,7 @@ export function createRemoteHostController({
   lanBindHost = '0.0.0.0',
 }) {
   const accessStore = createRemoteAccessStore({ filePath: join(home, 'remote-access.json'), env });
-  const invokeMobileRpc = createMobileRpcInvoker({ actions });
+  const invokeMobileRpc = createMobileRpcInvoker({ actions, dataDir: home });
   const hostBridge = createRemoteHostBridge({ accessStore, invokeRpc: invokeMobileRpc });
 
   let lanGateway = null;
