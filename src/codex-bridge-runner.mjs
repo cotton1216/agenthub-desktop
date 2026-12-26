@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { Fault } from './store.mjs';
 import { AUTO_CLI_SESSION } from './cli-adapters.mjs';
 import { createCodexAppServerClient, rpcErrorMessage } from './codex-app-server.mjs';
@@ -18,7 +21,7 @@ function friendlyThreadError(error, threadId) {
   const shortId = String(threadId || '').slice(0, 8);
   const raw = rpcErrorMessage(error);
   if (isActiveWriterError(error)) {
-    return new Fault(409, 'Codex 会话 ' + shortId + ' 占用写锁（写锁由 Codex 桌面或其他客户端后台进程以 OS 文件锁常驻持有，仅切走标签页不会释放写锁；临时分支代执行也未成功）。可直接点「重试」，或改绑 auto 新线程重试绕过桌面占用（新线程与桌面原会话不共享后续消息）。');
+    return new Fault(409, 'Codex 会话 ' + shortId + ' 占用写锁（写锁由 Codex 桌面或其他客户端后台进程以 OS 文件锁常驻持有，仅切走标签页不会释放写锁；持久分支代执行也未成功）。可直接点「重试」，或改绑 auto 新线程重试绕过桌面占用（新线程与桌面原会话不共享后续消息）。');
   }
   if (isThreadNotFoundError(error)) {
     return new Fault(404, '找不到 Codex 会话 ' + shortId + ' 的本地记录，请解绑后改填 auto 自动新建独立线程。');
@@ -96,21 +99,43 @@ export function createCodexBridgeRunner({ env = process.env, clientFactory = nul
     throw new Fault(502, 'Codex 会话恢复失败');
   }
 
+  const forkMapFile = env.AGENTHUB_CODEX_FORK_MAP_FILE
+    || path.join(env.AGENTHUB_HOME || path.join(os.homedir(), '.agenthub'), 'codex-fork-branches.json');
+
+  function readForkMap() {
+    try { return JSON.parse(fs.readFileSync(forkMapFile, 'utf8')) || {}; } catch { return {}; }
+  }
+
+  function saveForkBranch(threadId, forkId) {
+    try {
+      const map = readForkMap();
+      map[threadId] = { forkId, updatedAt: Date.now() };
+      fs.mkdirSync(path.dirname(forkMapFile), { recursive: true });
+      fs.writeFileSync(forkMapFile, JSON.stringify(map, null, 2), 'utf8');
+    } catch {}
+  }
+
   /**
-   * 写锁占用兜底：fork 出 ephemeral=true 临时分支（继承原线程全部历史、不落盘不污染侧边栏），
-   * 把原线程近期在 Hub 侧产生的分支外对话作为补充上下文附上，避免连续分支执行丢上下文。
+   * 写锁占用兜底：fork 出 ephemeral=false 持久正式分支（继承原线程历史、落盘到 ~/.codex、写入 Codex 线程索引），
+   * 并在 Codex 桌面侧边栏以「原会话名 · 手机分支」显示，避免 ephemeral 临时分支在手机有记录而桌面完全不可见的问题。
+   * 首次 fork 附 Hub 本地补充上下文；后续复用同一持久分支时该分支历史已含此前轮次，不再重复注入。
    */
-  async function forkEphemeralThread(activeClient, threadId, workdir) {
+  async function forkPersistentThread(activeClient, threadId, workdir, threadTitle) {
     const forked = await activeClient.call('thread/fork', {
       threadId,
       cwd: workdir,
       approvalPolicy: 'never',
       sandbox: 'workspace-write',
-      ephemeral: true,
+      ephemeral: false,
       excludeTurns: true,
     }, { timeoutMs: 60_000 });
     const forkId = forked?.thread?.id;
-    if (!forkId) throw new Fault(502, 'Codex thread/fork 未返回临时分支 ID');
+    if (!forkId) throw new Fault(502, 'Codex thread/fork 未返回分支 ID');
+    const branchTitle = `${clipTitle(threadTitle || '会话').slice(0, 46)} · 手机分支`;
+    try {
+      await activeClient.call('thread/name/set', { threadId: forkId, name: branchTitle }, { timeoutMs: 15_000 });
+    } catch {}
+    saveForkBranch(threadId, forkId);
     return forkId;
   }
 
@@ -275,17 +300,33 @@ export function createCodexBridgeRunner({ env = process.env, clientFactory = nul
     } catch (error) {
       if (signal?.aborted || error?.status === 499) throw new Fault(499, String(signal?.reason || '执行已中止'));
       if (isActiveWriterError(error) && strategy === 'fork') {
+        const knownForkId = readForkMap()[threadId]?.forkId || '';
         let forkId = null;
-        try {
-          forkId = await forkEphemeralThread(activeClient, threadId, workdir);
-        } catch (forkErr) {
-          throw friendlyThreadError(forkErr, threadId);
+        let isNewFork = false;
+        if (knownForkId) {
+          // 优先复用该原线程此前创建的持久分支，避免每次写锁都在桌面侧边栏新增一个分支会话
+          try {
+            await resumeThread(activeClient, knownForkId, workdir, { signal, lockStrategy: 'default' });
+            forkId = knownForkId;
+          } catch (resumeForkErr) {
+            if (signal?.aborted) throw new Fault(499, String(signal?.reason || '执行已中止'));
+            forkId = null;
+          }
+        }
+        if (!forkId) {
+          try {
+            forkId = await forkPersistentThread(activeClient, threadId, workdir, threadTitle);
+            isNewFork = true;
+          } catch (forkErr) {
+            throw friendlyThreadError(forkErr, threadId);
+          }
         }
         emitLine({ type: 'thread.started', thread_id: threadId, forkThreadId: forkId });
+        const finalPrompt = isNewFork ? buildPromptWithFallback(prompt, contextFallback) : String(prompt ?? '');
         const { text } = await executeTurnOnThread(activeClient, {
           execThreadId: forkId,
           workdir,
-          prompt: buildPromptWithFallback(prompt, contextFallback),
+          prompt: finalPrompt,
           timeoutMs,
           idleTimeoutMs,
           timeoutStatus,

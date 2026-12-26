@@ -35,6 +35,8 @@ export function createTurnStreamState() {
     steps: [],
     stepIndex: new Map(),
     resultText: '',
+    forked: false,
+    forkThreadId: '',
     isError: false,
     errorMessage: '',
     sawEvent: false,
@@ -61,6 +63,7 @@ export function ingestTurnLine(state, adapter, line) {
 
   if (adapter === 'codex') {
     if (ev.type === 'thread.started' && ev.thread_id) state.sessionId = String(ev.thread_id);
+    if (ev.type === 'thread.started' && ev.forkThreadId) { state.forked = true; state.forkThreadId = String(ev.forkThreadId); }
     if (ev.type === 'turn.started') upsertStep(state, 'turn', { kind: 'status', name: '轮次', title: 'Codex 开始处理本轮请求', status: 'running' });
     if (ev.type === 'turn.completed') upsertStep(state, 'turn', { kind: 'status', name: '轮次', title: 'Codex 完成本轮处理', status: 'done' });
     const item = ev.item;
@@ -222,6 +225,8 @@ export function streamStateSnapshot(state) {
     steps: state.steps.slice(-40).map(s => ({ kind: s.kind, name: s.name, title: s.title || '', detail: s.detail || '', status: s.status || 'done' })),
     stepCount: state.steps.length,
     runningTool: runningTool ? `${runningTool.name}：${runningTool.title}` : '',
+    forked: Boolean(state.forked),
+    forkThreadId: state.forkThreadId || '',
   };
 }
 

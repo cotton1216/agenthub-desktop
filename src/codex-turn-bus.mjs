@@ -82,7 +82,7 @@ export function createCodexTurnBus({ env = process.env, runnerFactory = null } =
     inFlightCalls += 1;
     try {
       return await ensureRunner().runCodexTurn({
-        bin, cliSession, workdir, prompt, threadTitle,
+        bin, cliSession, workdir, prompt, threadTitle: threadTitle || label,
         timeoutMs, idleTimeoutMs,
         timeoutStatus: 504,
         signal, onEvent, contextFallback, lockStrategy,

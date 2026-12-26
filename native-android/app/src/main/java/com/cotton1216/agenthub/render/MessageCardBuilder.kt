@@ -73,7 +73,7 @@ object MessageCardBuilder {
             metaRow.addView(ctx.makePill(typeName, ctx.withAlpha(dot, 34), textC))
         }
         if (msg.forked) {
-            metaRow.addView(ctx.makePill("分支代执行", ctx.withAlpha(Color.parseColor("#F59E0B"), 42), Color.parseColor("#B45309")), layoutParams().apply { marginStart = ctx.dp(6) })
+            metaRow.addView(ctx.makePill("分支执行·桌面可见", ctx.withAlpha(Color.parseColor("#F59E0B"), 42), Color.parseColor("#B45309")), layoutParams().apply { marginStart = ctx.dp(6) })
         }
         val timeTv = TextView(ctx).apply {
             text = if (msg.at > 0) timeFmt.format(Date(msg.at)) else ""
