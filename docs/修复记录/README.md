@@ -2,6 +2,7 @@
 
 | 日期 | 记录 | 状态 |
 | --- | --- | --- |
+| 2026-12-26 | [Codex 写锁自动临时分支代执行](./20261226-Codex写锁自动临时分支代执行.md) | 已修复：查明写锁为 Codex 桌面等进程常驻持有的 OS flock（切走标签不释放），原线程被占时自动 thread/fork ephemeral:true 带完整上下文与近期 Hub 轮次代执行并回写原会话（分支代执行标签），下次解锁自动回线程 |
 | 2026-12-26 | [规划心跳 XML 消息卡片化格式化](./20261226-规划心跳XML消息卡片化.md) | 已修复：展示层将规划指令、静默/需通知心跳及正文末尾心跳块渲染为结构化卡片，不改库内 body，严格防误伤代码块与普通 XML |
 | 2026-12-26 | [Android 原生壳 APK 打包与分发](./20261226-Android原生壳APK打包与分发.md) | 已完成：Capacitor 7 壳复用 H5 与 WS 协议，dev 证书统一签名可覆盖安装，`build:android` 自动选 JDK 21，GitHub Actions `android-v*` 自动发 Release；查明 COS 默认域名禁分发 APK（`DownloadForbidden`），改由 `ah-relay.kfxh.work/dl/` 托管公网直链并实测 SHA-256 一致；LAN 放行本地壳 Origin |
 | 2026-12-26 | [Codex 多段同步覆盖与标题错乱修复](./20261226-Codex多段同步覆盖与标题错乱修复.md) | 已修复：同线程多段 rollout 合并去重+全段签名跳过，定向同步自动扩展同线程段，标题按线程 ID 读 name/title 并过滤样板提示词 |

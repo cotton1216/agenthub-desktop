@@ -314,6 +314,8 @@ export function createAgentSessionChat({
         outputFormat: adapter === 'doubao' ? 'stream-json' : undefined,
         signal: controller.signal,
         onEvent: tracker.onLine,
+        // 仅供写锁自动 fork 临时分支时补充最近 Hub 轮次上下文（平时直连原线程不消费）。
+        contextFallback: viaCodexBus ? buildHubContextFallback(detail.messages, `local:turn-user-${turnId}`) : '',
       };
       let result;
       try {
@@ -335,7 +337,13 @@ export function createAgentSessionChat({
       const reply = String(typeof result === 'string' ? result : result?.text ?? '').trim();
       if (!reply) throw new Fault(502, `${label} CLI 没有返回文本回复，未写入会话记录`);
       const durationMs = Date.now() - startedAt;
-      await tracker.finish(reply, { status: 'completed', durationMs });
+      await tracker.finish(reply, {
+        status: 'completed',
+        durationMs,
+        ...(result && typeof result === 'object' && result.viaFork
+          ? { forked: true, forkThreadId: String(result.forkThreadId || '') }
+          : {}),
+      });
       const updated = mw.agentSession({ id: session.id });
       emitChanged({ reason: 'chat', sessionId: session.id });
       return { ...updated, reply, turnId };
@@ -351,7 +359,7 @@ export function createAgentSessionChat({
           : rawMsg;
       if (!aborted && !timedOut && error?.status === 409 && /正在 Codex 桌面|active writer|占用写锁/.test(rawMsg)) {
         const shortId = String(session.external_id || '').slice(0, 8);
-        note = `Codex 会话 ${shortId} 正在 Codex 桌面（或其他客户端）中打开并占用写锁（仅切走标签页不会释放写锁）。请先在 Codex 桌面关闭该会话标签页、稍候几秒后重新发送；交接失败可在下方点「重试交接」。若需立即绕过桌面占用，可通过「@ 智能体交接」选择「新建 Codex 会话」派发到独立新线程执行（新线程与桌面原会话不共享后续消息）。`;
+        note = `Codex 会话 ${shortId} 占用写锁（由 Codex 桌面或其他客户端后台进程以文件锁常驻持有，仅切走标签页不会释放写锁）。默认已支持自动在临时分支带完整上下文代执行，本次为临时分支也执行失败或未开启；可稍后点「重试」或「重试交接」，也可先在 Codex 桌面关闭该会话标签页后重新发送，或通过「@ 智能体交接」选择「新建 Codex 会话」派发到独立新线程执行。`;
       }
       const partial = String(snap.currentText || '').trim();
       const finalBody = partial ? `${partial}\n\n> ⚠️ ${note}` : `> ⚠️ ${note}`;
@@ -429,3 +437,20 @@ export function createAgentSessionChat({
   return { syncAll, toggleSync, openSession, sendMessage, sendNewSessionTurn, interrupt, isBusy: id => inFlight.has(id), runningTurns: () => [...runningTurns.entries()].map(([id, v]) => ({ sessionId: id, turnId: v.turnId })) };
 }
 
+
+/** 提取最近几条已完成对话文本，供写锁 fork 临时分支补齐原线程之外的历史上下文。 */
+export function buildHubContextFallback(messages, currentExternalId = '') {
+  if (!Array.isArray(messages) || !messages.length) return '';
+  const rows = messages
+    .filter(m => {
+      const id = String(m?.externalId || '');
+      if (!m || id === currentExternalId || m.kind === 'progress') return false;
+      // 只取 Hub 本地直聊产生的轮次（用户提问与已完成的直聊回复），原线程 rollout 已有历史不重复附带。
+      return id.startsWith('local:turn-user-') || (id.startsWith('local:turn-live-') && m.kind === 'chat');
+    })
+    .map(m => ({ role: m.role, body: String(m.body || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() }))
+    .filter(m => m.body && !m.body.startsWith('> ⚠️'))
+    .slice(-6);
+  if (!rows.length) return '';
+  return rows.map(m => (m.role === 'user' ? '用户：' : '助手：') + m.body.slice(0, 1200)).join('\n');
+}

@@ -335,6 +335,7 @@ test('写锁冲突时不解绑直接改绑 auto 保留失败回执并重发原�
   const { id, db, dispatcher, workdir, env, logPath, cleanup } = setup(t);
   db.bindCli({ id, session: dispatcher.id, adapter: 'codex', cliSession: 'codex-busy-lock', workdir });
   env.FAKE_CODEX_BUSY_ID = 'codex-busy-lock';
+  env.AGENTHUB_CODEX_LOCK_STRATEGY = 'error';
   const bridge = createBridge({ mw: db, env, pollMs: 20, timeoutMs: 8000 });
   t.after(async () => { await bridge.stop(); cleanup(); });
   bridge.start();
@@ -376,6 +377,7 @@ test('默认绑定 Codex 优先新建独立线程，写锁冲突给出明确提�
   assert.equal(map.get(master.id).adapter, 'doubao');
 
   env.FAKE_CODEX_BUSY_ID = 'codex-busy-thread';
+  env.AGENTHUB_CODEX_LOCK_STRATEGY = 'error';
   const bridge = createBridge({ mw: db, env, pollMs: 20, timeoutMs: 8000 });
   t.after(async () => { await bridge.stop(); cleanup(); });
   bridge.start();

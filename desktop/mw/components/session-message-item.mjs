@@ -119,6 +119,7 @@ export function renderSessionMessage({ message, session, typeLabel, fmtTime, han
   }
 
   metaLine.append(message.role === 'user' ? labelPill('用户', 'user') : typePill(session.agent_type));
+  if (meta.forked) metaLine.append(make('span', '分支代执行', 'mw-fork-pill'));
   if (message.meta?.status && ['interrupted', 'failed'].includes(message.meta.status)) metaLine.append(statusBadge(message.meta.status));
   if (message.at) metaLine.append(make('time', fmtTime(message.at)));
   item.append(metaLine, messageContent(message, session));

@@ -278,3 +278,6 @@ ain
 - 源码由 esbuild 打包到 `desktop/generated/mw.js`，`desktop/index.html` 只引用生成物；改动 `desktop/mw/` 后运行 `npm run build:app` 或直接 `npm run desktop`。
 - `src/mw.mjs` 只负责组装 `openMw`，后端领域逻辑在 `src/mw/`：`database.mjs` 建表、`context.mjs` 提供共享查询与校验，`spaces.mjs`、`sessions.mjs`、`requirements.mjs`、`work.mjs`、`threads.mjs`、`messages.mjs`、`agent-sessions.mjs`、`notices.mjs`（消息中心持久化）、`cli-bindings.mjs`（CLI 绑定）、`bridge.mjs`（桥接回执与领取/重试/状态）各自负责一类业务；`src/agent-session-chat.mjs` 组合同步摘要通知、豆包会话收录/历史导出与 Codex/豆包会话内 CLI 直接通信；`src/codex-sessions.mjs` 负责 Codex 会话文件枚举、解析、脱敏与上限控制，`src/cli-adapters.mjs` 负责 Codex/豆包 CLI 查找、受控调用与 stderr 错误摘要，`src/codex-app-server.mjs` 负责 Codex app-server JSON-RPC 进程与协议通信，`src/codex-bridge-runner.mjs` 负责 app-server 轮次调度、实时事件转发与写锁释放，`src/codex-app-server-events.mjs` 转换 app-server 实时通知，`src/codex-turn-bus.mjs` 统一管理共享 app-server 生命周期与桥接/直聊同线程互斥，`src/doubao-acp-client.mjs` 与 `src/doubao-acp-bus.mjs` 负责豆包常驻 ACP 进程通信、权限自动应答、会话映射/加载与 `session/cancel` 打断，`src/bridge.mjs` 是运行在桌面主进程内的桥接引擎。
 - `checks/desktop-smoke.mjs` 只做场景编排；`checks/smoke/harness.mjs` 管 Electron 与 CDP，`checks/smoke/scenario-*.mjs` 按项目集、需求闭环、会话、演练和真实豆包联调拆分。
+
+
+> Codex 写锁说明：当原 Codex 线程正被 Codex 桌面等客户端后台进程持有写锁时，Hub 默认自动派生 `ephemeral` 临时分支（继承完整历史、不落盘不污染侧边栏）代执行并把回复写回原会话（消息标「分支代执行」），无需手动关闭 Codex 桌面标签页；可用环境变量 `AGENTHUB_CODEX_LOCK_STRATEGY` 设为 `fork`（默认）/ `queue` / `error` 调整。

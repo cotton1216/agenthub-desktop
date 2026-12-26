@@ -4,8 +4,9 @@ import { createCodexAppServerClient, rpcErrorMessage } from './codex-app-server.
 import { appServerNotificationToTurnLine } from './codex-app-server-events.mjs';
 
 const DEFAULT_TIMEOUT_MS = 10 * 60_000;
-const RESUME_RETRY_TIMES = 4;
-const RESUME_RETRY_DELAY_MS = 800;
+const RESUME_RETRY_TIMES = 3;
+const RESUME_RETRY_DELAY_MS = 500;
+const DEFAULT_LOCK_QUEUE_MS = 60_000;
 const sleep = ms => new Promise(resolve => { const t = setTimeout(resolve, ms); t.unref?.(); });
 
 const clipTitle = value => String(value || '会话').replace(/[\r\n]+/g, ' ').trim().slice(0, 60) || '会话';
@@ -17,7 +18,7 @@ function friendlyThreadError(error, threadId) {
   const shortId = String(threadId || '').slice(0, 8);
   const raw = rpcErrorMessage(error);
   if (isActiveWriterError(error)) {
-    return new Fault(409, 'Codex 会话 ' + shortId + ' 正在 Codex 桌面（或其他客户端）中打开并占用写锁（仅切走标签页不会释放写锁）。可在 Codex 桌面关闭该会话标签页、稍候几秒后再点「重试」；或点下方「改绑 auto 新线程重试」直接新建独立线程收发（保留失败回执，请勿点「解绑」以免清空回执导致原失败消息不再重发）。');
+    return new Fault(409, 'Codex 会话 ' + shortId + ' 占用写锁（写锁由 Codex 桌面或其他客户端后台进程以 OS 文件锁常驻持有，仅切走标签页不会释放写锁；临时分支代执行也未成功）。可直接点「重试」，或改绑 auto 新线程重试绕过桌面占用（新线程与桌面原会话不共享后续消息）。');
   }
   if (isThreadNotFoundError(error)) {
     return new Fault(404, '找不到 Codex 会话 ' + shortId + ' 的本地记录，请解绑后改填 auto 自动新建独立线程。');
@@ -49,52 +50,81 @@ export function createCodexBridgeRunner({ env = process.env, clientFactory = nul
     return client;
   };
 
-  async function resumeThread(activeClient, threadId, workdir) {
+  const sleepAbortable = (ms, signal) => new Promise((resolve, reject) => {
+    const onAbort = () => { clearTimeout(t); reject(new Fault(499, String(signal?.reason || '执行已中止'))); };
+    const t = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve(); }, ms);
+    if (signal?.aborted) onAbort();
+    else signal?.addEventListener('abort', onAbort, { once: true });
+  });
+
+  async function resumeThreadOnce(activeClient, threadId, workdir) {
+    return activeClient.call('thread/resume', {
+      threadId, cwd: workdir, excludeTurns: true, approvalPolicy: 'never', sandbox: 'workspace-write',
+    }, { timeoutMs: 60_000 });
+  }
+
+  async function resumeThread(activeClient, threadId, workdir, { signal, lockStrategy = 'fork' } = {}) {
+    if (lockStrategy === 'queue') {
+      // 排队等锁模式：最长等待 DEFAULT_LOCK_QUEUE_MS 并指数退避，适合等待短暂 turn 结束。
+      const budget = DEFAULT_LOCK_QUEUE_MS;
+      const startedAt = Date.now();
+      let delay = 1500;
+      let lastErr = null;
+      while (Date.now() - startedAt < budget) {
+        if (signal?.aborted) throw new Fault(499, String(signal.reason || '执行已中止'));
+        try { return await resumeThreadOnce(activeClient, threadId, workdir); } catch (error) {
+          if (!isActiveWriterError(error)) throw friendlyThreadError(error, threadId);
+          lastErr = error;
+          await sleepAbortable(Math.min(delay, 8000), signal);
+          delay = Math.min(Math.round(delay * 1.5), 8000);
+        }
+      }
+      throw friendlyThreadError(lastErr || new Fault(409, 'active writer'), threadId);
+    }
     for (let attempt = 0; attempt < RESUME_RETRY_TIMES; attempt++) {
+      if (signal?.aborted) throw new Fault(499, String(signal.reason || '执行已中止'));
       try {
-        return await activeClient.call('thread/resume', {
-          threadId, cwd: workdir, excludeTurns: true, approvalPolicy: 'never', sandbox: 'workspace-write',
-        }, { timeoutMs: 60_000 });
+        return await resumeThreadOnce(activeClient, threadId, workdir);
       } catch (error) {
         if (isActiveWriterError(error) && attempt < RESUME_RETRY_TIMES - 1) {
-          await sleep(RESUME_RETRY_DELAY_MS);
+          await sleepAbortable(RESUME_RETRY_DELAY_MS, signal);
           continue;
         }
-        throw friendlyThreadError(error, threadId);
+        throw error;
       }
     }
     throw new Fault(502, 'Codex 会话恢复失败');
   }
 
-  async function runCodexTurn({
-    bin, cliSession, workdir, prompt, threadTitle, timeoutMs = DEFAULT_TIMEOUT_MS,
+  /**
+   * 写锁占用兜底：fork 出 ephemeral=true 临时分支（继承原线程全部历史、不落盘不污染侧边栏），
+   * 把原线程近期在 Hub 侧产生的分支外对话作为补充上下文附上，避免连续分支执行丢上下文。
+   */
+  async function forkEphemeralThread(activeClient, threadId, workdir) {
+    const forked = await activeClient.call('thread/fork', {
+      threadId,
+      cwd: workdir,
+      approvalPolicy: 'never',
+      sandbox: 'workspace-write',
+      ephemeral: true,
+      excludeTurns: true,
+    }, { timeoutMs: 60_000 });
+    const forkId = forked?.thread?.id;
+    if (!forkId) throw new Fault(502, 'Codex thread/fork 未返回临时分支 ID');
+    return forkId;
+  }
+
+  function buildPromptWithFallback(prompt, contextFallback) {
+    const extra = String(contextFallback || '').trim();
+    if (!extra) return String(prompt ?? '');
+    return '<hub_recent_turns>\n以下是原会话近期在 Hub 侧额外完成的对话轮次（未写入原 Codex 线程历史），供你保持上下文连续：\n'
+      + extra.slice(0, 12000) + '\n</hub_recent_turns>\n\n' + String(prompt ?? '');
+  }
+
+  async function executeTurnOnThread(activeClient, {
+    execThreadId, workdir, prompt, timeoutMs = DEFAULT_TIMEOUT_MS,
     idleTimeoutMs = 0, timeoutStatus = 502, onEvent = null, signal,
   }) {
-    if (!bin || typeof bin !== 'string') throw new Fault(400, '未找到 Codex CLI');
-    if (signal?.aborted) throw new Fault(499, String(signal.reason || '执行已中止'));
-    const activeClient = getClient(bin, workdir);
-    await activeClient.ensureReady();
-
-    let threadId = cliSession && cliSession !== AUTO_CLI_SESSION ? cliSession : null;
-    if (!threadId) {
-      try {
-        const started = await activeClient.call('thread/start', {
-          cwd: workdir, approvalPolicy: 'never', sandbox: 'workspace-write', ephemeral: false,
-        }, { timeoutMs: 60_000 });
-        threadId = started?.thread?.id;
-      } catch (error) {
-        throw friendlyThreadError(error, 'new');
-      }
-      if (!threadId) throw new Fault(502, 'Codex app-server 新建线程未返回会话 ID');
-      if (threadTitle) {
-        try {
-          await activeClient.call('thread/name/set', { threadId, name: clipTitle(threadTitle) }, { timeoutMs: 15_000 });
-        } catch {}
-      }
-    } else {
-      await resumeThread(activeClient, threadId, workdir);
-    }
-
     const completedMessages = [];
     let completedTurn = null;
     let serverFailure = null;
@@ -113,7 +143,9 @@ export function createCodexBridgeRunner({ env = process.env, clientFactory = nul
         return;
       }
       const params = msg?.params;
-      if (!params || params.threadId !== threadId) return;
+      if (!params || params.threadId !== execThreadId) return;
+      // 执行线程的 thread/started 已由入口以原 threadId 发出，忽略 forkId 广播避免覆盖会话 ID。
+      if (msg.method === 'thread/started') return;
       lastActivityAt = Date.now();
       emitLine(appServerNotificationToTurnLine(msg.method, params));
       if (msg.method === 'item/completed' && params.item?.type === 'agentMessage' && typeof params.item.text === 'string') {
@@ -125,7 +157,6 @@ export function createCodexBridgeRunner({ env = process.env, clientFactory = nul
       }
     });
 
-    emitLine({ type: 'thread.started', thread_id: threadId });
     const startedAt = Date.now();
     const budgetMs = Math.max(1000, timeoutMs || DEFAULT_TIMEOUT_MS);
     let turnId = null;
@@ -134,13 +165,13 @@ export function createCodexBridgeRunner({ env = process.env, clientFactory = nul
     const sendInterrupt = () => {
       if (!turnId) return Promise.resolve();
       if (!interruptPromise) {
-        interruptPromise = activeClient.call('turn/interrupt', { threadId, turnId }, { timeoutMs: 5000 }).catch(() => {});
+        interruptPromise = activeClient.call('turn/interrupt', { threadId: execThreadId, turnId }, { timeoutMs: 5000 }).catch(() => {});
       }
       return interruptPromise;
     };
     try {
       const turnStart = await activeClient.call('turn/start', {
-        threadId,
+        threadId: execThreadId,
         cwd: workdir,
         input: [{ type: 'text', text: String(prompt ?? '') }],
         approvalPolicy: 'never',
@@ -172,12 +203,11 @@ export function createCodexBridgeRunner({ env = process.env, clientFactory = nul
             .map(item => item.text)
             .filter(Boolean);
           const text = (fromTurn.length ? fromTurn.join('\n\n') : fromEvents.join('\n\n')).trim();
-          return { text, cliSession: threadId };
+          return { text };
         }
         await new Promise(resolve => {
           wakeWaiter = resolve;
           const t = setTimeout(() => { if (wakeWaiter === resolve) wakeWaiter = null; resolve(); }, 250);
-          t.unref?.();
         });
       }
       throw new Fault(timeoutStatus, 'Codex 会话执行超时（' + Math.round(budgetMs / 1000) + ' 秒），已尝试中断');
@@ -189,9 +219,90 @@ export function createCodexBridgeRunner({ env = process.env, clientFactory = nul
     } finally {
       off();
       if (signal && onAbort) signal.removeEventListener('abort', onAbort);
-      // 释放本会话写锁，让用户可以在 Codex 桌面直接打开并阅读/继续对话。
-      await activeClient.call('thread/unsubscribe', { threadId }, { timeoutMs: 8000 }).catch(() => {});
+      // 释放当前实际执行线程的订阅（原线程或 ephemeral 临时分支），不遗留写锁。
+      await activeClient.call('thread/unsubscribe', { threadId: execThreadId }, { timeoutMs: 8000 }).catch(() => {});
     }
+  }
+
+  /**
+   * Codex 桥接轮次执行器：复用常驻 codex app-server 进程，按线程 resume/start + turn/start 执行。
+   * 写锁策略（AGENTHUB_CODEX_LOCK_STRATEGY）：
+   * - 'fork'（默认）：原线程被桌面/其它客户端常驻 OS flock 写锁占用时，自动 thread/fork 临时分支（ephemeral:true）
+   *   继承完整历史代执行并回写原会话，无需用户手动关闭 Codex 桌面标签页；
+   * - 'queue'：最长等待 60 秒退避重试写锁释放；
+   * - 'error'：保持旧行为直接报 409（供改绑 auto 兜底链路使用）。
+   */
+  async function runCodexTurn({
+    bin, cliSession, workdir, prompt, threadTitle, timeoutMs = DEFAULT_TIMEOUT_MS,
+    idleTimeoutMs = 0, timeoutStatus = 502, onEvent = null, signal, contextFallback = '', lockStrategy,
+  }) {
+    if (!bin || typeof bin !== 'string') throw new Fault(400, '未找到 Codex CLI');
+    if (signal?.aborted) throw new Fault(499, String(signal.reason || '执行已中止'));
+    const strategy = String(lockStrategy || env.AGENTHUB_CODEX_LOCK_STRATEGY || 'fork').toLowerCase();
+    const activeClient = getClient(bin, workdir);
+    await activeClient.ensureReady();
+
+    const emitLine = obj => {
+      if (!onEvent || !obj) return;
+      try { onEvent(JSON.stringify(obj)); } catch {}
+    };
+
+    let threadId = cliSession && cliSession !== AUTO_CLI_SESSION ? cliSession : null;
+    if (!threadId) {
+      try {
+        const started = await activeClient.call('thread/start', {
+          cwd: workdir, approvalPolicy: 'never', sandbox: 'workspace-write', ephemeral: false,
+        }, { timeoutMs: 60_000 });
+        threadId = started?.thread?.id;
+      } catch (error) {
+        throw friendlyThreadError(error, 'new');
+      }
+      if (!threadId) throw new Fault(502, 'Codex app-server 新建线程未返回会话 ID');
+      if (threadTitle) {
+        try {
+          await activeClient.call('thread/name/set', { threadId, name: clipTitle(threadTitle) }, { timeoutMs: 15_000 });
+        } catch {}
+      }
+      emitLine({ type: 'thread.started', thread_id: threadId });
+      const { text } = await executeTurnOnThread(activeClient, {
+        execThreadId: threadId, workdir, prompt, timeoutMs, idleTimeoutMs, timeoutStatus, onEvent, signal,
+      });
+      return { text, cliSession: threadId };
+    }
+
+    try {
+      await resumeThread(activeClient, threadId, workdir, { signal, lockStrategy: strategy === 'queue' ? 'queue' : 'default' });
+    } catch (error) {
+      if (signal?.aborted || error?.status === 499) throw new Fault(499, String(signal?.reason || '执行已中止'));
+      if (isActiveWriterError(error) && strategy === 'fork') {
+        let forkId = null;
+        try {
+          forkId = await forkEphemeralThread(activeClient, threadId, workdir);
+        } catch (forkErr) {
+          throw friendlyThreadError(forkErr, threadId);
+        }
+        emitLine({ type: 'thread.started', thread_id: threadId, forkThreadId: forkId });
+        const { text } = await executeTurnOnThread(activeClient, {
+          execThreadId: forkId,
+          workdir,
+          prompt: buildPromptWithFallback(prompt, contextFallback),
+          timeoutMs,
+          idleTimeoutMs,
+          timeoutStatus,
+          onEvent,
+          signal,
+        });
+        // 对外仍归属原 threadId，保证下次桌面释放写锁后自动回到原线程续接。
+        return { text, cliSession: threadId, viaFork: true, forkThreadId: forkId };
+      }
+      throw friendlyThreadError(error, threadId);
+    }
+
+    emitLine({ type: 'thread.started', thread_id: threadId });
+    const { text } = await executeTurnOnThread(activeClient, {
+      execThreadId: threadId, workdir, prompt, timeoutMs, idleTimeoutMs, timeoutStatus, onEvent, signal,
+    });
+    return { text, cliSession: threadId };
   }
 
   async function close() {

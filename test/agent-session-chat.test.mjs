@@ -47,6 +47,7 @@ function setup(t, overrides = {}) {
       if (state.exportError) throw state.exportError;
       return [{ role: 'user', body: '豆包历史问' }, { role: 'assistant', body: '豆包历史答' }];
     }),
+    codexBus: overrides.codexBus || null,
     runTurn: overrides.runTurn ?? (async args => {
       state.turnCalls.push(args);
       if (state.turnImpl) return state.turnImpl(args);
@@ -240,4 +241,29 @@ test('豆包未缓存会话并发 openSession 共用同一次 --export 单飞任
   const results = await Promise.all(Array.from({ length: 4 }, () => chat.openSession({ id: doubaoId })));
   assert.equal(exports, 1, '并发首次打开只导出一次豆包历史');
   assert.equal(results[0].messages.length, 2);
+});
+
+test('Codex 写锁 fork 代执行结果回写原会话并持久化 meta.forked 标记', async t => {
+  let seenArgs = null;
+  const codexBus = {
+    isThreadBusy: () => null,
+    async runTurn(args) {
+      seenArgs = args;
+      return { text: '通过临时分支完成的回复', cliSession: args.cliSession, viaFork: true, forkThreadId: 'fork-temp-99' };
+    },
+  };
+  const { db, chat } = setup(t, { codexBus });
+  await chat.toggleSync({ enabled: true });
+  await chat.syncAll();
+  const sessions = db.agentSessions().sessions;
+  const sess = sessions.find(s => s.external_id === 'chat-codex-1') || sessions.find(s => s.agent_type === 'codex');
+  assert.ok(sess, '存在已同步 Codex 会话');
+  const res = await chat.sendMessage({ id: sess.id, body: '测试 fork 代执行' });
+  assert.equal(res.reply, '通过临时分支完成的回复');
+  assert.ok(String(seenArgs.contextFallback || '').length > 0 || typeof seenArgs.contextFallback === 'string', '向总线透传 contextFallback 字段');
+  const detail = db.agentSession({ id: sess.id });
+  const replyMsg = detail.messages.find(m => m.body === '通过临时分支完成的回复');
+  assert.ok(replyMsg, '回复落库到原会话');
+  assert.equal(replyMsg.meta?.forked, true, 'meta.forked 已持久化供 UI 显示分支代执行标签');
+  assert.equal(replyMsg.meta?.forkThreadId, 'fork-temp-99');
 });
