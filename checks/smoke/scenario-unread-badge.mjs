@@ -91,7 +91,7 @@ export async function runUnreadBadgeScenario(ctx) {
   // 筛选测试放在截图后（筛选会自动选中首个未读会话并触发查看清零）
   // 「只看未读」筛选只保留未读会话，取消筛选恢复
   await run("document.querySelector('.mw-agent-session-unread-only').click()");
-  await wait(() => run("document.querySelectorAll('.mw-agent-session-row').length === 2 || [...document.querySelectorAll('.mw-agent-session-row')].every(r => Number(r.dataset.unread || 0) > 0)"));
+  await wait(() => run("(() => { const rows = [...document.querySelectorAll('.mw-agent-session-row')]; return rows.length > 0 && rows.length <= 2 && rows.every(r => Number(r.dataset.unread || 0) > 0); })()"));
   assert.equal(await run("[...document.querySelectorAll('.mw-agent-session-row')].every(r => Number(r.dataset.unread || 0) > 0)"), true, '只看未读时列表全部带未读数');
   await run("document.querySelector('.mw-agent-session-unread-only').click()");
   await wait(() => run(`Boolean(${rowSelector('smoke-unread-keeper')})`));

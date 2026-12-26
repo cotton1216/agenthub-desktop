@@ -1,0 +1,9 @@
+{
+  "name": "AgentHub 移动端",
+  "short_name": "AgentHub",
+  "description": "远程指挥本机 AgentHub 多智能体会话",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f4f4f5",
+  "theme_color": "#f4f4f5"
+}

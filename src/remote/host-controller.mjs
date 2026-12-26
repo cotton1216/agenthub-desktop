@@ -35,7 +35,8 @@ export function createRemoteHostController({
   const state = { lanError: '' };
 
   function lanPreferredPort() {
-    return Number(env.AGENTHUB_MOBILE_LAN_PORT ?? accessStore.publicConfig().lanPort) || 43821;
+    const raw = env.AGENTHUB_MOBILE_LAN_PORT !== undefined ? Number(env.AGENTHUB_MOBILE_LAN_PORT) : Number(accessStore.publicConfig().lanPort);
+    return Number.isInteger(raw) && raw >= 0 ? raw : 43821;
   }
 
   async function syncLan() {

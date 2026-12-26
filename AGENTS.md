@@ -22,6 +22,7 @@ npm start                # 启动本机 HTTP 服务（127.0.0.1:43819，可用 A
 npm run dev              # 开发模式启动后台，监听 src/ 变化自动重启
 npm run build:app        # 只打包 desktop/mw → desktop/generated/mw.js
 npm run build:editor     # 只打包 markdown-editor → desktop/generated/markdown-editor.js
+npm run build:relay      # 生成手机静态页 desktop/generated/mobile-app 与公网自包含部署包 dist-relay/
 ```
 
 - `desktop/generated/` 是构建产物，不入库；改动 `desktop/mw/` 或组件后必须重新构建或直接运行带 `pre*` 钩子的脚本。
@@ -32,14 +33,15 @@ npm run build:editor     # 只打包 markdown-editor → desktop/generated/markd
 
 不要把所有逻辑堆进一个文件；按职责拆分并保持单一入口。
 
-- `desktop/main.mjs`：Electron 主进程、窗口、IPC 注册；仅暴露白名单操作到 `desktop/preload.cjs`。
+- `desktop/main.mjs`：Electron 主进程、窗口、IPC 注册；仅暴露白名单操作到 `desktop/preload.cjs`。业务 `actions` 工厂在 `desktop/actions.mjs`（`createDesktopActions(deps)`），手机远程接入总控在 `src/remote/host-controller.mjs`（弹窗模块 `desktop/mw/mobile-access.mjs`）。
+- 移动端与中继：`desktop/mobile/` 是独立打包到 `desktop/generated/mobile-app/` 的手机 H5（不依赖桌面 `mw/` 全局状态）；`src/net/ws-lite.mjs` 是纯 Node RFC 6455 服务端（零新增 npm 运行时依赖，客户端统一用原生全局 `WebSocket`）；`src/remote/` 负责 LAN 网关、配对/令牌哈希（`access-store.mjs`）、RPC 白名单与 `clientMsgId` 幂等（`rpc-policy.mjs`）、会话桥与事件补拉（`host-bridge.mjs`）、出站隧道（`relay-connector.mjs`）；`relay/server.mjs` 为独立部署的公网中继（默认线上 `https://ah-relay.kfxh.work`，WS 入口 `/ws/host` 与 `/ws/mobile`）。**安全约束**：手机端不得新增写文件、剪贴板、原生弹窗、清空数据或 `mwMobileAccess*` 接口到 `MOBILE_RPC_METHODS`；长期 token 与配对码只存 SHA-256 哈希；LAN `/ws` 必须保留 Origin-Host 一致性校验；中继日志/URL 不得记录长期 token。
 - `desktop/mw/`：项目集工作台前端源码。`main.mjs` 启动，`shell.mjs` 应用壳和侧栏导航，`menu-order.mjs` 一级菜单顺序与旧菜单迁移，`app-state.mjs` 共享状态，`api.mjs` 调 preload 接口，`router.mjs` 负责页面切换，`dialog.mjs` 弹窗，`agents.mjs` AGENTS.md 编辑器与文件状态，`chat.mjs` 点对点会话，`space-actions.mjs` 项目集级动作（刷新、加载等），`dom.mjs` / `constants.mjs` 放通用 DOM helper 与常量。
 - `desktop/mw/pages/`：一个导航页一个模块（`requests`、`team`、`agent-sessions`、`notices`、`board`、`plan`、`index`、`rules`）；一级菜单键 `team` 对应 `team.mjs` 的 `graph()`，一级菜单键 `agentSessions` 对应 `agent-sessions.mjs` 的 `agentSessionsPage()`，两者均由 `shell.mjs` 直接渲染，不再复制共享状态或全局导航逻辑。
 - `desktop/mw/components/`：可复用会话组件（`thread-detail`、`thread-composer`、`mention-picker`、`thread-messages`、`rich-text`）、共享索引页组件 `index-list`（Agents 列表与规则索引共用头部、统计、文档按钮和行结构）以及 `desktop/components/markdown-editor.*` 与 `markdown-preview.mjs`（只读 Markdown 预览规则）。
 - `desktop/styles/`：`tokens.css` 设计变量，`base.css` 基础元素，`components.css` 通用组件，`layout.css` 外壳布局，`pages/` 各页面样式；新增样式放进对应层级，避免堆在 `index.html` 内联样式里。
 - `desktop/index.html`：只保留页面骨架和脚本入口，动态内容由 `desktop/mw/` 渲染。
 - `src/`：本机服务与领域逻辑。`daemon.mjs` 入口，`store.mjs`、`manual.mjs`、`doubao.mjs`、`data-home.mjs`（默认数据目录与旧目录迁移）、`project-root.mjs`、`project-index.mjs`、`codex-sessions.mjs`（Codex 会话枚举、解析与脱敏）为支撑模块；`src/mw.mjs` 只做 `openMw` 组装，`src/mw/` 按领域拆分：`database.mjs` 建表、`context.mjs` 共享查询/校验、`spaces.mjs` 项目集与索引、`sessions.mjs` 会话、`requirements.mjs` 需求与拆解、`work.mjs` 派发/交接/验收、`threads.mjs` 线程、`messages.mjs` 消息与收件箱、`agent-sessions.mjs` Agent 会话同步设置与只读存取、`cli-bindings.mjs` CLI 会话绑定校验与快照、`bridge.mjs` 桥接回执/领取/重试/状态、`handoffs.mjs` 交接与回执记录、`a2a.mjs` A2A 智能体与任务存取；`src/cli-adapters.mjs` 负责 Codex/豆包 CLI 查找与受控调用，`src/codex-app-server.mjs`（app-server JSON-RPC 进程客户端）与 `src/codex-bridge-runner.mjs`（app-server 轮次执行、实时 `onEvent` 转发、`turn/interrupt` 与写锁释放）与 `src/codex-app-server-events.mjs`（通知转进度行）负责 Codex app-server 轮次执行，`src/codex-turn-bus.mjs` 管理共享 app-server 引用计数与桥接/直聊线程锁，`src/doubao-acp-client.mjs`（豆包 ACP stdio JSON-RPC 客户端与权限自动应答）与 `src/doubao-acp-bus.mjs`（共享常驻 `doubao acp serve` 会话生命周期、`session/load` 映射、`session/cancel` 打断与超时/崩溃恢复）负责豆包直聊 ACP 通道，`src/bridge.mjs` 是运行在 Electron 主进程内的桥接引擎，`src/agent-session-syncer.mjs` 是运行在 Electron 主进程内的 Agent 会话本地表持续增量同步调度器；`src/codex-session-watcher.mjs` 监听 Codex rollout 文件变化并单文件增量同步，`src/cli-stream-events.mjs` 归一化 Codex/豆包流式事件，`src/live-turn-runner.mjs` 节流落盘实时进度，`src/agent-handoff.mjs` 负责任务交接与回执路由，`src/a2a-server.mjs`（主进程内 A2A HTTP/SSE 服务）与 `src/a2a-client.mjs` 负责 A2A 互通，`src/agent-logo-cache.mjs` 负责 Logo 本地磁盘缓存。
-- `test/`：Node 测试，一个领域/模块一组测试，使用隔离临时目录；`checks/`：桌面冒烟。`checks/desktop-smoke.mjs` 只做场景编排，`checks/smoke/harness.mjs` 管 Electron/CDP 与公共 helper，`checks/smoke/scenario-*.mjs` 按项目集、需求闭环、会话、演练、真实豆包联调拆分。
+- `test/`：Node 测试，一个领域/模块一组测试，使用隔离临时目录；`checks/`：桌面冒烟。`checks/desktop-smoke.mjs` 只做场景编排，`checks/smoke/harness.mjs` 管 Electron/CDP 与公共 helper，`checks/smoke/scenario-*.mjs` 按项目集、需求闭环、会话、演练、真实豆包联调拆分。 烟测默认注入 `AGENTHUB_MOBILE_LAN_PORT=0`（随机端口）与 `AGENTHUB_MOBILE_RELAY=0`，禁止在自动化测试中连接真实公网中继或真实 CLI；`scenario-mobile.mjs` 使用进程内临时 Relay + 本地假 CLI 验证局域网与中继双通道。
 
 新增功能时先想清楚属于哪个层级：后端领域逻辑进 `src/mw/` 对应模块并补 `test/`；前端页面逻辑进 `desktop/mw/pages/`，跨页复用的放 `desktop/mw/components/` 或 `desktop/mw/` 共享模块；对应样式放 `desktop/styles/pages/` 或 `components.css`。
 

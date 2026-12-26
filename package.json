@@ -15,10 +15,11 @@
     "predesktop": "npm run build",
     "pretest:desktop": "npm run build",
     "build:app": "esbuild desktop/mw/main.mjs --bundle --platform=browser --format=iife --outfile=desktop/generated/mw.js",
-    "build": "npm run build:editor && npm run build:app",
+    "build": "npm run build:editor && npm run build:app && node scripts/build-mobile.mjs",
     "dist": "npm run build && electron-builder --publish never",
     "dist:mac": "npm run build && electron-builder --mac --publish never",
-    "dist:win": "npm run build && electron-builder --win --publish never"
+    "dist:win": "npm run build && electron-builder --win --publish never",
+    "build:relay": "node scripts/build-mobile.mjs"
   },
   "devDependencies": {
     "electron": "44.7.0",

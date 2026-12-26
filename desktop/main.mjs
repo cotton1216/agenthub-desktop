@@ -26,7 +26,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 const entry = pathToFileURL(join(here,'index.html')).href;
 const home = resolveDataHome();
 app.setPath('userData', join(home,'desktop-profile'));
-let win;
+let win, desktopActions;
+if (process.env.AGENTHUB_SMOKE === '1') process.on('uncaughtException', err => { console.error('[smoke-uncaught]', err); process.exit(1); });
 let store;
 let mw;
 let bridge;
@@ -117,7 +118,7 @@ else {
     agentSyncer.start();
     const runRoot = join(home,'doubao-runs');
     const mobileStaticDir = join(app.getAppPath(),'desktop','generated','mobile-app');
-    const actions = createDesktopActions({
+    const actions = desktopActions = createDesktopActions({
       mw, store, bridge, agentChat, agentSyncer, agentHandoff, a2aServer, a2aClient, logoCache, imageCache,
       dialog, clipboard, getWin:()=>win, runRoot, autoOnboardSpaceQuietly, localAgentAutoEffective,
       discoverLocalAgents, notifySessionsChanged,
@@ -140,10 +141,23 @@ else {
         catch (error) { if (!(error instanceof Fault)) console.error(error); return {error:error instanceof Fault ? error.message : '本机操作失败'}; }
       });
     }
+    if (process.env.AGENTHUB_SMOKE === '1') {
+      ipcMain.handle('smoke:open-window', async (event, opts = {}) => {
+        if (!win || event.sender !== win.webContents) return { error: 'forbidden' };
+        try {
+          const parsed = new URL(opts.url || '');
+          if (parsed.hostname !== '127.0.0.1' && parsed.hostname !== 'localhost') return { error: '仅允许本机回环地址' };
+          const child = new BrowserWindow({ width: opts.width || 390, height: opts.height || 844, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
+          child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+          await child.loadURL(opts.url);
+          return { data: { id: child.id, url: child.webContents.getURL() } };
+        } catch (err) { return { error: String(err?.message || err) }; }
+      });
+    }
     remoteController.start().catch(error=>console.warn('[agenthub] 移动端接入服务启动失败：',error?.message||error));
     win = new BrowserWindow({width:1160,height:760,minWidth:680,minHeight:520,
       title:'AgentHub Desktop',icon:join(here,'..','build','icon.png'),webPreferences:{preload:join(here,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});
-    win.on('close',event=>{if(actions._hasActiveRun()) event.preventDefault();});
+    win.on('close',event=>{if(desktopActions?._hasActiveRun?.()) event.preventDefault();});
     win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
     win.webContents.on('will-navigate',event=>event.preventDefault());
     win.webContents.session.setPermissionRequestHandler((_contents,_permission,decision)=>decision(false));
@@ -151,7 +165,7 @@ else {
   }).catch(error=>{console.error(error); app.exit(1);});
   app.on('window-all-closed',()=>app.quit());
   app.on('before-quit',event=>{
-    if(actions?._hasActiveRun?.()) return event.preventDefault();
+    if(desktopActions?._hasActiveRun?.()) return event.preventDefault();
     if(bridge && !quitAfterStop && (bridge.status().running || bridge.status().active.length)){
       event.preventDefault(); quitAfterStop=true;
       bridge.stop().catch(()=>{}).finally(()=>app.quit());

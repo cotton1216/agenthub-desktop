@@ -111,7 +111,7 @@ export function createRemoteAccessStore({ filePath, env = process.env, now = () 
       if (patch.lanPort !== undefined) {
         const p = Number(patch.lanPort);
         if (!Number.isInteger(p) || p < 0 || p > 65535) throw Object.assign(new Error('局域网端口无效'), { status: 400 });
-        state.lanPort = p || 43821;
+        state.lanPort = p;
       }
       persist();
       return this.publicConfig();

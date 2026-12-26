@@ -6,6 +6,7 @@ import { runScrollBottomScenario } from './smoke/scenario-scroll-bottom.mjs';
 import { runDrillScenario } from './smoke/scenario-drill.mjs';
 import { runLiveDoubaoScenario } from './smoke/scenario-live-doubao.mjs';
 import { runThemeScenario } from './smoke/scenario-theme.mjs';
+import { runMobileScenario } from './smoke/scenario-mobile.mjs';
 import { runLocalAgentAutoScenario } from './smoke/scenario-local-agent-auto.mjs';
 import { runUnreadBadgeScenario } from './smoke/scenario-unread-badge.mjs';
 
@@ -21,6 +22,7 @@ try {
   await runLocalAgentAutoScenario(ctx);
   if (process.argv.includes('--live-doubao')) await runLiveDoubaoScenario(ctx);
   await runThemeScenario(ctx);
+  await runMobileScenario(ctx);
 } finally {
   await harness.close();
 }

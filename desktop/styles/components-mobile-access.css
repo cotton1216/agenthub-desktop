@@ -1,0 +1,64 @@
+/* 手机接入弹窗：遵循全局语义 CSS 变量（浅/深主题均由 tokens.css 提供） */
+.m-access-entry-btn {
+  white-space: nowrap;
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 8px;
+}
+
+.m-access-dialog {
+  width: min(780px, calc(100vw - 40px));
+  max-height: calc(100vh - 40px);
+  overflow-y: auto;
+  border: 1px solid var(--line, #e4e4e7);
+  border-radius: 14px;
+  background: var(--surface, #fff);
+  color: var(--text, #18181b);
+  padding: 18px 20px;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.2);
+}
+.m-access-dialog[open] { display: flex; flex-direction: column; }
+.m-access-dialog::backdrop { background: rgba(15, 23, 42, 0.38); }
+
+.m-access-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.m-access-head h2 { margin: 0; font-size: 17px; }
+.m-access-sub { margin: 3px 0 0; font-size: 12px; color: var(--muted, #71717a); }
+.m-access-close { border: 0; background: transparent; font-size: 24px; line-height: 1; padding: 0 4px; color: var(--muted, #71717a); }
+
+.m-access-status-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 14px; }
+.m-access-chip { font-size: 12px; padding: 3px 10px; border-radius: 999px; background: var(--surface-2, #f4f4f5); border: 1px solid var(--line, #e4e4e7); }
+.m-access-chip.is-ok { color: #15803d; background: rgba(22, 163, 74, 0.14); border-color: rgba(22, 163, 74, 0.32); }
+.m-access-chip.is-warn { color: #b45309; background: rgba(245, 158, 11, 0.12); border-color: rgba(245, 158, 11, 0.3); }
+
+.m-access-qr-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.m-access-qr-card { border: 1px solid var(--line, #e4e4e7); border-radius: 12px; padding: 12px; background: var(--surface-2, #fafafa); }
+.m-access-qr-card h3 { margin: 0 0 10px; font-size: 13.5px; font-weight: 600; text-align: center; }
+.m-access-qr-box { width: 210px; height: 210px; margin: 0 auto 10px; background: #fff; border-radius: 10px; display: flex; align-items: center; justify-content: center; overflow: hidden; border: 1px solid #e4e4e7; }
+.m-access-qr-box svg { width: 200px; height: 200px; display: block; }
+.m-access-link-row { display: flex; gap: 6px; align-items: center; }
+.m-access-link-row input { flex: 1 1 auto; margin-top: 0; width: auto; min-height: 28px; min-width: 0; font-size: 11.5px; padding: 5px 8px; border: 1px solid var(--line, #e4e4e7); border-radius: 7px; background: var(--surface, #fff); color: var(--text, #18181b); }
+.m-access-link-row button, .m-access-toolbar button { font-size: 12px; padding: 5px 10px; border-radius: 7px; white-space: nowrap; }
+.m-access-tip { margin: 8px 0 0; font-size: 11.5px; color: var(--muted, #71717a); line-height: 1.5; }
+
+.m-access-toolbar { display: flex; align-items: center; gap: 10px; margin-top: 12px; flex-wrap: wrap; }
+.m-access-expiry { font-size: 12px; color: var(--muted, #71717a); }
+.m-access-feedback { font-size: 12px; color: #2563eb; margin-left: auto; }
+
+.m-access-settings { margin-top: 12px; border-top: 1px solid var(--line, #e4e4e7); padding-top: 12px; display: flex; flex-direction: column; gap: 10px; }
+.m-access-switch-row { display: flex; gap: 20px; font-size: 13px; flex-wrap: wrap; }
+.m-access-switch-row label { display: inline-flex; align-items: center; flex-direction: row; gap: 6px; margin: 0; font-weight: 400; white-space: nowrap; width: auto; }
+.m-access-switch-row input[type=checkbox] { width: 14px !important; height: 14px; margin: 0 !important; padding: 0 !important; display: inline-block !important; flex: 0 0 auto; }
+.m-access-switch-row label { display: flex; align-items: center; gap: 5px; }
+.m-access-key-row label { display: block; font-size: 12px; font-weight: 400; color: var(--muted, #71717a); margin: 0 0 6px; }
+.m-access-key-row input { max-width: 100%; }
+
+.m-access-devices { margin-top: 12px; border-top: 1px solid var(--line, #e4e4e7); padding-top: 10px; }
+.m-access-devices h3 { margin: 0 0 8px; font-size: 13px; }
+.m-access-device-list { display: flex; flex-direction: column; gap: 6px; }
+.m-access-device-row { display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; padding: 6px 10px; border-radius: 8px; background: var(--surface-2, #f4f4f5); }
+.m-access-revoke { font-size: 12px; padding: 2px 10px; border-radius: 6px; border: 1px solid rgba(217, 48, 54, 0.35); background: rgba(217, 48, 54, 0.08); color: #d93036; }
+.m-access-empty { margin: 4px 0; font-size: 12px; color: var(--muted, #71717a); }
+
+@media (max-width: 680px) {
+  .m-access-qr-grid { grid-template-columns: 1fr; }
+}

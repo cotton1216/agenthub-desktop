@@ -5,10 +5,12 @@ import { leaveAgents } from './agents.mjs';
 import { loadSpace } from './space-actions.mjs';
 import { refresh, bindShell } from './shell.mjs';
 import { initTheme } from './theme.mjs';
+import { initMobileAccess } from './mobile-access.mjs';
 import './chat.mjs';
 
 initTheme();
 bindShell();
+initMobileAccess();
 $('mwClose').onclick = () => $('mwDialog').close();
 
 for (const [button, show] of [['openMw', true], ['openDrill', false]]) {

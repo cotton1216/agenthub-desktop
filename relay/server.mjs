@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import {readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
 import { attachWsUpgrade } from '../src/net/ws-lite.mjs';
@@ -26,7 +26,7 @@ function safeEqual(a, b) {
  */
 export function createRelayServer({
   hostKey = process.env.AGENTHUB_RELAY_HOST_KEY || '',
-  publicDir = process.env.RELAY_PUBLIC_DIR || join(dirname(fileURLToPath(import.meta.url)), 'public'),
+  publicDir = process.env.RELAY_PUBLIC_DIR || (existsSync(join(dirname(fileURLToPath(import.meta.url)), 'public')) ? join(dirname(fileURLToPath(import.meta.url)), 'public') : resolve(dirname(fileURLToPath(import.meta.url)), '..', 'desktop', 'generated', 'mobile-app')),
   idleMs = 180_000,
   maxMessageBytes = 8 * 1024 * 1024,
   log = (...args) => console.log('[agenthub-relay]', ...args),

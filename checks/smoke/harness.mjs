@@ -260,6 +260,7 @@ if (args[0] === 'exec') {
       ...process.env, AGENTHUB_HOME: home, CODEX_HOME: codexHome, AGENTHUB_CODEX_SESSIONS: codexSessions,
       AGENTHUB_CODEX_CLI: fakeCli, AGENTHUB_DOUBAO_CLI: fakeCli, AGENTHUB_A2A_PORT: '0',
       AGENTHUB_LOCAL_AGENT_AUTO: '0', AGENTHUB_EXTRA_BIN_DIRS: extraAgentBinDir,
+      AGENTHUB_MOBILE_LAN_PORT: '0', AGENTHUB_MOBILE_RELAY: '0', AGENTHUB_SMOKE: '1',
       AGENTHUB_FAKE_CLI_LOG: bridgeLog, AGENTHUB_FAKE_CLI_FAIL_ONCE: join(home, 'bridge-fail-once'), AGENTHUB_FAKE_CLI_BUSY_FILE: join(home, 'fake-codex-busy'),
     },
     stdio: ['ignore', 'ignore', 'inherit'],
@@ -357,7 +358,63 @@ if (args[0] === 'exec') {
     await wait(() => run("document.querySelector('#mwLayout')?.hidden === false"));
     await wait(() => run("typeof document.querySelector('#mwNew').onclick==='function'"));
 
-    Object.assign(context, { run, wait, text, stage, input, click, record, mwButton, mwFill, mwText, hover, moveMouse, screenshot });
+    const openedTargetIds = new Set();
+    const openTarget = async (targetUrl, { width = 390, height = 844 } = {}) => {
+      const portFile = (await readFile(join(home, 'desktop-profile', 'DevToolsActivePort'), 'utf8')).split('\n').map(x => x.trim());
+      const created = await run(`window.agentHub.smokeOpenWindow({ url: ${JSON.stringify(targetUrl)}, width: ${width}, height: ${height} })`);
+      if (created?.error) throw new Error('打开测试窗口失败：' + created.error);
+      const target = await wait(async () => {
+        const list = await (await fetch('http://127.0.0.1:' + portFile[0] + '/json/list')).json();
+        return list.find(t => t.type === 'page' && t.url.startsWith(targetUrl.split('?')[0]) && !openedTargetIds.has(t.id) && t.webSocketDebuggerUrl);
+      });
+      openedTargetIds.add(target.id);
+      const pageWs = new WebSocket(target.webSocketDebuggerUrl);
+      await once(pageWs, 'open');
+      const pending2 = new Map();
+      let counter2 = 0;
+      pageWs.onmessage = event => {
+        const message = JSON.parse(event.data);
+        pending2.get(message.id)?.(message);
+        pending2.delete(message.id);
+      };
+      const send = (method, params = {}) => {
+        const id = ++counter2;
+        return new Promise((resolve, reject) => {
+          const timer = setTimeout(() => { if (pending2.has(id)) { pending2.delete(id); reject(new Error('CDP 超时: ' + method)); } }, 15000);
+          pending2.set(id, message => {
+            clearTimeout(timer);
+            if (message.error) reject(new Error(message.error.message || 'CDP error'));
+            else resolve(message.result || {});
+          });
+          pageWs.send(JSON.stringify({ id, method, params }));
+        });
+      };
+      await send('Page.enable');
+      await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: true });
+      const targetRun = async expression => {
+        const result = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+        if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description || '页面脚本执行异常');
+        return result.result?.value;
+      };
+      const targetWait = async (check, label = '') => {
+        for (let i = 0; i < 150; i++) {
+          try { if (await check()) return; } catch {}
+          await new Promise(resolve => setTimeout(resolve, 100));
+        }
+        throw new Error('等待手机页面条件超时：' + label + '；当前文本：' + String(await targetRun('document.body?.innerText || ""').catch(() => '')).slice(0, 300));
+      };
+      const targetShot = async file => {
+        const result = await send('Page.captureScreenshot', { format: 'png' });
+        await writeFile(file, Buffer.from(result.data, 'base64'));
+      };
+      const targetClose = async () => {
+        try { pageWs.close(); } catch {}
+        try { await fetch(`http://127.0.0.1:${portFile[0]}/json/close/${target.id}`); } catch {}
+      };
+      return { run: targetRun, wait: targetWait, screenshot: targetShot, close: targetClose };
+    };
+
+    Object.assign(context, { run, openTarget, wait, text, stage, input, click, record, mwButton, mwFill, mwText, hover, moveMouse, screenshot });
     return context;
   }
 
