@@ -104,6 +104,13 @@ npm run build:relay      # 生成手机静态页 desktop/generated/mobile-app �
 5. **不改写历史**：不要 `git reset --hard`、不要强推、不要覆盖他人分支或在其他工作树中做跨任务改动；合并前先确认 `main` 未被其他会话推进（被推进时先 rebase/同步功能分支并重跑测试）。
 6. **不虚报完成**：测试失败先定位根因，修复后再跑；无法完成时如实说明阻塞与影响范围。
 
+
+## 原生移动端工程（native-android / native-ios）
+
+- `native-android/`：纯 Kotlin 原生 View 独立 Gradle 工程（不在根 Node 工程内跑 npm），默认用 JDK 17/21 与 `../android/app/agenthub-dev.keystore` 签名；修改后需跑 `./gradlew testDebugUnitTest assembleRelease`。App 内更新依赖公网静态清单 `https://ah-relay.kfxh.work/dl/native-android-version.json`（每次发新版必须递增 `versionCode` 并同步更新清单 SHA-256）。
+- `native-ios/`：纯 SwiftUI 原生工程，协议层与后端 `host-bridge.mjs` 对齐（注意配对/认证失败帧为 `auth-error`）；会话内验证编译用 `CODE_SIGNING_ALLOWED=NO` 模拟器构建，不手搓真机签名 IPA。
+- 两端消息展示规则（规划 XML 卡片、分支代执行胶囊、类型胶囊在前且无消息数）需与 `desktop/components/automation-format.mjs` 及 H5/桌面保持一致。
+
 ## 测试与验收
 
 - 单元测试：`npm test`，覆盖 `test/` 下 daemon / 演练 / Markdown 编辑器 / 项目集 / 线程 / 项目索引 / 项目根逻辑。

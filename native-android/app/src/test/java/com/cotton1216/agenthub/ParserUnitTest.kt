@@ -1,0 +1,92 @@
+package com.cotton1216.agenthub
+
+import com.cotton1216.agenthub.net.PairUrlParser
+import com.cotton1216.agenthub.render.AutomationParser
+import com.cotton1216.agenthub.render.MarkdownParser
+import com.cotton1216.agenthub.render.MdBlock
+import org.junit.Assert.*
+import org.junit.Test
+
+class ParserUnitTest {
+    @Test
+    fun parseLanPairUrl() {
+        val t = PairUrlParser.parse("http://192.168.31.120:43821/?pair=482910")
+        assertNotNull(t)
+        assertEquals(false, t!!.useRelay)
+        assertEquals("ws://192.168.31.120:43821/ws", t.wsUrl)
+        assertEquals("482910", t.code)
+    }
+
+    @Test
+    fun parseRelayPairUrl() {
+        val u = "https://ah-relay.kfxh.work/?pair=123456&deviceId=cb9b7f18&hostWs=wss%3A%2F%2Fah-relay.kfxh.work%2Fws%2Fmobile"
+        val t = PairUrlParser.parse(u)
+        assertNotNull(t)
+        assertEquals(true, t!!.useRelay)
+        assertEquals("wss://ah-relay.kfxh.work/ws/mobile", t.wsUrl)
+        assertEquals("cb9b7f18", t.hostDeviceId)
+        assertEquals("123456", t.code)
+    }
+
+    @Test
+    fun parseCodeWithManualLan() {
+        val t = PairUrlParser.parse("482910", manualServer = "192.168.1.8:43821")
+        assertNotNull(t)
+        assertEquals("ws://192.168.1.8:43821/ws", t!!.wsUrl)
+        assertNull(PairUrlParser.parse("482910")) // 缺路由参数应拒绝
+    }
+
+    @Test
+    fun automationInstructionCard() {
+        val raw = """
+<external_automation_run><heartbeat>
+<automation_id>ca45b6cd-xxxx</automation_id>
+<current_time_iso>2026-12-26T03:57:58Z</current_time_iso>
+<instructions>
+每5分钟统筹 ADP 至用户叫停。
+</instructions>
+</heartbeat>
+</external_automation_run>
+        """.trimIndent()
+        val info = AutomationParser.parse(raw)
+        assertNotNull(info)
+        assertTrue(info!!.isInstruction)
+        assertEquals("每5分钟统筹 ADP 至用户叫停。", info.body)
+    }
+
+    @Test
+    fun heartbeatSilentAndNotify() {
+        val s = AutomationParser.parse("<heartbeat>\n<decision>DONT_NOTIFY</decision>\n<message>进度 30/37，无变化</message>\n</heartbeat>")
+        assertNotNull(s)
+        assertFalse(s!!.isInstruction)
+        assertEquals("DONT_NOTIFY", s.decision)
+        assertEquals("进度 30/37，无变化", s.body)
+
+        // 代码块中的 XML 不卡片化
+        val fenced = MarkdownParser.parse("```xml\n<heartbeat>\n<decision>NOTIFY</decision>\n<message>x</message>\n</heartbeat>\n```")
+        assertTrue(fenced.first() is MdBlock.XmlBlock)
+    }
+
+    @Test
+    fun markdownMixedBlocks() {
+        val md = """
+## 标题
+这是一段 **粗体** 与 `code` 文本
+- 第一项
+- 第二项
+```kotlin
+fun main() = println("hi")
+```
+<root>
+  <item id="1">hello</item>
+</root>
+![图](https://example.com/a.png)
+        """.trimIndent()
+        val blocks = MarkdownParser.parse(md)
+        assertTrue(blocks.any { it is MdBlock.Heading })
+        assertTrue(blocks.any { it is MdBlock.Bullets && it.items.size == 2 })
+        assertTrue(blocks.any { it is MdBlock.Code && it.lang == "kotlin" })
+        assertTrue(blocks.any { it is MdBlock.XmlBlock && it.xml.contains("<item") })
+        assertTrue(blocks.any { it is MdBlock.Image && it.src == "https://example.com/a.png" })
+    }
+}

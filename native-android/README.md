@@ -1,0 +1,33 @@
+# AgentHub 原生 Android 客户端
+
+纯 Kotlin 原生 View（RecyclerView / Fragment / 自定义富文本块容器）实现，**不使用 WebView 或 Capacitor 套壳**，复用桌面局域网网关与公网中继的同一套 WebSocket 协议。
+
+## 功能
+
+- 扫码（ZXing）、粘贴完整配对链接或手动配对码配对；支持局域网直连（`ws://<host>:<port>/ws`）与公网中继（`wss://ah-relay.kfxh.work/ws/mobile` + `connect-host`）双通道。
+- 自动持久化 `mobileToken` 与 `afterSeq` 事件序号，断线指数退避重连（1s→15s），20s 心跳、60s 无包自动重连。
+- 三 Tab（会话 / 通知 / 我的）、类型筛选胶囊、只看未读、搜索、未读红角标、置顶标记与下拉刷新；顶部连接状态与「立即同步」。
+- 详情页：类型胶囊在前 + 单行标题 + 置顶（无消息数）；支持 Markdown（标题/粗体/列表/引用/链接）、代码块语法着色与横向滚动（一键复制）、XML 标签高亮卡片、自动规划 XML 卡片（静默/需通知）、图片（HTTP 图 Glide、base64 内联图、本机路径 `mwAgentSessionImage` 拉取）与点击放大全屏预览；`meta.forked` 显示「分支代执行」胶囊；发送（`clientMsgId` 幂等、最长 15 分钟流式同步）与打断。
+- **App 内检查更新**：
+  - 默认读取清单 `https://ah-relay.kfxh.work/dl/native-android-version.json`；
+  - 对比 `BuildConfig.VERSION_CODE` 发现新版本后弹更新说明，支持后台线程下载进度展示、流式 **SHA-256 校验**、Android 8+ `REQUEST_INSTALL_PACKAGES` 未知来源安装授权引导，最后通过 `FileProvider` 调系统安装器覆盖安装；
+  - 「我的 → 检查更新」可手动检查；冷启动后也会静默检查一次。
+
+## 构建与测试
+
+```bash
+export JAVA_HOME=/Users/binny/.sdkman/candidates/java/21.0.5-tem   # 或 JDK 17
+export ANDROID_HOME=/Users/binny/Library/Android/sdk
+cd native-android
+./gradlew testDebugUnitTest assembleRelease
+# 产物：app/build/outputs/apk/release/app-release.apk
+```
+
+签名：默认复用 `../android/app/agenthub-dev.keystore`（包名 `com.cotton1216.agenthub`），可直接覆盖安装同签名的旧套壳版（旧版 WebView localStorage 中的配对信息不迁移，首次打开需重新扫码/粘贴链接配对一次，之后长期自动重连）。
+
+## 发布新版本（OTA 流程）
+
+1. 将 `app/build.gradle` 中 `versionCode` 加 1、修改 `versionName`，构建 `assembleRelease`；
+2. 把 APK 上传到服务器 `/www/wwwroot/ah-dl/dl/AgentHub-Native-<version>.apk`；
+3. 更新服务器 `/www/wwwroot/ah-dl/dl/native-android-version.json` 中的 `versionName`、`versionCode`、`apkUrl`、`sha256`（`shasum -a 256` 计算）与 `notes`；
+4. 已安装旧版本的原生 App 在「我的 → 检查更新」或下次启动时即可收到提示并下载安装。

@@ -1,0 +1,356 @@
+package com.cotton1216.agenthub.render
+
+import android.app.Dialog
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.Typeface
+import android.text.method.LinkMovementMethod
+import android.util.Base64
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.Window
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import com.bumptech.glide.Glide
+import com.cotton1216.agenthub.R
+import com.cotton1216.agenthub.model.MessageItem
+import com.cotton1216.agenthub.net.HubClient
+import com.cotton1216.agenthub.ui.*
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+
+object MessageCardBuilder {
+    private val timeFmt = SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
+    private val imageDataCache = ConcurrentHashMap<String, String>()
+    private val bareImagePathRegex = Regex("(/[\\w./\\-()\\u4e00-\\u9fa5]+\\.(?:png|jpe?g|webp|gif))", RegexOption.IGNORE_CASE)
+
+    fun build(ctx: android.content.Context, sessionId: String, msg: MessageItem, onChanged: () -> Unit): View {
+        val container = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        if (msg.isProgress) {
+            return buildProgressCard(ctx, msg, container)
+        }
+
+        val isUser = msg.isUser
+        val bubbleBg = if (isUser) ctx.colorRes(R.color.ah_user_bubble) else ctx.colorRes(R.color.ah_surface)
+        val bubbleStroke = if (isUser) null else ctx.colorRes(R.color.ah_line)
+
+        val card = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(ctx.dp(12), ctx.dp(10), ctx.dp(12), ctx.dp(10))
+            background = roundBg(bubbleBg, ctx.dp(14).toFloat(), bubbleStroke, ctx.dp(1))
+        }
+
+        // 顶部 meta 行：类型胶囊 + 时间 + 分支代执行标记
+        val metaRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val typeName = if (isUser) "你" else agentLabel(agentTypeCache[sessionId] ?: "agent")
+        if (isUser) {
+            metaRow.addView(ctx.makePill("我", ctx.withAlpha(ctx.colorRes(R.color.ah_accent), 32), ctx.colorRes(R.color.ah_accent)))
+        } else {
+            val (dot, textC) = agentPillColors(agentTypeCache[sessionId] ?: "codex")
+            metaRow.addView(ctx.makePill(typeName, ctx.withAlpha(dot, 34), textC))
+        }
+        if (msg.forked) {
+            metaRow.addView(ctx.makePill("分支代执行", ctx.withAlpha(Color.parseColor("#F59E0B"), 42), Color.parseColor("#B45309")), layoutParams().apply { marginStart = ctx.dp(6) })
+        }
+        val timeTv = TextView(ctx).apply {
+            text = if (msg.at > 0) timeFmt.format(Date(msg.at)) else ""
+            textSize = 11f
+            setTextColor(ctx.colorRes(R.color.ah_muted))
+        }
+        metaRow.addView(timeTv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+            gravity = Gravity.END
+        })
+        card.addView(metaRow)
+
+        // 正文块
+        val bodyCol = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        renderBlocks(ctx, sessionId, bodyCol, msg.body, msg.images, onChanged)
+        card.addView(bodyCol, vmatchWrap(top = ctx.dp(6)))
+
+        if (isUser) {
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            lp.setMargins(ctx.dp(20), ctx.dp(4), ctx.dp(4), ctx.dp(4))
+            container.addView(card, lp)
+        } else {
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            lp.setMargins(ctx.dp(4), ctx.dp(4), ctx.dp(20), ctx.dp(4))
+            container.addView(card, lp)
+        }
+        return container
+    }
+
+    private val agentTypeCache = ConcurrentHashMap<String, String>()
+    fun setAgentType(sessionId: String, type: String) { agentTypeCache[sessionId] = type }
+
+
+    private fun buildProgressCard(ctx: android.content.Context, msg: MessageItem, root: LinearLayout): View {
+        val running = msg.status == "running"
+        val statusText = when (msg.status) {
+            "running" -> "正在执行…"
+            "interrupted" -> "已打断"
+            "failed" -> "执行异常"
+            else -> "执行完成"
+        }
+        val card = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(ctx.dp(10), ctx.dp(7), ctx.dp(10), ctx.dp(7))
+            background = roundBg(ctx.colorRes(R.color.ah_surface_2), ctx.dp(10).toFloat())
+        }
+        val header = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val title = TextView(ctx).apply {
+            text = "${if (running) "⚡" else "✓"} $statusText" + (if (msg.stepCount > 0) " · ${msg.stepCount} 步" else "") + "  点击展开/收起"
+            textSize = 12f
+            setTextColor(if (running) ctx.colorRes(R.color.ah_accent) else ctx.colorRes(R.color.ah_muted))
+        }
+        header.addView(title)
+        card.addView(header)
+
+        val detail = TextView(ctx).apply {
+            text = msg.body.take(5000)
+            textSize = 11f
+            typeface = Typeface.MONOSPACE
+            setTextColor(ctx.colorRes(R.color.ah_muted))
+            visibility = if (running) View.VISIBLE else View.GONE
+            setPadding(0, ctx.dp(6), 0, 0)
+        }
+        card.addView(detail)
+        card.setOnClickListener {
+            detail.visibility = if (detail.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        }
+        val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        lp.setMargins(ctx.dp(8), ctx.dp(3), ctx.dp(8), ctx.dp(3))
+        root.addView(card, lp)
+        return root
+    }
+
+    fun renderBlocks(ctx: android.content.Context, sessionId: String, parent: LinearLayout, body: String, extraImages: List<String> = emptyList(), onChanged: () -> Unit = {}) {
+        val blocks = MarkdownParser.parse(body)
+        for (b in blocks) {
+            when (b) {
+                is MdBlock.Heading -> {
+                    parent.addView(TextView(ctx).apply {
+                        text = RichText.inline(b.text)
+                        textSize = when (b.level) { 1 -> 20f; 2 -> 17f; 3 -> 15.5f; else -> 14.5f }
+                        setTypeface(typeface, Typeface.BOLD)
+                        setTextColor(ctx.colorRes(R.color.ah_text))
+                        setPadding(0, ctx.dp(4), 0, ctx.dp(4))
+                    }, vmatchWrap(bottom = ctx.dp(2)))
+                }
+                is MdBlock.Paragraph -> {
+                    parent.addView(TextView(ctx).apply {
+                        text = RichText.inline(b.text)
+                        textSize = 14.5f
+                        setLineSpacing(ctx.dp(3).toFloat(), 1.0f)
+                        setTextColor(ctx.colorRes(R.color.ah_text))
+                        setTextIsSelectable(true)
+                        RichText.setupLinkClickable(this)
+                    }, vmatchWrap(top = ctx.dp(2), bottom = ctx.dp(2)))
+                }
+                is MdBlock.Bullets -> {
+                    val tv = TextView(ctx).apply {
+                        textSize = 14f
+                        setLineSpacing(ctx.dp(3).toFloat(), 1.0f)
+                        setTextColor(ctx.colorRes(R.color.ah_text))
+                    }
+                    val ssb = android.text.SpannableStringBuilder()
+                    b.items.forEachIndexed { idx, item ->
+                        ssb.append("• ").append(RichText.inline(item))
+                        if (idx < b.items.lastIndex) ssb.append('\n')
+                    }
+                    tv.text = ssb
+                    parent.addView(tv, vmatchWrap(top = ctx.dp(2), bottom = ctx.dp(4), left = ctx.dp(4)))
+                }
+                is MdBlock.Quote -> {
+                    val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+                    val bar = View(ctx).apply { setBackgroundColor(ctx.colorRes(R.color.ah_accent)) }
+                    row.addView(bar, LinearLayout.LayoutParams(ctx.dp(3), ViewGroup.LayoutParams.MATCH_PARENT))
+                    row.addView(TextView(ctx).apply {
+                        text = RichText.inline(b.lines.joinToString("\n"))
+                        textSize = 13.5f
+                        setTextColor(ctx.colorRes(R.color.ah_muted))
+                        setPadding(ctx.dp(8), ctx.dp(2), 0, ctx.dp(2))
+                    }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                    parent.addView(row, vmatchWrap(top = ctx.dp(4), bottom = ctx.dp(4)))
+                }
+                is MdBlock.Code -> parent.addView(codeCard(ctx, b.lang.ifEmpty { "code" }, RichText.codeHighlight(b.code)), vmatchWrap(top = ctx.dp(5), bottom = ctx.dp(5)))
+                is MdBlock.XmlBlock -> parent.addView(codeCard(ctx, "XML", RichText.highlightXml(b.xml)), vmatchWrap(top = ctx.dp(5), bottom = ctx.dp(5)))
+                is MdBlock.Image -> parent.addView(buildImageView(ctx, sessionId, b.src), vmatchWrap(top = ctx.dp(6), bottom = ctx.dp(6)))
+                is MdBlock.Automation -> parent.addView(buildAutomationCard(ctx, sessionId, b.info), vmatchWrap(top = ctx.dp(4), bottom = ctx.dp(4)))
+                is MdBlock.Space -> parent.addView(View(ctx), LinearLayout.LayoutParams(1, ctx.dp(b.dp)))
+            }
+        }
+
+        // 额外内联图片画廊（meta.images）
+        for (src in extraImages) {
+            parent.addView(buildImageView(ctx, sessionId, src), vmatchWrap(top = ctx.dp(6), bottom = ctx.dp(4)))
+        }
+
+        // 正文纯文本里提到的本机图片路径（未被 Markdown 图片语法覆盖时）
+        val mdCovered = blocks.filterIsInstance<MdBlock.Image>().map { it.src }.toSet()
+        val barePaths = bareImagePathRegex.findAll(body).map { it.groupValues[1] }.distinct().filter { it !in mdCovered }.toList()
+        for (p in barePaths.take(4)) {
+            parent.addView(buildImageView(ctx, sessionId, p), vmatchWrap(top = ctx.dp(6), bottom = ctx.dp(4)))
+        }
+    }
+
+    private fun copyToClipboard(ctx: android.content.Context, label: String, text: String) {
+        val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        cm.setPrimaryClip(android.content.ClipData.newPlainText(label, text))
+        Toast.makeText(ctx, "已复制", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun codeCard(ctx: android.content.Context, langLabel: String, styled: CharSequence): View {
+        val rawText = styled.toString()
+        val box = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundBg(ctx.codeBgColor(), ctx.dp(10).toFloat())
+            setPadding(ctx.dp(10), ctx.dp(6), ctx.dp(10), ctx.dp(8))
+        }
+        val bar = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        bar.addView(TextView(ctx).apply {
+            text = langLabel
+            textSize = 11f
+            setTextColor(Color.parseColor("#9DA7B3"))
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        bar.addView(TextView(ctx).apply {
+            text = "复制"
+            textSize = 11f
+            setTextColor(Color.parseColor("#79C0FF"))
+            setPadding(ctx.dp(8), ctx.dp(2), ctx.dp(4), ctx.dp(2))
+            setOnClickListener { copyToClipboard(ctx, langLabel, rawText) }
+        })
+        box.addView(bar)
+
+        val hsv = HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false }
+        val codeTv = TextView(ctx).apply {
+            text = styled
+            typeface = Typeface.MONOSPACE
+            textSize = 12f
+            setTextColor(ctx.codeTextColor())
+            setPadding(0, ctx.dp(6), 0, 0)
+            setTextIsSelectable(true)
+        }
+        hsv.addView(codeTv)
+        box.addView(hsv)
+        return box
+    }
+
+    private fun buildAutomationCard(ctx: android.content.Context, sessionId: String, info: AutomationInfo): View {
+        val accent = if (info.isInstruction) Color.parseColor("#8B5CF6") else ctx.colorRes(R.color.ah_accent)
+        val card = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(ctx.dp(10), ctx.dp(8), ctx.dp(10), ctx.dp(8))
+            background = roundBg(ctx.withAlpha(accent, 18), ctx.dp(10).toFloat(), ctx.withAlpha(accent, 90), ctx.dp(1))
+        }
+        val head = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        head.addView(ctx.makePill(if (info.isInstruction) "自动规划指令" else "自动规划", ctx.withAlpha(accent, 40), accent))
+        if (info.decision.isNotEmpty()) {
+            val isNotify = info.decision == "NOTIFY"
+            val pillC = if (isNotify) Color.parseColor("#2F6BFF") else Color.parseColor("#6B7280")
+            val label = if (isNotify) "需通知" else "静默"
+            head.addView(ctx.makePill(label, ctx.withAlpha(pillC, 36), pillC), layoutParams().apply { marginStart = ctx.dp(6) })
+        }
+        card.addView(head)
+        renderBlocks(ctx, sessionId, card, info.body, emptyList())
+        return card
+    }
+
+    private fun buildImageView(ctx: android.content.Context, sessionId: String, src: String): View {
+        val frame = FrameLayout(ctx)
+        val iv = ImageView(ctx).apply {
+            adjustViewBounds = true
+            scaleType = ImageView.ScaleType.FIT_START
+            background = roundBg(ctx.colorRes(R.color.ah_surface_2), ctx.dp(8).toFloat())
+        }
+        val loading = TextView(ctx).apply {
+            text = "图片加载中…"
+            textSize = 12f
+            setTextColor(ctx.colorRes(R.color.ah_muted))
+            setPadding(ctx.dp(12), ctx.dp(16), ctx.dp(12), ctx.dp(16))
+        }
+        frame.addView(loading)
+        frame.addView(iv, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        when {
+            src.startsWith("data:image/") -> {
+                val bmp = decodeDataUrl(src)
+                if (bmp != null) { iv.setImageBitmap(bmp); loading.visibility = View.GONE }
+            }
+            src.startsWith("http://") || src.startsWith("https://") -> {
+                iv.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.dp(180))
+                Glide.with(iv).load(src).fitCenter().into(iv)
+                loading.visibility = View.GONE
+            }
+            else -> {
+                // 本机路径通过 RPC 拉 dataUrl
+                val cacheKey = "$sessionId:$src"
+                val cached = imageDataCache[cacheKey]
+                if (cached != null) {
+                    val bmp = decodeDataUrl(cached)
+                    if (bmp != null) { iv.setImageBitmap(bmp); loading.visibility = View.GONE }
+                } else {
+                    HubClient.get(ctx).rpc("mwAgentSessionImage", JSONObject().put("src", src).put("sessionId", sessionId)) { res ->
+                        val dataUrl = res.getOrNull()?.optString("dataUrl").orEmpty()
+                        if (dataUrl.startsWith("data:image/")) {
+                            imageDataCache[cacheKey] = dataUrl
+                            val bmp = decodeDataUrl(dataUrl)
+                            if (bmp != null) {
+                                iv.setImageBitmap(bmp)
+                                loading.visibility = View.GONE
+                            } else { loading.text = "图片解码失败" }
+                        } else {
+                            loading.text = "图片暂不可用（点击重试）"
+                            loading.setOnClickListener { iv.post { } }
+                        }
+                    }
+                }
+            }
+        }
+
+        iv.setOnClickListener {
+            val drawable = iv.drawable ?: return@setOnClickListener
+            showLightbox(ctx, drawable)
+        }
+        frame.setOnClickListener { iv.callOnClick() }
+        return frame
+    }
+
+    private fun decodeDataUrl(dataUrl: String): Bitmap? = try {
+        val idx = dataUrl.indexOf("base64,")
+        if (idx < 0) null else {
+            val bytes = Base64.decode(dataUrl.substring(idx + 7), Base64.DEFAULT)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        }
+    } catch (_: Exception) { null }
+
+    private fun showLightbox(ctx: android.content.Context, drawable: android.graphics.drawable.Drawable) {
+        val dialog = Dialog(ctx, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val iv = ImageView(ctx).apply {
+            setImageDrawable(drawable)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setBackgroundColor(Color.BLACK)
+            setOnClickListener { dialog.dismiss() }
+        }
+        dialog.setContentView(iv)
+        dialog.show()
+    }
+}
