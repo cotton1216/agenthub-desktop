@@ -1,0 +1,421 @@
+/*
+ * Orca 风格换皮层（换皮不换骨）
+ * - 仅覆盖颜色 Token、边框/圆角/阴影与字重等视觉属性；
+ * - 不修改任何 JS、DOM 结构、业务逻辑、顶部单行工具栏布局参数与未读角标规则；
+ * - 默认主题仍为浅色并沿用本地持久化，回滚只需移除本文件的 <link>。
+ */
+
+:root {
+  /* 纸面锌灰分层：去掉蓝灰底色与蓝边框带来的“工单后台感” */
+  --bg: #f4f4f5;
+  --surface: #ffffff;
+  --surface-2: #f5f5f6;
+  --surface-3: #fafafa;
+  --surface-subtle: #f6f6f7;
+  --surface-tint: #f4f4f5;
+  --surface-hover: #efeff1;
+  --surface-hover-soft: #f3f3f5;
+  --surface-drag: #ececef;
+  --surface-active: #e8e8eb;
+  --surface-active-strong: #dcdce0;
+  --surface-accent-soft: #f3f3f5;
+  --surface-accent-softer: #f7f7f8;
+  --surface-tabs: #ececef;
+
+  --line: #e4e4e7;
+  --line-soft: #ebebee;
+  --line-strong: #d4d4d8;
+  --line-accent: #dedee4;
+  --line-accent-soft: #e6e6eb;
+  --line-accent-hover: #cfcfd7;
+  --line-accent-strong: #d4d4dc;
+  --line-focus: #6c7ce7;
+  --line-tab: #e0e0e6;
+
+  --blue: #2f54d1;
+  --blue-solid: #2f54d1;
+  --blue-solid-hover: #2545b8;
+  --link: #2b4ab8;
+
+  --text: #18181b;
+  --text-strong: #18181b;
+  --text-2: #3f3f46;
+  --text-3: #52525b;
+  --muted: #71717a;
+  --muted-2: #7c7c85;
+  --subtle: #a1a1aa;
+  --drag: #c4c4cc;
+
+  --badge-bg: #f1f1f4;
+  --badge-text: #3f3f46;
+  --notice-bg: #f3f4f8;
+  --notice-border: #dcdfe9;
+
+  --code-bg: #f2f2f4;
+  --code-text: #27272a;
+  --pre-bg: #f7f7f8;
+  --pre-border: #e4e4e7;
+  --pre-text: #27272a;
+  --table-head-bg: #f4f4f5;
+  --blockquote-bg: #f6f6f8;
+  --blockquote-border: #d4d4d8;
+  --blockquote-text: #52525b;
+  --editor-pre-bg: #f5f5f6;
+
+  --message-bg: #ffffff;
+  --message-user-bg: #f3f3f5;
+  --message-user-border: #e4e4e7;
+  --message-assistant-bg: transparent;
+
+  /* 厂商类型标签去重色：保留小图标品牌色，胶囊本身收敛为中性细标签 */
+  --pill-codex-bg: #f4f4f6;
+  --pill-codex-text: #52525b;
+  --pill-codex-border: #e4e4e8;
+  --pill-doubao-bg: #f4f4f6;
+  --pill-doubao-text: #52525b;
+  --pill-doubao-border: #e4e4e8;
+  --pill-workbuddy-bg: #f4f4f6;
+  --pill-workbuddy-text: #52525b;
+  --pill-workbuddy-border: #e4e4e8;
+  --pill-other-bg: #f4f4f6;
+  --pill-other-text: #52525b;
+  --pill-other-border: #e4e4e8;
+
+  --gradient-start: #f7f7f8;
+  --gradient-end: #ffffff;
+  --onboarding-start: #fafafa;
+  --onboarding-end: #ffffff;
+  --shadow: rgba(24, 24, 27, .04);
+  --shadow-soft: rgba(24, 24, 27, .05);
+}
+
+:root[data-theme="dark"] {
+  /* Orca 炭灰分层：非纯黑底、低对比细分割线、中性灰选中态 */
+  --bg: #131313;
+  --surface: #1c1c1c;
+  --surface-2: #202020;
+  --surface-3: #1f1f1f;
+  --surface-subtle: #171717;
+  --surface-tint: #1e1e1e;
+  --surface-hover: #262626;
+  --surface-hover-soft: #232323;
+  --surface-drag: #2a2a2a;
+  --surface-active: #2b2b2b;
+  --surface-active-strong: #353535;
+  --surface-accent-soft: #242424;
+  --surface-accent-softer: #1d1d1d;
+  --surface-tabs: #1f1f1f;
+
+  --line: #2b2b2b;
+  --line-soft: #262626;
+  --line-strong: #3c3c3c;
+  --line-accent: #333333;
+  --line-accent-soft: #2c2c2c;
+  --line-accent-hover: #404040;
+  --line-accent-strong: #383838;
+  --line-focus: #6f83e8;
+  --line-tab: #323232;
+
+  --blue: #93b4ff;
+  --blue-solid: #3b62d6;
+  --blue-solid-hover: #4c73e8;
+  --link: #9cbaff;
+
+  --text: #e4e4e7;
+  --text-strong: #f4f4f5;
+  --text-2: #c7c7cc;
+  --text-3: #a8a8b0;
+  --muted: #8e8e96;
+  --muted-2: #7d7d85;
+  --subtle: #62626a;
+  --drag: #4c4c52;
+
+  --badge-bg: #292929;
+  --badge-text: #d4d4d8;
+  --notice-bg: #22242c;
+  --notice-border: #343846;
+
+  --code-bg: #262626;
+  --code-text: #e4e4e7;
+  --pre-bg: #161616;
+  --pre-border: #2a2a2a;
+  --pre-text: #e4e4e7;
+  --table-head-bg: #232323;
+  --blockquote-bg: #1f1f1f;
+  --blockquote-border: #3a3a3a;
+  --blockquote-text: #c4c4cc;
+  --editor-pre-bg: #171717;
+
+  --message-bg: #1c1c1c;
+  --message-user-bg: #262626;
+  --message-user-border: #333333;
+  --message-assistant-bg: transparent;
+
+  --pill-codex-bg: #252525;
+  --pill-codex-text: #d4d4d8;
+  --pill-codex-border: #343434;
+  --pill-doubao-bg: #252525;
+  --pill-doubao-text: #d4d4d8;
+  --pill-doubao-border: #343434;
+  --pill-workbuddy-bg: #252525;
+  --pill-workbuddy-text: #d4d4d8;
+  --pill-workbuddy-border: #343434;
+  --pill-other-bg: #252525;
+  --pill-other-text: #d4d4d8;
+  --pill-other-border: #343434;
+
+  --gradient-start: #22242c;
+  --gradient-end: #1a1a1a;
+  --onboarding-start: #202020;
+  --onboarding-end: #191919;
+  --shadow: rgba(0, 0, 0, .3);
+  --shadow-soft: rgba(0, 0, 0, .28);
+}
+
+/* 1. 全局按钮：去蓝色悬停描边噪音，改中性细边与紧凑圆角；主按钮保持蓝色实心 */
+button {
+  border-radius: 6px;
+  box-shadow: none;
+}
+button:hover {
+  border-color: var(--line-strong);
+}
+button[type=submit],
+#copy {
+  border-radius: 6px;
+}
+button[type=submit]:hover,
+#copy:hover {
+  border-color: var(--blue-solid-hover);
+}
+
+/* 顶部导航与主题切换保持原结构，仅做细线质感对齐 */
+.app-nav button[aria-pressed="true"] {
+  border-color: var(--line-strong);
+  background: var(--surface-active);
+}
+
+/* 2. 左侧一级菜单：从“卡片堆”改为 Orca 式细行导航（保留宽度 230/62 与拖拽手柄列） */
+#mwLayout > aside {
+  background: var(--surface-2);
+  border-right: 1px solid var(--line);
+}
+.mw-sidebar-head h2 {
+  font-size: 13px;
+  color: var(--text-strong);
+}
+.mw-menu-item {
+  margin-top: 2px;
+}
+.mw-menu-item > button {
+  margin-top: 0;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 500;
+}
+.mw-menu-item > button:hover,
+.mw-menu-item > button:focus-visible {
+  border-color: transparent;
+  background: var(--surface-hover);
+  color: var(--text-strong);
+  outline: none;
+}
+nav .mw-menu-item > button[aria-current="true"],
+.mw-menu-item > button[aria-current="true"]:hover {
+  border-color: transparent;
+  background: var(--surface-active);
+  color: var(--text-strong);
+  font-weight: 600;
+}
+.mw-menu-item > button:hover .mw-menu-icon {
+  color: var(--text-strong);
+}
+.mw-menu-item > button[aria-current="true"] .mw-menu-icon {
+  color: var(--blue);
+}
+.mw-menu-drag {
+  opacity: .45;
+}
+.mw-menu-item:hover .mw-menu-drag,
+.mw-menu-drag:hover {
+  opacity: 1;
+}
+
+/* 3. Agent 会话顶部单行栏：只换色不换尺寸（保护吸顶单行与搜索框宽度） */
+.mw-agent-session-topbar {
+  background: var(--surface);
+  border-color: var(--line);
+  box-shadow: none;
+}
+/* 类型标签栏保留背景框（分段控件风格） */
+.mw-agent-type-tabs {
+  background: var(--surface-2);
+  border-color: var(--line);
+  border-radius: 8px;
+}
+.mw-agent-type-tab {
+  border-color: transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+}
+.mw-agent-type-tab:hover {
+  background: var(--surface-hover);
+  color: var(--text-strong);
+}
+.mw-agent-type-tab[aria-selected="true"] {
+  background: #ffffff;
+  border-color: var(--line);
+  color: var(--text-strong);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .06);
+}
+:root[data-theme="dark"] .mw-agent-type-tab[aria-selected="true"] {
+  background: #323232;
+  border-color: #3d3d3d;
+  color: #f4f4f5;
+}
+
+/* 4. 会话列表：去斑马与厚卡片，改平面行 + 当前项细蓝条 */
+.mw-agent-sessions-layout {
+  gap: 10px;
+}
+.mw-agent-session-list-pane,
+.mw-agent-session-detail-pane {
+  border-color: var(--line);
+  border-radius: 8px;
+  box-shadow: none;
+}
+.mw-agent-session-pane-head {
+  padding: 8px 10px 7px;
+  background: var(--surface);
+  border-bottom-color: var(--line);
+}
+.mw-agent-session-row,
+.mw-agent-session-row:nth-child(even),
+.mw-agent-session-row.is-pinned,
+.mw-agent-session-row:nth-child(even).is-pinned {
+  margin-top: 2px;
+  padding: 8px 10px;
+  border-color: transparent;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+}
+.mw-agent-session-row:hover,
+.mw-agent-session-row:focus-visible {
+  border-color: transparent;
+  background: var(--surface-hover);
+  box-shadow: none;
+  outline: none;
+}
+.mw-agent-session-row[aria-current="true"],
+.mw-agent-session-row[aria-current="true"]:hover {
+  border-color: transparent;
+  background: var(--surface-active);
+  box-shadow: inset 2px 0 0 var(--blue);
+}
+.mw-agent-session-row .mw-agent-type-pill {
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 16px;
+}
+.mw-agent-session-title {
+  font-weight: 600;
+}
+.mw-agent-session-cwd {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  color: var(--muted);
+}
+.mw-agent-session-time {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-2);
+}
+
+/* 5. 消息流：用户保留紧凑中性气泡；普通助手回复去外框裸排（纯 CSS 视觉层，DOM 不动） */
+.mw-agent-transcript {
+  gap: 12px;
+  padding: 14px 18px 20px;
+}
+.mw-agent-message.is-user {
+  max-width: 86%;
+  padding: 8px 12px;
+  border-color: var(--line);
+  border-radius: 12px;
+  background: var(--surface-accent-soft);
+}
+.mw-agent-message.is-assistant:not(.is-kind-handoff):not(.is-kind-receipt):not(.is-progress):not(.is-pending) {
+  max-width: 100%;
+  margin-right: 0;
+  padding: 2px 4px;
+  border-color: transparent;
+  border-radius: 6px;
+  background: transparent;
+}
+.mw-agent-message.is-assistant:not(.is-kind-handoff):not(.is-kind-receipt):not(.is-progress):not(.is-pending) .mw-agent-message-head {
+  margin-bottom: 3px;
+  font-size: 11px;
+  opacity: .85;
+}
+.mw-agent-message.is-assistant:not(.is-kind-handoff):not(.is-kind-receipt):not(.is-progress):not(.is-pending) .mw-agent-message-head .mw-agent-type-pill {
+  padding: 0 2px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+  font-weight: 500;
+}
+.mw-agent-message.is-kind-handoff,
+.mw-agent-message.is-kind-receipt,
+.mw-agent-message.is-progress {
+  border-radius: 8px;
+}
+
+/* 6. 底部输入区：保留原控件与提示，收敛层次 */
+.mw-agent-session-composer {
+  padding: 8px 14px 10px;
+  border-top-color: var(--line);
+  background: var(--surface);
+}
+.mw-agent-session-composer-head {
+  margin-bottom: 5px;
+}
+.mw-agent-session-input {
+  border-radius: 8px;
+  background: var(--surface-2);
+  border-color: var(--line);
+}
+.mw-agent-session-input:focus {
+  border-color: var(--line-focus);
+  background: var(--surface);
+}
+
+/* 裸排正文内的行距与代码块细节（不影响用户气泡内紧凑文本） */
+.mw-agent-message.is-assistant:not(.is-kind-handoff):not(.is-kind-receipt):not(.is-progress):not(.is-pending) .mw-rich-text {
+  line-height: 1.58;
+}
+.mw-agent-message.is-assistant:not(.is-kind-handoff):not(.is-kind-receipt):not(.is-progress):not(.is-pending) .mw-rich-text pre {
+  margin: 6px 0 8px;
+  border-radius: 8px;
+}
+.mw-agent-transcript {
+  overflow-x: clip;
+}
+.mw-agent-message.is-assistant:not(.is-kind-handoff):not(.is-kind-receipt):not(.is-progress):not(.is-pending) {
+  box-sizing: border-box;
+  width: auto;
+  max-width: 100%;
+  margin-left: 0;
+  margin-right: 0;
+}
+.mw-agent-message.is-user {
+  box-sizing: border-box;
+  max-width: 86%;
+}

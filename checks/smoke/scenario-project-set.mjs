@@ -904,7 +904,7 @@ async function runRulesIndexPage(ctx) {
     '规则索引行应有斑马线',
   );
   await hover('.mw-rule-row:nth-child(2)');
-  assert.equal(await wait(async () => (await run("getComputedStyle(document.querySelector('.mw-rule-row:nth-child(2)')).backgroundColor")) === 'rgb(238, 245, 255)'), true, '规则索引行悬停高亮');
+  assert.equal(await wait(async () => (await run("getComputedStyle(document.querySelector('.mw-rule-row:nth-child(2)')).backgroundColor")) === 'rgb(239, 239, 241)'), true, '规则索引行悬停高亮');
   await moveMouse(1, 1);
   await run("[...document.querySelectorAll('.mw-rule-row')].find(row=>row.children[0].textContent==='index/repos.md').querySelector('button').click()");
   await wait(() => run("!document.querySelector('#agentsPage').hidden"));
