@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.AgentHub" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/ah_accent</item>
+        <item name="colorSecondary">@color/ah_accent</item>
+        <item name="android:colorBackground">@color/ah_bg</item>
+        <item name="android:windowBackground">@color/ah_bg</item>
+        <item name="android:statusBarColor">@color/ah_bg</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:navigationBarColor">@color/ah_surface</item>
+    </style>
+</resources>

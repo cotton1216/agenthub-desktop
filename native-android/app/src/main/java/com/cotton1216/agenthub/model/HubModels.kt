@@ -1,0 +1,96 @@
+package com.cotton1216.agenthub.model
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class SessionItem(
+    val id: String,
+    val agentType: String,
+    val title: String,
+    val cwd: String,
+    val updatedAt: Long,
+    val messageCount: Long,
+    val pinned: Boolean,
+    val unread: Int,
+    val snippet: String
+) {
+    companion object {
+        fun fromJson(o: JSONObject) = SessionItem(
+            id = o.optString("id"),
+            agentType = o.optString("agent_type"),
+            title = o.optString("title").ifEmpty { "未命名会话" },
+            cwd = o.optString("cwd"),
+            updatedAt = o.optLong("updated_at", 0L),
+            messageCount = o.optLong("message_count", 0L),
+            pinned = o.optBoolean("pinned", o.optInt("pinned", 0) == 1),
+            unread = o.optInt("unread", 0),
+            snippet = o.optString("snippet")
+        )
+    }
+}
+
+data class MessageItem(
+    val id: String,
+    val seq: Long,
+    val role: String,
+    val kind: String,
+    val body: String,
+    val at: Long,
+    val status: String,         // meta.status: running / completed / interrupted / failed / ''
+    val stepCount: Int,
+    val forked: Boolean,
+    val images: List<String>    // data:image/... base64 内联图
+) {
+    val isUser: Boolean get() = role == "user"
+    val isRunningProgress: Boolean get() = kind == "progress" && status == "running"
+    val isProgress: Boolean get() = kind == "progress"
+
+    companion object {
+        fun fromJson(o: JSONObject): MessageItem {
+            val meta = o.optJSONObject("meta")
+            val imgs = mutableListOf<String>()
+            val arr: JSONArray? = meta?.optJSONArray("images")
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val item = arr.opt(i)
+                    val src = when (item) {
+                        is JSONObject -> item.optString("src")
+                        is String -> item
+                        else -> ""
+                    }
+                    if (src.startsWith("data:image/")) imgs.add(src)
+                }
+            }
+            return MessageItem(
+                id = o.optString("id"),
+                seq = o.optLong("seq", 0L),
+                role = o.optString("role"),
+                kind = o.optString("kind", "chat"),
+                body = o.optString("body"),
+                at = o.optLong("at", 0L),
+                status = meta?.optString("status").orEmpty(),
+                stepCount = meta?.optJSONArray("steps")?.length() ?: 0,
+                forked = meta?.optBoolean("forked", false) == true,
+                images = imgs
+            )
+        }
+    }
+}
+
+data class NoticeItem(
+    val id: String,
+    val title: String,
+    val body: String,
+    val createdAt: Long,
+    val read: Boolean
+) {
+    companion object {
+        fun fromJson(o: JSONObject) = NoticeItem(
+            id = o.optString("id"),
+            title = o.optString("title"),
+            body = o.optString("body"),
+            createdAt = o.optLong("created_at", 0L),
+            read = !o.isNull("read_at") && !o.optString("read_at").isNullOrEmpty() && o.optString("read_at") != "0"
+        )
+    }
+}

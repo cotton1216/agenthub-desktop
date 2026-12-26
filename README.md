@@ -251,6 +251,21 @@ Agent Hub 可把一条发往企微内部群的消息绑定到已收录的 Codex 
 
 自建/运维公网中继与协议细节见 [移动端与公网中继接入方案](docs/架构/20261226-移动端与公网中继接入方案.md)。
 
+### 原生 Android 与原生 iOS 客户端（推荐，替代 WebView 套壳）
+
+为获得更好的滚动与富文本体验，另提供纯原生实现（不嵌 WebView），复用同一套 LAN / 公网中继 WS 协议与白名单 RPC：
+
+- **原生 Android**（`native-android/`，纯 Kotlin View，包名 `com.cotton1216.agenthub`，可直接覆盖安装旧套壳版）：
+  - 公网下载直链：`https://ah-relay.kfxh.work/dl/AgentHub-Native-1.0.0.apk`；首次覆盖安装后需重新扫码或粘贴一次配对链接（之后自动重连）。
+  - 支持 App 内检查更新：拉取 `https://ah-relay.kfxh.work/dl/native-android-version.json`，比对 `versionCode` 后下载安装包、SHA-256 校验并通过 `FileProvider` 调系统安装器；「我的 → 检查更新」也可手动触发。
+  - 富文本支持：Markdown（标题/粗体/列表/引用/链接）、代码高亮与横向滚动/一键复制、XML 语法高亮卡片、自动规划 XML 卡片、图片加载与全屏放大（远程图/本机路径图/内联图），以及「分支代执行」标签、发消息与打断。
+  - 构建：`cd native-android && ./gradlew testDebugUnitTest assembleRelease`（建议 JDK 17/21，默认使用 `android/app/agenthub-dev.keystore` 签名）。详见 `native-android/README.md`。
+- **原生 iOS**（`native-ios/`，SwiftUI + `URLSessionWebSocketTask`）：
+  - 支持扫码（VisionKit）、配对链接/配对码，局域网与中继双通道，Markdown、代码、XML、图片与规划卡片渲染、未读角标与筛选、发消息与打断。
+  - 本机验证：`xcodebuild -project native-ios/AgentHub.xcodeproj -scheme AgentHub -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build` 已通过并在模拟器实跑截图验收。
+  - 真机签名 IPA 不在会话手搓，使用 Xcode 配置 Team 运行或 CI macOS runner 出包。详见 `native-ios/README.md`。
+
+
 ### Android 原生 App（Capacitor 壳 APK）
 
 手机端已提供 Android 原生 App（包名 `com.cotton1216.agenthub`），复用 `desktop/mobile/` H5 与同一套 WS 传输/鉴权协议：

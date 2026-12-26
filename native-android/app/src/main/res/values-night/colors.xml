@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ah_bg">#0F1115</color>
+    <color name="ah_surface">#1A1D24</color>
+    <color name="ah_surface_2">#252932</color>
+    <color name="ah_text">#F3F4F6</color>
+    <color name="ah_muted">#9CA3AF</color>
+    <color name="ah_line">#2C313B</color>
+    <color name="ah_accent">#4C8DFF</color>
+    <color name="ah_user_bubble">#1D2B45</color>
+    <color name="ah_green">#22C55E</color>
+</resources>
