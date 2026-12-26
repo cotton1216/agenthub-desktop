@@ -69,7 +69,7 @@ function mergeSegmentParses(segments) {
       merged.push(message);
     }
   }
-  merged.sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
+  // 段间已按段起始时间升序，段内保持 rollout 文件原始行序（消息时间戳可能有同毫秒/微小乱序，文件顺序才是权威顺序）
   const pickLast = key => {
     for (let i = ordered.length - 1; i >= 0; i -= 1) {
       const value = ordered[i].parsed[key];
