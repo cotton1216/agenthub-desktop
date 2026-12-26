@@ -1,3 +1,6 @@
+import { join } from 'node:path';
+import { createMobileUploadManager, resolveVerifiedAttachments } from './mobile-upload.mjs';
+
 /**
  * 移动端远程可调用的 RPC 白名单。
  * 禁止：清空会话数据、原生文件/目录选择弹窗、剪贴板写入、文件系统写入、手机再签发配对码等。
@@ -7,6 +10,7 @@ export const MOBILE_RPC_METHODS = new Set([
   'mwAgentSession',
   'mwAgentSessionOpen',
   'mwAgentSessionSend',
+  'mwAgentUploadChunk',
   'mwAgentSessionInterrupt',
   'mwAgentSessionPin',
   'mwAgentSessionMarkRead',
@@ -34,6 +38,22 @@ const ARG_SANITIZERS = {
   mwAgentSessionSend: arg => ({
     id: String(arg?.id || ''),
     body: String(arg?.body ?? arg?.text ?? '').slice(0, 20000),
+    ...(Array.isArray(arg?.attachments) && arg.attachments.length
+      ? { attachments: arg.attachments.slice(0, 9).map(a => ({
+          name: String(a?.name || '附件').slice(0, 200),
+          path: String(a?.path || '').slice(0, 1024),
+          size: Number(a?.size) || 0,
+          mime: String(a?.mime || '').slice(0, 100),
+        })) }
+      : {}),
+  }),
+  mwAgentUploadChunk: arg => ({
+    uploadId: String(arg?.uploadId || '').slice(0, 64),
+    name: String(arg?.name || 'file').slice(0, 200),
+    size: Number(arg?.size || 0),
+    offset: Number(arg?.offset || 0),
+    mime: String(arg?.mime || '').slice(0, 100),
+    dataBase64: String(arg?.dataBase64 || ''),
   }),
   mwAgentSessionsToggle: arg => ({ enabled: Boolean(arg?.enabled) }),
   mwAgentSessionInterrupt: arg => ({ id: String(arg?.id || '') }),
@@ -51,17 +71,23 @@ const ARG_SANITIZERS = {
  * - 参数收敛
  * - mwAgentSessionSend 按 clientMsgId 幂等去重（防止弱网重试重复发消息给 CLI）
  */
-export function createMobileRpcInvoker({ actions, dedupeLimit = 200, now = () => Date.now() }) {
-  const sentCache = new Map(); // clientMsgId -> { at, promise }
+export function createMobileRpcInvoker({ actions, dataDir, dedupeLimit = 200, now = () => Date.now() }) {
+  const sentCache = new Map();
+  const uploadManager = dataDir ? createMobileUploadManager({ rootDir: join(dataDir, 'mobile-uploads') }) : null; // clientMsgId -> { at, promise }
 
   return async function invokeMobileRpc(method, params = {}, meta = {}) {
-    if (!MOBILE_RPC_METHODS.has(method) || typeof actions[method] !== 'function') {
+    const isUpload = method === 'mwAgentUploadChunk' && uploadManager;
+    if (!MOBILE_RPC_METHODS.has(method) || (!isUpload && typeof actions[method] !== 'function')) {
       const err = new Error('该操作未对移动端开放：' + method);
       err.status = 403;
       throw err;
     }
     const clean = (ARG_SANITIZERS[method] || (x => (x && typeof x === 'object' ? x : {})))(params);
+    if (method === 'mwAgentUploadChunk') return uploadManager.handleChunk(clean, meta);
     if (method === 'mwAgentSessionSend') {
+      if (clean.attachments?.length) {
+        clean.attachments = resolveVerifiedAttachments(clean.attachments, uploadManager?.rootDir);
+      }
       const clientMsgId = String(params?.clientMsgId || '').slice(0, 80) || `srv-${Date.now()}`;
       const cached = sentCache.get(clientMsgId);
       if (cached) return cached.promise;

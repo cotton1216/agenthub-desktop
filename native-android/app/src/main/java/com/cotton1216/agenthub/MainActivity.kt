@@ -18,6 +18,9 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.fragment.app.Fragment
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.cotton1216.agenthub.net.ConnState
@@ -65,6 +68,14 @@ class MainActivity : AppCompatActivity(), HubClient.Listener {
             setBackgroundColor(colorRes(R.color.ah_bg))
         }
         setContentView(root)
+        ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            root.setPadding(0, bars.top, 0, 0)
+            bottomNav?.let { nav -> nav.setPadding(nav.paddingLeft, nav.paddingTop, nav.paddingRight, bars.bottom) }
+            WindowCompat.getInsetsController(window, root).isAppearanceLightStatusBars = !isNight()
+            WindowCompat.getInsetsController(window, root).isAppearanceLightNavigationBars = !isNight()
+            insets
+        }
 
         if (hub.hasSession()) {
             showMain()

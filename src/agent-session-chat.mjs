@@ -244,9 +244,12 @@ export function createAgentSessionChat({
     return () => externalSignal.removeEventListener('abort', forward);
   }
 
-  async function sendMessage({ id, body, workdir, signal, userKind, userMeta, cliSessionOverride } = {}) {
+  async function sendMessage({ id, body, workdir, signal, userKind, userMeta, attachments, cliSessionOverride } = {}) {
     const text = typeof body === 'string' ? body.trim() : '';
-    if (!text) throw new Fault(400, '请输入要发送的消息内容');
+    const files = Array.isArray(attachments)
+      ? attachments.filter(a => a && typeof a.path === 'string' && a.path).slice(0, 9)
+      : [];
+    if (!text && files.length === 0) throw new Fault(400, '请输入要发送的消息内容');
     if (text.length > 20000) throw new Fault(400, '消息内容不能超过 20000 字');
     const detail = mw.agentSession({ id });
     const session = detail.session;
@@ -276,8 +279,27 @@ export function createAgentSessionChat({
     inFlight.add(session.id);
     runningTurns.set(session.id, { controller, turnId });
 
+    const isImgFile = f => String(f.mime || '').toLowerCase().startsWith('image/') || /\.(png|jpe?g|webp|gif)$/i.test(f.name || f.path);
+    const displayBody = text || files.map(f => `${isImgFile(f) ? '[图片]' : '[文件]'} ${f.name}`).join('\n');
+    const mergedUserMeta = files.length
+      ? {
+          ...(userMeta && typeof userMeta === 'object' ? userMeta : {}),
+          images: files.filter(isImgFile).map(f => ({ src: f.path, name: f.name })),
+          files: files.map(f => ({ name: f.name, path: f.path, size: Number(f.size) || 0, mime: String(f.mime || '') })),
+        }
+      : userMeta;
+    const effectiveUserKind = files.length ? 'chat' : userKind;
+    const attachmentPrompt = files.length
+      ? [
+          `${text ? '\n\n' : ''}[用户从手机发送了 ${files.length} 个附件，文件已保存到本机电脑磁盘，请使用本地工具读取/查看后处理：]`,
+          ...files.map((f, i) => `${i + 1}. 文件名：${f.name}（大小 ${Number(f.size) || 0} 字节${isImgFile(f) ? '，图片可用 view_image 等工具直接查看' : ''}）\n   本机绝对路径：${f.path}`),
+          ...(text ? [] : ['请查看并处理上述附件（概括核心内容或按文件类型提取关键信息），如有不清楚的先说明。']),
+        ].join('\n')
+      : '';
+    const cliPrompt = text + attachmentPrompt;
+
     mw.appendSessionMessages(session.id, [
-      { role: 'user', body: text, at: Date.now(), externalId: `local:turn-user-${turnId}`, ...(userKind ? { kind: userKind, meta: userMeta } : {}) },
+      { role: 'user', body: displayBody, at: Date.now(), externalId: `local:turn-user-${turnId}`, ...(effectiveUserKind ? { kind: effectiveUserKind, meta: mergedUserMeta } : {}) },
       {
         role: 'assistant', body: viaDoubaoAcp ? '豆包 ACP 常驻通道正在思考与回复…（实时同步执行过程，可随时打断）' : '正在通过本机 CLI 思考与回复…（下方将实时同步执行过程）', kind: 'progress',
         externalId: liveExternalId,
@@ -306,7 +328,7 @@ export function createAgentSessionChat({
         bin,
         cliSession: cliSessionOverride || session.external_id,
         workdir: targetDir,
-        prompt: text,
+        prompt: cliPrompt,
         env,
         timeoutMs,
         idleTimeoutMs,
