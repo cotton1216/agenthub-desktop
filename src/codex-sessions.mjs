@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, realpathSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { closeSync, existsSync, lstatSync, openSync, readSync, realpathSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { parseDataImageUrl } from './image-safety.mjs';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, resolve, sep } from 'node:path';
@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 export const MAX_CODEX_FILES = 500;
 export const MAX_CODEX_FILE_BYTES = 20 * 1024 * 1024;
+export const LARGE_CODEX_TAIL_BYTES = 8 * 1024 * 1024;
 export const MAX_CODEX_MESSAGES = 400;
 export const MAX_CODEX_BODY_CHARS = 20000;
 const MAX_DEPTH = 5;
@@ -251,18 +252,9 @@ export function codexTitleFromMessages(messages, fallback) {
   return flat.length > 80 ? flat.slice(0, 80) + '…' : flat;
 }
 
-export function parseCodexSessionFile(file, { size, mtime } = {}) {
-  const stat = statSync(file);
-  const fileSize = size ?? stat.size;
-  if (fileSize > MAX_CODEX_FILE_BYTES) throw Error('文件超过大小上限');
-  const fileMtime = mtime ?? Math.trunc(stat.mtimeMs);
-  let raw;
-  try {
-    raw = readFileSync(file, 'utf8');
-  } catch {
-    throw Error('文件无法读取');
-  }
-  let meta = {};
+function parseRolloutText(raw, { fileMtime, initialMeta = null }) {
+  let meta = initialMeta || {};
+  const hasFixedMeta = Boolean(initialMeta);
   let firstMessageAt = null;
   let latestAt = null;
   const messages = [];
@@ -277,7 +269,7 @@ export function parseCodexSessionFile(file, { size, mtime } = {}) {
     const at = parseTime(record?.timestamp);
     if (at) latestAt = Math.max(latestAt ?? 0, at);
     if (record?.type === 'session_meta' && record.payload && typeof record.payload === 'object') {
-      meta = record.payload;
+      if (!hasFixedMeta) meta = record.payload;
       continue;
     }
     if (record?.type !== 'response_item' || record.payload?.type !== 'message') continue;
@@ -295,6 +287,11 @@ export function parseCodexSessionFile(file, { size, mtime } = {}) {
       ...(images.length ? { meta: { images } } : {}),
     });
   }
+  return { meta, firstMessageAt, latestAt, messages };
+}
+
+function buildParsedResult(parsedState, file, fileMtime) {
+  const { meta, firstMessageAt, latestAt, messages } = parsedState;
   const metaAt = parseTime(meta.timestamp);
   const externalId = String(meta.id || meta.session_id || basename(file, '.jsonl'));
   const title = codexTitleFromMessages(messages, basename(file, '.jsonl'));
@@ -313,4 +310,59 @@ export function parseCodexSessionFile(file, { size, mtime } = {}) {
     messages: kept,
     totalMessages: messages.length,
   };
+}
+
+export function parseCodexSessionFile(file, { size, mtime } = {}) {
+  const stat = statSync(file);
+  const fileSize = size ?? stat.size;
+  if (fileSize > MAX_CODEX_FILE_BYTES) throw Error('文件超过大小上限');
+  const fileMtime = mtime ?? Math.trunc(stat.mtimeMs);
+  let raw;
+  try {
+    raw = readFileSync(file, 'utf8');
+  } catch {
+    throw Error('文件无法读取');
+  }
+  return buildParsedResult(parseRolloutText(raw, { fileMtime }), file, fileMtime);
+}
+
+/**
+ * 超长 Codex rollout 文件的尾部增量解析：不读全文件（动辄几十 MB 含大量 base64 图片导致解析与写库膨胀），
+ * 只读文件头部 session_meta 元信息 + 末尾 tailBytes（默认 8MB）完整 JSONL 行，解析出最近 MAX_CODEX_MESSAGES 条消息。
+ * 上层 syncAgentSessions 按文件 mtime+size 签名缓存并统一截取最近 400 条写库，保证长会话新消息持续实时同步。
+ */
+export function parseCodexSessionTail(file, { size, mtime, tailBytes = LARGE_CODEX_TAIL_BYTES } = {}) {
+  const stat = statSync(file);
+  const fileSize = size ?? stat.size;
+  const fileMtime = mtime ?? Math.trunc(stat.mtimeMs);
+  let fd = null;
+  try {
+    fd = openSync(file, 'r');
+    const headLen = Math.min(fileSize, 256 * 1024);
+    const headBuf = Buffer.alloc(headLen);
+    const headRead = headLen > 0 ? readSync(fd, headBuf, 0, headLen, 0) : 0;
+    const headText = headBuf.subarray(0, headRead).toString('utf8');
+    const headEnd = headText.indexOf('\n');
+    const metaLine = (headEnd >= 0 ? headText.slice(0, headEnd) : headText).trim();
+    let initialMeta = null;
+    try {
+      const rec = JSON.parse(metaLine);
+      if (rec?.type === 'session_meta' && rec.payload) initialMeta = rec.payload;
+    } catch {}
+
+    const readLen = Math.min(fileSize, Math.max(64 * 1024, Number(tailBytes) || LARGE_CODEX_TAIL_BYTES));
+    const tailBuf = Buffer.alloc(readLen);
+    const tailRead = readLen > 0 ? readSync(fd, tailBuf, 0, readLen, fileSize - readLen) : 0;
+    let tailText = tailBuf.subarray(0, tailRead).toString('utf8');
+    if (readLen < fileSize) {
+      const firstNl = tailText.indexOf('\n');
+      tailText = firstNl >= 0 ? tailText.slice(firstNl + 1) : '';
+    }
+    const combined = (metaLine ? metaLine + '\n' : '') + tailText;
+    return buildParsedResult(parseRolloutText(combined, { fileMtime, initialMeta }), file, fileMtime);
+  } catch {
+    throw Error('文件无法读取');
+  } finally {
+    if (fd !== null) { try { closeSync(fd); } catch {} }
+  }
 }

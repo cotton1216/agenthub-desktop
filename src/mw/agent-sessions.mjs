@@ -33,13 +33,14 @@ import {
   MAX_CODEX_FILE_BYTES,
   MAX_CODEX_MESSAGES,
   parseCodexSessionFile,
+  parseCodexSessionTail,
 } from '../codex-sessions.mjs';
 
 const PROVIDER = 'codex';
 const ENABLED_KEY = 'agent_sync:codex:enabled';
 const LAST_SYNC_KEY = 'agent_sync:codex:last_sync';
 const PARSER_VERSION_KEY = 'agent_sync:codex:parser_version';
-const PARSER_VERSION = '3';
+const PARSER_VERSION = '4';
 
 function threadGroupKey(file) {
   const uuid = codexThreadIdFromPath(file.path);
@@ -285,13 +286,13 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome } = {}) {
         pinUpdated: 0,
         skipped: 0,
         tooLarge: 0,
+        largeTail: 0,
         errors: [],
         syncedIds: [],
       };
       for (const rawGroupFiles of groups.values()) {
-        const groupFiles = rawGroupFiles.filter(f => f.size <= MAX_CODEX_FILE_BYTES);
-        result.tooLarge += rawGroupFiles.length - groupFiles.length;
-        if (!groupFiles.length) continue;
+        // 超限长会话不再直接丢弃：单文件超上限时读取尾部窗口解析最近消息，保持桌面长会话实时同步到手机
+        const groupFiles = rawGroupFiles;
         const key = threadGroupKey(groupFiles[0]);
         const keyUuid = key.startsWith('tid:') ? groupFiles.map(f => codexThreadIdFromPath(f.path)).find(Boolean) || '' : '';
         const signature = signatureOfFiles(groupFiles);
@@ -329,7 +330,11 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome } = {}) {
         let parseFailed = false;
         for (const f of groupFiles) {
           try {
-            parsedSegments.push({ file: f, parsed: parseCodexSessionFile(f.path, f) });
+            if (f.size > MAX_CODEX_FILE_BYTES) result.largeTail += 1;
+            parsedSegments.push({
+              file: f,
+              parsed: f.size > MAX_CODEX_FILE_BYTES ? parseCodexSessionTail(f.path, f) : parseCodexSessionFile(f.path, f),
+            });
           } catch (error) {
             parseFailed = true;
             if (result.errors.length < 5) result.errors.push({ file: basename(f.path), message: error.message });
