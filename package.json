@@ -19,9 +19,14 @@
     "dist": "npm run build && electron-builder --publish never",
     "dist:mac": "npm run build && electron-builder --mac --publish never",
     "dist:win": "npm run build && electron-builder --win --publish never",
-    "build:relay": "node scripts/build-mobile.mjs"
+    "build:relay": "node scripts/build-mobile.mjs",
+    "build:android": "node scripts/build-android.mjs",
+    "upload:cos": "node scripts/upload-cos.mjs"
   },
   "devDependencies": {
+    "@capacitor/android": "^7.6.11",
+    "@capacitor/cli": "^7.6.11",
+    "@capacitor/core": "^7.6.11",
     "electron": "44.7.0",
     "electron-builder": "^26.18.0",
     "esbuild": "0.28.2",

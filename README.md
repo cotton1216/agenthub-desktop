@@ -251,6 +251,22 @@ Agent Hub 可把一条发往企微内部群的消息绑定到已收录的 Codex 
 
 自建/运维公网中继与协议细节见 [移动端与公网中继接入方案](docs/架构/20261226-移动端与公网中继接入方案.md)。
 
+### Android 原生 App（Capacitor 壳 APK）
+
+手机端已提供 Android 原生 App（包名 `com.cotton1216.agenthub`），复用 `desktop/mobile/` H5 与同一套 WS 传输/鉴权协议：
+
+- **下载与安装**：GitHub Release（打 `android-v*` 标签后由 GitHub Actions 自动打包并发布 Release 资产）或公网直链（当前由服务器 `https://ah-relay.kfxh.work/dl/AgentHub-0.1.1-android.apk` 提供；腾讯云 COS 默认域名禁止公网分发 APK，若用 COS 需绑自定义域名）。本地构建与 CI 构建统一用项目内置开发证书签名，可直接覆盖安装。
+- **配对方式**：桌面端「手机接入」弹窗复制**完整配对链接**（公网链接形如 `https://ah-relay.kfxh.work/?pair=...&deviceId=...&hostWs=...`，局域网链接形如 `http://192.168.x.x:43821/?pair=...`），打开 App 粘贴即可连接；原生壳也支持局域网 `ws://` 直连（LAN 网关放行本地壳 `localhost` Origin，其余 Origin 校验不变）。
+
+本机构建与上传命令：
+
+```bash
+npm run build:android          # 自动选 JDK 17–21，cap sync 后打签名 release 包到 dist-android/
+npm run upload:cos -- --file dist-android/AgentHub-0.1.1-android.apk   # 需先 source workspace-sdd/config/cos.env（COS 仅作对象存储备份，默认域名不能直接下载 APK）
+```
+
+手动在 GitHub 触发：Actions → `Android APK Release` → `Run workflow`（或推送标签 `git push origin android-v<版本号>`）。若希望 CI 同时传 COS，在仓库 Settings → Secrets and variables → Actions 配置 `TENCENTCLOUD_SECRET_ID`、`TENCENTCLOUD_SECRET_KEY`（Secrets）及 `TENCENTCLOUD_COS_BUCKET`、`TENCENTCLOUD_COS_REGION`（Variables 或 Secrets）即可自动追加 COS 上传。
+
 ## 桌面界面结构
 
 - `desktop/mw/`：项目集工作台的前端源码，按职责拆分。`main.mjs` 只做启动与全局切换，`shell.mjs` 负责应用壳与导航，`menu-order.mjs` 负责一级菜单默认顺序与旧菜单迁移，`app-state.mjs`、`api.mjs`、`dialog.mjs`、`agents.mjs`、`chat.mjs`、`thread-dialog.mjs` 分别承载共享状态、接口调用、表单弹窗、AGENTS 编辑器、点对点会话和线程会话弹窗。

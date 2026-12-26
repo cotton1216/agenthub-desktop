@@ -22,6 +22,24 @@ export function listLanIpv4() {
 }
 
 /**
+ * WebSocket Origin 校验：浏览器直连要求 Origin 的 host 与请求 Host 一致（防跨站 WS 劫持）；
+ * 原生壳 WebView 页面运行在本地 localhost（Capacitor Android 默认 https://localhost，iOS 为 capacitor://localhost），
+ * 额外放行 localhost / capacitor 本地壳 Origin。所有连接仍须通过配对码或 mobileToken 鉴权。
+ */
+export function isAllowedLanWsOrigin(originHeader, requestHost) {
+  const origin = String(originHeader || '');
+  if (!origin || origin === 'null') return true;
+  try {
+    const u = new URL(origin);
+    if (u.host === requestHost) return true;
+    if (u.hostname === 'localhost' && (u.protocol === 'http:' || u.protocol === 'https:' || u.protocol === 'capacitor:')) return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * 桌面端局域网移动网关：监听局域网地址提供移动端网页 + WebSocket RPC。
  * 所有 WebSocket 会话必须先通过一次性配对码或 mobileToken 鉴权（由 hostBridge 统一处理）。
  */
@@ -82,11 +100,8 @@ export function createLanGateway({
   const detachUpgrade = attachWsUpgrade(server, {
     path: '/ws',
     verifyUpgrade(req) {
-      // 防跨站 WebSocket 劫持：带 Origin 时要求其 Host 与本机请求 Host 一致
-      const origin = req.headers.origin;
-      if (origin && origin !== 'null') {
-        try { if (new URL(origin).host !== req.headers.host) return 403; } catch { return 403; }
-      }
+      // 防跨站 WebSocket 劫持：浏览器要求 Origin host 与请求 Host 一致，仅额外放行原生壳本地 Origin
+      if (!isAllowedLanWsOrigin(req.headers.origin, req.headers.host)) return 403;
       return true;
     },
     onConnection(peer) {

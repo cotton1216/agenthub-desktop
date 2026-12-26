@@ -2,6 +2,7 @@
 
 | 日期 | 记录 | 状态 |
 | --- | --- | --- |
+| 2026-12-26 | [Android 原生壳 APK 打包与分发](./20261226-Android原生壳APK打包与分发.md) | 已完成：Capacitor 7 壳复用 H5 与 WS 协议，dev 证书统一签名可覆盖安装，`build:android` 自动选 JDK 21，GitHub Actions `android-v*` 自动发 Release；查明 COS 默认域名禁分发 APK（`DownloadForbidden`），改由 `ah-relay.kfxh.work/dl/` 托管公网直链并实测 SHA-256 一致；LAN 放行本地壳 Origin |
 | 2026-12-26 | [Codex 多段同步覆盖与标题错乱修复](./20261226-Codex多段同步覆盖与标题错乱修复.md) | 已修复：同线程多段 rollout 合并去重+全段签名跳过，定向同步自动扩展同线程段，标题按线程 ID 读 name/title 并过滤样板提示词 |
 | 2026-12-26 | [移动端接入与公网中继（M1+M2）](./20261226-移动端与公网中继接入.md) | 已完成并部署 `ah-relay.kfxh.work`（同一 Wi-Fi 直连 + 公网中继双二维码、纯 Node WS、白名单与令牌哈希安全模型、手机端会话/通知/图片/Markdown 页；单测与全量烟测通过，公网健康检查与 WSS 验证通过） |
 | 2026-12-26 | [企业微信会话消息通道](./20261226-企微会话消息通道.md) | 已实现并完成离线测试；真实群联调待凭据 |

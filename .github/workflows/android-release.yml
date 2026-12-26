@@ -1,0 +1,125 @@
+name: Android APK Release
+
+on:
+  push:
+    tags:
+      - 'android-v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '覆盖 APK versionName（留空使用 package.json version）'
+        required: false
+        default: ''
+      publish_release:
+        description: '打包后发布到 GitHub Release'
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      tag: ${{ steps.ver.outputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;34.0.0" "build-tools;35.0.0"
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Resolve version and release tag
+        id: ver
+        shell: bash
+        run: |
+          PKG_VER=$(node -p "require('./package.json').version")
+          VER="${{ inputs.version }}"
+          VER="${VER:-$PKG_VER}"
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="android-v${VER}"
+          fi
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Built version=$VER tag=$TAG"
+
+      - name: Build signed Android release APK
+        run: node scripts/build-android.mjs
+        env:
+          AGENTHUB_ANDROID_VERSION: ${{ steps.ver.outputs.version }}
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: agenthub-android-apk
+          path: dist-android/*.apk
+          if-no-files-found: error
+
+      - name: Upload APK to Tencent COS (optional when secrets configured)
+        if: ${{ secrets.TENCENTCLOUD_SECRET_ID != '' && secrets.TENCENTCLOUD_SECRET_KEY != '' && (github.event_name == 'push' || inputs.publish_release) }}
+        env:
+          TENCENTCLOUD_SECRET_ID: ${{ secrets.TENCENTCLOUD_SECRET_ID }}
+          TENCENTCLOUD_SECRET_KEY: ${{ secrets.TENCENTCLOUD_SECRET_KEY }}
+          TENCENTCLOUD_COS_BUCKET: ${{ vars.TENCENTCLOUD_COS_BUCKET || secrets.TENCENTCLOUD_COS_BUCKET }}
+          TENCENTCLOUD_COS_REGION: ${{ vars.TENCENTCLOUD_COS_REGION || secrets.TENCENTCLOUD_COS_REGION }}
+        shell: bash
+        run: |
+          TAG="${{ steps.ver.outputs.tag }}"
+          VER="${{ steps.ver.outputs.version }}"
+          if [ -z "$TENCENTCLOUD_COS_BUCKET" ] || [ -z "$TENCENTCLOUD_COS_REGION" ]; then
+            echo "已配置 COS 密钥但缺少 TENCENTCLOUD_COS_BUCKET / TENCENTCLOUD_COS_REGION，跳过 COS 上传"
+            exit 0
+          fi
+          for f in dist-android/*.apk; do
+            node scripts/upload-cos.mjs --file "$f" --key "apphub/agenthub-desktop/android/${VER}/$(basename "$f")"
+          done
+
+  release:
+    if: ${{ github.event_name == 'push' || inputs.publish_release }}
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: agenthub-android-apk
+          path: dist-android
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+          VER: ${{ needs.build.outputs.version }}
+        shell: bash
+        run: |
+          ls -lh dist-android/*.apk
+          NOTES="AgentHub 手机端 Android APK（versionName=${VER}）。安装后打开 App，粘贴电脑端「手机接入」弹窗中的完整配对链接即可连接（支持公网中继与同一 Wi-Fi 局域网）。"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist-android/*.apk --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" dist-android/*.apk --repo "$GITHUB_REPOSITORY" --title "AgentHub Android ${VER}" --notes "$NOTES"
+          fi

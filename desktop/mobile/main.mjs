@@ -1,6 +1,6 @@
 import { renderMarkdownMessage } from '../components/markdown-preview.mjs';
 import { extractImagePaths } from '../mw/components/session-image-paths.mjs';
-import { MobileTransport, httpToWsBase, defaultRelayWsFromLocation } from './transport.mjs';
+import { MobileTransport, httpToWsBase, defaultRelayWsFromLocation, isNativeShell } from './transport.mjs';
 
 const STORAGE_KEY = 'ah.mobile.session.v1';
 const TYPE_LABELS = { codex: 'Codex', doubao: '豆包', workbuddy: 'WorkBuddy' };
@@ -137,8 +137,9 @@ function parsePairFromText(input) {
       };
     }
   } catch {}
-  // 纯配对码：从当前页面 origin 推导通道
+  // 纯配对码：从当前页面 origin 推导通道（原生壳 origin 为 localhost 且公网配对还需 deviceId，故只接受完整链接）
   if (/^[A-Za-z0-9_-]{24,80}$/.test(text)) {
+    if (isNativeShell()) return null;
     const httpsPage = location.protocol === 'https:';
     return {
       pair: text,
@@ -377,7 +378,7 @@ function renderAuthScreen(errorMsg = '') {
           id: 'mPairInput',
           class: 'm-input',
           type: 'text',
-          placeholder: '粘贴配对链接或配对码',
+          placeholder: isNativeShell() ? '粘贴完整配对链接（https://… 或 http://…）' : '粘贴配对链接或配对码',
           value: bootPairInput,
           autocapitalize: 'off',
           autocomplete: 'off',
@@ -391,7 +392,9 @@ function renderAuthScreen(errorMsg = '') {
             bootPairInput = input;
             const cfg = parsePairFromText(input);
             if (!cfg) {
-              state.pairingUrlError = '请输入有效的配对链接或配对码';
+              state.pairingUrlError = isNativeShell()
+                ? '原生 App 内请粘贴完整配对链接（电脑端「手机接入」弹窗可一键复制公网或局域网链接）'
+                : '请输入有效的配对链接或配对码';
               renderAuthScreen(state.pairingUrlError);
               return;
             }
@@ -406,7 +409,12 @@ function renderAuthScreen(errorMsg = '') {
             });
           },
         }),
-        el('p', { class: 'm-hint', text: '提示：用手机系统相机直接扫桌面端二维码即可自动打开并配对。' }),
+        el('p', {
+          class: 'm-hint',
+          text: isNativeShell()
+            ? '提示：推荐粘贴公网配对链接（可在不同 Wi-Fi / 4G / 5G 下连接）；与电脑同一局域网时也可粘贴局域网链接。'
+            : '提示：用手机系统相机直接扫桌面端二维码即可自动打开并配对。',
+        }),
       ]),
     ]),
   );

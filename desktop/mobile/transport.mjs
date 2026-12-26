@@ -17,7 +17,17 @@ export function httpToWsBase(httpUrl) {
   }
 }
 
+export const DEFAULT_PUBLIC_RELAY_WS = 'wss://ah-relay.kfxh.work/ws/mobile';
+
+export function isNativeShell() {
+  return Boolean(globalThis.Capacitor?.isNativePlatform?.()) || globalThis.__AGENTHUB_NATIVE_SHELL__ === true;
+}
+
 export function defaultRelayWsFromLocation(loc = globalThis.location) {
+  // Capacitor 原生壳的 location 是 https://localhost（iOS 为 capacitor://localhost），不能据此推导中继域名
+  if (isNativeShell() && (!loc?.host || loc.hostname === 'localhost' || loc.hostname === '127.0.0.1')) {
+    return DEFAULT_PUBLIC_RELAY_WS;
+  }
   const proto = loc.protocol === 'https:' ? 'wss:' : 'ws:';
   return `${proto}//${loc.host}/ws/mobile`;
 }

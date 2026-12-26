@@ -1,0 +1,10 @@
+{
+  "appId": "com.cotton1216.agenthub",
+  "appName": "AgentHub",
+  "webDir": "desktop/generated/mobile-app",
+  "bundledWebRuntime": false,
+  "server": {
+    "androidScheme": "https",
+    "cleartext": true
+  }
+}
