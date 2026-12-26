@@ -185,7 +185,7 @@ object MarkdownParser {
     }
 
 
-    private val progressBarRegex = Regex("^\\[?\\s*([█▓]{2,})\\s*([░▒]{1,})\\s*\\]?(?:\\s*([0-9]{1,3})%)?$")
+    private val progressBarRegex = Regex("^`?\\[?\\s*([█▓]{2,})\\s*([░▒]{1,})\\s*\\]?`?(?:\\s*([0-9]{1,3})%)?$")
 
     private fun isTableSeparator(line: String): Boolean {
         if (!line.contains('-')) return false

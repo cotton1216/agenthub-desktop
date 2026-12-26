@@ -8,8 +8,8 @@ data class AutomationInfo(
 
 object AutomationParser {
     private val codeFenceRegex = Regex("```[\\s\\S]*?```")
-    private val instructionBlock = Regex("(?m)^<external_automation_run>\\s*\\n?([\\s\\S]*?)^</external_automation_run>[ \\t]*$")
-    private val heartbeatTag = Regex("(?m)^<heartbeat>\\s*\\n?([\\s\\S]*?)^</heartbeat>[ \\t]*$")
+    private val instructionBlock = Regex("<external_automation_run>([\\s\\S]*?)</external_automation_run>")
+    private val heartbeatTag = Regex("<heartbeat>([\\s\\S]*?)</heartbeat>")
     private val decisionTag = Regex("<decision>\\s*([\\s\\S]*?)\\s*</decision>")
     private val messageTag = Regex("<message>([\\s\\S]*?)</message>")
     private val instructionsTag = Regex("<instructions>([\\s\\S]*?)</instructions>")

@@ -42,6 +42,14 @@ object MessageCardBuilder {
             return buildProgressCard(ctx, msg, container)
         }
 
+        // 定时自动化统筹指令（<external_automation_run>）：收纳为浅底紧凑折叠卡，默认仅显示 2 行摘要，点击展开全文
+        if (msg.isUser && msg.body.contains("<external_automation_run>")) {
+            val autoInfo = AutomationParser.parse(msg.body)
+            if (autoInfo != null && autoInfo.isInstruction) {
+                return buildAutomationInstructionCard(ctx, msg, autoInfo)
+            }
+        }
+
         val isUser = msg.isUser
         val bubbleBg = if (isUser) ctx.colorRes(R.color.ah_user_bubble) else ctx.colorRes(R.color.ah_surface)
         val bubbleStroke = if (isUser) null else ctx.colorRes(R.color.ah_line)
@@ -518,6 +526,56 @@ object MessageCardBuilder {
             marginStart = ctx.dp(10)
         })
         return wrap
+    }
+
+
+    private fun buildAutomationInstructionCard(ctx: android.content.Context, msg: MessageItem, info: AutomationInfo): View {
+        val outer = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        val card = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(ctx.dp(10), ctx.dp(8), ctx.dp(10), ctx.dp(8))
+            background = roundBg(ctx.colorRes(R.color.ah_surface_2), ctx.dp(12).toFloat(), ctx.colorRes(R.color.ah_line), ctx.dp(1))
+        }
+        val head = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val purple = Color.parseColor("#8B5CF6")
+        head.addView(ctx.makePill("定时统筹指令", ctx.withAlpha(purple, 36), purple))
+        val timeTv = TextView(ctx).apply {
+            text = if (msg.at > 0) timeFmt.format(Date(msg.at)) else ""
+            textSize = 11f
+            setTextColor(ctx.colorRes(R.color.ah_muted))
+        }
+        head.addView(timeTv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginStart = ctx.dp(8); gravity = Gravity.CENTER_VERTICAL
+        })
+        val toggleTv = TextView(ctx).apply {
+            text = "展开"
+            textSize = 11.5f
+            setTextColor(ctx.colorRes(R.color.ah_accent))
+        }
+        head.addView(toggleTv)
+        card.addView(head)
+
+        val bodyTv = TextView(ctx).apply {
+            text = info.body
+            textSize = 12.5f
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setLineSpacing(0f, 1.2f)
+            setTextColor(ctx.colorRes(R.color.ah_text))
+        }
+        card.addView(bodyTv, vmatchWrap(top = ctx.dp(6)))
+
+        var expanded = false
+        card.setOnClickListener {
+            expanded = !expanded
+            bodyTv.maxLines = if (expanded) 1000 else 2
+            bodyTv.ellipsize = if (expanded) null else android.text.TextUtils.TruncateAt.END
+            toggleTv.text = if (expanded) "收起" else "展开"
+        }
+        outer.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            setMargins(ctx.dp(4), ctx.dp(4), ctx.dp(36), ctx.dp(4))
+        })
+        return outer
     }
 
 }

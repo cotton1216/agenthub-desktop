@@ -122,4 +122,43 @@ fun main() = println("hi")
         assertTrue(ul!!.ordered)
         assertEquals(listOf("第一项", "第二项"), ul.items)
     }
+
+    @Test
+    fun backtickedProgressBarAndRealCodexProgressReply() {
+        val md = """
+## ADP 整体进度：84%（31/37）
+
+`█████████████████░░░` 84%
+
+| 状态 | 数量 |
+|---|---:|
+| ✅ 已完成 | 31 |
+| ⏸️ 暂缓 | 4 |
+
+### 最近完成
+
+- ✅ 共享测试环境恢复
+
+| 任务 | 当前状态 |
+|---|---|
+| 智能工作台对外开放 | 等待星桥模型联验 |
+        """.trimIndent()
+        val blocks = MarkdownParser.parse(md)
+        val bar = blocks.filterIsInstance<MdBlock.ProgressBar>().firstOrNull()
+        assertNotNull("反引号包裹的进度条也应识别", bar)
+        assertEquals(84, bar!!.percent)
+        assertEquals(2, blocks.filterIsInstance<MdBlock.Table>().size)
+    }
+
+    @Test
+    fun externalAutomationInlineOpenTag() {
+        val raw = "<external_automation_run><heartbeat>\n  <automation_id>ca45</automation_id>\n  <instructions>每5分钟统筹 ADP\n第二行指令</instructions>\n</heartbeat>\n</external_automation_run>"
+        val info = AutomationParser.parse(raw)
+        assertNotNull(info)
+        assertTrue(info!!.isInstruction)
+        assertEquals("每5分钟统筹 ADP\n第二行指令", info.body)
+        val blocks = MarkdownParser.parse(raw)
+        assertEquals(1, blocks.size)
+        assertTrue(blocks[0] is MdBlock.Automation)
+    }
 }
