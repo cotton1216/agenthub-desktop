@@ -235,8 +235,16 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
             headerView.setPadding(dp(8), dp(8) + bars.top, dp(10), dp(8))
-            // 系统 adjustResize 已负责把窗口底部抬到键盘上方，此处仅在键盘收起时避让系统导航条，严禁叠加 ime.bottom
+            // adjustNothing 下窗口不缩放，直接用 translationY 将整条输入栏平移到键盘正上方（不改变布局高度，杜绝 LinearLayout 测量挤压）
             composerWrap.setPadding(0, 0, 0, if (ime.bottom > 0) 0 else bars.bottom)
+            composerWrap.translationY = -ime.bottom.toFloat()
+            scrollView.clipToPadding = false
+            val composerH = maxOf(composerWrap.height, dp(72))
+            val bottomPad = if (ime.bottom > 0) ime.bottom + composerH + dp(8) else 0
+            scrollView.setPadding(0, 0, 0, bottomPad)
+            if (ime.bottom > 0) {
+                scrollView.post { scrollView.fullScroll(View.FOCUS_DOWN) }
+            }
             insets
         }
         ViewCompat.requestApplyInsets(root)
@@ -437,7 +445,9 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
                 }
             }
 
-            val running = list.any { it.isRunningProgress } || sending
+            // 按真实发生时间 at 升序排列（增量补录的历史消息 seq 较大但 at 较早，不能按 seq 直接排）
+            val sortedList = list.sortedBy { if (it.at > 0) it.at else Long.MAX_VALUE }
+            val running = sortedList.any { it.isRunningProgress } || sending
             stateBarTv.text = when {
                 uploading -> stateBarTv.text
                 sending -> "消息发送中，回复实时同步…"
@@ -457,7 +467,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
                     setPadding(0, dp(50), 0, 0)
                 })
             } else {
-                for (m in list) {
+                for (m in sortedList) {
                     messagesCol.addView(MessageCardBuilder.build(this, sessionId, m) {})
                 }
             }
