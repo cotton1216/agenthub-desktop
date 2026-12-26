@@ -9,6 +9,7 @@ import {
   defaultCodexSessionsDir,
   listCodexSessionFiles,
   loadCodexThreadPins,
+  loadCodexThreadTitleIndex,
   loadCodexThreadTitles,
   parseCodexSessionFile,
   redactSecrets,
@@ -165,5 +166,61 @@ test('解析 Codex 图片附件：input_image 保留为 meta.images（魔数校�
     assert.equal(parsed.messages[1].meta.images.length, 1, '纯图片消息也保留入库');
   } finally {
     rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('标题索引：threads.name 优先、空 name 回退 threads.title（忽略样板标题再回退目录标题），byId 与 byPath 同步可用', () => {
+  const home = mkdtempSync(join(tmpdir(), 'codex-title-index-'));
+  try {
+    mkdirSync(join(home, 'sqlite'), { recursive: true });
+    const state = new DatabaseSync(join(home, 'state_5.sqlite'));
+    state.exec('CREATE TABLE threads(id TEXT,rollout_path TEXT,name TEXT,title TEXT)');
+    const insert = state.prepare('INSERT INTO threads VALUES (?,?,?,?)');
+    insert.run('t-a', '/tmp/seg-a.jsonl', '  自定义线程名  ', '自动标题A');
+    insert.run('t-b', '/tmp/seg-b-new.jsonl', '', 'threads 自带的标题B');
+    insert.run('t-c', '/tmp/seg-c.jsonl', '', '# AGENTS.md instructions for /tmp');
+    insert.run('t-d', '/tmp/seg-d.jsonl', '', '<environment_context>cwd</environment_context>');
+    state.close();
+    const catalog = new DatabaseSync(join(home, 'sqlite', 'codex.db'));
+    catalog.exec('CREATE TABLE local_thread_catalog(thread_id TEXT,display_title TEXT)');
+    catalog.prepare('INSERT INTO local_thread_catalog VALUES (?,?)').run('t-c', '目录展示标题C');
+    catalog.close();
+
+    const index = loadCodexThreadTitleIndex(home);
+    assert.equal(index.byId.get('t-a'), '自定义线程名');
+    assert.equal(index.byId.get('t-b'), 'threads 自带的标题B');
+    assert.equal(index.byPath.get(resolve('/tmp/seg-b-new.jsonl')), 'threads 自带的标题B');
+    assert.equal(index.byId.get('t-c'), '目录展示标题C');
+    assert.equal(index.byId.has('t-d'), false, '纯样板标题不回退成会话标题');
+    assert.equal(loadCodexThreadTitles(home).get(resolve('/tmp/seg-b-new.jsonl')), 'threads 自带的标题B');
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('会话首问回退标题跳过 AGENTS.md / environment_context / 心跳等样板消息', () => {
+  const root = mkdtempSync(join(tmpdir(), 'codex-noise-title-'));
+  try {
+    const file = join(root, 'rollout-noise.jsonl');
+    const msg = (ts, id, role, text) => JSON.stringify({ timestamp: ts, type: 'response_item', payload: { type: 'message', id, role, content: [{ type: 'input_text', text }] } });
+    writeFileSync(file, [
+      JSON.stringify({ timestamp: '2026-12-26T00:00:00Z', type: 'session_meta', payload: { id: 'noise-1', timestamp: '2026-12-26T00:00:00Z' } }),
+      msg('2026-12-26T00:00:01Z', 'm1', 'user', '# AGENTS.md instructions for /tmp/demo\n<INSTRUCTIONS>rules</INSTRUCTIONS>'),
+      msg('2026-12-26T00:00:02Z', 'm2', 'user', '<environment_context><cwd>/tmp/demo</cwd></environment_context>'),
+      msg('2026-12-26T00:00:03Z', 'm3', 'user', '<external_automation_run><heartbeat/></external_automation_run>'),
+      msg('2026-12-26T00:00:04Z', 'm4', 'user', 'Runtime-owned execution context: turn-1'),
+      msg('2026-12-26T00:00:05Z', 'm5', 'user', '请帮我真正排查这个问题'),
+    ].join('\n') + '\n');
+    assert.equal(parseCodexSessionFile(file).title, '请帮我真正排查这个问题');
+
+    const onlyNoise = join(root, 'rollout-only-noise.jsonl');
+    writeFileSync(onlyNoise, [
+      JSON.stringify({ timestamp: '2026-12-26T00:00:00Z', type: 'session_meta', payload: { id: 'noise-2' } }),
+      msg('2026-12-26T00:00:01Z', 'n1', 'user', '<turn_aborted>user interrupted</turn_aborted>'),
+      msg('2026-12-26T00:00:02Z', 'n2', 'assistant', '已开始处理'),
+    ].join('\n') + '\n');
+    assert.equal(parseCodexSessionFile(onlyNoise).title, '已开始处理');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

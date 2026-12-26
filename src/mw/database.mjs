@@ -76,7 +76,7 @@ export function openDatabase(filename) {
       source_mtime INTEGER NOT NULL,source_size INTEGER NOT NULL,started_at INTEGER,updated_at INTEGER,
       message_count INTEGER NOT NULL DEFAULT 0,synced_at INTEGER NOT NULL,
       pinned INTEGER NOT NULL DEFAULT 0,pin_manual INTEGER NOT NULL DEFAULT 0,source_pinned INTEGER NOT NULL DEFAULT 0,
-      last_read_seq INTEGER NOT NULL DEFAULT 0,
+      last_read_seq INTEGER NOT NULL DEFAULT 0,source_signature TEXT NOT NULL DEFAULT '',
       UNIQUE(provider,external_id)
     );
     CREATE TABLE IF NOT EXISTS mw_notice(
@@ -184,6 +184,9 @@ function migrate(db) {
     db.exec('ALTER TABLE mw_agent_session ADD COLUMN last_read_seq INTEGER NOT NULL DEFAULT 0');
     // 升级前的历史会话以当前最大 seq 为已读基线，避免升级后历史消息全部变成未读角标
     db.exec('UPDATE mw_agent_session SET last_read_seq=(SELECT COALESCE(MAX(seq),0) FROM mw_agent_message m WHERE m.session=mw_agent_session.id)');
+  }
+  if (!agentSessionColumns.some(column => column.name === 'source_signature')) {
+    db.exec("ALTER TABLE mw_agent_session ADD COLUMN source_signature TEXT NOT NULL DEFAULT ''");
   }
   const agentMessageColumns = db.prepare('PRAGMA table_info(mw_agent_message)').all();
   if (!agentMessageColumns.some(column => column.name === 'kind')) {

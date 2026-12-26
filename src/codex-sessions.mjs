@@ -64,59 +64,89 @@ export function loadCodexThreadPins(codexHome = defaultCodexHome()) {
   return pins;
 }
 
-export function loadCodexThreadTitles(codexHome = defaultCodexHome()) {
-  const titles = new Map();
-  if (!codexHome) return titles;
+const NOISE_TEXT_PREFIXES = [
+  '# agents.md instructions',
+  '<environment_context',
+  '<external_automation_run',
+  '<heartbeat',
+  '<turn_aborted',
+  'runtime-owned execution context',
+];
+
+export function isCodexNoiseText(text) {
+  if (typeof text !== 'string' || !text.trim()) return true;
+  const head = text.trimStart().toLowerCase();
+  return NOISE_TEXT_PREFIXES.some(prefix => head.startsWith(prefix));
+}
+
+function cleanHumanTitle(raw) {
+  const text = cleanTitle(raw);
+  return text && !isCodexNoiseText(text) ? text : '';
+}
+
+export function loadCodexThreadTitleIndex(codexHome = defaultCodexHome()) {
+  const byPath = new Map();
+  const byId = new Map();
+  if (!codexHome) return { byPath, byId };
   const stateFile = codexStateFile(codexHome);
-  if (!stateFile) return titles;
-  const missingNames = [];
+  if (!stateFile) return { byPath, byId };
+  const entries = [];
   try {
     const db = new DatabaseSync(stateFile, { readOnly: true });
     try {
       db.exec('PRAGMA busy_timeout=1500');
       const columns = new Set(db.prepare('PRAGMA table_info(threads)').all().map(column => column.name));
-      if (!columns.has('rollout_path')) return titles;
       const selectName = columns.has('name') ? 'name' : "'' AS name";
-      const rows = db.prepare(`SELECT id,rollout_path,${selectName} FROM threads`).all();
+      const selectTitle = columns.has('title') ? 'title' : "'' AS title";
+      const rows = db.prepare(`SELECT id,rollout_path,${selectName},${selectTitle} FROM threads`).all();
       for (const row of rows) {
-        if (typeof row.rollout_path !== 'string' || !row.rollout_path) continue;
-        const path = resolve(isAbsolute(row.rollout_path) ? row.rollout_path : join(codexHome, row.rollout_path));
-        const name = cleanTitle(row.name);
-        if (name) {
-          titles.set(path, name);
-        } else if (typeof row.id === 'string' && row.id) {
-          missingNames.push({ path, id: row.id });
-        }
+        const id = typeof row.id === 'string' && row.id ? row.id : '';
+        const path = typeof row.rollout_path === 'string' && row.rollout_path
+          ? resolve(isAbsolute(row.rollout_path) ? row.rollout_path : join(codexHome, row.rollout_path))
+          : '';
+        entries.push({ id, path, name: cleanHumanTitle(row.name), rawTitle: cleanHumanTitle(row.title) });
       }
     } finally {
       db.close();
     }
   } catch {
-    return titles;
+    return { byPath, byId };
   }
-  if (!missingNames.length) return titles;
+  const catalogById = new Map();
   const catalogFile = join(codexHome, 'sqlite', 'codex.db');
-  if (!existsSync(catalogFile)) return titles;
-  try {
-    const db = new DatabaseSync(catalogFile, { readOnly: true });
+  if (existsSync(catalogFile)) {
     try {
-      db.exec('PRAGMA busy_timeout=1500');
-      const columns = new Set(db.prepare('PRAGMA table_info(local_thread_catalog)').all().map(column => column.name));
-      if (!columns.has('thread_id') || !columns.has('display_title')) return titles;
-      const rows = db.prepare('SELECT thread_id,display_title FROM local_thread_catalog').all();
-      const byId = new Map();
-      for (const row of rows) {
-        const title = cleanTitle(row.display_title);
-        if (typeof row.thread_id === 'string' && title) byId.set(row.thread_id, title);
+      const db = new DatabaseSync(catalogFile, { readOnly: true });
+      try {
+        db.exec('PRAGMA busy_timeout=1500');
+        const columns = new Set(db.prepare('PRAGMA table_info(local_thread_catalog)').all().map(column => column.name));
+        if (columns.has('thread_id') && columns.has('display_title')) {
+          for (const row of db.prepare('SELECT thread_id,display_title FROM local_thread_catalog').all()) {
+            const title = cleanHumanTitle(row.display_title);
+            if (typeof row.thread_id === 'string' && row.thread_id && title) catalogById.set(row.thread_id, title);
+          }
+        }
+      } finally {
+        db.close();
       }
-      for (const item of missingNames) {
-        if (!titles.has(item.path) && byId.has(item.id)) titles.set(item.path, byId.get(item.id));
-      }
-    } finally {
-      db.close();
-    }
-  } catch {}
-  return titles;
+    } catch {}
+  }
+  for (const item of entries) {
+    const title = item.name || item.rawTitle || (item.id ? catalogById.get(item.id) || '' : '');
+    if (item.id && title) byId.set(item.id, title);
+    if (item.path && title) byPath.set(item.path, title);
+  }
+  return { byPath, byId };
+}
+
+export function loadCodexThreadTitles(codexHome = defaultCodexHome()) {
+  return loadCodexThreadTitleIndex(codexHome).byPath;
+}
+
+export function codexThreadIdFromPath(filePath) {
+  const name = basename(String(filePath || ''));
+  const match = name.match(/^rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:_[^_]+)?\.jsonl$/i);
+  return match ? match[1] : '';
 }
 
 export function redactSecrets(input) {
@@ -212,8 +242,10 @@ function messageImages(payload) {
   return images;
 }
 
-function titleFrom(messages, fallback) {
-  const first = messages.find(message => message.role === 'user') ?? messages[0];
+export function codexTitleFromMessages(messages, fallback) {
+  const list = Array.isArray(messages) ? messages : [];
+  const first = list.find(message => message.role === 'user' && !isCodexNoiseText(message.text))
+    ?? list.find(message => message.text && !isCodexNoiseText(message.text));
   const flat = first?.text?.replace(/\s+/g, ' ').trim();
   if (!flat) return fallback;
   return flat.length > 80 ? flat.slice(0, 80) + '…' : flat;
@@ -265,7 +297,7 @@ export function parseCodexSessionFile(file, { size, mtime } = {}) {
   }
   const metaAt = parseTime(meta.timestamp);
   const externalId = String(meta.id || meta.session_id || basename(file, '.jsonl'));
-  const title = titleFrom(messages, basename(file, '.jsonl'));
+  const title = codexTitleFromMessages(messages, basename(file, '.jsonl'));
   const startedAt = metaAt ?? firstMessageAt ?? fileMtime;
   const updatedAt = latestAt ?? fileMtime;
   const kept = messages.length > MAX_CODEX_MESSAGES ? messages.slice(-MAX_CODEX_MESSAGES) : messages;

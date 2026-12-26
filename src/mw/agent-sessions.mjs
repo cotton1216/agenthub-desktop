@@ -21,14 +21,17 @@ function localRemainder(existingLocal, incoming) {
   return kept;
 }
 import {
+  codexThreadIdFromPath,
+  codexTitleFromMessages,
   defaultCodexHome,
   defaultCodexSessionsDir,
   listCodexSessionFiles,
   listSpecificCodexFiles,
   loadCodexThreadPins,
-  loadCodexThreadTitles,
+  loadCodexThreadTitleIndex,
   MAX_CODEX_FILES,
   MAX_CODEX_FILE_BYTES,
+  MAX_CODEX_MESSAGES,
   parseCodexSessionFile,
 } from '../codex-sessions.mjs';
 
@@ -36,7 +39,68 @@ const PROVIDER = 'codex';
 const ENABLED_KEY = 'agent_sync:codex:enabled';
 const LAST_SYNC_KEY = 'agent_sync:codex:last_sync';
 const PARSER_VERSION_KEY = 'agent_sync:codex:parser_version';
-const PARSER_VERSION = '2';
+const PARSER_VERSION = '3';
+
+function threadGroupKey(file) {
+  const uuid = codexThreadIdFromPath(file.path);
+  return uuid ? `tid:${uuid.toLowerCase()}` : `file:${resolve(file.path)}`;
+}
+
+function segmentOrder(left, right) {
+  const la = left.parsed.startedAt ?? left.file.mtime ?? 0;
+  const ra = right.parsed.startedAt ?? right.file.mtime ?? 0;
+  return la - ra || (left.file.mtime - right.file.mtime) || left.file.path.localeCompare(right.file.path);
+}
+
+function mergeSegmentParses(segments) {
+  const ordered = [...segments].sort(segmentOrder);
+  const latestFile = ordered.reduce((best, item) => (
+    (item.file.mtime > best.mtime || (item.file.mtime === best.mtime && item.file.path > best.path)) ? item.file : best
+  ), ordered[0].file);
+  const seen = new Set();
+  const merged = [];
+  for (const item of ordered) {
+    for (const message of item.parsed.messages) {
+      const key = message.externalId
+        ? `id:${message.externalId}`
+        : `msg:${message.role}\u0000${message.at ?? ''}\u0000${message.text}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(message);
+    }
+  }
+  merged.sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
+  const pickLast = key => {
+    for (let i = ordered.length - 1; i >= 0; i -= 1) {
+      const value = ordered[i].parsed[key];
+      if (value !== null && value !== undefined && value !== '') return value;
+    }
+    return null;
+  };
+  const startedValues = ordered.map(item => item.parsed.startedAt).filter(v => typeof v === 'number');
+  const updatedValues = ordered.map(item => item.parsed.updatedAt).filter(v => typeof v === 'number');
+  const startedAt = startedValues.length ? Math.min(...startedValues) : latestFile.mtime;
+  const updatedAt = updatedValues.length ? Math.max(...updatedValues) : latestFile.mtime;
+  const messages = merged.length > MAX_CODEX_MESSAGES ? merged.slice(-MAX_CODEX_MESSAGES) : merged;
+  return {
+    externalId: ordered.map(item => item.parsed.externalId).filter(Boolean).at(-1) || '',
+    title: codexTitleFromMessages(merged, basename(latestFile.path, '.jsonl')),
+    cwd: pickLast('cwd'),
+    modelProvider: pickLast('modelProvider'),
+    originator: pickLast('originator'),
+    cliVersion: pickLast('cliVersion'),
+    startedAt,
+    updatedAt,
+    messages,
+  };
+}
+
+function signatureOfFiles(files) {
+  return [...files]
+    .sort((a, b) => a.path.localeCompare(b.path))
+    .map(f => `${resolve(f.path)}:${f.mtime}:${f.size}`)
+    .join('|');
+}
 const SESSION_COLUMNS = 'id,agent_type,provider,external_id,title,cwd,model_provider,originator,cli_version,started_at,updated_at,message_count,synced_at,pinned,pin_manual,source_pinned,last_read_seq';
 const UNREAD_SUBQUERY = '(SELECT COUNT(*) FROM mw_agent_message m WHERE m.session=mw_agent_session.id AND m.role=\'assistant\' AND m.seq>mw_agent_session.last_read_seq)';
 
@@ -174,7 +238,33 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome } = {}) {
       const listing = targeted
         ? (() => { const files = listSpecificCodexFiles(directory(), paths); return { total: files.length, files, truncated: false }; })()
         : listCodexSessionFiles(directory(), { limit: MAX_CODEX_FILES });
-      const codexTitles = loadCodexThreadTitles(homeDir());
+      // 同一 Codex 线程在压缩/跨天续接时会拆成多个 rollout 文件：必须把同线程所有段合并后整体写回，避免旧段覆盖新段
+      const pool = listCodexSessionFiles(directory(), { limit: MAX_CODEX_FILES * 4 }).files;
+      const primaryPaths = new Set(listing.files.map(f => resolve(f.path)));
+      const targetUuids = new Set();
+      if (targeted) {
+        for (const raw of paths) {
+          const uuid = codexThreadIdFromPath(typeof raw === 'string' ? raw : '');
+          if (uuid) targetUuids.add(uuid.toLowerCase());
+        }
+      }
+      const selectedFilesMap = new Map();
+      for (const file of pool) {
+        const full = resolve(file.path);
+        const uuid = codexThreadIdFromPath(full).toLowerCase();
+        const inTarget = targeted
+          ? (primaryPaths.has(full) || (uuid && targetUuids.has(uuid)))
+          : primaryPaths.has(full);
+        if (inTarget) selectedFilesMap.set(full, file);
+      }
+      for (const file of listing.files) selectedFilesMap.set(resolve(file.path), file);
+      const groups = new Map();
+      for (const file of selectedFilesMap.values()) {
+        const key = threadGroupKey(file);
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(file);
+      }
+      const titleIndex = loadCodexThreadTitleIndex(homeDir());
       const codexPins = loadCodexThreadPins(homeDir());
       const now = Date.now();
       const applyPinToRow = (row, externalId) => {
@@ -188,7 +278,7 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome } = {}) {
       const parserStale = setting(PARSER_VERSION_KEY) !== PARSER_VERSION;
       const result = {
         totalFiles: listing.total,
-        handledFiles: listing.files.length,
+        handledFiles: targeted ? selectedFilesMap.size : listing.files.length,
         truncated: listing.truncated,
         synced: 0,
         renamed: 0,
@@ -198,13 +288,30 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome } = {}) {
         errors: [],
         syncedIds: [],
       };
-      for (const file of listing.files) {
-        const existing = one(
-          'SELECT id,external_id,title,source_mtime,source_size,pinned,pin_manual,source_pinned FROM mw_agent_session WHERE provider=? AND source_path=?',
-          PROVIDER, file.path,
-        );
-        const codexTitle = codexTitles.get(resolve(file.path));
-        if (existing && !parserStale && existing.source_mtime === file.mtime && existing.source_size === file.size) {
+      for (const rawGroupFiles of groups.values()) {
+        const groupFiles = rawGroupFiles.filter(f => f.size <= MAX_CODEX_FILE_BYTES);
+        result.tooLarge += rawGroupFiles.length - groupFiles.length;
+        if (!groupFiles.length) continue;
+        const key = threadGroupKey(groupFiles[0]);
+        const keyUuid = key.startsWith('tid:') ? groupFiles.map(f => codexThreadIdFromPath(f.path)).find(Boolean) || '' : '';
+        const signature = signatureOfFiles(groupFiles);
+        const latestMtime = Math.max(...groupFiles.map(f => f.mtime));
+        const totalSize = groupFiles.reduce((sum, f) => sum + f.size, 0);
+        const latestFile = groupFiles.reduce((best, f) => (
+          (f.mtime > best.mtime || (f.mtime === best.mtime && f.path > best.path)) ? f : best
+        ), groupFiles[0]);
+        const existing = keyUuid
+          ? one('SELECT id,external_id,title,source_signature,pinned,pin_manual,source_pinned FROM mw_agent_session WHERE provider=? AND external_id=?', PROVIDER, keyUuid)
+          : one('SELECT id,external_id,title,source_signature,pinned,pin_manual,source_pinned FROM mw_agent_session WHERE provider=? AND source_path=?', PROVIDER, latestFile.path);
+        let codexTitle = '';
+        if (keyUuid && titleIndex.byId.has(keyUuid)) codexTitle = titleIndex.byId.get(keyUuid);
+        if (!codexTitle) {
+          for (const f of groupFiles) {
+            const byPath = titleIndex.byPath.get(resolve(f.path));
+            if (byPath) { codexTitle = byPath; break; }
+          }
+        }
+        if (existing && !parserStale && existing.source_signature === signature) {
           let changed = false;
           if (codexTitle && codexTitle !== existing.title) {
             write('UPDATE mw_agent_session SET title=?,synced_at=? WHERE id=?', codexTitle, now, existing.id);
@@ -218,22 +325,25 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome } = {}) {
           if (!changed) result.skipped++;
           continue;
         }
-        if (file.size > MAX_CODEX_FILE_BYTES) {
-          result.tooLarge++;
-          continue;
+        const parsedSegments = [];
+        let parseFailed = false;
+        for (const f of groupFiles) {
+          try {
+            parsedSegments.push({ file: f, parsed: parseCodexSessionFile(f.path, f) });
+          } catch (error) {
+            parseFailed = true;
+            if (result.errors.length < 5) result.errors.push({ file: basename(f.path), message: error.message });
+            break;
+          }
         }
-        let parsed;
-        try {
-          parsed = parseCodexSessionFile(file.path, file);
-        } catch (error) {
-          if (result.errors.length < 5) result.errors.push({ file: basename(file.path), message: error.message });
-          continue;
-        }
+        if (parseFailed) continue;
+        const parsed = mergeSegmentParses(parsedSegments);
         if (!parsed.messages.length && !parsed.externalId) {
           result.skipped++;
           continue;
         }
         const id = `${PROVIDER}:${parsed.externalId}`;
+        if (!codexTitle && titleIndex.byId.has(parsed.externalId)) codexTitle = titleIndex.byId.get(parsed.externalId);
         const localRows = all(`SELECT role,body,at,external_id,kind,meta FROM mw_agent_message WHERE session=? AND external_id LIKE ? ORDER BY seq`, id, LOCAL_EXTERNAL_PREFIX + '%');
         const title = codexTitle || parsed.title;
         const sourcePinned = codexPins.get(parsed.externalId) ? 1 : 0;
@@ -248,18 +358,19 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome } = {}) {
           write(
             `INSERT INTO mw_agent_session(
               id,agent_type,provider,external_id,title,cwd,model_provider,originator,cli_version,source_path,
-              source_mtime,source_size,started_at,updated_at,message_count,synced_at,pinned,pin_manual,source_pinned,last_read_seq
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?)
+              source_mtime,source_size,started_at,updated_at,message_count,synced_at,pinned,pin_manual,source_pinned,last_read_seq,source_signature
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             ON CONFLICT(id) DO UPDATE SET
               agent_type=excluded.agent_type,provider=excluded.provider,external_id=excluded.external_id,title=excluded.title,cwd=excluded.cwd,
               model_provider=excluded.model_provider,originator=excluded.originator,cli_version=excluded.cli_version,
               source_path=excluded.source_path,source_mtime=excluded.source_mtime,source_size=excluded.source_size,
+              source_signature=excluded.source_signature,
               started_at=excluded.started_at,updated_at=excluded.updated_at,message_count=excluded.message_count,
               synced_at=excluded.synced_at,source_pinned=excluded.source_pinned,
               pinned=CASE WHEN mw_agent_session.pin_manual=1 THEN mw_agent_session.pinned ELSE excluded.pinned END`,
             id, PROVIDER, PROVIDER, parsed.externalId, title, parsed.cwd, parsed.modelProvider, parsed.originator,
-            parsed.cliVersion, file.path, file.mtime, file.size, parsed.startedAt, parsed.updatedAt,
-            parsed.messages.length, now, sourcePinned, sourcePinned, initialReadSeq ?? 0,
+            parsed.cliVersion, latestFile.path, latestMtime, totalSize, parsed.startedAt, parsed.updatedAt,
+            parsed.messages.length, now, sourcePinned, 0, sourcePinned, initialReadSeq ?? 0, signature,
           );
           write('DELETE FROM mw_agent_message WHERE session=?', id);
           let seq = 0;

@@ -30,7 +30,7 @@ function setup(t) {
   const codexDir = join(codexHome, 'sessions');
   mkdirSync(codexDir, { recursive: true });
   const db = openMw(join(root, 'test.sqlite'), { agentSessions: { codexSessionsDir: codexDir, codexHome } });
-  t.after(() => { db.close(); rmSync(root, { recursive: true, force: true }); });
+  t.after(() => { try { db.close(); } catch {} rmSync(root, { recursive: true, force: true }); });
   return { root, codexHome, codexDir, db };
 }
 
@@ -263,4 +263,100 @@ test('同步 Codex 图片进 mw_agent_message.meta.images，且本地去重不�
   const again = db.syncAgentSessions();
   assert.equal(again.sync.synced, 0, '二次同步跳过未变化文件不重复插入');
   assert.equal(db.agentSession({ id: sess.id }).messages.filter(m => m.body === '带图提问').length, 1);
+});
+
+test('同一 Codex 线程多个 rollout 分段合并去重：旧段绝不覆盖新段，定向 paths 同步自动扩展同线程全部段', t => {
+  const { root, codexDir, codexHome, db } = setup(t);
+  const tid = '01a2ad3d-15a9-79a0-b40e-fe6bcc104485';
+  const segId = '01a2aef4-4ed6-7b82-9560-b51f642a33ac';
+  const oldDir = join(codexDir, '2026', '12', '25');
+  const newDir = join(codexDir, '2026', '12', '26');
+  mkdirSync(oldDir, { recursive: true });
+  mkdirSync(newDir, { recursive: true });
+  const oldPath = join(oldDir, `rollout-2026-12-25T20-46-31-${tid}.jsonl`);
+  const newPath = join(newDir, `rollout-2026-12-26T04-46-16-${tid}_${segId}.jsonl`);
+  const msg = (ts, id, role, text) => line(ts, { type: 'message', id, role, content: [{ type: 'input_text', text }] });
+  writeFileSync(oldPath, [
+    line('2026-12-25T20:46:31.000Z', { id: tid, session_id: tid, timestamp: '2026-12-25T20:46:31.000Z', cwd: '/tmp/fake-project' }, 'session_meta'),
+    msg('2026-12-25T20:46:32.000Z', 'm-agents', 'user', '# AGENTS.md instructions for /tmp/fake-project\n<INSTRUCTIONS>rules</INSTRUCTIONS>'),
+    msg('2026-12-25T20:46:33.000Z', 'm-env', 'user', '<environment_context><cwd>/tmp/fake-project</cwd></environment_context>'),
+    msg('2026-12-25T20:47:00.000Z', 'm-u1', 'user', '压缩前的真实需求'),
+    msg('2026-12-25T20:50:00.000Z', 'm-a1', 'assistant', '压缩前的助手回复'),
+  ].join('\n') + '\n');
+  writeFileSync(newPath, [
+    line('2026-12-26T04:46:16.000Z', { id: tid, session_id: tid, timestamp: '2026-12-26T04:46:16.000Z', cwd: '/tmp/fake-project' }, 'session_meta'),
+    msg('2026-12-26T04:47:00.000Z', 'm-u2', 'user', '跨天续接后的新提问'),
+    msg('2026-12-26T04:47:30.000Z', 'm-a2', 'assistant', '新分段最新回复'),
+  ].join('\n') + '\n');
+
+  const state = new DatabaseSync(join(codexHome, 'state_5.sqlite'));
+  state.exec('CREATE TABLE threads(id TEXT,rollout_path TEXT,name TEXT,title TEXT)');
+  state.prepare('INSERT INTO threads VALUES (?,?,?,?)').run(tid, newPath, 'ADP｜项目统筹与合测跟进', '自动摘要标题');
+  state.close();
+
+  db.setAgentSync({ enabled: true });
+  const first = db.syncAgentSessions();
+  assert.equal(first.sync.synced, 1, '同一线程两个分段只算一个会话同步一次');
+  assert.equal(first.sessions.length, 1);
+  assert.equal(first.sessions[0].id, `codex:${tid}`);
+  assert.equal(first.sessions[0].title, 'ADP｜项目统筹与合测跟进', '即使旧段不在 rollout_path 中，标题也按线程 ID 取到 threads.name');
+  assert.equal(first.sessions[0].updated_at, Date.parse('2026-12-26T04:47:30.000Z'));
+  const detail1 = db.agentSession({ id: `codex:${tid}` });
+  const bodies = detail1.messages.map(m => m.body);
+  assert.deepEqual([bodies.at(-1), bodies.at(-2)], ['新分段最新回复', '跨天续接后的新提问'], '新分段最新回复排在最末尾');
+  assert.ok(bodies.includes('压缩前的真实需求') && bodies.includes('压缩前的助手回复'), '旧段历史消息保留');
+  assert.equal(detail1.session.message_count, detail1.messages.length);
+
+  const again = db.syncAgentSessions();
+  assert.equal(again.sync.synced, 0);
+  assert.equal(again.sync.skipped, 1, '两个分段签名未变时整组跳过 1 次');
+  const oldTarget = db.syncAgentSessions({ paths: [oldPath] });
+  assert.equal(oldTarget.sync.handledFiles, 2, '定向传入旧段路径会扩展到同线程全部段文件');
+  assert.equal(oldTarget.sync.skipped, 1);
+  assert.equal(db.agentSession({ id: `codex:${tid}` }).messages.at(-1).body, '新分段最新回复', '旧段定向触发不会覆盖回旧段消息');
+
+  // 模拟新段继续追加消息，但文件监听只投递了旧段路径
+  writeFileSync(newPath, msg('2026-12-26T04:55:00.000Z', 'm-a3', 'assistant', '最新追加的助手回复') + '\n', { flag: 'a' });
+  const fromOld = db.syncAgentSessions({ paths: [oldPath] });
+  assert.equal(fromOld.sync.synced, 1);
+  assert.deepEqual(fromOld.sync.syncedIds, [`codex:${tid}`]);
+  assert.equal(db.agentSession({ id: `codex:${tid}` }).messages.at(-1).body, '最新追加的助手回复');
+
+  // 删除 threads.name 后标题回退首条真人发言而非 AGENTS.md / environment_context
+  stateCloseAndClearTitle(join(codexHome, 'state_5.sqlite'), tid);
+  const hubRaw = new DatabaseSync(join(root, 'test.sqlite'));
+  hubRaw.exec("UPDATE mw_setting SET value='2' WHERE key='agent_sync:codex:parser_version'");
+  hubRaw.close();
+  const noName = db.syncAgentSessions();
+  assert.equal(noName.sessions[0].title, '压缩前的真实需求');
+
+  const raw = new DatabaseSync(join(root, 'test.sqlite'), { readOnly: true });
+  assert.equal(raw.prepare("SELECT value FROM mw_setting WHERE key='agent_sync:codex:parser_version'").get().value, '3');
+  assert.ok(raw.prepare('SELECT source_signature FROM mw_agent_session WHERE id=?').get(`codex:${tid}`).source_signature.includes(newPath));
+  raw.close();
+});
+
+function stateCloseAndClearTitle(file, tid) {
+  const db = new DatabaseSync(file);
+  db.exec('UPDATE threads SET name=\'\', title=\'\'');
+  db.close();
+}
+
+test('旧库缺少 source_signature 列时自动迁移并一次性重扫修复旧数据', t => {
+  const { root, codexDir, db } = setup(t);
+  writeSession(codexDir);
+  db.setAgentSync({ enabled: true });
+  db.syncAgentSessions();
+  db.close();
+  const file = join(root, 'test.sqlite');
+  const raw = new DatabaseSync(file);
+  raw.exec("ALTER TABLE mw_agent_session DROP COLUMN source_signature");
+  raw.exec("UPDATE mw_setting SET value='2' WHERE key='agent_sync:codex:parser_version'");
+  raw.close();
+  const reopened = openMw(file, { agentSessions: { codexSessionsDir: codexDir, codexHome: join(root, 'codex-home') } });
+  t.after(() => { try { reopened.close(); } catch {} });
+  reopened.setAgentSync({ enabled: true });
+  const healed = reopened.syncAgentSessions();
+  assert.equal(healed.sync.synced, 1, 'parser_version 过旧触发一次性重扫，不依赖空签名');
+  assert.equal(healed.sessions[0].title, '请帮我核对虚构记录');
 });
