@@ -36,6 +36,12 @@ data class MessageFile(
     val mime: String
 )
 
+data class ProgressStep(
+    val name: String,
+    val title: String,
+    val status: String
+)
+
 data class MessageItem(
     val id: String,
     val seq: Long,
@@ -47,7 +53,10 @@ data class MessageItem(
     val stepCount: Int,
     val forked: Boolean,
     val images: List<String>,   // data:image/... base64、http(s) 或本机图片路径
-    val files: List<MessageFile> = emptyList()
+    val files: List<MessageFile> = emptyList(),
+    val currentText: String = "",
+    val runningTool: String = "",
+    val steps: List<ProgressStep> = emptyList()
 ) {
     val isUser: Boolean get() = role == "user"
     val isRunningProgress: Boolean get() = kind == "progress" && status == "running"
@@ -90,7 +99,22 @@ data class MessageItem(
                 stepCount = meta?.optJSONArray("steps")?.length() ?: 0,
                 forked = meta?.optBoolean("forked", false) == true,
                 images = imgs,
-                files = files
+                files = files,
+                currentText = meta?.optString("currentText").orEmpty(),
+                runningTool = meta?.optString("runningTool").orEmpty(),
+                steps = run {
+                    val out = mutableListOf<ProgressStep>()
+                    val sarr = meta?.optJSONArray("steps")
+                    if (sarr != null) {
+                        for (i in 0 until sarr.length()) {
+                            when (val it = sarr.opt(i)) {
+                                is JSONObject -> out.add(ProgressStep(it.optString("name"), it.optString("title").ifEmpty { it.optString("detail") }, it.optString("status")))
+                                is String -> if (it.isNotBlank()) out.add(ProgressStep("工具", it, ""))
+                            }
+                        }
+                    }
+                    out
+                }
             )
         }
     }

@@ -161,4 +161,28 @@ fun main() = println("hi")
         assertEquals(1, blocks.size)
         assertTrue(blocks[0] is MdBlock.Automation)
     }
+
+    @Test
+    fun progressCurrentTextMarkdownBlocks() {
+        val ct = """
+给你同步一下当前实际进展：
+
+**已经完成并合入 `main`（已推 GitHub）：**
+1. **Codex 写锁问题已根治并实测验证**：根因是 `~/.codex/thread-writer-locks/*.lock` 的 **OS flock 文件锁**。
+2. **规划/心跳 XML 裸标签问题**：已改成结构化卡片，已合入 `main`。
+
+**原生客户端进展：**
+- 纯原生 Kotlin Android 与 SwiftUI iOS。
+        """.trimIndent()
+        val blocks = MarkdownParser.parse(ct)
+        val bullets = blocks.filterIsInstance<MdBlock.Bullets>()
+        assertEquals(2, bullets.size)
+        assertTrue(bullets[0].ordered)
+        assertFalse(bullets[1].ordered)
+        assertEquals(2, bullets[0].items.size)
+        assertTrue(bullets[0].items[0].contains("**Codex 写锁问题已根治并实测验证**"))
+        assertTrue(blocks.filterIsInstance<MdBlock.Paragraph>().size >= 2)
+    }
+
+    private fun assertFalse(v: Boolean) = org.junit.Assert.assertFalse(v)
 }

@@ -16,55 +16,55 @@ import android.widget.TextView
 import com.cotton1216.agenthub.ui.dp
 
 object RichText {
-    /** 解析行内 **粗体**、`行内代码`、[label](url) 为 SpannableString */
+    private val codeInlineRegex = Regex("`([^`\\n]+)`")
+    private val linkRegex = Regex("\\[([^\\]]+)]\\(((?:https?://[^\\s)]+|</[^>]+>|/[^\\s)]+))\\)")
+    private val boldRegex = Regex("\\*\\*([^*\\n]+)\\*\\*")
+
+    /** 解析行内 **粗体**、`行内代码`、[label](url 或本地路径) 为 SpannableString */
     fun inline(text: String): SpannableStringBuilder {
-        val ss = SpannableStringBuilder(text)
-        // 链接 [label](url) -> 只保留 label 并加链接 span
-        val linkRegex = Regex("\\[([^\\]]+)]\\((https?://[^\\s)]+)\\)")
-        var result = text
-        val matches = linkRegex.findAll(text).toList()
-        if (matches.isNotEmpty()) {
-            // 构建替换链接后的纯文本并记录各链接区间
-            val clean = StringBuilder()
-            val linkList = mutableListOf<Triple<Int, Int, String>>()
-            var lastEnd = 0
-            for (m in matches) {
-                clean.append(text.substring(lastEnd, m.range.first))
-                val start = clean.length
-                clean.append(m.groupValues[1])
-                linkList.add(Triple(start, clean.length, m.groupValues[2]))
-                lastEnd = m.range.last + 1
-            }
-            clean.append(text.substring(lastEnd))
-            val out = SpannableStringBuilder(clean.toString())
-            for ((s, e, u) in linkList) out.setSpan(LinkSpanObj(u), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            return applyInlineStyles(out)
-        }
-        return applyInlineStyles(ss)
+        val out = SpannableStringBuilder()
+        appendInlineCode(out, text)
+        return out
     }
 
-    private fun applyInlineStyles(ss: SpannableStringBuilder): SpannableStringBuilder {
-        val s = ss.toString()
-        // `code`
-        val codeRegex = Regex("`([^`\\n]+)`")
-        for (m in codeRegex.findAll(s).toList().asReversed()) {
-            ss.replace(m.range.first, m.range.last + 1, m.groupValues[1])
+    private fun appendInlineCode(out: SpannableStringBuilder, text: String) {
+        var last = 0
+        for (m in codeInlineRegex.findAll(text)) {
+            if (m.range.first > last) appendLinkAndBold(out, text.substring(last, m.range.first), true)
+            val part = SpannableStringBuilder(m.groupValues[1])
+            part.setSpan(TypefaceSpan("monospace"), 0, part.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            part.setSpan(ForegroundColorSpan(Color.parseColor("#E08A1E")), 0, part.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            out.append(part)
+            last = m.range.last + 1
         }
-        val afterCode = ss.toString()
-        val codeRegex2 = Regex("`([^`\\n]+)`")
-        for (m in codeRegex2.findAll(afterCode)) {
-            ss.setSpan(TypefaceSpan("monospace"), m.range.first, m.range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            ss.setSpan(ForegroundColorSpan(Color.parseColor("#D97706")), m.range.first, m.range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        if (last < text.length) appendLinkAndBold(out, text.substring(last), true)
+    }
+
+    private fun appendLinkAndBold(out: SpannableStringBuilder, text: String, allowBold: Boolean) {
+        var last = 0
+        for (m in linkRegex.findAll(text)) {
+            if (m.range.first > last) appendBoldOnly(out, text.substring(last, m.range.first), allowBold)
+            val rawUrl = m.groupValues[2].trim().removePrefix("<").removeSuffix(">")
+            val spanText = SpannableStringBuilder(m.groupValues[1])
+            spanText.setSpan(LinkSpanObj(rawUrl), 0, spanText.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            out.append(spanText)
+            last = m.range.last + 1
         }
-        // 粗体 **...**
-        val boldRegex = Regex("\\*\\*([^*\\n]+)\\*\\*")
-        val cur = ss.toString()
-        for (m in boldRegex.findAll(cur).toList().asReversed()) {
-            val span = SpannableStringBuilder(m.groupValues[1])
-            span.setSpan(StyleSpan(Typeface.BOLD), 0, span.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            ss.replace(m.range.first, m.range.last + 1, span)
+        if (last < text.length) appendBoldOnly(out, text.substring(last), allowBold)
+    }
+
+    private fun appendBoldOnly(out: SpannableStringBuilder, text: String, allowBold: Boolean) {
+        if (!allowBold) { out.append(text); return }
+        var last = 0
+        for (m in boldRegex.findAll(text)) {
+            if (m.range.first > last) out.append(text.substring(last, m.range.first))
+            val part = SpannableStringBuilder()
+            appendLinkAndBold(part, m.groupValues[1], false)
+            part.setSpan(StyleSpan(Typeface.BOLD), 0, part.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            out.append(part)
+            last = m.range.last + 1
         }
-        return ss
+        if (last < text.length) out.append(text.substring(last))
     }
 
     fun setupLinkClickable(tv: TextView) {
@@ -75,7 +75,13 @@ object RichText {
         override fun onClick(widget: View) {
             val ctx = widget.context
             try {
-                ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+                if (url.startsWith("http://") || url.startsWith("https://")) {
+                    ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+                } else {
+                    val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("file_path", url))
+                    android.widget.Toast.makeText(ctx, "路径已复制：$url", android.widget.Toast.LENGTH_SHORT).show()
+                }
             } catch (_: Exception) {}
         }
 
