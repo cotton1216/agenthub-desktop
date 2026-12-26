@@ -8,6 +8,9 @@ import { scanProjects } from '../src/project-index.mjs';
 import { projectRoot, readAgents, readIndex, saveAgents, saveIndex } from '../src/project-root.mjs';
 import { openMw } from '../src/mw.mjs';
 import { createBridge } from '../src/bridge.mjs';
+import { createWecomChannel } from '../src/wecom-channel.mjs';
+import { createWecomLocalServer } from '../src/wecom-local-server.mjs';
+import { createWecomDelivery } from '../src/wecom-delivery.mjs';
 import { createCodexTurnBus } from '../src/codex-turn-bus.mjs';
 import { createDoubaoAcpBus } from '../src/doubao-acp-bus.mjs';
 import { createAgentSessionChat } from '../src/agent-session-chat.mjs';
@@ -33,6 +36,9 @@ let win;
 let store;
 let mw;
 let bridge;
+let wecomChannel;
+let wecomServer;
+let wecomDelivery;
 let codexBus;
 let doubaoBus;
 let agentChat;
@@ -94,6 +100,18 @@ else {
       onChanged:info=>notifySessionsChanged(info?.reason||'chat',info||{}),
       onEnabledChanged:enabled=>{if(!enabled)codexWatcher?.stop();else startCodexWatcher();},
     });
+    wecomDelivery=createWecomDelivery({mw,agentChat,codexBus,onChanged:info=>notifySessionsChanged('wecom-delivered',info)});
+    wecomChannel=createWecomChannel({mw,onReply:info=>{
+      notifySessionsChanged('wecom-reply',{sessionId:info.sessionId});
+      wecomDelivery.wake();
+    }});
+    wecomDelivery.start();
+    wecomChannel.start().catch(error=>console.warn('[agenthub] 企微通道未连接：',error?.message||error));
+    if(process.env.AGENTHUB_WECOM_LOCAL_TOKEN){
+      wecomServer=createWecomLocalServer({mw,channel:wecomChannel,token:process.env.AGENTHUB_WECOM_LOCAL_TOKEN,
+        port:Number(process.env.AGENTHUB_WECOM_LOCAL_PORT)||43821});
+      wecomServer.start().catch(error=>console.warn('[agenthub] 企微本机入口启动失败：',error?.message||error));
+    }
     codexWatcher=createCodexSessionWatcher({
       isEnabled:()=>{try{return Boolean(mw.agentSessions().enabled);}catch{return false;}},
       syncPaths:async paths=>mw.syncAgentSessions({paths}),
@@ -273,6 +291,10 @@ else {
       mwAgentSessionsSync:()=>agentChat.syncAll(),
       mwAgentSessionOpen:data=>agentChat.openSession(data),
       mwAgentSessionSend:data=>agentChat.sendMessage(data).catch(error=>{if(error?.status===499)return{interrupted:true,...mw.agentSession({id:data?.id})};throw error;}),
+      mwWecomStatus:()=>wecomChannel.status(),
+      mwWecomSend:data=>wecomChannel.send(data),
+      mwWecomInbox:data=>mw.wecomInbox(data),
+      mwWecomMessage:id=>mw.wecomMessage(id),
       mwAgentSessionInterrupt:data=>agentChat.interrupt(data),
       mwAgentSessionPin:data=>mw.setAgentSessionPin(data),
       mwAgentSessionMarkRead:data=>mw.markAgentSessionRead(data),
@@ -367,5 +389,5 @@ else {
       bridge.stop().catch(()=>{}).finally(()=>app.quit());
     }
   });
-  app.on('will-quit',()=>{codexBus?.close();doubaoBus?.close();agentSyncer?.stop();codexWatcher?.stop();a2aServer?.stop().catch(()=>{});mw?.close();store?.close();});
+  app.on('will-quit',()=>{wecomServer?.stop().catch(()=>{});wecomDelivery?.stop().catch(()=>{});wecomChannel?.stop();codexBus?.close();doubaoBus?.close();agentSyncer?.stop();codexWatcher?.stop();a2aServer?.stop().catch(()=>{});mw?.close();store?.close();});
 }

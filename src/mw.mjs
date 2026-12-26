@@ -13,6 +13,7 @@ import { createA2aStore } from './mw/a2a.mjs';
 import { createCliBindings } from './mw/cli-bindings.mjs';
 import { createLocalAgents } from './mw/local-agents.mjs';
 import { createBridgeStore } from './mw/bridge.mjs';
+import { createWecomStore } from './mw/wecom.mjs';
 
 export function openMw(filename, options = {}) {
   const db = openDatabase(filename);
@@ -26,6 +27,7 @@ export function openMw(filename, options = {}) {
     ...createThreads(ctx),
     ...createMessages(ctx),
     ...createBridgeStore(ctx),
+    ...createWecomStore(ctx),
     ...createCliBindings(ctx),
     ...createLocalAgents(ctx),
     ...createAgentSessions(ctx, options.agentSessions),
