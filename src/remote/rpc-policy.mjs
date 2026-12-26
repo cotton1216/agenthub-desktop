@@ -1,0 +1,77 @@
+/**
+ * 移动端远程可调用的 RPC 白名单。
+ * 禁止：清空会话数据、原生文件/目录选择弹窗、剪贴板写入、文件系统写入、手机再签发配对码等。
+ */
+export const MOBILE_RPC_METHODS = new Set([
+  'mwAgentSessions',
+  'mwAgentSession',
+  'mwAgentSessionOpen',
+  'mwAgentSessionSend',
+  'mwAgentSessionInterrupt',
+  'mwAgentSessionPin',
+  'mwAgentSessionMarkRead',
+  'mwAgentSessionsSync',
+  'mwAgentHandoffTargets',
+  'mwAgentHandoffs',
+  'mwAgentLogo',
+  'mwAgentSessionImage',
+  'mwNotices',
+  'mwNoticeSummary',
+  'mwNoticeRead',
+  'mwList',
+]);
+
+const ARG_SANITIZERS = {
+  mwAgentSessions: arg => ({
+    query: typeof arg?.query === 'string' ? arg.query.slice(0, 200) : '',
+    agentType: typeof arg?.agentType === 'string' ? arg.agentType : 'all',
+    pinnedOnly: Boolean(arg?.pinnedOnly),
+    unreadOnly: Boolean(arg?.unreadOnly),
+  }),
+  mwAgentSession: arg => ({ id: String(arg?.id || '') }),
+  mwAgentSessionOpen: arg => ({ id: String(arg?.id || ''), refresh: Boolean(arg?.refresh) }),
+  mwAgentSessionSend: arg => ({
+    id: String(arg?.id || ''),
+    body: String(arg?.body ?? arg?.text ?? '').slice(0, 20000),
+  }),
+  mwAgentSessionInterrupt: arg => ({ id: String(arg?.id || '') }),
+  mwAgentSessionPin: arg => ({ id: String(arg?.id || ''), pinned: Boolean(arg?.pinned), followSource: Boolean(arg?.followSource) }),
+  mwAgentSessionMarkRead: arg => ({ id: String(arg?.id || ''), all: Boolean(arg?.all) }),
+  mwAgentLogo: arg => ({ type: String(arg?.type || 'other'), url: String(arg?.url || '').slice(0, 500) }),
+  mwAgentSessionImage: arg => ({ src: String(arg?.src || '').slice(0, 2000), sessionId: String(arg?.sessionId || '') }),
+  mwNotices: arg => ({ unreadOnly: Boolean(arg?.unreadOnly), limit: Math.min(100, Math.max(1, Number(arg?.limit) || 50)) }),
+  mwNoticeRead: arg => ({ ...(Array.isArray(arg?.ids) ? { ids: arg.ids.slice(0, 200).map(String) } : {}), ...(arg?.id ? { id: String(arg.id) } : {}), all: Boolean(arg?.all) }),
+};
+
+/**
+ * 创建面向远程/手机端的安全 RPC 调用器：
+ * - 白名单校验
+ * - 参数收敛
+ * - mwAgentSessionSend 按 clientMsgId 幂等去重（防止弱网重试重复发消息给 CLI）
+ */
+export function createMobileRpcInvoker({ actions, dedupeLimit = 200, now = () => Date.now() }) {
+  const sentCache = new Map(); // clientMsgId -> { at, promise }
+
+  return async function invokeMobileRpc(method, params = {}, meta = {}) {
+    if (!MOBILE_RPC_METHODS.has(method) || typeof actions[method] !== 'function') {
+      const err = new Error('该操作未对移动端开放：' + method);
+      err.status = 403;
+      throw err;
+    }
+    const clean = (ARG_SANITIZERS[method] || (x => (x && typeof x === 'object' ? x : {})))(params);
+    if (method === 'mwAgentSessionSend') {
+      const clientMsgId = String(params?.clientMsgId || '').slice(0, 80) || `srv-${Date.now()}`;
+      const cached = sentCache.get(clientMsgId);
+      if (cached) return cached.promise;
+      const promise = Promise.resolve().then(() => actions.mwAgentSessionSend(clean));
+      sentCache.set(clientMsgId, { at: now(), promise });
+      while (sentCache.size > dedupeLimit) sentCache.delete(sentCache.keys().next().value);
+      try {
+        return await promise;
+      } catch (error) {
+        throw error;
+      }
+    }
+    return actions[method](clean, meta);
+  };
+}
