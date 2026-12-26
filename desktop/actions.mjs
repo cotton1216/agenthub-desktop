@@ -13,7 +13,7 @@ import { Fault, required } from '../src/store.mjs';
 export function createDesktopActions({
   mw, store, bridge, agentChat, agentSyncer, agentHandoff, a2aServer, a2aClient, logoCache, imageCache,
   dialog, clipboard, getWin, runRoot, autoOnboardSpaceQuietly, localAgentAutoEffective,
-  discoverLocalAgents, notifySessionsChanged, extraActions = {},
+  discoverLocalAgents, notifySessionsChanged, extraActions = {}, wecomChannel,
 }) {
   let activeRun;
     const workspacePath = async path => {
@@ -170,6 +170,10 @@ export function createDesktopActions({
       mwAgentSessionsSync:()=>agentChat.syncAll(),
       mwAgentSessionOpen:data=>agentChat.openSession(data),
       mwAgentSessionSend:data=>agentChat.sendMessage(data).catch(error=>{if(error?.status===499)return{interrupted:true,...mw.agentSession({id:data?.id})};throw error;}),
+      mwWecomStatus:()=>wecomChannel.status(),
+      mwWecomSend:data=>wecomChannel.send(data),
+      mwWecomInbox:data=>mw.wecomInbox(data),
+      mwWecomMessage:id=>mw.wecomMessage(id),
       mwAgentSessionInterrupt:data=>agentChat.interrupt(data),
       mwAgentSessionPin:data=>mw.setAgentSessionPin(data),
       mwAgentSessionMarkRead:data=>mw.markAgentSessionRead(data),

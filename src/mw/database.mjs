@@ -109,6 +109,16 @@ export function openDatabase(filename) {
       url TEXT PRIMARY KEY,name TEXT NOT NULL,card_json TEXT NOT NULL,icon_url TEXT,
       logo_cached INTEGER NOT NULL DEFAULT 0,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS mw_wecom_outbound(
+      id TEXT PRIMARY KEY,session TEXT NOT NULL REFERENCES mw_agent_session(id) ON DELETE CASCADE,
+      body TEXT NOT NULL,status TEXT NOT NULL,created_at INTEGER NOT NULL,expires_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS mw_wecom_reply(
+      seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT NOT NULL REFERENCES mw_wecom_outbound(id) ON DELETE CASCADE,
+      message_id TEXT NOT NULL UNIQUE,body TEXT NOT NULL,sender TEXT NOT NULL,chat_id TEXT NOT NULL,received_at INTEGER NOT NULL,
+      delivery_status TEXT NOT NULL DEFAULT 'queued',delivery_error TEXT,delivery_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS mw_wecom_reply_id_seq ON mw_wecom_reply(id,seq);
     CREATE INDEX IF NOT EXISTS mw_agent_message_session_seq ON mw_agent_message(session,seq);
     CREATE INDEX IF NOT EXISTS mw_agent_session_updated ON mw_agent_session(provider,updated_at);
     CREATE TABLE IF NOT EXISTS mw_cli_binding(
@@ -181,6 +191,16 @@ function migrate(db) {
   }
   if (!agentMessageColumns.some(column => column.name === 'meta')) {
     db.exec('ALTER TABLE mw_agent_message ADD COLUMN meta TEXT');
+  }
+  const wecomReplyColumns = db.prepare('PRAGMA table_info(mw_wecom_reply)').all();
+  if (!wecomReplyColumns.some(column => column.name === 'delivery_status')) {
+    db.exec("ALTER TABLE mw_wecom_reply ADD COLUMN delivery_status TEXT NOT NULL DEFAULT 'queued'");
+  }
+  if (!wecomReplyColumns.some(column => column.name === 'delivery_error')) {
+    db.exec('ALTER TABLE mw_wecom_reply ADD COLUMN delivery_error TEXT');
+  }
+  if (!wecomReplyColumns.some(column => column.name === 'delivery_at')) {
+    db.exec('ALTER TABLE mw_wecom_reply ADD COLUMN delivery_at INTEGER');
   }
   const inviteColumns = db.prepare('PRAGMA table_info(mw_invite)').all();
   if (!inviteColumns.some(column => column.name === 'sessions')) {

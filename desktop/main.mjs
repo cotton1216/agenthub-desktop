@@ -5,6 +5,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolveDataHome } from '../src/data-home.mjs';
 import { openMw } from '../src/mw.mjs';
 import { createBridge } from '../src/bridge.mjs';
+import { createWecomChannel } from '../src/wecom-channel.mjs';
+import { createWecomLocalServer } from '../src/wecom-local-server.mjs';
+import { createWecomDelivery } from '../src/wecom-delivery.mjs';
 import { createCodexTurnBus } from '../src/codex-turn-bus.mjs';
 import { createDoubaoAcpBus } from '../src/doubao-acp-bus.mjs';
 import { createAgentSessionChat } from '../src/agent-session-chat.mjs';
@@ -31,6 +34,9 @@ if (process.env.AGENTHUB_SMOKE === '1') process.on('uncaughtException', err => {
 let store;
 let mw;
 let bridge;
+let wecomChannel;
+let wecomServer;
+let wecomDelivery;
 let codexBus;
 let doubaoBus;
 let agentChat;
@@ -92,6 +98,18 @@ else {
       onChanged:info=>notifySessionsChanged(info?.reason||'chat',info||{}),
       onEnabledChanged:enabled=>{if(!enabled)codexWatcher?.stop();else startCodexWatcher();},
     });
+    wecomDelivery=createWecomDelivery({mw,agentChat,codexBus,onChanged:info=>notifySessionsChanged('wecom-delivered',info)});
+    wecomChannel=createWecomChannel({mw,onReply:info=>{
+      notifySessionsChanged('wecom-reply',{sessionId:info.sessionId});
+      wecomDelivery.wake();
+    }});
+    wecomDelivery.start();
+    wecomChannel.start().catch(error=>console.warn('[agenthub] 企微通道未连接：',error?.message||error));
+    if(process.env.AGENTHUB_WECOM_LOCAL_TOKEN){
+      wecomServer=createWecomLocalServer({mw,channel:wecomChannel,token:process.env.AGENTHUB_WECOM_LOCAL_TOKEN,
+        port:Number(process.env.AGENTHUB_WECOM_LOCAL_PORT)||43821});
+      wecomServer.start().catch(error=>console.warn('[agenthub] 企微本机入口启动失败：',error?.message||error));
+    }
     codexWatcher=createCodexSessionWatcher({
       isEnabled:()=>{try{return Boolean(mw.agentSessions().enabled);}catch{return false;}},
       syncPaths:async paths=>mw.syncAgentSessions({paths}),
@@ -122,7 +140,7 @@ else {
       mw, store, bridge, agentChat, agentSyncer, agentHandoff, a2aServer, a2aClient, logoCache, imageCache,
       dialog, clipboard, getWin:()=>win, runRoot, autoOnboardSpaceQuietly, localAgentAutoEffective,
       discoverLocalAgents, notifySessionsChanged,
-      extraActions: {},
+      extraActions: {}, wecomChannel,
     });
     remoteController = createRemoteHostController({
       home,
@@ -171,5 +189,5 @@ else {
       bridge.stop().catch(()=>{}).finally(()=>app.quit());
     }
   });
-  app.on('will-quit',()=>{remoteController?.stop().catch(()=>{});codexBus?.close();doubaoBus?.close();agentSyncer?.stop();codexWatcher?.stop();a2aServer?.stop().catch(()=>{});mw?.close();store?.close();});
+  app.on('will-quit',()=>{remoteController?.stop().catch(()=>{});codexBus?.close();doubaoBus?.close();agentSyncer?.stop();codexWatcher?.stop();a2aServer?.stop().catch(()=>{});wecomServer?.stop().catch(()=>{});wecomDelivery?.stop().catch(()=>{});wecomChannel?.stop();mw?.close();store?.close();});
 }

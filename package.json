@@ -79,5 +79,8 @@
       "shortcutName": "AgentHub"
     }
   },
-  "author": "cotton1216"
+  "author": "cotton1216",
+  "dependencies": {
+    "@wecom/aibot-node-sdk": "^1.0.7"
+  }
 }
