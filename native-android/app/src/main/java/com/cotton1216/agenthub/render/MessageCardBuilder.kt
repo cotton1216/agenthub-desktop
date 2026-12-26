@@ -181,19 +181,32 @@ object MessageCardBuilder {
                     }, vmatchWrap(top = ctx.dp(2), bottom = ctx.dp(2)))
                 }
                 is MdBlock.Bullets -> {
-                    val tv = TextView(ctx).apply {
-                        textSize = 14f
-                        setLineSpacing(ctx.dp(3).toFloat(), 1.0f)
-                        setTextColor(ctx.colorRes(R.color.ah_text))
-                    }
-                    val ssb = android.text.SpannableStringBuilder()
+                    val listBox = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
                     b.items.forEachIndexed { idx, item ->
-                        ssb.append("• ").append(RichText.inline(item))
-                        if (idx < b.items.lastIndex) ssb.append('\n')
+                        val itemRow = LinearLayout(ctx).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.TOP
+                        }
+                        itemRow.addView(TextView(ctx).apply {
+                            text = if (b.ordered) "${idx + 1}." else "•"
+                            textSize = 13.5f
+                            setTypeface(typeface, if (b.ordered) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+                            setTextColor(if (b.ordered) ctx.colorRes(R.color.ah_accent) else ctx.colorRes(R.color.ah_muted))
+                        }, LinearLayout.LayoutParams(ctx.dp(if (b.ordered) 22 else 16), ViewGroup.LayoutParams.WRAP_CONTENT))
+                        itemRow.addView(TextView(ctx).apply {
+                            text = RichText.inline(item)
+                            textSize = 13.5f
+                            setLineSpacing(0f, 1.15f)
+                            setTextColor(ctx.colorRes(R.color.ah_text))
+                        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                        listBox.addView(itemRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                            topMargin = ctx.dp(3)
+                        })
                     }
-                    tv.text = ssb
-                    parent.addView(tv, vmatchWrap(top = ctx.dp(2), bottom = ctx.dp(4), left = ctx.dp(4)))
+                    parent.addView(listBox, vmatchWrap(top = ctx.dp(2), bottom = ctx.dp(4), left = ctx.dp(4)))
                 }
+                is MdBlock.Table -> parent.addView(buildMarkdownTable(ctx, b), vmatchWrap(top = ctx.dp(6), bottom = ctx.dp(6)))
+                is MdBlock.ProgressBar -> parent.addView(buildNativeProgressBar(ctx, b.percent), vmatchWrap(top = ctx.dp(4), bottom = ctx.dp(4)))
                 is MdBlock.Quote -> {
                     val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
                     val bar = View(ctx).apply { setBackgroundColor(ctx.colorRes(R.color.ah_accent)) }
@@ -416,6 +429,95 @@ object MessageCardBuilder {
                 .show()
         }
         return card
+    }
+
+
+    private fun buildMarkdownTable(ctx: android.content.Context, b: MdBlock.Table): View {
+        val outer = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundBg(ctx.colorRes(R.color.ah_surface), ctx.dp(10).toFloat(), ctx.colorRes(R.color.ah_line), ctx.dp(1))
+        }
+        val hsv = android.widget.HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false }
+        val table = android.widget.TableLayout(ctx).apply {
+            isStretchAllColumns = false
+            setPadding(0, ctx.dp(2), 0, ctx.dp(2))
+        }
+
+        fun makeCell(cellText: String, align: Int, isHeader: Boolean, zebraEven: Boolean): TextView = TextView(ctx).apply {
+            text = RichText.inline(cellText)
+            textSize = 12.5f
+            maxWidth = ctx.dp(240)
+            gravity = when (align) {
+                1 -> Gravity.CENTER
+                2 -> Gravity.END or Gravity.CENTER_VERTICAL
+                else -> Gravity.START or Gravity.CENTER_VERTICAL
+            }
+            setPadding(ctx.dp(10), ctx.dp(8), ctx.dp(10), ctx.dp(8))
+            setTextColor(if (isHeader) ctx.colorRes(R.color.ah_accent) else ctx.colorRes(R.color.ah_text))
+            if (isHeader) setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setBackgroundColor(
+                when {
+                    isHeader -> if (ctx.isNight()) ctx.colorRes(R.color.ah_surface_2) else android.graphics.Color.parseColor("#EEF3FF")
+                    zebraEven -> ctx.colorRes(R.color.ah_surface)
+                    else -> if (ctx.isNight()) ctx.colorRes(R.color.ah_surface) else android.graphics.Color.parseColor("#F8FAFC")
+                }
+            )
+        }
+
+        val headRow = android.widget.TableRow(ctx)
+        b.headers.forEachIndexed { idx, h ->
+            headRow.addView(makeCell(h, b.aligns.getOrNull(idx) ?: 0, true, true))
+        }
+        table.addView(headRow)
+
+        val headDivider = View(ctx).apply { setBackgroundColor(ctx.colorRes(R.color.ah_accent)) }
+        table.addView(headDivider, android.widget.TableLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxOf(2, (ctx.resources.displayMetrics.density).toInt())))
+
+        b.rows.forEachIndexed { rIdx, rowCells ->
+            val tr = android.widget.TableRow(ctx)
+            for (c in 0 until b.headers.size) {
+                tr.addView(makeCell(rowCells.getOrNull(c).orEmpty(), b.aligns.getOrNull(c) ?: 0, false, rIdx % 2 == 0))
+            }
+            table.addView(tr)
+            if (rIdx < b.rows.lastIndex) {
+                val sep = View(ctx).apply { setBackgroundColor(ctx.colorRes(R.color.ah_line)) }
+                table.addView(sep, android.widget.TableLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxOf(1, (ctx.resources.displayMetrics.density * 0.6f).toInt())))
+            }
+        }
+        hsv.addView(table)
+        outer.addView(hsv)
+        return outer
+    }
+
+    private fun buildNativeProgressBar(ctx: android.content.Context, percent: Int): View {
+        val wrap = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(ctx.dp(2), ctx.dp(4), ctx.dp(2), ctx.dp(4))
+        }
+        val trackHeight = ctx.dp(10)
+        val track = android.widget.FrameLayout(ctx).apply {
+            background = roundBg(ctx.colorRes(R.color.ah_surface_2), ctx.dp(6).toFloat())
+        }
+        val fill = View(ctx).apply {
+            background = roundBg(ctx.colorRes(R.color.ah_accent), ctx.dp(6).toFloat())
+        }
+        track.addView(fill, android.widget.FrameLayout.LayoutParams(0, trackHeight))
+        track.post {
+            val w = (track.width * percent / 100f).toInt().coerceIn(0, track.width)
+            (fill.layoutParams as android.widget.FrameLayout.LayoutParams).width = w
+            fill.requestLayout()
+        }
+        wrap.addView(track, LinearLayout.LayoutParams(0, trackHeight, 1f))
+        wrap.addView(TextView(ctx).apply {
+            text = "$percent%"
+            textSize = 12.5f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setTextColor(ctx.colorRes(R.color.ah_accent))
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            marginStart = ctx.dp(10)
+        })
+        return wrap
     }
 
 }

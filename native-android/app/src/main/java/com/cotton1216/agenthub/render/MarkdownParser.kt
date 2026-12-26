@@ -6,9 +6,11 @@ sealed class MdBlock {
     data class XmlBlock(val xml: String) : MdBlock()
     data class Image(val src: String, val alt: String = "") : MdBlock()
     data class Quote(val lines: List<String>) : MdBlock()
-    data class Bullets(val items: List<String>) : MdBlock()
+    data class Bullets(val items: List<String>, val ordered: Boolean = false) : MdBlock()
     data class Paragraph(val text: String) : MdBlock()
     data class Automation(val info: AutomationInfo) : MdBlock()
+    data class Table(val headers: List<String>, val rows: List<List<String>>, val aligns: List<Int>) : MdBlock()
+    data class ProgressBar(val percent: Int) : MdBlock()
     data class Space(val dp: Int = 6) : MdBlock()
 }
 
@@ -54,7 +56,8 @@ object MarkdownParser {
         }
         fun flushBullets() {
             if (bullets.isNotEmpty()) {
-                blocks.add(MdBlock.Bullets(bullets.toList()))
+                // 同一段列表按是否有序区分（主流一段内一致，取首项类型）
+                blocks.add(MdBlock.Bullets(bullets.toList(), bulletsOrdered.firstOrNull() ?: false))
                 bullets.clear(); bulletsOrdered.clear()
             }
         }
@@ -112,6 +115,46 @@ object MarkdownParser {
                 continue
             }
 
+            // Unicode 字符画进度条（如 █████████░░░ 84%）直接识别为原生进度条块
+            val bar = progressBarRegex.find(trimmed)
+            if (bar != null) {
+                flushAll()
+                val solid = bar.groupValues[1].length
+                val empty = bar.groupValues[2].length
+                val pctStr = bar.groupValues.getOrNull(3).orEmpty()
+                val pct = (pctStr.toIntOrNull() ?: if (solid + empty > 0) Math.round(solid * 100f / (solid + empty)) else 0).coerceIn(0, 100)
+                blocks.add(MdBlock.ProgressBar(pct))
+                i++
+                continue
+            }
+
+            // Markdown 表格：当前行含 | 且下一行是分隔行（|:---|---:|）
+            if (trimmed.contains('|') && i + 1 < lines.size && isTableSeparator(lines[i + 1].trim())) {
+                flushAll()
+                val headers = splitTableRow(trimmed)
+                val seps = splitTableRow(lines[i + 1].trim())
+                val aligns = (0 until headers.size).map { idx ->
+                    val sep = seps.getOrNull(idx).orEmpty()
+                    when {
+                        sep.startsWith(":") && sep.endsWith(":") -> 1
+                        sep.endsWith(":") -> 2
+                        else -> 0
+                    }
+                }
+                i += 2
+                val rows = mutableListOf<List<String>>()
+                while (i < lines.size) {
+                    val rt = lines[i].trim()
+                    if (rt.isEmpty() || !rt.contains('|') || rt.startsWith("```")) break
+                    val cells = splitTableRow(rt)
+                    val normalized = (0 until headers.size).map { idx -> cells.getOrNull(idx).orEmpty() }
+                    rows.add(normalized)
+                    i++
+                }
+                blocks.add(MdBlock.Table(headers, rows, aligns))
+                continue
+            }
+
             val ul = Regex("^[-*•]\\s+(.+)$").find(trimmed)
             val ol = Regex("^\\d+[.)]\\s+(.+)$").find(trimmed)
             if (ul != null || ol != null) {
@@ -139,6 +182,22 @@ object MarkdownParser {
         flushAll()
         if (blocks.isEmpty()) blocks.add(MdBlock.Paragraph("（空消息）"))
         return blocks
+    }
+
+
+    private val progressBarRegex = Regex("^\\[?\\s*([█▓]{2,})\\s*([░▒]{1,})\\s*\\]?(?:\\s*([0-9]{1,3})%)?$")
+
+    private fun isTableSeparator(line: String): Boolean {
+        if (!line.contains('-')) return false
+        val cells = splitTableRow(line)
+        return cells.isNotEmpty() && cells.all { Regex("^:?-{3,}:?$").matches(it) }
+    }
+
+    private fun splitTableRow(line: String): List<String> {
+        var t = line.trim()
+        if (t.startsWith("|")) t = t.substring(1)
+        if (t.endsWith("|")) t = t.substring(0, t.length - 1)
+        return t.split(Regex("(?<!\\\\)\\|")).map { it.replace("\\|", "|").trim() }
     }
 
     fun looksLikeXml(text: String): Boolean {

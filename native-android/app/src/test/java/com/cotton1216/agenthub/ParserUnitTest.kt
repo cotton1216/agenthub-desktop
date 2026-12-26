@@ -89,4 +89,37 @@ fun main() = println("hi")
         assertTrue(blocks.any { it is MdBlock.XmlBlock && it.xml.contains("<item") })
         assertTrue(blocks.any { it is MdBlock.Image && it.src == "https://example.com/a.png" })
     }
+
+    @Test
+    fun markdownTableAndAlignments() {
+        val md = """
+**进度如下**
+| 状态 | 数量 |
+| --- | ---: |
+| ✅ 已完成 | **31** |
+| 暂缓 | 4 |
+普通下一行文本
+        """.trimIndent()
+        val blocks = MarkdownParser.parse(md)
+        val table = blocks.filterIsInstance<MdBlock.Table>().firstOrNull()
+        assertNotNull("应当识别 Markdown 表格", table)
+        assertEquals(listOf("状态", "数量"), table!!.headers)
+        assertEquals(listOf(0, 2), table.aligns)
+        assertEquals(2, table.rows.size)
+        assertEquals(listOf("✅ 已完成", "**31**"), table.rows[0])
+        assertTrue(blocks.any { it is MdBlock.Paragraph && it.text == "普通下一行文本" })
+    }
+
+    @Test
+    fun unicodeProgressBarAndOrderedList() {
+        val md = "██████████████████████░░░░ 84%\n\n1. 第一项\n2. 第二项"
+        val blocks = MarkdownParser.parse(md)
+        val bar = blocks.filterIsInstance<MdBlock.ProgressBar>().firstOrNull()
+        assertNotNull(bar)
+        assertEquals(84, bar!!.percent)
+        val ul = blocks.filterIsInstance<MdBlock.Bullets>().firstOrNull()
+        assertNotNull(ul)
+        assertTrue(ul!!.ordered)
+        assertEquals(listOf("第一项", "第二项"), ul.items)
+    }
 }
