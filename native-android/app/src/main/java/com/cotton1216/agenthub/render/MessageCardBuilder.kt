@@ -39,7 +39,7 @@ object MessageCardBuilder {
         }
 
         if (msg.isProgress) {
-            return buildProgressCard(ctx, msg, container)
+            return buildProgressComposite(ctx, sessionId, msg, onChanged)
         }
 
         // 定时自动化统筹指令（<external_automation_run>）：收纳为浅底紧凑折叠卡，默认仅显示 2 行摘要，点击展开全文
@@ -122,7 +122,8 @@ object MessageCardBuilder {
     fun setAgentType(sessionId: String, type: String) { agentTypeCache[sessionId] = type }
 
 
-    private fun buildProgressCard(ctx: android.content.Context, msg: MessageItem, root: LinearLayout): View {
+    private fun buildProgressComposite(ctx: android.content.Context, sessionId: String, msg: MessageItem, onChanged: () -> Unit): View {
+        val outer = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         val running = msg.status == "running"
         val statusText = when (msg.status) {
             "running" -> "正在执行…"
@@ -132,37 +133,93 @@ object MessageCardBuilder {
         }
         val card = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(ctx.dp(10), ctx.dp(7), ctx.dp(10), ctx.dp(7))
-            background = roundBg(ctx.colorRes(R.color.ah_surface_2), ctx.dp(10).toFloat())
+            setPadding(ctx.dp(11), ctx.dp(8), ctx.dp(11), ctx.dp(8))
+            background = roundBg(ctx.colorRes(R.color.ah_surface_2), ctx.dp(12).toFloat())
         }
-        val header = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val title = TextView(ctx).apply {
-            text = "${if (running) "⚡" else "✓"} $statusText" + (if (msg.stepCount > 0) " · ${msg.stepCount} 步" else "") + "  点击展开/收起"
-            textSize = 12f
+        val header = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val statusTitle = TextView(ctx).apply {
+            val toolHint = if (running && msg.runningTool.isNotEmpty()) " · ${msg.runningTool}" else ""
+            text = "${if (running) "⚡" else "✓"} $statusText" + (if (msg.steps.isNotEmpty()) " · ${msg.steps.size} 步" else "") + toolHint
+            textSize = 12.5f
+            setTypeface(typeface, Typeface.BOLD)
             setTextColor(if (running) ctx.colorRes(R.color.ah_accent) else ctx.colorRes(R.color.ah_muted))
         }
-        header.addView(title)
+        header.addView(statusTitle, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+
+        val stepsBox = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        val toggleTv = TextView(ctx).apply {
+            text = "展开步骤"
+            textSize = 11.5f
+            setTextColor(ctx.colorRes(R.color.ah_accent))
+            visibility = if (msg.steps.isNotEmpty()) View.VISIBLE else View.GONE
+            setPadding(ctx.dp(8), ctx.dp(2), 0, ctx.dp(2))
+        }
+        header.addView(toggleTv)
         card.addView(header)
 
-        val detail = TextView(ctx).apply {
-            text = msg.body.take(5000)
-            textSize = 11f
-            typeface = Typeface.MONOSPACE
-            setTextColor(ctx.colorRes(R.color.ah_muted))
-            visibility = if (running) View.VISIBLE else View.GONE
-            setPadding(0, ctx.dp(6), 0, 0)
+        // 步骤列表默认收起，点击展开后按结构化 {name, title} 渲染，不铺原始 shell 命令长串
+        for (st in msg.steps) {
+            val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.TOP }
+            val icon = TextView(ctx).apply {
+                text = if (st.status == "done") "✓" else "●"
+                textSize = 11.5f
+                setTextColor(if (st.status == "done") Color.parseColor("#22C55E") else ctx.colorRes(R.color.ah_accent))
+            }
+            row.addView(icon, LinearLayout.LayoutParams(ctx.dp(16), ViewGroup.LayoutParams.WRAP_CONTENT))
+            val label = TextView(ctx).apply {
+                val prefix = if (st.name.isNotEmpty()) "${st.name}  " else ""
+                text = "$prefix${st.title}"
+                textSize = 12f
+                maxLines = 3
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setLineSpacing(0f, 1.15f)
+                setTextColor(ctx.colorRes(R.color.ah_text))
+            }
+            row.addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            stepsBox.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ctx.dp(5)
+            })
         }
-        card.addView(detail)
+        card.addView(stepsBox)
         card.setOnClickListener {
-            detail.visibility = if (detail.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            if (msg.steps.isEmpty()) return@setOnClickListener
+            val show = stepsBox.visibility != View.VISIBLE
+            stepsBox.visibility = if (show) View.VISIBLE else View.GONE
+            toggleTv.text = if (show) "收起步骤" else "展开步骤"
         }
-        val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        lp.setMargins(ctx.dp(8), ctx.dp(3), ctx.dp(8), ctx.dp(3))
-        root.addView(card, lp)
-        return root
+        outer.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            setMargins(ctx.dp(8), ctx.dp(4), ctx.dp(8), ctx.dp(4))
+        })
+
+        // 模型已产出的正式回复正文：单独用完整 Markdown 富文本渲染（粗体/代码/列表/表格全部生效）
+        val replyText = msg.currentText.ifBlank { fallbackProgressText(msg.body) }
+        if (replyText.isNotBlank()) {
+            val bodyCard = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(ctx.dp(12), ctx.dp(10), ctx.dp(12), ctx.dp(10))
+                background = roundBg(ctx.colorRes(R.color.ah_surface), ctx.dp(14).toFloat(), ctx.colorRes(R.color.ah_line), ctx.dp(1))
+            }
+            renderBlocks(ctx, sessionId, bodyCard, replyText, msg.images, onChanged)
+            outer.addView(bodyCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                setMargins(ctx.dp(8), ctx.dp(4), ctx.dp(20), ctx.dp(6))
+            })
+        }
+        return outer
+    }
+
+    /** 兜底：旧数据无 meta.currentText 时，剔除原始工具命令行与尾部同步提示后尽量还原正文 */
+    private fun fallbackProgressText(raw: String): String {
+        if (raw.isBlank()) return ""
+        val kept = raw.replace("\r\n", "\n").lines().filter { line ->
+            val t = line.trim()
+            !t.startsWith("> Command ") && !t.startsWith("> Command'") &&
+                !(t.startsWith("- ") && (t.contains("`Bash`") || t.contains("`Read`") || t.contains("`Edit`") || t.startsWith("- ✓") || t.startsWith("- ●"))) &&
+                t != "---" && !t.startsWith("*实时同步中")
+        }
+        return kept.joinToString("\n").trim()
     }
 
     fun renderBlocks(ctx: android.content.Context, sessionId: String, parent: LinearLayout, body: String, extraImages: List<String> = emptyList(), onChanged: () -> Unit = {}) {
