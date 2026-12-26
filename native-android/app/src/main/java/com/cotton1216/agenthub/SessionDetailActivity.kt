@@ -141,8 +141,12 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
 
         stateBarTv = TextView(this).apply {
             textSize = 11.5f
+            minHeight = dp(26)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER_VERTICAL
             setTextColor(colorRes(R.color.ah_muted))
-            setPadding(dp(14), dp(4), dp(14), dp(4))
+            setPadding(dp(14), 0, dp(14), 0)
             text = "正在加载会话…"
         }
         root.addView(stateBarTv)
@@ -231,7 +235,8 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
             headerView.setPadding(dp(8), dp(8) + bars.top, dp(10), dp(8))
-            composerWrap.setPadding(0, 0, 0, maxOf(bars.bottom, ime.bottom))
+            // 系统 adjustResize 已负责把窗口底部抬到键盘上方，此处仅在键盘收起时避让系统导航条，严禁叠加 ime.bottom
+            composerWrap.setPadding(0, 0, 0, if (ime.bottom > 0) 0 else bars.bottom)
             insets
         }
         ViewCompat.requestApplyInsets(root)

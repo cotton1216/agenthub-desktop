@@ -32,3 +32,8 @@ cd native-android
 2. 把 APK 上传到服务器 `/www/wwwroot/ah-dl/dl/AgentHub-Native-<version>.apk`；
 3. 更新服务器 `/www/wwwroot/ah-dl/dl/native-android-version.json` 中的 `versionName`、`versionCode`、`apkUrl`、`sha256`（`shasum -a 256` 计算）与 `notes`；
 4. 已安装旧版本的原生 App 在「我的 → 检查更新」或下次启动时即可收到提示并下载安装。
+
+## 更新日志
+
+- 1.2.0（202）：修复 1.1.0 键盘弹出时输入框被双重抬高推出屏幕的问题；原生渲染 Markdown 表格（对齐/斑马纹/横滑）、Unicode 字符进度条转原生进度条，支持有序列表编号与折行对齐。
+- 1.1.0（201）：会话列表改 QQ 风格通栏行与未读角标；支持图片/文档/表格/PDF/PPT 分块上传与文件卡片。
