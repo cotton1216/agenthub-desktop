@@ -670,11 +670,11 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     const head = make('div', '', 'mw-agent-session-detail-head');
     const meta = make('div', '', 'mw-agent-session-chips');
     meta.append(
-      make('span', `${messages.length} 条`, 'mw-agent-chip'),
+      typePill(session.agent_type),
       make('span', fmtShort(session.updated_at), 'mw-agent-chip'),
     );
     const titleRow = make('div', '', 'mw-agent-session-detail-title');
-    titleRow.append(typePill(session.agent_type), make('h3', session.title));
+    titleRow.append(make('h3', session.title));
     const actions = make('div', '', 'mw-agent-session-detail-actions');
     const detailPin = pinButton(session, togglePin, 'mw-agent-detail-pin');
     if (!session.pinned) detailPin.textContent = '📌 置顶';

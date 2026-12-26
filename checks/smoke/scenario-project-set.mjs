@@ -262,16 +262,19 @@ async function runAgentSessionsPage(ctx) {
     const top=document.querySelector('.mw-agent-session-row .mw-agent-session-row-top');
     const rowPill=top?.querySelector('.mw-agent-type-pill');
     const rowTitle=top?.querySelector('.mw-agent-session-title');
-    const detailTitle=document.querySelector('.mw-agent-session-detail-title');
-    const detailPill=detailTitle?.querySelector('.mw-agent-type-pill');
-    const detailName=detailTitle?.querySelector('h3');
+    const headMeta=document.querySelector('.mw-agent-session-detail-head > .mw-agent-session-chips');
+    const detailPill=headMeta?.querySelector('.mw-agent-type-pill');
+    const detailName=document.querySelector('.mw-agent-session-detail-title h3');
+    const rowTime=document.querySelector('.mw-agent-session-row .mw-agent-session-time');
     const pr=rowPill?.getBoundingClientRect(), tr=rowTitle?.getBoundingClientRect();
     const dpr=detailPill?.getBoundingClientRect(), dnr=detailName?.getBoundingClientRect();
     return {
       rowFirstIsPill: top?.firstElementChild === rowPill,
       rowPillBeforeTitle: !!pr && !!tr && pr.right <= tr.left + 0.5,
-      detailFirstIsPill: detailTitle?.firstElementChild === detailPill,
+      detailFirstIsPill: headMeta?.firstElementChild === detailPill,
       detailPillBeforeTitle: !!dpr && !!dnr && dpr.right <= dnr.left + 0.5,
+      detailNoCountChip: ![...document.querySelectorAll('.mw-agent-session-detail-head .mw-agent-chip')].some(el => el.textContent.trim().endsWith('条')),
+      rowShowsCount: (rowTime?.textContent || '').split('·')[0].trim().endsWith('条'),
       detailName: detailName?.textContent,
     };
   })()`);
@@ -280,8 +283,10 @@ async function runAgentSessionsPage(ctx) {
     rowPillBeforeTitle: true,
     detailFirstIsPill: true,
     detailPillBeforeTitle: true,
+    detailNoCountChip: true,
+    rowShowsCount: true,
     detailName: 'Codex 列表标题样例',
-  }, '会话列表行与详情头部的类型胶囊都在会话名称前面');
+  }, '详情头部去掉消息数并把类型胶囊放最前；消息数保留在会话列表行展示');
   const compactHead = await run(`(() => {
     const head = document.querySelector('.mw-agent-session-detail-head');
     const pane = document.querySelector('.mw-agent-session-detail-pane');
