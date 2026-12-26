@@ -1,8 +1,9 @@
 import { make } from '../dom.mjs';
-import { renderMarkdownMessage } from '../../components/markdown-preview.mjs';
+import { renderMessageHtml, isAutomationMessage } from '../../components/automation-format.mjs';
 
 export function renderRichText(text, className = '') {
   const body = make('div', '', ['mw-rich-text', className].filter(Boolean).join(' '));
-  body.innerHTML = renderMarkdownMessage(typeof text === 'string' ? text : '');
+  if (isAutomationMessage(text)) body.classList.add('is-automation');
+  body.innerHTML = renderMessageHtml(text);
   return body;
 }

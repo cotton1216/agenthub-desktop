@@ -40,7 +40,7 @@
     "prosemirror-view": "1.45.0"
   },
   "main": "desktop/main.mjs",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "AgentHub 本机多智能体协作桌面控制台",
   "productName": "AgentHub",
   "build": {

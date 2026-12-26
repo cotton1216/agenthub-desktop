@@ -1,4 +1,4 @@
-import { renderMarkdownMessage } from '../components/markdown-preview.mjs';
+import { renderMessageHtml, isAutomationMessage } from '../components/automation-format.mjs';
 import { extractImagePaths } from '../mw/components/session-image-paths.mjs';
 import { MobileTransport, httpToWsBase, defaultRelayWsFromLocation, isNativeShell } from './transport.mjs';
 
@@ -726,7 +726,7 @@ function messageNode(m) {
     el('span', { html: rolePill }),
     el('time', { class: 'm-msg-time', text: fmtFullTime(m.at) }),
   ]);
-  const body = el('div', { class: 'm-msg-body m-md', html: renderMarkdownMessage(m.body || '') });
+  const body = el('div', { class: 'm-msg-body m-md' + (isAutomationMessage(m.body) ? ' is-automation' : ''), html: renderMessageHtml(m.body || '') });
   const node = el('article', { class: cls }, [head, body]);
 
   // meta.images 内联图片画廊
