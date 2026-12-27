@@ -1,5 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { homedir } from 'node:os';
+import { loadRuyiDesktopModelConfig } from './ruyi-acp-bus.mjs';
 import { createCodexAppServerClient } from './codex-app-server.mjs';
 import { resolveCli } from './cli-adapters.mjs';
 
@@ -91,7 +93,16 @@ export function createCodexModelCatalog({ env = process.env, cacheDir = '', clie
     }
   }
 
-  async function list({ refresh = false } = {}) {
+  async function list({ refresh = false, agentType = 'codex', ruyiHome = '' } = {}) {
+    if (agentType === 'ruyi') {
+      try {
+        const rh = ruyiHome || env.AGENTHUB_RUYI_HOME || join(homedir(), '.xianxingtong');
+        const { models, defaultModelLabel } = buildRuyiModelCatalog({ ruyiHome: rh });
+        return { models, defaultModelLabel, cachedAt: now(), stale: false, source: 'ruyi-profile', agentType: 'ruyi' };
+      } catch (error) {
+        return { models: [], defaultModelLabel: '', cachedAt: 0, stale: true, source: 'ruyi-profile-error', agentType: 'ruyi', message: String(error?.message || error || '').slice(0, 120) };
+      }
+    }
     const t = now();
     if (!refresh && mem && t - mem.cachedAt < CACHE_TTL_MS) {
       return { models: mem.models, cachedAt: mem.cachedAt, stale: false, source: 'memory' };
@@ -112,4 +123,52 @@ export function createCodexModelCatalog({ env = process.env, cacheDir = '', clie
   }
 
   return { list };
+}
+
+const VALID_RUYI_EFFORTS = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
+
+function extractRuyiEfforts(raw) {
+  const r = raw?.reasoningEfforts;
+  let keys = [];
+  if (Array.isArray(r)) keys = r.map(x => String(typeof x === 'string' ? x : x?.value || '').trim().toLowerCase());
+  else if (r && typeof r === 'object') keys = Object.keys(r).map(k => String(k).trim().toLowerCase());
+  const filtered = [...new Set(keys.filter(k => VALID_RUYI_EFFORTS.has(k)))];
+  return filtered.length ? filtered : ['low', 'medium', 'high'];
+}
+
+/** 从如意桌面 profile 的 llm-pi-ai 配置提取聊天模型目录（纯元数据，不含任何密钥），供 mwAgentSessionModels(agentType='ruyi') 使用。 */
+export function buildRuyiModelCatalog({ ruyiHome = '', modelConfig = null, yamlParse } = {}) {
+  const cfg = modelConfig || loadRuyiDesktopModelConfig(yamlParse ? { ruyiHome, yamlParse } : { ruyiHome });
+  const providers = cfg?.llmPiAiItem?.config?.providers || {};
+  const def = cfg?.defaultModel || null;
+  const keys = Object.keys(providers);
+  keys.sort((a, b) => (a === def?.provider ? -1 : b === def?.provider ? 1 : 0));
+  const models = [];
+  const seen = new Set();
+  for (const pk of keys) {
+    const prov = providers[pk] || {};
+    const arr = Array.isArray(prov.models) ? prov.models : [];
+    for (const item of arr) {
+      const rawId = String(typeof item === 'string' ? item : item?.id || item?.name || '').trim();
+      if (!rawId || /embedding/i.test(rawId)) continue; // 嵌入模型不支持对话，过滤掉
+      const id = `${pk}/${rawId}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const efforts = extractRuyiEfforts(item);
+      const defEff = String(item?.defaultReasoningEffort || '').trim().toLowerCase();
+      const defaultEffort = efforts.includes(defEff) ? defEff : (efforts.includes('medium') ? 'medium' : efforts[0]);
+      const isDefault = Boolean(def && def.provider === pk && def.model === rawId);
+      models.push({
+        id,
+        slug: rawId,
+        name: rawId,
+        description: String(prov.displayName || pk).slice(0, 40),
+        isDefault,
+        defaultEffort,
+        efforts,
+        effortOptions: withEffortLabels(efforts, defaultEffort),
+      });
+    }
+  }
+  return { models, defaultModelLabel: def?.model ? String(def.model) : '' };
 }

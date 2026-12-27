@@ -8,6 +8,9 @@ object SessionListAndChatLogic {
     /** 无权威 busy 字段时，本地 progress running 卡片的保守有效时长（超过视为历史僵尸卡片） */
     const val RUNNING_PROGRESS_TTL_MS: Long = 3 * 60 * 1000L
 
+    /** 支持会话级模型与推理强度切换的智能体（Codex app-server 与如意 ACP） */
+    fun supportsModelSwitch(agentType: String): Boolean = agentType == "codex" || agentType == "ruyi"
+
     fun filterByType(items: List<SessionItem>, filterType: String): List<SessionItem> =
         if (filterType.isEmpty()) items else items.filter { it.agentType == filterType }
 

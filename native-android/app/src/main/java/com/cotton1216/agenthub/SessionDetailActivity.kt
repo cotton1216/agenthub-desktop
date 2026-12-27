@@ -235,7 +235,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(10), dp(4), dp(10), 0)
-            visibility = if (agentType == "codex") View.VISIBLE else View.GONE
+            visibility = if (SessionListAndChatLogic.supportsModelSwitch(agentType)) View.VISIBLE else View.GONE
         }
         modelChipTv = TextView(this).apply {
             textSize = 11.5f
@@ -702,7 +702,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         applyHeaderPadding()
         updateToolsBtn()
         pinTv.visibility = if (compactHeaderMode) View.GONE else View.VISIBLE
-        modelBar.visibility = if (agentType == "codex") View.VISIBLE else View.GONE
+        modelBar.visibility = if (SessionListAndChatLogic.supportsModelSwitch(agentType)) View.VISIBLE else View.GONE
         stateBarTv.visibility = if (compactTinyMode) View.GONE else View.VISIBLE
         composerWrap.visibility = if (compactTinyMode) View.GONE else View.VISIBLE
         if (compactTinyMode && !tinyTipShown) {
@@ -762,7 +762,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         pinned = session.optInt("pinned", 0) == 1 || session.optBoolean("pinned", false)
         sessionModel = session.optString("model", sessionModel)
         sessionEffort = session.optString("effort", sessionEffort)
-        modelBar.visibility = if (agentType == "codex") View.VISIBLE else View.GONE
+        modelBar.visibility = if (SessionListAndChatLogic.supportsModelSwitch(agentType)) View.VISIBLE else View.GONE
         updateModelBar()
         updatePinText()
     }
@@ -781,12 +781,19 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
 
     private fun updateModelBar() {
         if (!::modelChipTv.isInitialized) return
-        modelChipTv.text = if (sessionModel.isEmpty()) "默认模型 ⌄" else "$sessionModel ⌄"
+        val shortName = com.cotton1216.agenthub.ui.ModelBrandIcon.shortLabel(sessionModel)
+        modelChipTv.text = if (shortName.isEmpty()) "默认模型 ⌄" else "$shortName ⌄"
+        val icon = androidx.core.content.ContextCompat.getDrawable(this, com.cotton1216.agenthub.ui.ModelBrandIcon.resFor(sessionModel, agentType))
+        if (icon != null) {
+            icon.setBounds(0, 0, dp(16), dp(16))
+            modelChipTv.setCompoundDrawables(icon, null, null, null)
+            modelChipTv.compoundDrawablePadding = dp(5)
+        }
         effortChipTv.text = "推理：${effortLabel(sessionEffort)} ⌄"
     }
 
     private fun openModelSelector() {
-        ModelSelectorDialog.show(this, sessionId, sessionModel, sessionEffort) { m, e ->
+        ModelSelectorDialog.show(this, sessionId, sessionModel, sessionEffort, agentType = agentType) { m, e ->
             sessionModel = m
             sessionEffort = e
             updateModelBar()

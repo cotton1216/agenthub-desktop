@@ -178,7 +178,7 @@ export function createDesktopActions({
         }
         return detail;
       },
-      mwAgentSessionModels:data=>modelCatalog.list({ refresh: Boolean(data?.refresh) }),
+      mwAgentSessionModels:data=>modelCatalog.list({ refresh: Boolean(data?.refresh), agentType: String(data?.agentType || 'codex') }),
       mwAgentSessionSetModel:data=>mw.agentSessionSetModel(data),
       mwAgentSessionsIndex:data=>mw.bodySearchIndex(data||{}),
       mwAgentSessionsToggle:data=>agentChat.toggleSync(data),

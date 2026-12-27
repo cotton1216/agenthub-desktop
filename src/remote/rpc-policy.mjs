@@ -46,7 +46,7 @@ const ARG_SANITIZERS = {
       ? { fromSeq: Math.min(2_000_000_000, Math.floor(Number(arg.fromSeq))) } : {}),
     ...(arg?.includeTools ? { includeTools: true } : {}),
   }),
-  mwAgentSessionModels: arg => ({ refresh: Boolean(arg?.refresh) }),
+  mwAgentSessionModels: arg => ({ refresh: Boolean(arg?.refresh), ...(arg?.agentType ? { agentType: String(arg.agentType).slice(0, 32) } : {}) }),
   mwAgentSessionSetModel: arg => ({
     id: String(arg?.id || '').slice(0, 200),
     model: String(arg?.model || '').trim().slice(0, 80),

@@ -565,7 +565,7 @@ class SessionAdapter(
         if (item.pinned) {
             line1.addView(android.widget.ImageView(ctx).apply {
                 setImageResource(R.drawable.ic_pin_small)
-                imageTintList = android.content.res.ColorStateList.valueOf(ctx.colorRes(R.color.ah_muted))
+                imageTintList = android.content.res.ColorStateList.valueOf(ctx.colorRes(R.color.ah_accent))
                 contentDescription = "已置顶"
             }, LinearLayout.LayoutParams(ctx.dp(15), ctx.dp(15)).apply { marginEnd = ctx.dp(6) })
         }
