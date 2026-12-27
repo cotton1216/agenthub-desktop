@@ -604,6 +604,7 @@ export function createAgentSessionChat({
         env: dshRuntime ? dshRuntime.env : env,
         timeoutMs,
         idleTimeoutMs,
+        ...(adapter === 'codex' ? { model: session.model || '', effort: session.effort || '' } : {}),
         permissionMode: adapter === 'doubao' ? doubaoPermissionMode : undefined,
         outputFormat: adapter === 'doubao' ? 'stream-json' : undefined,
         patchFile: dshRuntime?.patchFile || undefined,

@@ -2,26 +2,44 @@ import SwiftUI
 
 struct SessionsView: View {
     @EnvironmentObject var hub: HubClient
+    @Namespace private var tabUnderlineNs
     @State private var sessions: [SessionItem] = []
     @State private var filterType = ""
     @State private var unreadOnly = false
     @State private var search = ""
     @State private var unreadCount = 0
     @State private var loading = false
+    @State private var dragOffsetX: CGFloat = 0
+    @State private var transitionEdge: Edge = .trailing
+    @State private var freshListKey = ""
 
     private let timer = Timer.publish(every: 4, on: .main, in: .common).autoconnect()
+    private let tabKeys = ["", "codex", "doubao", "workbuddy", "ruyi", "__unread__"]
+    private let tabLabels = ["全部", "Codex", "豆包", "WorkBuddy", "如意", "只看未读"]
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 18) {
-                        filterTab(label: "全部", active: filterType.isEmpty && !unreadOnly) { filterType = ""; unreadOnly = false; load() }
-                        filterTab(label: "Codex", active: filterType == "codex") { filterType = "codex"; load() }
-                        filterTab(label: "豆包", active: filterType == "doubao") { filterType = "doubao"; load() }
-                        filterTab(label: "WorkBuddy", active: filterType == "workbuddy") { filterType = "workbuddy"; load() }
-                        filterTab(label: "如意", active: filterType == "ruyi") { filterType = "ruyi"; load() }
-                        filterTab(label: "只看未读", active: unreadOnly) { unreadOnly.toggle(); load() }
+                        ForEach(tabLabels.indices, id: \.self) { idx in
+                            let active = currentTabIndex() == idx
+                            Button {
+                                selectTab(at: idx)
+                            } label: {
+                                VStack(spacing: 5) {
+                                    Text(tabLabels[idx]).font(.system(size: 13, weight: active ? .semibold : .regular))
+                                        .foregroundColor(active ? Color.ahAccent : Color.secondary)
+                                    if active {
+                                        Capsule().fill(Color.ahAccent).matchedGeometryEffect(id: "underline", in: tabUnderlineNs).frame(height: 2)
+                                    } else {
+                                        Color.clear.frame(height: 2)
+                                    }
+                                }
+                                .padding(.top, 3)
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }.padding(.horizontal, 14).padding(.top, 8)
                 }
                 .background(Color.ahSurface)
@@ -30,45 +48,16 @@ struct SessionsView: View {
                     .font(.caption).foregroundColor(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.bottom, 4)
 
-                List(sessions) { item in
-                    NavigationLink(destination: SessionDetailView(sessionId: item.id, initialTitle: item.title, initialType: item.agentType)) {
-                        HStack(alignment: .top, spacing: 11) {
-                            Group {
-                                if let logoName = logoImageName(item.agentType) {
-                                    Image(logoName).resizable().scaledToFit()
-                                } else {
-                                    Text(MarkdownParser.agentLabel(item.agentType).prefix(1))
-                                        .font(.system(size: 14, weight: .semibold)).foregroundColor(.secondary)
-                                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                        .background(Color.secondary.opacity(0.1))
-                                }
-                            }
-                            .frame(width: 38, height: 38)
-                            VStack(alignment: .leading, spacing: 4) {
-                                HStack(spacing: 5) {
-                                    Text(item.title).font(.system(size: 15, weight: item.unread > 0 ? .semibold : .medium))
-                                        .foregroundColor(.primary).lineLimit(1)
-                                    Spacer(minLength: 4)
-                                    if item.pinned {
-                                        Image(systemName: "pin.fill").font(.system(size: 11)).foregroundColor(.secondary)
-                                    }
-                                    if item.unread > 0 {
-                                        Text(item.unread > 99 ? "99+" : "\(item.unread)")
-                                            .font(.system(size: 10.5, weight: .semibold)).foregroundColor(.white)
-                                            .padding(.horizontal, 6).frame(minHeight: 18)
-                                            .background(Color.ahAccent).clipShape(Capsule())
-                                    }
-                                }
-                                if !item.snippet.isEmpty {
-                                    Text(item.snippet).font(.system(size: 12.5)).foregroundColor(.secondary).lineLimit(1)
-                                }
-                                Text("\(item.messageCount) 条 · \(formatTime(item.updatedAt))").font(.system(size: 11)).foregroundStyle(.tertiary)
-                            }
-                        }.padding(.vertical, 5)
-                    }
+                ZStack {
+                    sessionList
+                        .id(currentTabIndex())
+                        .transition(.asymmetric(
+                            insertion: .move(edge: transitionEdge).combined(with: .opacity),
+                            removal: .move(edge: transitionEdge == .trailing ? .leading : .trailing).combined(with: .opacity)
+                        ))
                 }
-                .listStyle(.plain)
-                .refreshable { await refreshAsync() }
+                .offset(x: dragOffsetX)
+                .simultaneousGesture(tabDragGesture)
             }
             .navigationTitle("会话")
             .searchable(text: $search, prompt: "搜索会话标题、目录")
@@ -78,22 +67,100 @@ struct SessionsView: View {
                     Button("立即同步") { syncNow() }
                 }
             }
-            .onAppear { load() }
+            .onAppear { restoreListCache(); load() }
             .onReceive(timer) { _ in loadQuiet() }
             .onChange(of: hub.revision) { _ in loadQuiet() }
         }
     }
 
-    private func filterTab(label: String, active: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 5) {
-                Text(label).font(.system(size: 13, weight: active ? .semibold : .regular))
-                    .foregroundColor(active ? Color.ahAccent : Color.secondary)
-                Capsule().fill(active ? Color.ahAccent : Color.clear).frame(height: 2)
+    private var sessionList: some View {
+        List(sessions) { item in
+            NavigationLink(destination: SessionDetailView(sessionId: item.id, initialTitle: item.title, initialType: item.agentType)) {
+                HStack(alignment: .top, spacing: 11) {
+                    Group {
+                        if let logoName = logoImageName(item.agentType) {
+                            Image(logoName).resizable().scaledToFit()
+                        } else {
+                            Text(MarkdownParser.agentLabel(item.agentType).prefix(1))
+                                .font(.system(size: 14, weight: .semibold)).foregroundColor(.secondary)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .background(Color.secondary.opacity(0.1))
+                        }
+                    }
+                    .frame(width: 38, height: 38)
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 5) {
+                            Text(item.title).font(.system(size: 15, weight: item.unread > 0 ? .semibold : .medium))
+                                .foregroundColor(.primary).lineLimit(1)
+                            Spacer(minLength: 4)
+                            if item.pinned {
+                                Image(systemName: "pin.fill").font(.system(size: 11)).foregroundColor(.secondary)
+                            }
+                            if item.unread > 0 {
+                                Text(item.unread > 99 ? "99+" : "\(item.unread)")
+                                    .font(.system(size: 10.5, weight: .semibold)).foregroundColor(.white)
+                                    .padding(.horizontal, 6).frame(minHeight: 18)
+                                    .background(Color.ahAccent).clipShape(Capsule())
+                            }
+                        }
+                        if !item.snippet.isEmpty {
+                            Text(item.snippet).font(.system(size: 12.5)).foregroundColor(.secondary).lineLimit(1)
+                        }
+                        Text("\(item.messageCount) 条 · \(formatTime(item.updatedAt))").font(.system(size: 11)).foregroundStyle(.tertiary)
+                    }
+                }.padding(.vertical, 5)
             }
-            .padding(.top, 3)
         }
-        .buttonStyle(.plain)
+        .listStyle(.plain)
+        .refreshable { await refreshAsync() }
+    }
+
+    private var tabDragGesture: some Gesture {
+        DragGesture(minimumDistance: 22, coordinateSpace: .local)
+            .onChanged { value in
+                guard abs(value.translation.width) > abs(value.translation.height) * 1.2 else { return }
+                let cur = currentTabIndex()
+                let atStart = cur == 0 && value.translation.width > 0
+                let atEnd = cur == tabKeys.count - 1 && value.translation.width < 0
+                let factor: CGFloat = (atStart || atEnd) ? 0.22 : 0.88
+                dragOffsetX = value.translation.width * factor
+            }
+            .onEnded { value in
+                let w = UIScreen.main.bounds.width
+                let cur = currentTabIndex()
+                let dx = value.translation.width
+                let velX = value.predictedEndTranslation.width - value.translation.width
+                let threshold = max(56, w * 0.16)
+                var target = cur
+                if (dx <= -threshold || velX <= -1100) && dx < -threshold * 0.3 { target = cur + 1 }
+                else if (dx >= threshold || velX >= 1100) && dx > threshold * 0.3 { target = cur - 1 }
+                target = max(0, min(tabKeys.count - 1, target))
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) { dragOffsetX = 0 }
+                if target != cur { selectTab(at: target) }
+            }
+    }
+
+    private func currentTabIndex() -> Int {
+        if unreadOnly { return tabKeys.count - 1 }
+        let idx = tabKeys.firstIndex(of: filterType) ?? 0
+        return idx == tabKeys.count - 1 ? 0 : idx
+    }
+
+    private func selectTab(at index: Int) {
+        let cur = currentTabIndex()
+        guard index != cur, index >= 0, index < tabKeys.count else { return }
+        transitionEdge = index > cur ? .trailing : .leading
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+            if index == tabKeys.count - 1 {
+                filterType = ""
+                unreadOnly = true
+            } else {
+                filterType = tabKeys[index]
+                unreadOnly = false
+            }
+        }
+        restoreListCache(force: true)
+        load()
     }
 
     private func logoImageName(_ t: String) -> String? {
@@ -106,19 +173,50 @@ struct SessionsView: View {
         }
     }
 
+    private func listKey() -> String {
+        "\(filterType)|\(unreadOnly)|\(search)"
+    }
+
+    private func applyListDict(_ dict: [String: Any]) {
+        if let r = SessionCacheMerger.decodeList(dict) {
+            sessions = r.sessions
+            unreadCount = r.unreadSummary?.unreadMessages ?? 0
+        }
+    }
+
+    private func restoreListCache(force: Bool = false) {
+        let key = listKey()
+        if let m = SessionLocalCache.shared.memoryList(key) {
+            applyListDict(m)
+            return
+        }
+        if !force && !sessions.isEmpty { return }
+        SessionLocalCache.shared.loadList(key: key) { cached in
+            guard let cached, self.freshListKey != key, self.listKey() == key else { return }
+            self.applyListDict(cached)
+        }
+    }
+
     private func load() {
-        guard hub.state == .online else { return }
+        let key = listKey()
+        guard hub.state == .online else {
+            if !sessions.isEmpty || freshListKey == key { restoreListCache(force: true) }
+            return
+        }
+        if loading { return }
         loading = true
         var params: [String: Any] = [:]
         if !search.isEmpty { params["query"] = search }
         if !filterType.isEmpty { params["agentType"] = filterType }
         if unreadOnly { params["unreadOnly"] = true }
-        hub.rpcDecode(SessionListResponse.self, "mwAgentSessions", params: params) { res in
+        let paramsCopy = params
+        hub.rpc("mwAgentSessions", params: paramsCopy) { res in
             DispatchQueue.main.async {
-                loading = false
-                if let r = try? res.get() {
-                    self.sessions = r.sessions
-                    self.unreadCount = r.unreadSummary?.unreadMessages ?? 0
+                self.loading = false
+                if case .success(let dict) = res {
+                    self.freshListKey = key
+                    SessionLocalCache.shared.saveList(key: key, payload: dict)
+                    if self.listKey() == key { self.applyListDict(dict) }
                 }
             }
         }
@@ -130,9 +228,13 @@ struct SessionsView: View {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             var params: [String: Any] = [:]
             if !search.isEmpty { params["query"] = search }
+            if !filterType.isEmpty { params["agentType"] = filterType }
             hub.rpcDecode(SessionListResponse.self, "mwAgentSessions", params: params) { res in
                 DispatchQueue.main.async {
-                    if let r = try? res.get() { self.sessions = r.sessions }
+                    if let r = try? res.get() {
+                        self.sessions = r.sessions
+                        self.unreadCount = r.unreadSummary?.unreadMessages ?? 0
+                    }
                     cont.resume()
                 }
             }
@@ -147,12 +249,11 @@ struct SessionsView: View {
         }
     }
 
-
-
     private func formatTime(_ ts: Double) -> String {
-        guard ts > 0 else { return "" }
-        let fmt = DateFormatter(); fmt.dateFormat = "MM-dd HH:mm"
-        return fmt.string(from: Date(timeIntervalSince1970: ts / 1000.0))
+        let date = Date(timeIntervalSince1970: ts / 1000)
+        let f = DateFormatter()
+        f.dateFormat = "MM-dd HH:mm"
+        return f.string(from: date)
     }
 }
 
@@ -172,6 +273,18 @@ struct SessionDetailView: View {
     @State private var sending = false
     @State private var openedTriggered = false
     @State private var stateText = ""
+    @State private var sessionModel = ""
+    @State private var sessionEffort = ""
+    @State private var showModelSheet = false
+    @State private var isNearBottom = true
+    @State private var newBelowCount = 0
+    @State private var pendingScrollBottom = true
+    @State private var detailInFlight = false
+    @State private var forceFullNext = false
+    @State private var cachedRaw: [[String: Any]] = []
+    @State private var lastMaxSeq: Int64 = 0
+    @State private var restoredCache = false
+    @State private var freshArrived = false
 
     private let timer = Timer.publish(every: 1.5, on: .main, in: .common).autoconnect()
 
@@ -185,7 +298,6 @@ struct SessionDetailView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // 顶部单行：类型胶囊在前 + 标题一行小字 + 置顶（无消息数）
             HStack(spacing: 8) {
                 Button { dismiss() } label: { Image(systemName: "chevron.left").font(.headline) }.foregroundColor(.primary)
                 Text(MarkdownParser.agentLabel(agentType)).font(.system(size: 11, weight: .bold))
@@ -196,6 +308,29 @@ struct SessionDetailView: View {
             }
             .padding(.horizontal, 12).padding(.vertical, 10)
             .background(Color(.secondarySystemGroupedBackground))
+
+            if agentType == "codex" {
+                HStack(spacing: 8) {
+                    Button { showModelSheet = true } label: {
+                        Text(sessionModel.isEmpty ? "默认模型 ⌄" : "\(sessionModel) ⌄")
+                            .font(.system(size: 12, weight: .semibold)).foregroundColor(.ahAccent)
+                            .padding(.horizontal, 10).padding(.vertical, 4)
+                            .background(Color.ahAccent.opacity(0.1)).clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    Button { showModelSheet = true } label: {
+                        Text("推理：\(effortTitle(sessionEffort))")
+                            .font(.system(size: 12)).foregroundColor(.primary)
+                            .padding(.horizontal, 10).padding(.vertical, 4)
+                            .background(Color.secondary.opacity(0.12)).clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    Spacer()
+                    Text("模型与推理强度").font(.system(size: 10.5)).foregroundColor(.secondary)
+                }
+                .padding(.horizontal, 12).padding(.vertical, 4)
+                .background(Color(.secondarySystemGroupedBackground))
+            }
 
             if !stateText.isEmpty {
                 Text(stateText).font(.system(size: 11)).foregroundColor(.secondary)
@@ -209,12 +344,51 @@ struct SessionDetailView: View {
                             MessageCardView(sessionId: sessionId, agentType: agentType, msg: m).id(m.id)
                         }
                         Color.clear.frame(height: 1).id("bottom-anchor")
+                            .onAppear { isNearBottom = true; newBelowCount = 0 }
+                            .onDisappear { isNearBottom = false }
                     }.padding(.vertical, 6)
                 }
-                .onChange(of: messages.count) { _ in
-                    withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom-anchor", anchor: .bottom) }
+                .overlay(alignment: .bottomTrailing) {
+                    if !isNearBottom {
+                        Button {
+                            newBelowCount = 0
+                            withAnimation(.easeOut(duration: 0.25)) {
+                                proxy.scrollTo("bottom-anchor", anchor: .bottom)
+                            }
+                        } label: {
+                            Text(newBelowCount > 0 ? "↓ \(newBelowCount) 条新消息" : "↓ 回到底部")
+                                .font(.system(size: 12, weight: .semibold)).foregroundColor(.ahAccent)
+                                .padding(.horizontal, 12).padding(.vertical, 7)
+                                .background(Color(.systemBackground))
+                                .clipShape(Capsule())
+                                .shadow(color: Color.black.opacity(0.14), radius: 6, x: 0, y: 2)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.trailing, 14).padding(.bottom, 10)
+                        .transition(.opacity)
+                    }
                 }
-                .onAppear { DispatchQueue.main.async { proxy.scrollTo("bottom-anchor", anchor: .bottom) } }
+                .animation(.easeInOut(duration: 0.18), value: isNearBottom)
+                .onChange(of: messages.count) { _ in
+                    if pendingScrollBottom || isNearBottom {
+                        withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom-anchor", anchor: .bottom) }
+                        pendingScrollBottom = false
+                        isNearBottom = true
+                    }
+                }
+                .onChange(of: messages.last?.body ?? "") { _ in
+                    if isNearBottom || pendingScrollBottom {
+                        proxy.scrollTo("bottom-anchor", anchor: .bottom)
+                        pendingScrollBottom = false
+                    }
+                }
+                .onAppear {
+                    DispatchQueue.main.async {
+                        proxy.scrollTo("bottom-anchor", anchor: .bottom)
+                        isNearBottom = true
+                        pendingScrollBottom = false
+                    }
+                }
             }
 
             HStack(alignment: .bottom, spacing: 8) {
@@ -235,32 +409,103 @@ struct SessionDetailView: View {
             .padding(.horizontal, 10).padding(.vertical, 8)
         }
         .navigationBarHidden(true)
-        .onAppear { load(scrollBottom: true) }
+        .sheet(isPresented: $showModelSheet) {
+            SessionModelSheet(sessionId: sessionId, sessionModel: $sessionModel, sessionEffort: $sessionEffort) {
+                if let m = SessionLocalCache.shared.memoryDetail(sessionId) {
+                    SessionLocalCache.shared.saveDetail(id: sessionId, session: m["session"] as? [String: Any], messages: cachedRaw)
+                }
+            }.environmentObject(hub)
+        }
+        .onAppear { restoreFromCache(); load(scrollBottom: true) }
         .onReceive(timer) { _ in
-            let intervalIdle = !sending && !messages.contains { $0.isRunningProgress }
-            if !intervalIdle || Double(Int.random(in: 0..<3)) < 0.4 { load(scrollBottom: false, quiet: true) }
+            let running = sending || messages.contains { $0.isRunningProgress }
+            if running || Int(Date().timeIntervalSince1970) % 3 == 0 { load(scrollBottom: false, quiet: true) }
         }
         .onChange(of: hub.revision) { _ in load(scrollBottom: false, quiet: true) }
     }
 
+    private func effortTitle(_ e: String) -> String {
+        let l = sessionEffortLabel(e)
+        return e.isEmpty ? "默认" : l
+    }
+
+    private func restoreFromCache() {
+        guard !restoredCache else { return }
+        restoredCache = true
+        SessionLocalCache.shared.loadDetail(id: sessionId) { cached in
+            guard let cached, self.cachedRaw.isEmpty else { return }
+            let raw = cached["messages"] as? [[String: Any]] ?? []
+            guard !raw.isEmpty else { return }
+            self.cachedRaw = raw
+            self.lastMaxSeq = SessionCacheMerger.maxSeq(raw)
+            let items = SessionCacheMerger.decodeMessages(raw)
+            self.messages = items
+            if let s = cached["session"] as? [String: Any] {
+                self.applySessionDict(s)
+            }
+            self.pendingScrollBottom = true
+            self.stateText = self.hub.state == .online ? "已显示本地缓存，同步最新中…" : "离线中 · 显示本地缓存"
+        }
+    }
+
+    private func applySessionDict(_ s: [String: Any]) {
+        if let t = s["title"] as? String, !t.isEmpty { title = t }
+        if let t = s["agent_type"] as? String, !t.isEmpty { agentType = t }
+        if let p = s["pinned"] as? Bool { pinned = p }
+        else if let p = (s["pinned"] as? NSNumber)?.intValue { pinned = p == 1 }
+        if let m = s["model"] as? String { sessionModel = m }
+        if let e = s["effort"] as? String { sessionEffort = e }
+    }
+
     private func load(scrollBottom: Bool, quiet: Bool = false) {
-        guard hub.state == .online else { stateText = "连接未就绪，等待重连…"; return }
-        hub.rpcDecode(SessionDetailResponse.self, "mwAgentSession", params: ["id": sessionId]) { res in
+        if scrollBottom { pendingScrollBottom = true }
+        guard hub.state == .online else {
+            stateText = cachedRaw.isEmpty ? "连接未就绪，等待重连…" : "离线中 · 显示本地缓存"
+            return
+        }
+        if detailInFlight { return }
+        detailInFlight = true
+        let useFull = forceFullNext
+        forceFullNext = false
+        let fromSeq = useFull ? Int64(0) : SessionCacheMerger.nextFromSeq(cachedRaw)
+        var params: [String: Any] = ["id": sessionId]
+        if fromSeq > 0 { params["fromSeq"] = fromSeq }
+
+        hub.rpc("mwAgentSession", params: params, timeout: 25) { res in
             DispatchQueue.main.async {
-                guard let data = try? res.get() else { return }
-                if let s = data.session {
-                    self.title = s.title
-                    self.agentType = s.agentType
-                    self.pinned = s.pinned
+                self.detailInFlight = false
+                guard case .success(let dict) = res else {
+                    if !quiet && self.cachedRaw.isEmpty { self.stateText = "加载失败，正在使用本地缓存" }
+                    return
                 }
-                self.messages = data.messages
-                self.stateText = self.sending ? "消息发送中，回复实时同步…" : (data.messages.contains { $0.isRunningProgress } ? "正在执行，可在下方打断…" : "")
+                if let s = dict["session"] as? [String: Any] { self.applySessionDict(s) }
+                let incoming = dict["messages"] as? [[String: Any]] ?? []
+                let total = (dict["totalMessages"] as? NSNumber)?.intValue ?? (fromSeq <= 0 ? incoming.count : 0)
+                let minSeq = (dict["minSeq"] as? NSNumber)?.int64Value ?? 0
+                let maxSeq = (dict["maxSeq"] as? NSNumber)?.int64Value ?? 0
+                let merged = SessionCacheMerger.merge(existing: self.cachedRaw, incoming: incoming, isFull: fromSeq <= 0, totalMessages: total, minSeq: minSeq, maxSeq: maxSeq)
+                self.cachedRaw = merged.merged
+                self.freshArrived = true
+                let items = SessionCacheMerger.decodeMessages(merged.merged)
+                let curMax = SessionCacheMerger.maxSeq(merged.merged)
+                if self.lastMaxSeq > 0 && curMax > self.lastMaxSeq && !self.isNearBottom {
+                    self.newBelowCount = min(99, self.newBelowCount + Int(curMax - self.lastMaxSeq))
+                }
+                self.lastMaxSeq = curMax
+                self.messages = items
+                let running = items.contains { $0.isRunningProgress }
+                self.stateText = self.sending ? "消息发送中，回复实时同步…" : (running ? "正在执行，可在下方打断…" : "")
+                SessionLocalCache.shared.saveDetail(id: self.sessionId, session: dict["session"] as? [String: Any], messages: merged.merged)
                 self.hub.rpc("mwAgentSessionMarkRead", params: ["id": self.sessionId]) { _ in }
-                if self.agentType == "doubao" && data.messages.isEmpty && !self.openedTriggered {
+                if self.agentType == "doubao" && items.isEmpty && !self.openedTriggered {
                     self.openedTriggered = true
                     self.hub.rpc("mwAgentSessionOpen", params: ["id": self.sessionId], timeout: 120) { _ in
-                        DispatchQueue.main.async { self.load(scrollBottom: true, quiet: true) }
+                        DispatchQueue.main.async { self.forceFullNext = true; self.load(scrollBottom: true, quiet: true) }
                     }
+                }
+                if merged.needsFullReload {
+                    self.forceFullNext = true
+                    DispatchQueue.main.async { self.load(scrollBottom: false, quiet: true) }
                 }
             }
         }
@@ -277,6 +522,7 @@ struct SessionDetailView: View {
         guard !text.isEmpty, !sending, hub.state == .online else { return }
         sending = true
         draft = ""
+        pendingScrollBottom = true
         stateText = "消息发送中，回复实时同步…"
         hub.rpc("mwAgentSessionSend", params: ["id": sessionId, "body": text, "clientMsgId": UUID().uuidString], timeout: 900) { res in
             DispatchQueue.main.async {
@@ -285,6 +531,7 @@ struct SessionDetailView: View {
                 if case .failure(let err) = res {
                     self.stateText = "发送失败：\(err.localizedDescription)"
                 }
+                self.forceFullNext = true
                 self.load(scrollBottom: true, quiet: true)
             }
         }
@@ -397,4 +644,325 @@ extension Color {
             ? UIColor(red: 0x1C / 255, green: 0x1C / 255, blue: 0x1F / 255, alpha: 1)
             : UIColor.white
     })
+}
+
+
+// MARK: - 本地会话缓存合并与磁盘缓存（增量 fromSeq overlap 合并）
+
+enum SessionCacheMerger {
+    static let maxItems = 300
+    static let overlap = 50
+
+    static func maxSeq(_ list: [[String: Any]]) -> Int64 {
+        var m: Int64 = 0
+        for item in list {
+            let s: Int64 = (item["seq"] as? NSNumber)?.int64Value ?? Int64(item["seq"] as? Int ?? 0)
+            if s > m { m = s }
+        }
+        return m
+    }
+
+    static func nextFromSeq(_ cached: [[String: Any]]) -> Int64 {
+        let m = maxSeq(cached)
+        if m <= 0 { return 0 }
+        return max(1, m - Int64(overlap) + 1)
+    }
+
+    static func merge(existing: [[String: Any]], incoming: [[String: Any]], isFull: Bool, totalMessages: Int, minSeq: Int64, maxSeq: Int64) -> (merged: [[String: Any]], needsFullReload: Bool) {
+        var bySeq: [Int64: [String: Any]] = [:]
+        if !isFull {
+            for m in existing {
+                let s: Int64 = (m["seq"] as? NSNumber)?.int64Value ?? Int64(m["seq"] as? Int ?? 0)
+                if s > 0 { bySeq[s] = m }
+            }
+        }
+        for m in incoming {
+            let s: Int64 = (m["seq"] as? NSNumber)?.int64Value ?? Int64(m["seq"] as? Int ?? 0)
+            if s > 0 { bySeq[s] = m }
+        }
+        let keys = bySeq.keys.sorted()
+        let kept = keys.count > maxItems ? Array(keys.suffix(maxItems)) : keys
+        let merged = kept.compactMap { bySeq[$0] }
+        if isFull || totalMessages <= 0 { return (merged, false) }
+        let needsFull: Bool
+        if totalMessages <= maxItems {
+            needsFull = merged.count != totalMessages || (minSeq > 0 && (merged.first.map { ($0["seq"] as? NSNumber)?.int64Value ?? 0 } ?? 0) != minSeq)
+        } else {
+            needsFull = maxSeq > 0 && (merged.last.map { ($0["seq"] as? NSNumber)?.int64Value ?? 0 } ?? 0) < maxSeq
+        }
+        return (merged, needsFull)
+    }
+
+    static func decodeMessages(_ raw: [[String: Any]]) -> [MessageItem] {
+        guard JSONSerialization.isValidJSONObject(raw), let data = try? JSONSerialization.data(withJSONObject: raw) else { return [] }
+        return (try? JSONDecoder().decode([MessageItem].self, from: data)) ?? []
+    }
+
+    static func decodeList(_ dict: [String: Any]) -> SessionListResponse? {
+        guard JSONSerialization.isValidJSONObject(dict), let data = try? JSONSerialization.data(withJSONObject: dict) else { return nil }
+        return try? JSONDecoder().decode(SessionListResponse.self, from: data)
+    }
+}
+
+final class SessionLocalCache {
+    static let shared = SessionLocalCache()
+    private let ioQueue = DispatchQueue(label: "agenthub.session.cache", qos: .userInitiated)
+    private var dirURL: URL? = nil
+    private let memoryLock = NSLock()
+    private var memDetail: [String: [String: Any]] = [:]
+    private var memList: [String: [String: Any]] = [:]
+
+    private init() {
+        if let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
+            let d = base.appendingPathComponent("SessionDetailCache", isDirectory: true)
+            try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+            dirURL = d
+        }
+    }
+
+    private func fileName(prefix: String, key: String) -> String {
+        let safe = String(key.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) ? Character($0) : "_" }).prefix(96)
+        return "\(prefix)_\(safe).json"
+    }
+
+    func memoryDetail(_ id: String) -> [String: Any]? {
+        memoryLock.lock(); defer { memoryLock.unlock() }
+        return memDetail[id]
+    }
+
+    func saveDetail(id: String, session: [String: Any]?, messages: [[String: Any]]) {
+        let payload: [String: Any] = [
+            "savedAt": Date().timeIntervalSince1970 * 1000,
+            "session": session ?? [:],
+            "messages": messages,
+        ]
+        memoryLock.lock()
+        if memDetail.count > 40 { memDetail.removeAll(keepingCapacity: true) }
+        memDetail[id] = payload
+        memoryLock.unlock()
+        guard let dir = dirURL, let data = try? JSONSerialization.data(withJSONObject: payload) else { return }
+        ioQueue.async {
+            try? data.write(to: dir.appendingPathComponent(self.fileName(prefix: "d", key: id)), options: .atomic)
+            self.trim(prefix: "d_", limit: 40)
+        }
+    }
+
+    func loadDetail(id: String, completion: @escaping ([String: Any]?) -> Void) {
+        if let m = memoryDetail(id) { completion(m); return }
+        ioQueue.async {
+            var result: [String: Any]? = nil
+            if let dir = self.dirURL, let data = try? Data(contentsOf: dir.appendingPathComponent(self.fileName(prefix: "d", key: id))) {
+                result = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            }
+            if let r = result {
+                self.memoryLock.lock(); self.memDetail[id] = r; self.memoryLock.unlock()
+            }
+            DispatchQueue.main.async { completion(result) }
+        }
+    }
+
+    func memoryList(_ key: String) -> [String: Any]? {
+        memoryLock.lock(); defer { memoryLock.unlock() }
+        return memList[key]
+    }
+
+    func saveList(key: String, payload: [String: Any]) {
+        memoryLock.lock()
+        if memList.count > 24 { memList.removeAll(keepingCapacity: true) }
+        memList[key] = payload
+        memoryLock.unlock()
+        guard let dir = dirURL, let data = try? JSONSerialization.data(withJSONObject: payload) else { return }
+        ioQueue.async {
+            try? data.write(to: dir.appendingPathComponent(self.fileName(prefix: "l", key: key)), options: .atomic)
+            self.trim(prefix: "l_", limit: 24)
+        }
+    }
+
+    func loadList(key: String, completion: @escaping ([String: Any]?) -> Void) {
+        if let m = memoryList(key) { completion(m); return }
+        ioQueue.async {
+            var result: [String: Any]? = nil
+            if let dir = self.dirURL, let data = try? Data(contentsOf: dir.appendingPathComponent(self.fileName(prefix: "l", key: key))) {
+                result = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            }
+            if let r = result {
+                self.memoryLock.lock(); self.memList[key] = r; self.memoryLock.unlock()
+            }
+            DispatchQueue.main.async { completion(result) }
+        }
+    }
+
+    private func trim(prefix: String, limit: Int) {
+        guard let dir = dirURL, let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
+        let matching = files.filter { $0.lastPathComponent.hasPrefix(prefix) }
+        guard matching.count > limit else { return }
+        let sorted = matching.sorted { a, b in
+            let da = (try? a.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? Date.distantPast
+            let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? Date.distantPast
+            return da > db
+        }
+        for url in sorted.dropFirst(limit) { try? FileManager.default.removeItem(at: url) }
+    }
+}
+
+// MARK: - 会话模型与推理强度选择 Sheet
+
+struct SessionModelOption {
+    let id: String
+    let name: String
+    let desc: String
+    let defaultEffort: String
+    let efforts: [String]
+}
+
+func sessionEffortLabel(_ v: String) -> String {
+    switch v {
+    case "": return "默认"
+    case "none": return "无"
+    case "minimal": return "最低"
+    case "low": return "低"
+    case "medium": return "中"
+    case "high": return "高"
+    case "xhigh": return "极高"
+    case "max": return "最高"
+    default: return v
+    }
+}
+
+struct SessionModelSheet: View {
+    let sessionId: String
+    @Binding var sessionModel: String
+    @Binding var sessionEffort: String
+    let onSaved: () -> Void
+    @EnvironmentObject var hub: HubClient
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var options: [SessionModelOption] = []
+    @State private var loading = true
+    @State private var statusText = "正在读取模型目录…"
+    @State private var selectedModel = ""
+    @State private var selectedEffort = ""
+    @State private var manualModel = ""
+    @State private var applying = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("模型") {
+                    ForEach(allOptions(), id: \.id) { opt in
+                        Button {
+                            selectedModel = opt.id
+                            if !selectedEffort.isEmpty && !opt.efforts.contains(selectedEffort) {
+                                selectedEffort = opt.defaultEffort
+                            }
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(opt.name.isEmpty ? opt.id : opt.name).font(.system(size: 15, weight: .medium)).foregroundColor(.primary)
+                                    if !opt.desc.isEmpty {
+                                        Text(opt.desc).font(.caption).foregroundColor(.secondary).lineLimit(2)
+                                    }
+                                }
+                                Spacer()
+                                if selectedModel == opt.id {
+                                    Image(systemName: "checkmark").foregroundColor(.ahAccent)
+                                }
+                            }
+                        }
+                    }
+                    HStack(spacing: 8) {
+                        TextField("自定义模型 ID（可选）", text: $manualModel).font(.system(size: 13))
+                    }
+                }
+                Section("推理强度") {
+                    let effs = currentEfforts()
+                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                        ForEach(effs, id: \.self) { e in
+                            Button(sessionEffortLabel(e)) { selectedEffort = e }
+                                .font(.system(size: 13, weight: selectedEffort == e ? .bold : .regular))
+                                .foregroundColor(selectedEffort == e ? .white : .primary)
+                                .frame(maxWidth: .infinity, minHeight: 32)
+                                .background(selectedEffort == e ? Color.ahAccent : Color.secondary.opacity(0.12))
+                                .clipShape(Capsule())
+                        }
+                    }.padding(.vertical, 4)
+                }
+            }
+            .navigationTitle("切换模型与强度")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(applying ? "应用中…" : "应用") { apply() }.disabled(applying)
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                Text(statusText).font(.caption).foregroundColor(.secondary).padding(8).frame(maxWidth: .infinity, alignment: .leading).background(Color(.systemBackground))
+            }
+        }
+        .onAppear {
+            selectedModel = sessionModel
+            selectedEffort = sessionEffort
+            loadCatalog()
+        }
+    }
+
+    private func allOptions() -> [SessionModelOption] {
+        var list = [SessionModelOption(id: "", name: "默认模型（跟随 Codex 配置）", desc: "使用账号默认模型与默认推理强度", defaultEffort: "", efforts: ["low", "medium", "high", "xhigh", "max"])]
+        if !selectedModel.isEmpty && !options.contains(where: { $0.id == selectedModel }) {
+            list.append(SessionModelOption(id: selectedModel, name: selectedModel, desc: "当前自定义模型", defaultEffort: "medium", efforts: ["low", "medium", "high", "xhigh", "max"]))
+        }
+        list.append(contentsOf: options)
+        return list
+    }
+
+    private func currentEfforts() -> [String] {
+        let found = allOptions().first { $0.id == selectedModel }
+        let base = found?.efforts ?? ["low", "medium", "high", "xhigh", "max"]
+        return [""] + base
+    }
+
+    private func loadCatalog() {
+        hub.rpc("mwAgentSessionModels", params: ["refresh": false], timeout: 30) { res in
+            DispatchQueue.main.async {
+                loading = false
+                guard case .success(let dict) = res, let arr = dict["models"] as? [[String: Any]] else {
+                    statusText = "获取模型目录失败，可在上方手动输入模型 ID"
+                    return
+                }
+                var parsed: [SessionModelOption] = []
+                for item in arr {
+                    let id = (item["id"] as? String) ?? ""
+                    guard !id.isEmpty else { continue }
+                    let name = (item["name"] as? String) ?? id
+                    let desc = (item["description"] as? String) ?? ""
+                    let defEff = (item["defaultEffort"] as? String) ?? "medium"
+                    var effs = (item["efforts"] as? [String]) ?? []
+                    if !effs.contains(defEff) { effs.append(defEff) }
+                    parsed.append(SessionModelOption(id: id, name: name, desc: desc, defaultEffort: defEff, efforts: effs))
+                }
+                options = parsed
+                statusText = (dict["stale"] as? Bool) == true ? "在线目录暂不可达，使用缓存模型目录" : "已加载 \(parsed.count) 个 Codex 模型，切换后下一条消息生效"
+            }
+        }
+    }
+
+    private func apply() {
+        applying = true
+        let finalModel = manualModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? selectedModel : manualModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        hub.rpc("mwAgentSessionSetModel", params: ["id": sessionId, "model": finalModel, "effort": selectedEffort], timeout: 15) { res in
+            DispatchQueue.main.async {
+                applying = false
+                switch res {
+                case .success:
+                    sessionModel = finalModel
+                    sessionEffort = selectedEffort
+                    onSaved()
+                    dismiss()
+                case .failure(let err):
+                    statusText = "保存失败：\(err.localizedDescription)"
+                }
+            }
+        }
+    }
 }

@@ -2,6 +2,8 @@ import { renderMessageHtml, isAutomationMessage } from '../components/automation
 import { extractImagePaths } from '../mw/components/session-image-paths.mjs';
 import { MobileTransport, httpToWsBase, defaultRelayWsFromLocation, isNativeShell } from './transport.mjs';
 import { agentLogoDataUrl, BRAND_LOGO } from './brand-assets.mjs';
+import { mergeDetailPayload, nextFromSeq, maxSeqOf, rubberBandDx, swipeTargetIndex, indicatorProgressForDrag } from './cache-logic.mjs';
+import { cacheGet, cacheSet } from './cache.mjs';
 
 const STORAGE_KEY = 'ah.mobile.session.v1';
 const TYPE_LABELS = { codex: 'Codex', doubao: '豆包', workbuddy: 'WorkBuddy', ruyi: '如意', dsh: '如意' };
@@ -48,6 +50,16 @@ let bootPairCode = '';
 let bootPairInput = '';
 let currentWsUrl = '';
 let currentChannel = '';
+const detailMemCache = new Map();
+const listMemCache = new Map();
+const freshListKeys = new Set();
+let detailFetchInFlight = false;
+let detailFetchQueued = null;
+let detailCacheWriteTimer = null;
+let typeIndicatorAnim = null;
+let lastIndicatorBox = null;
+let h5ModelCatalogCache = null;
+let detailNewBelow = 0;
 
 function loadSaved() {
   try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null') || null; } catch { return null; }
@@ -256,6 +268,7 @@ function createTransport() {
 }
 
 async function bootData() {
+  if (!state.list) applyCachedListAsync({ redraw: true });
   if (state.conn !== 'online' || !transport?.connected) return;
   try {
     await refreshList();
@@ -293,16 +306,59 @@ function startLoops() {
 
 // ---------------- 数据加载 ----------------
 
+function listFilterKey() {
+  return `${state.agentType}|${state.query}|${state.unreadOnly}|${state.pinnedOnly}`;
+}
+
+function noteSeenTypes(res) {
+  for (const s of res?.sessions || []) state.seenTypes.add(s.agent_type || 'codex');
+}
+
 async function refreshList() {
-  const res = await transport.call('mwAgentSessions', {
+  const key = listFilterKey();
+  const params = {
     query: state.query,
     agentType: state.agentType,
     pinnedOnly: state.pinnedOnly,
     unreadOnly: state.unreadOnly,
-  });
-  for (const s of res.sessions || []) state.seenTypes.add(s.agent_type || 'codex');
-  state.list = res;
+  };
+  const res = await transport.call('mwAgentSessions', params);
+  noteSeenTypes(res);
+  listMemCache.set(key, res);
+  if (listMemCache.size > 24) listMemCache.delete(listMemCache.keys().next().value);
+  cacheSet(`list:${key}`, { sessions: res.sessions || [], unreadSummary: res.unreadSummary || {}, enabled: res.enabled !== false }, { debounceMs: 400 });
+  freshListKeys.add(key);
+  if (listFilterKey() === key) {
+    state.list = res;
+    state.listFilterKey = key;
+  }
   return res;
+}
+
+function applyCachedListSync() {
+  const key = listFilterKey();
+  const mem = listMemCache.get(key);
+  if (mem) {
+    state.list = mem;
+    state.listFilterKey = key;
+    noteSeenTypes(mem);
+    return true;
+  }
+  return false;
+}
+
+function applyCachedListAsync({ redraw = false } = {}) {
+  const key = listFilterKey();
+  if (freshListKeys.has(key)) return;
+  cacheGet(`list:${key}`).then(cached => {
+    if (!cached || !Array.isArray(cached.sessions)) return;
+    if (listFilterKey() !== key || freshListKeys.has(key) || listMemCache.has(key)) return;
+    listMemCache.set(key, cached);
+    state.list = cached;
+    state.listFilterKey = key;
+    noteSeenTypes(cached);
+    if (redraw && state.screen !== 'detail' && state.tab === 'sessions' && !document.querySelector('.m-search-input:focus')) draw();
+  }).catch(() => {});
 }
 
 async function refreshListQuiet() {
@@ -313,17 +369,61 @@ async function refreshListQuiet() {
   } catch {}
 }
 
+function scheduleDetailCachePersist(detail) {
+  if (!detail?.session) return;
+  detailMemCache.set(detail.session.id, detail);
+  clearTimeout(detailCacheWriteTimer);
+  detailCacheWriteTimer = setTimeout(() => {
+    cacheSet(`detail:${detail.session.id}`, { session: detail.session, messages: detail.messages }, { debounceMs: 100 });
+  }, 380);
+}
+
+async function fetchDetailIncremental({ forceFull = false, scrollBottom = false } = {}) {
+  const id = state.detailId;
+  if (!id) return null;
+  const cur = state.detail?.session?.id === id ? state.detail : detailMemCache.get(id);
+  const fromSeq = forceFull ? 0 : nextFromSeq(cur?.messages || []);
+  const params = fromSeq > 0 ? { id, fromSeq } : { id };
+  const res = await transport.call('mwAgentSession', params);
+  if (state.detailId !== id || state.screen !== 'detail') return null;
+  let merged = mergeDetailPayload(cur, res, fromSeq);
+  state.detail = merged.detail;
+  scheduleDetailCachePersist(state.detail);
+  if (merged.needsFullReload && fromSeq > 0) {
+    // 合并后与全量区间不一致时兜底全量一次，保证无空洞
+    try {
+      const fullRes = await transport.call('mwAgentSession', { id });
+      if (state.detailId !== id || state.screen !== 'detail') return null;
+      merged = mergeDetailPayload(state.detail, fullRes, 0);
+      state.detail = merged.detail;
+      scheduleDetailCachePersist(state.detail);
+    } catch {}
+  }
+  const prevBody = '';
+  drawDetailMessages(true, scrollBottom);
+  drawDetailHead();
+  updateBackBottomBtn();
+  return state.detail;
+}
+
 async function refreshDetailQuiet() {
-  if (!state.detailId || state.loadingDetail || document.hidden) return;
-  state.loadingDetail = true;
+  if (!state.detailId || state.loadingDetail || detailFetchInFlight || document.hidden) return;
+  const id = state.detailId;
+  detailFetchInFlight = true;
   try {
-    const prevBody = state.detail?.messages?.map(m => m.body).join('') || '';
-    const next = await transport.call('mwAgentSession', { id: state.detailId });
-    state.detail = next;
-    drawDetailMessages(prevBody !== next.messages.map(m => m.body).join(''));
-    drawDetailHead();
+    const prevSig = lastMsgHash;
+    const prevBodies = state.detail?.messages?.map(m => `${m.seq}:${m.body}`).join('|') || '';
+    await fetchDetailIncremental();
+    const nextBodies = state.detail?.messages?.map(m => `${m.seq}:${m.body}`).join('|') || '';
+    if (prevBodies === nextBodies && prevSig === lastMsgHash) return;
   } catch {} finally {
-    state.loadingDetail = false;
+    detailFetchInFlight = false;
+    if (detailFetchQueued) {
+      const q = detailFetchQueued;
+      detailFetchQueued = null;
+      setTimeout(() => refreshDetailQuiet().catch(() => {}), 0);
+      void q;
+    }
   }
 }
 
@@ -342,26 +442,60 @@ async function openDetail(id) {
   state.screen = 'detail';
   state.detailId = id;
   state.detail = null;
+  detailNewBelow = 0;
   state.draft = state.draftById[id] || '';
   lastMsgHash = '';
   draw();
+
+  // 1. 先读内存/IndexedDB 本地缓存秒开，随后从 maxSeq-49 增量拉新（不整屏重拉）
+  let cached = detailMemCache.get(id) || null;
+  if (!cached) cached = await cacheGet(`detail:${id}`).catch(() => null);
+  const hasCache = Boolean(cached?.messages?.length && state.detailId === id && state.screen === 'detail');
+  if (hasCache && state.detailId === id) {
+    state.detail = { ...cached, messages: cached.messages.slice() };
+    draw();
+    toastQuietStatus('已显示本地缓存，同步最新中…');
+  }
+
+  const reqFromSeq = hasCache && state.detail ? nextFromSeq(state.detail.messages) : 0;
   try {
-    let data = await transport.call('mwAgentSession', { id });
-    if (data?.session?.agent_type === 'doubao' && (data.messages || []).length === 0) {
-      // 豆包本地无缓存时首次打开触发一次导出（与桌面端一致）
+    let data = await transport.call('mwAgentSession', reqFromSeq > 0 ? { id, fromSeq: reqFromSeq } : { id });
+    if (state.detailId !== id || state.screen !== 'detail') return;
+    if (hasCache && state.detail) {
+      const m = mergeDetailPayload(state.detail, data, reqFromSeq);
+      data = m.detail;
+      if (m.needsFullReload) {
+        try { data = await transport.call('mwAgentSession', { id }); } catch {}
+      }
+    }
+    if (data?.session?.agent_type === 'doubao' && (data.messages || []).length === 0 && !hasCache) {
       try { data = await transport.call('mwAgentSessionOpen', { id }); } catch {}
     }
+    if (state.detailId !== id || state.screen !== 'detail') return;
     state.detail = data;
+    scheduleDetailCachePersist(data);
     try { await transport.call('mwAgentSessionMarkRead', { id }); } catch {}
     draw();
     refreshListQuiet();
   } catch (err) {
+    if (hasCache && state.detailId === id && state.screen === 'detail') {
+      toastQuietStatus('网络暂不可用 · 正在展示本地缓存');
+      return;
+    }
     toast(err.message || '打开会话失败');
     state.screen = 'sessions';
     state.detailId = '';
     draw();
   }
 }
+
+function toastQuietStatus(text) {
+  if (!voiceStatusAllowed()) return;
+  const bar = document.querySelector('.m-model-bar-hint');
+  if (bar) bar.textContent = text;
+}
+
+function voiceStatusAllowed() { return true; }
 
 // ---------------- 页面渲染 ----------------
 
@@ -534,11 +668,7 @@ function drawSessions() {
     ]),
   ]);
 
-  const selectTypeTab = async nextType => {
-    if (state.agentType === nextType) return;
-    state.agentType = nextType;
-    try { await refreshList(); draw(); } catch (err) { toast(err.message); }
-  };
+
 
   const page = el('div', { class: 'm-page' }, [
     topbar({ title: '会话', actions: syncActions }),
@@ -546,14 +676,21 @@ function drawSessions() {
       el('span', { class: 'm-banner-text' }), el('button', { type: 'button', text: '重连', onClick: reconnectNow }),
     ]),
     el('div', { class: 'm-filter-head' }, [
-      el('div', { class: 'm-type-tabs', role: 'tablist' }, types.map(t => el('button', {
-        type: 'button',
-        role: 'tab',
-        'aria-selected': String(state.agentType === t),
-        class: 'm-type-tab' + (state.agentType === t ? ' is-active' : ''),
-        text: t === 'all' ? '全部' : typeLabel(t),
-        onClick: () => selectTypeTab(t),
-      }))),
+      el('div', { class: 'm-type-tabs', id: 'mTypeTabs', role: 'tablist' }, [
+        el('div', { class: 'm-type-indicator', id: 'mTypeIndicator', 'aria-hidden': 'true' }),
+        ...types.map(t => el('button', {
+          type: 'button',
+          role: 'tab',
+          'aria-selected': String(state.agentType === t),
+          class: 'm-type-tab' + (state.agentType === t ? ' is-active' : ''),
+          text: t === 'all' ? '全部' : typeLabel(t),
+          onClick: () => {
+            const curIdx = Math.max(0, types.indexOf(state.agentType));
+            const nextIdx = types.indexOf(t);
+            changeTypeTab(t, nextIdx > curIdx ? 1 : nextIdx < curIdx ? -1 : 0, types);
+          },
+        })),
+      ]),
       el('div', { class: 'm-filter-row' }, [searchInput,
         el('label', { class: 'm-check-label' }, [
           el('input', { type: 'checkbox', checked: state.unreadOnly, onchange: async e => { state.unreadOnly = e.target.checked; try { await refreshList(); draw(); } catch {} } }),
@@ -572,24 +709,73 @@ function drawSessions() {
       ]),
     ]),
     (() => {
-      let sx = 0, sy = 0;
+      let sx = 0, sy = 0, tracking = false, horiz = false, lastX = 0, lastT = 0, vx = 0, startIndicator = null;
+      const resetPanel = (node, back = true) => {
+        node.style.transition = 'transform 210ms cubic-bezier(.2,0,0,1), opacity 210ms cubic-bezier(.2,0,0,1)';
+        node.style.transform = 'translate3d(0,0,0)';
+        node.style.opacity = '1';
+        setTimeout(() => { node.style.transition = ''; }, 230);
+        if (back) positionIndicatorAtFraction(Math.max(0, types.indexOf(state.agentType)));
+      };
       return el('main', {
         class: 'm-scroll-body m-sessions-scroll',
-        ontouchstart: e => { const t = e.touches[0]; if (t) { sx = t.clientX; sy = t.clientY; } },
-        ontouchend: e => {
-          const t = e.changedTouches[0];
+        ontouchstart: e => {
+          const t = e.touches[0];
+          if (!t || e.touches.length > 1) { tracking = false; return; }
+          sx = lastX = t.clientX; sy = t.clientY; tracking = true; horiz = false;
+          lastT = Date.now(); vx = 0;
+          startIndicator = readIndicatorBox();
+          positionIndicatorAtFraction(Math.max(0, types.indexOf(state.agentType)));
+        },
+        ontouchmove: e => {
+          if (!tracking) return;
+          const t = e.touches[0];
           if (!t) return;
           const dx = t.clientX - sx, dy = t.clientY - sy;
-          if (Math.abs(dx) < 64 || Math.abs(dx) < Math.abs(dy) * 1.6) return;
+          if (!horiz) {
+            if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) { tracking = false; return; }
+            if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.2) horiz = true;
+            else return;
+          }
+          const now = Date.now();
+          const dt = Math.max(1, now - lastT);
+          vx = (t.clientX - lastX) / dt * 1000;
+          lastX = t.clientX; lastT = now;
+          const w = e.currentTarget.clientWidth || 360;
           const cur = Math.max(0, types.indexOf(state.agentType));
-          const next = Math.max(0, Math.min(types.length - 1, cur + (dx < 0 ? 1 : -1)));
-          if (next !== cur) selectTypeTab(types[next]);
+          const damped = rubberBandDx(dx, w, cur === 0, cur === types.length - 1);
+          e.currentTarget.style.transition = 'none';
+          e.currentTarget.style.transform = `translate3d(${damped.toFixed(1)}px,0,0)`;
+          e.currentTarget.style.opacity = String(1 - 0.16 * Math.min(1, Math.abs(damped) / w));
+          positionIndicatorAtFraction(indicatorProgressForDrag(cur, types.length, dx, w), true);
         },
+        ontouchend: e => {
+          if (!tracking) return;
+          tracking = false;
+          const node = e.currentTarget;
+          const t = e.changedTouches[0];
+          const dx = (t?.clientX ?? lastX) - sx;
+          const w = node.clientWidth || 360;
+          const cur = Math.max(0, types.indexOf(state.agentType));
+          const target = horiz ? swipeTargetIndex(cur, types.length, dx, vx, w) : cur;
+          horiz = false;
+          if (target !== cur) {
+            const dir = target > cur ? 1 : -1;
+            node.style.transition = 'transform 110ms cubic-bezier(.4,0,1,1), opacity 110ms';
+            node.style.transform = `translate3d(${-dir * w * 0.2}px,0,0)`;
+            node.style.opacity = '0.4';
+            setTimeout(() => changeTypeTab(types[target], dir, types), 105);
+          } else {
+            resetPanel(node, true);
+          }
+        },
+        ontouchcancel: e => { tracking = false; horiz = false; resetPanel(e.currentTarget, true); },
       }, [listWrap]);
     })(),
     tabbar(),
   ]);
   app.replaceChildren(page);
+  placeTypeIndicatorAfterDraw();
   drawBanner();
 }
 
@@ -670,7 +856,7 @@ function drawDetail() {
       onClick: async () => {
         try {
           await transport.call('mwAgentSessionPin', { id: sess.id, pinned: !sess.pinned });
-          state.detail = await transport.call('mwAgentSession', { id: sess.id });
+          await fetchDetailIncremental({ forceFull: false });
           drawDetail();
           refreshListQuiet();
         } catch (err) { toast(err.message); }
@@ -696,19 +882,32 @@ function drawDetail() {
   const msgWrap = el('main', { id: 'mMsgScroll', class: 'm-msg-scroll' }, [
     el('div', { id: 'mMsgList', class: 'm-msg-list' }, state.detail ? [] : [el('p', { class: 'm-muted m-center-pad', text: '加载消息中…' })]),
   ]);
+  const backBottom = el('button', {
+    type: 'button',
+    id: 'mBackBottomBtn',
+    class: 'm-back-bottom',
+    text: detailNewBelow > 0 ? `↓ ${detailNewBelow} 条新消息` : '↓ 回到底部',
+    onClick: () => scrollDetailToBottom(),
+  });
+  backBottom.hidden = true;
+  const msgStage = el('div', { class: 'm-msg-stage' }, [msgWrap, backBottom]);
   const page = el('div', { class: 'm-page m-detail-page' }, [
     topbar({ title: sess?.title || '会话详情', back: true, actions }),
     el('div', { id: 'mBanner', class: 'm-banner', hidden: state.conn === 'online' }, [
       el('span', { class: 'm-banner-text' }), el('button', { type: 'button', text: '重连', onClick: reconnectNow }),
     ]),
-    msgWrap,
+    el('div', { id: 'mModelBar', class: 'm-model-bar', hidden: !sess || sess.agent_type !== 'codex' }),
+    msgStage,
     composerWrap,
   ]);
+  msgWrap.addEventListener('scroll', updateBackBottomBtn, { passive: true });
   app.replaceChildren(page);
+  renderModelBar();
   drawBanner();
   if (state.detail) {
     drawDetailMessages(true, true);
     drawComposer();
+    requestAnimationFrame(updateBackBottomBtn);
   } else if (sess === undefined) {
     drawDetailHead();
   }
@@ -717,6 +916,212 @@ function drawDetail() {
 function drawDetailHead() {
   const h1 = document.querySelector('.m-topbar-title');
   if (h1 && state.detail?.session) h1.textContent = state.detail.session.title || '会话详情';
+  renderModelBar();
+}
+
+const EFFORT_TEXT = { '': '默认强度', none: '无', minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '极高', max: '最高' };
+const effortText = e => EFFORT_TEXT[e] || e || '默认强度';
+
+function renderModelBar() {
+  const bar = document.getElementById('mModelBar');
+  if (!bar) return;
+  const sess = state.detail?.session;
+  if (!sess || sess.agent_type !== 'codex') { bar.hidden = true; return; }
+  bar.hidden = false;
+  const modelLabel = sess.model ? sess.model : '默认模型';
+  bar.replaceChildren(
+    el('button', { type: 'button', class: 'm-model-chip is-model', text: `${modelLabel} ⌄`, onClick: () => openModelSheet(sess.id) }),
+    el('button', { type: 'button', class: 'm-model-chip', text: `推理：${effortText(sess.effort)}`, onClick: () => openModelSheet(sess.id) }),
+    el('span', { class: 'm-model-bar-hint', text: '切换模型/强度' }),
+  );
+}
+
+function openModelSheet(sessionId) {
+  document.getElementById('mModelSheetMask')?.remove();
+  let selectedModel = state.detail?.session?.model || '';
+  let selectedEffort = state.detail?.session?.effort || '';
+  const mask = el('div', { id: 'mModelSheetMask', class: 'm-sheet-mask', onClick: e => { if (e.target === e.currentTarget) mask.remove(); } });
+  const modelListEl = el('div', { class: 'm-sheet-models' });
+  const effortListEl = el('div', { class: 'm-sheet-efforts' });
+  const statusEl = el('p', { class: 'm-sheet-status', text: '正在加载模型目录…' });
+  const inputEl = el('input', { class: 'm-sheet-input', type: 'text', placeholder: '也可手动输入模型 ID（如 deepseek-v4-pro）', value: '' });
+
+  const DEFAULT_EFFORTS = [
+    { value: '', label: '默认' }, { value: 'low', label: '低' }, { value: 'medium', label: '中' },
+    { value: 'high', label: '高' }, { value: 'xhigh', label: '极高' }, { value: 'max', label: '最高' },
+  ];
+
+  function renderOpts(models) {
+    const all = [{ id: '', name: '默认模型（跟随 Codex 配置）', description: '使用账号默认模型与强度', defaultEffort: '', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] }, ...models];
+    modelListEl.replaceChildren(...all.map(m => {
+      const sel = m.id === selectedModel;
+      return el('button', {
+        type: 'button', class: 'm-sheet-model-row' + (sel ? ' is-sel' : ''),
+        onClick: () => {
+          selectedModel = m.id;
+          const allowed = (m.efforts || []);
+          if (selectedEffort && !allowed.includes(selectedEffort)) selectedEffort = m.defaultEffort || 'medium';
+          renderOpts(models);
+        },
+      }, [
+        el('div', { class: 'm-sheet-model-text' }, [
+          el('div', { class: 'm-sheet-model-name', text: m.name || m.id }),
+          m.description ? el('div', { class: 'm-sheet-model-desc', text: m.description }) : null,
+        ]),
+        sel ? el('span', { class: 'm-sheet-check', text: '✓' }) : null,
+      ]);
+    }));
+    const found = all.find(m => m.id === selectedModel) || all[0];
+    const effs = (found.efforts && found.efforts.length) ? found.efforts : ['low', 'medium', 'high', 'xhigh', 'max'];
+    const chips = [{ value: '', label: '默认' }, ...effs.map(v => ({ value: v, label: EFFORT_TEXT[v] || v }))];
+    effortListEl.replaceChildren(...chips.map(e => el('button', {
+      type: 'button', class: 'm-effort-chip' + (e.value === selectedEffort ? ' is-sel' : ''), text: e.label,
+      onClick: () => { selectedEffort = e.value; renderOpts(models); },
+    })));
+  }
+
+  const applyBtn = el('button', {
+    type: 'button', class: 'm-btn-primary m-sheet-apply', text: '应用',
+    onClick: async () => {
+      const manual = inputEl.value.trim();
+      const mId = manual || selectedModel;
+      applyBtn.disabled = true;
+      applyBtn.textContent = '应用中…';
+      try {
+        await transport.call('mwAgentSessionSetModel', { id: sessionId, model: mId, effort: selectedEffort });
+        if (state.detail?.session?.id === sessionId) {
+          state.detail.session = { ...state.detail.session, model: mId, effort: selectedEffort };
+          scheduleDetailCachePersist(state.detail);
+          renderModelBar();
+        }
+        mask.remove();
+        toast('已切换模型与推理强度，下条消息生效');
+      } catch (err) {
+        toast(err.message || '保存失败');
+        applyBtn.disabled = false;
+        applyBtn.textContent = '应用';
+      }
+    },
+  });
+
+  renderOpts(h5ModelCatalogCache || []);
+  const card = el('div', { class: 'm-sheet-card', onClick: e => e.stopPropagation() }, [
+    el('div', { class: 'm-sheet-head' }, [
+      el('strong', { text: '切换模型与推理强度' }),
+      el('button', { type: 'button', class: 'm-link-btn', text: '关闭', onClick: () => mask.remove() }),
+    ]),
+    statusEl,
+    el('div', { class: 'm-sheet-scroll' }, [
+      el('div', { class: 'm-sheet-label', text: '模型' }),
+      modelListEl,
+      el('div', { class: 'm-sheet-label', text: '推理强度' }),
+      effortListEl,
+      el('div', { class: 'm-sheet-label', text: '自定义模型标识（可选）' }),
+      inputEl,
+    ]),
+    applyBtn,
+  ]);
+  mask.append(card);
+  document.body.append(mask);
+
+  transport.call('mwAgentSessionModels', { refresh: false }).then(res => {
+    const models = Array.isArray(res?.models) ? res.models : [];
+    if (models.length) h5ModelCatalogCache = models;
+    if (!mask.isConnected) return;
+    statusEl.textContent = models.length
+      ? (res.stale ? '在线目录暂不可达，使用缓存模型列表' : `已加载 ${models.length} 个 Codex 模型`)
+      : '目录为空，可在下方手动输入模型标识';
+    renderOpts(models);
+  }).catch(err => {
+    if (mask.isConnected) statusEl.textContent = `${err?.message || '获取模型目录失败'}，可手动输入模型标识`;
+  });
+}
+
+function updateBackBottomBtn() {
+  const scroller = document.getElementById('mMsgScroll');
+  const btn = document.getElementById('mBackBottomBtn');
+  if (!scroller || !btn) return;
+  const dist = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
+  if (dist < 80 && detailNewBelow) detailNewBelow = 0;
+  const show = dist > 280 || (detailNewBelow > 0 && dist > 100);
+  btn.hidden = !show;
+  if (show) btn.textContent = detailNewBelow > 0 ? `↓ ${detailNewBelow} 条新消息` : '↓ 回到底部';
+}
+
+function scrollDetailToBottom() {
+  const scroller = document.getElementById('mMsgScroll');
+  if (!scroller) return;
+  detailNewBelow = 0;
+  scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
+  setTimeout(updateBackBottomBtn, 350);
+}
+
+// ---------- 平滑 Tab 切换与连续下划线 ----------
+async function changeTypeTab(nextType, direction = 0, types = null) {
+  if (state.agentType === nextType) return;
+  state.agentType = nextType;
+  applyCachedListSync();
+  if (!state.list) state.list = { sessions: [], unreadSummary: {}, enabled: true };
+  draw();
+  if (direction !== 0) {
+    const sc = document.querySelector('.m-sessions-scroll');
+    if (sc) sc.classList.add(direction > 0 ? 'm-swipe-in-left' : 'm-swipe-in-right');
+  }
+  try {
+    await refreshList();
+    if (state.screen !== 'detail' && state.tab === 'sessions') draw();
+  } catch (err) {
+    if (!applyCachedListSync()) toast(err.message || '加载会话失败');
+  }
+}
+
+function readIndicatorBox() {
+  const ind = document.getElementById('mTypeIndicator');
+  if (!ind) return null;
+  const tf = ind.style.transform || '';
+  const m = tf.match(/translateX\(([-\d.]+)px\)/);
+  const w = parseFloat(ind.style.width);
+  if (!m || !Number.isFinite(w)) return lastIndicatorBox;
+  return { left: parseFloat(m[1]) || 0, width: w };
+}
+
+function positionIndicatorAtFraction(frac, live = false) {
+  const bar = document.getElementById('mTypeTabs');
+  const ind = document.getElementById('mTypeIndicator');
+  if (!bar || !ind) return;
+  const pills = [...bar.querySelectorAll('.m-type-tab')];
+  if (!pills.length) return;
+  const f = Math.max(0, Math.min(pills.length - 1, frac));
+  const i0 = Math.floor(f), i1 = Math.ceil(f), t = f - i0;
+  const b0 = pills[i0], b1 = pills[i1];
+  const left = b0.offsetLeft * (1 - t) + b1.offsetLeft * t;
+  const width = b0.offsetWidth * (1 - t) + b1.offsetWidth * t;
+  ind.style.transition = live ? 'none' : 'transform 220ms cubic-bezier(.2,0,0,1), width 220ms cubic-bezier(.2,0,0,1)';
+  ind.style.width = `${width.toFixed(1)}px`;
+  ind.style.transform = `translateX(${left.toFixed(1)}px)`;
+  lastIndicatorBox = { left, width };
+}
+
+function placeTypeIndicatorAfterDraw() {
+  const bar = document.getElementById('mTypeTabs');
+  if (!bar) return;
+  const active = bar.querySelector('.m-type-tab.is-active') || bar.querySelector('.m-type-tab');
+  const ind = document.getElementById('mTypeIndicator');
+  if (!active || !ind) return;
+  const targetLeft = active.offsetLeft, targetWidth = active.offsetWidth;
+  ind.style.width = `${targetWidth}px`;
+  ind.style.transform = `translateX(${targetLeft}px)`;
+  const from = lastIndicatorBox;
+  lastIndicatorBox = { left: targetLeft, width: targetWidth };
+  if (from && (Math.abs(from.left - targetLeft) > 1 || Math.abs(from.width - targetWidth) > 1)) {
+    typeIndicatorAnim?.cancel?.();
+    try {
+      typeIndicatorAnim = ind.animate([
+        { transform: `translateX(${from.left}px)`, width: `${from.width}px` },
+        { transform: `translateX(${targetLeft}px)`, width: `${targetWidth}px` },
+      ], { duration: 240, easing: 'cubic-bezier(.2,0,0,1)' });
+    } catch {}
+  }
 }
 
 function drawDetailMessages(force = false, scrollBottom = false) {
@@ -734,9 +1139,15 @@ function drawDetailMessages(force = false, scrollBottom = false) {
   lastMsgHash = sig;
   container.replaceChildren(...msgs.map(m => messageNode(m)));
   hydrateImagesIn(container);
+  const curMax = maxSeqOf(msgs);
+  if (scrollBottom) detailNewBelow = 0;
   if (nearBottom || scrollBottom) requestAnimationFrame(() => { scroller.scrollTop = scroller.scrollHeight; });
-  else scroller.scrollTop = prevTop;
+  else {
+    scroller.scrollTop = prevTop;
+    if (curMax > 0) detailNewBelow = Math.min(99, detailNewBelow + 1);
+  }
   drawComposer();
+  requestAnimationFrame(updateBackBottomBtn);
 }
 
 function messageNode(m) {
@@ -901,8 +1312,7 @@ async function sendMessage() {
     state.sendingIds.delete(sessionId);
     if (state.screen === 'detail' && state.detailId === sessionId && transport?.connected) {
       try {
-        state.detail = await transport.call('mwAgentSession', { id: sessionId });
-        drawDetailMessages(true, true);
+        await fetchDetailIncremental({ scrollBottom: true });
         drawDetailHead();
       } catch {}
       refreshListQuiet();

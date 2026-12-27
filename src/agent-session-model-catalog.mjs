@@ -1,0 +1,115 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { createCodexAppServerClient } from './codex-app-server.mjs';
+import { resolveCli } from './cli-adapters.mjs';
+
+const CACHE_TTL_MS = 5 * 60_000;
+const CACHE_FILE = 'model-catalog-cache.json';
+
+export const EFFORT_LABELS = {
+  none: '无', minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '极高', max: '最高',
+};
+
+const DEFAULT_EFFORTS = ['low', 'medium', 'high', 'xhigh'];
+const FALLBACK_MODELS = [
+  { id: 'gpt-5.2-codex', slug: 'gpt-5.2-codex', name: 'gpt-5.2-codex', description: '默认代码模型（目录离线兜底）', isDefault: true, defaultEffort: 'medium', efforts: DEFAULT_EFFORTS },
+  { id: 'gpt-5.1-codex', slug: 'gpt-5.1-codex', name: 'gpt-5.1-codex', description: 'Codex 代码模型（目录离线兜底）', isDefault: false, defaultEffort: 'medium', efforts: DEFAULT_EFFORTS },
+];
+
+function withEffortLabels(efforts, defaultEffort = 'medium') {
+  const list = [...new Set([...(Array.isArray(efforts) ? efforts : []), defaultEffort].filter(Boolean))];
+  const base = list.length ? list : DEFAULT_EFFORTS;
+  return base.map(value => ({ value, label: EFFORT_LABELS[value] || value }));
+}
+
+function normalizeModel(raw) {
+  const slug = String(raw?.id || '').trim();
+  const id = String(raw?.model || raw?.id || '').trim();
+  if (!id) return null;
+  const defaultEffort = String(raw?.defaultReasoningEffort || 'medium').trim() || 'medium';
+  const rawEfforts = Array.isArray(raw?.supportedReasoningEfforts)
+    ? raw.supportedReasoningEfforts.map(o => String(o?.reasoningEffort || '').trim()).filter(Boolean)
+    : [];
+  return {
+    id,
+    slug: slug || id,
+    name: String(raw?.displayName || id).trim(),
+    description: String(raw?.description || '').slice(0, 140),
+    isDefault: Boolean(raw?.isDefault),
+    defaultEffort,
+    efforts: rawEfforts.length ? [...new Set(rawEfforts)] : DEFAULT_EFFORTS,
+    effortOptions: withEffortLabels(rawEfforts.length ? rawEfforts : DEFAULT_EFFORTS, defaultEffort),
+  };
+}
+
+/**
+ * Codex 可用模型目录：优先通过短生命周期 app-server 调 `model/list` 实时读取，
+ * 结果缓存在内存（5 分钟）和 `AGENTHUB_HOME/model-catalog-cache.json`。
+ * 失败时不阻断手机模型切换，回退到磁盘缓存或标记 stale 的兜底列表。
+ */
+export function createCodexModelCatalog({ env = process.env, cacheDir = '', clientFactory = null, now = () => Date.now() } = {}) {
+  const dir = cacheDir || env.AGENTHUB_HOME || '';
+  const cacheFile = dir ? join(dir, CACHE_FILE) : '';
+  let mem = null; // { models, cachedAt }
+
+  function readDisk() {
+    try {
+      if (cacheFile && existsSync(cacheFile)) {
+        const parsed = JSON.parse(readFileSync(cacheFile, 'utf8'));
+        if (Array.isArray(parsed?.models) && parsed.models.length) {
+          return { models: parsed.models, cachedAt: Number(parsed.cachedAt) || 0 };
+        }
+      }
+    } catch {}
+    return null;
+  }
+
+  function writeDisk(entry) {
+    try {
+      if (!cacheFile) return;
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(cacheFile, JSON.stringify(entry), 'utf8');
+    } catch {}
+  }
+
+  async function fetchRemote() {
+    const bin = resolveCli('codex', env);
+    const client = clientFactory ? clientFactory() : createCodexAppServerClient({ bin, env });
+    try {
+      const res = await client.call('model/list', { limit: 100, includeHidden: false }, { timeoutMs: 20_000 });
+      const rawList = Array.isArray(res?.data) ? res.data : [];
+      const seen = new Set();
+      const models = [];
+      for (const item of rawList) {
+        const norm = normalizeModel(item);
+        if (norm && !seen.has(norm.id)) { seen.add(norm.id); models.push(norm); }
+      }
+      if (!models.length) throw new Error('Codex model/list 返回空列表');
+      return models;
+    } finally {
+      try { await client.close(); } catch {}
+    }
+  }
+
+  async function list({ refresh = false } = {}) {
+    const t = now();
+    if (!refresh && mem && t - mem.cachedAt < CACHE_TTL_MS) {
+      return { models: mem.models, cachedAt: mem.cachedAt, stale: false, source: 'memory' };
+    }
+    const cached = mem || readDisk();
+    try {
+      const models = await fetchRemote();
+      mem = { models, cachedAt: t };
+      writeDisk(mem);
+      return { models, cachedAt: t, stale: false, source: 'app-server' };
+    } catch (error) {
+      if (cached?.models?.length) {
+        mem = cached;
+        return { models: cached.models, cachedAt: cached.cachedAt, stale: true, source: 'cache', message: String(error?.message || error || '').slice(0, 120) };
+      }
+      return { models: FALLBACK_MODELS.map(m => ({ ...m, effortOptions: withEffortLabels(m.efforts, m.defaultEffort) })), cachedAt: 0, stale: true, source: 'fallback', message: String(error?.message || error || '').slice(0, 120) };
+    }
+  }
+
+  return { list };
+}

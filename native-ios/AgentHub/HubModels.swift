@@ -10,6 +10,8 @@ struct SessionItem: Identifiable, Decodable {
     let pinned: Bool
     let unread: Int
     let snippet: String
+    let model: String
+    let effort: String
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -17,7 +19,7 @@ struct SessionItem: Identifiable, Decodable {
         case title, cwd
         case updatedAt = "updated_at"
         case messageCount = "message_count"
-        case pinned, unread, snippet
+        case pinned, unread, snippet, model, effort
     }
 
     init(from decoder: Decoder) throws {
@@ -32,6 +34,8 @@ struct SessionItem: Identifiable, Decodable {
         else { pinned = ((try? c.decode(Int.self, forKey: .pinned)) ?? 0) == 1 }
         unread = (try? c.decode(Int.self, forKey: .unread)) ?? 0
         snippet = (try? c.decode(String.self, forKey: .snippet)) ?? ""
+        model = (try? c.decode(String.self, forKey: .model)) ?? ""
+        effort = (try? c.decode(String.self, forKey: .effort)) ?? ""
     }
 }
 
@@ -126,6 +130,18 @@ struct MessageItem: Identifiable, Decodable {
 struct SessionDetailResponse: Decodable {
     let session: SessionItem?
     let messages: [MessageItem]
+    let totalMessages: Int
+    let minSeq: Int64
+    let maxSeq: Int64
+    enum CodingKeys: String, CodingKey { case session, messages, totalMessages, minSeq, maxSeq }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        session = try? c.decode(SessionItem.self, forKey: .session)
+        messages = (try? c.decode([MessageItem].self, forKey: .messages)) ?? []
+        totalMessages = (try? c.decode(Int.self, forKey: .totalMessages)) ?? 0
+        minSeq = (try? c.decode(Int64.self, forKey: .minSeq)) ?? 0
+        maxSeq = (try? c.decode(Int64.self, forKey: .maxSeq)) ?? 0
+    }
 }
 
 struct NoticeItem: Identifiable, Decodable {

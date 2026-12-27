@@ -79,6 +79,7 @@ export function createCodexTurnBus({ env = process.env, runnerFactory = null } =
   async function runTurn({
     bin, cliSession, workdir, prompt, threadTitle, timeoutMs, idleTimeoutMs = 0,
     signal, onEvent, source = 'chat', label = '', contextFallback = '', lockStrategy,
+    model = '', effort = '',
   }) {
     // 同步获取锁，保证同一线程的检查与占用之间无 await 穿插
     const lock = acquireThread(cliSession, { source, label });
@@ -88,7 +89,7 @@ export function createCodexTurnBus({ env = process.env, runnerFactory = null } =
         bin, cliSession, workdir, prompt, threadTitle: threadTitle || label,
         timeoutMs, idleTimeoutMs,
         timeoutStatus: 504,
-        signal, onEvent, contextFallback, lockStrategy,
+        signal, onEvent, contextFallback, lockStrategy, model, effort,
       });
     } finally {
       inFlightCalls -= 1;
