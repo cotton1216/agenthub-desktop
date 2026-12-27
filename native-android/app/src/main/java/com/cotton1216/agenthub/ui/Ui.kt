@@ -104,19 +104,7 @@ fun agentAvatarChar(type: String): String = when (type.lowercase()) {
     else -> agentLabel(type).take(1).uppercase()
 }
 
-fun formatListTime(ts: Long): String {
-    if (ts <= 0L) return ""
-    val now = java.util.Calendar.getInstance()
-    val cal = java.util.Calendar.getInstance().apply { timeInMillis = ts }
-    val sameDay = now.get(java.util.Calendar.YEAR) == cal.get(java.util.Calendar.YEAR) &&
-        now.get(java.util.Calendar.DAY_OF_YEAR) == cal.get(java.util.Calendar.DAY_OF_YEAR)
-    if (sameDay) return java.text.SimpleDateFormat("HH:mm", java.util.Locale.CHINA).format(java.util.Date(ts))
-    val yesterday = java.util.Calendar.getInstance().apply { add(java.util.Calendar.DAY_OF_YEAR, -1) }
-    val isYest = yesterday.get(java.util.Calendar.YEAR) == cal.get(java.util.Calendar.YEAR) &&
-        yesterday.get(java.util.Calendar.DAY_OF_YEAR) == cal.get(java.util.Calendar.DAY_OF_YEAR)
-    if (isYest) return "昨天 " + java.text.SimpleDateFormat("HH:mm", java.util.Locale.CHINA).format(java.util.Date(ts))
-    return java.text.SimpleDateFormat("MM-dd", java.util.Locale.CHINA).format(java.util.Date(ts))
-}
+fun formatListTime(ts: Long): String = formatListTimeValue(ts)
 
 fun formatFileSize(bytes: Long): String = when {
     bytes <= 0L -> "0 KB"

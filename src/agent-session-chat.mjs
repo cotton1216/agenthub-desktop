@@ -426,18 +426,26 @@ export function createAgentSessionChat({
         ? (Number(listUpdatedAt) || 0)
         : (meta?.sourceUpdatedAt != null ? Number(meta.sourceUpdatedAt) : (Number(sessionRow.updated_at) || 0));
       const checkNow = Date.now();
-      if (meta?.sourceHash === sourceHash && Number(meta?.sourceUpdatedAt || 0) === sourceUpdatedAt && before.messages.length > 0 && before.messages.length >= Number(meta.count || 0)) {
-        writeDoubaoMeta(sessionRow.external_id, { ...meta, checkedAt: checkNow, exportedAt: checkNow, sourceHash, sourceUpdatedAt });
-        return { detail: before, wrote: false };
+      // 会话列表时间只采信上游列表真实时间与本地真实直聊时间（local:），绝不拿重导检查时刻冒充消息时间
+      const localRealAt = before.messages.reduce((mx, m) => {
+        const ext = String(m?.external_id || m?.externalId || '');
+        return ext.startsWith('local:') && m.kind !== 'progress' && Number(m.at) > mx ? Number(m.at) : mx;
+      }, 0);
+      const authUpdatedAt = Math.max(sourceUpdatedAt || 0, localRealAt) || checkNow;
+      if (meta?.sourceHash === sourceHash && before.messages.length > 0) {
+        // 内容 hash 未变一律幂等跳过（不再受 sourceUpdatedAt/count 不一致或旧 meta 缺 sourceHash 之外的字段影响），同时回落修正被污染的 updated_at
+        writeDoubaoMeta(sessionRow.external_id, { ...meta, sourceUpdatedAt, checkedAt: checkNow, exportedAt: meta.exportedAt || checkNow });
+        mw.setSessionUpdatedAt(sessionRow.id, authUpdatedAt);
+        return { detail: mw.agentSession({ id: sessionRow.id }), wrote: false };
       }
-      // 无逐条时间戳的插值终点用当前时间而非停滞的列表 updatedAt，避免新消息时间被锚回数小时前
-      const messages = withMonotonicTimes(cleaned, Math.max(sourceUpdatedAt, checkNow), before.messages);
+      // 无逐条时间戳的插值终点锚定真实源时间/本地真实时间（只有源时间缺失时才退回当前时间），未知时间项标记 timeApprox 由客户端隐藏时刻
+      const messages = withMonotonicTimes(cleaned, authUpdatedAt, before.messages);
       if (!messages.length && before.messages.length) {
-        writeDoubaoMeta(sessionRow.external_id, { ...(meta || {}), checkedAt: checkNow, sourceHash });
-        return { detail: before, wrote: false };
+        writeDoubaoMeta(sessionRow.external_id, { ...(meta || {}), checkedAt: checkNow, sourceUpdatedAt });
+        mw.setSessionUpdatedAt(sessionRow.id, authUpdatedAt);
+        return { detail: mw.agentSession({ id: sessionRow.id }), wrote: false };
       }
-      // 首次导入保持列表源 updatedAt（避免把老会话全部刷成当前时间打乱排序）；后续重导确认正文新增时才推进会话时间
-      const updated = mw.replaceSessionMessages(sessionRow.id, messages, { touchUpdated: Boolean(meta && messages.length > 0) });
+      const updated = mw.replaceSessionMessages(sessionRow.id, messages, { updatedAt: authUpdatedAt });
       writeDoubaoMeta(sessionRow.external_id, {
         sourceUpdatedAt,
         sourceHash,

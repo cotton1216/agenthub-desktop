@@ -308,7 +308,7 @@ test('豆包导出落库合并本地直聊：真实时间保留且匹配后不�
   assert.deepEqual(byAt.map(m => m.body), ['历史第一条', '历史回答一', '刚刚在手机上发的真实问题', '真实回答'], '按 at 排序不乱序');
 });
 
-test('列表 updatedAt 停滞但云端正文新增时：syncHot TTL 到期自动重导并更新 preview 与列表时间', async t => {
+test('列表 updatedAt 停滞但云端正文新增时：syncHot TTL 到期自动重导并更新 preview，且不伪造列表时间', async t => {
   const frozenUpdatedAt = 1760000100000;
   let extraReply = '';
   const { db, chat, state } = setup(t, {
@@ -338,8 +338,40 @@ test('列表 updatedAt 停滞但云端正文新增时：syncHot TTL 到期自动
   assert.equal(hotRes.doubaoExported, 1, '列表 updatedAt 停滞也能按 TTL 重导出新正文');
   const row2 = db.agentSessions().sessions.find(s => s.external_id === 'stuck1');
   assert(row2.preview.startsWith('刚刚生成的最新答复'), 'preview 更新为最新回复: ' + row2.preview);
-  assert(row2.updated_at > oldAt, '会话 updated_at 随新正文推进');
-  assert(row2.updated_at > frozenUpdatedAt);
+  assert.equal(row2.updated_at, frozenUpdatedAt, '无本地真实时间锚点时列表 updated_at 保持上游真实时间，不刷成重导检查时刻');
+  assert(Math.max(...db.agentSession({ id: row2.id }).messages.map(m => Number(m.at))) <= frozenUpdatedAt + 1000, '导出插值时间锚定源时间不拉到当前时间');
+});
+
+test('历史豆包会话重导校验绝不把 updated_at 刷成当前时间；旧 meta 缺 sourceHash 或已被污染时间自动幂等并回落修复', async t => {
+  const oldSourceAt = Date.now() - 48 * 3600_000; // 两天前的真实会话
+  const { db, chat, state } = setup(t, {
+    doubaoHotStaleMs: 20,
+    listDoubao: async () => [{ adapter: 'doubao', cliSession: 'old-session', title: '两天前的旧会话', updatedAt: oldSourceAt }],
+    runExport: async () => {
+      state.exportCalls.push('old-session');
+      return [{ role: 'user', body: '前天的问题' }, { role: 'assistant', body: '前天的回答' }];
+    },
+  });
+  db.setAgentSync({ enabled: true });
+  await chat.syncAll({ notifySummary: false });
+  let row = db.agentSessions().sessions.find(s => s.external_id === 'old-session');
+  assert.equal(row.updated_at, oldSourceAt, '首次导入保持两天前的真实源时间');
+
+  // 模拟旧版 meta 没有 sourceHash 但内容其实未变：也不应重写消息或把 updated_at 刷成当前时间
+  const sqliteMetaKey = 'doubao_export_meta:old-session';
+  db.setAgentSetting(sqliteMetaKey, JSON.stringify({ sourceUpdatedAt: oldSourceAt, exportedAt: Date.now() - 3600_000, count: 2 }));
+  await new Promise(r => setTimeout(r, 30));
+  await chat.syncHot();
+  row = db.agentSessions().sessions.find(s => s.external_id === 'old-session');
+  assert.equal(row.updated_at, oldSourceAt, '缺 sourceHash 的旧 meta 重检内容一致时 updated_at 仍为真实源时间');
+
+  // 模拟曾被 22:26 版本污染抬高的 updated_at：下一轮 TTL 校验自动回落修复回源时间
+  db.setSessionUpdatedAt(row.id, Date.now());
+  await new Promise(r => setTimeout(r, 30));
+  await chat.syncHot();
+  row = db.agentSessions().sessions.find(s => s.external_id === 'old-session');
+  assert.equal(row.updated_at, oldSourceAt, '被污染的 updated_at 自动回落修复到上游真实时间');
+  assert.equal(row.preview, '前天的回答');
 });
 
 test('local 本地消息重影前缀去重、超期清理与按 at 归位，不污染队尾与列表摘要', async t => {

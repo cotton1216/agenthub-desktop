@@ -1209,6 +1209,7 @@ class SessionAdapter(
         }
         line1.addView(TextView(ctx).apply {
             text = formatListTime(item.updatedAt)
+            maxLines = 1
             textSize = 12f
             setTextColor(ctx.colorRes(R.color.ah_muted))
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {

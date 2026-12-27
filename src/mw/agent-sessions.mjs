@@ -879,7 +879,7 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFil
       return removed;
     },
 
-    replaceSessionMessages(id, messages, { touchUpdated = false } = {}) {
+    replaceSessionMessages(id, messages, { touchUpdated = false, updatedAt = null } = {}) {
       const now = Date.now();
       const localRows = all(`SELECT role,body,at,external_id,kind,meta FROM mw_agent_message WHERE session=? AND external_id LIKE ? ORDER BY seq`, id, LOCAL_EXTERNAL_PREFIX + '%');
       const clean = (Array.isArray(messages) ? messages : []).filter(m => m && (m.role === 'user' || m.role === 'assistant') && (String(m.body ?? '').trim() || m.meta?.images?.length));
@@ -899,9 +899,17 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFil
             id, seq, m.role, m.body, m.at, m.externalId || `export:${seq}`, m.kind, m.meta,
           );
         }
-        write('UPDATE mw_agent_session SET message_count=?,synced_at=?,last_read_seq=MIN(last_read_seq,?),updated_at=CASE WHEN ? THEN ? ELSE updated_at END WHERE id=?', seq, now, seq, touchUpdated ? 1 : 0, now, id);
+        const explicitUpdatedAt = Number(updatedAt) > 0 ? Number(updatedAt) : 0;
+        write('UPDATE mw_agent_session SET message_count=?,synced_at=?,last_read_seq=MIN(last_read_seq,?),updated_at=CASE WHEN ? > 0 THEN ? WHEN ? THEN ? ELSE updated_at END WHERE id=?', seq, now, seq, explicitUpdatedAt, explicitUpdatedAt, touchUpdated ? 1 : 0, now, id);
       });
       return detailOf(id);
+    },
+
+    /** 将豆包会话列表时间校准到上游源时间与本地真实直聊时间（允许下修此前被重导时刻污染的 updated_at） */
+    setSessionUpdatedAt(id, at) {
+      const ts = Number(at) || 0;
+      write('UPDATE mw_agent_session SET updated_at=? WHERE id=?', ts, id);
+      return ts;
     },
 
     appendSessionMessages(id, items) {
