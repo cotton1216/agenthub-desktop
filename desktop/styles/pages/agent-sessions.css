@@ -951,7 +951,7 @@ dialog.mw-image-lightbox::backdrop { background: var(--backdrop); }
 .mw-agent-reasoning-body { margin-top: 6px; line-height: 1.6; }
 
 .mw-agent-tools-toggle {
-  padding: 2px 8px;
+  padding: 3px 9px;
   border: 1px solid var(--line);
   border-radius: 99px;
   background: var(--surface-2);
