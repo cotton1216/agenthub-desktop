@@ -9,6 +9,7 @@ import { agentLogo } from '../agent-logos.mjs';
 import { createHandoffController } from '../components/handoff-composer.mjs';
 import { renderSessionMessage, renderToolBlock, hasRunningTurn } from '../components/session-message-item.mjs';
 import { typeLabel, typePill } from '../components/agent-type-pill.mjs';
+import { createDetailSnapshotLedger } from '../detail-snapshot-ledger.mjs';
 
 const BASE_TYPES = [
   ['all', '全部'],
@@ -130,6 +131,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
   let activeType = app.agentSessionType || 'all';
   let state = null;
   let detail = null;
+  const detailLedger = createDetailSnapshotLedger();
   let detailWarning = '';
   let pinnedDetailId = null;
   let loadingDetail = false;
@@ -237,8 +239,12 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     if (!selectedId) return;
     showToolBlocks = !showToolBlocks;
     try {
-      detail = await fetchDetailWithTools(selectedId);
-      drawBody();
+      const token = detailLedger.beginRequest(selectedId);
+      const nextDetail = await fetchDetailWithTools(selectedId);
+      if (detailLedger.commit(token, selectedId)) {
+        detail = nextDetail;
+        drawBody();
+      }
     } catch (error) {
       detailWarning = error?.message || String(error);
       drawBody();
@@ -364,18 +370,21 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
 
   function openSession(id) {
     if (openingDetail.has(id)) return openingDetail.get(id);
+    const token = detailLedger.beginRequest(id);
     const task = (async () => {
       loadingDetail = true;
       detailWarning = '';
       try {
         const openedResult = await call('mwAgentSessionOpen', { id, includeTools: showToolBlocks });
         if (!page.isConnected || selectedId !== id) return;
-        detail = await fetchDetailWithTools(id);
+        const nextDetail = await fetchDetailWithTools(id);
+        if (!page.isConnected || !detailLedger.commit(token, selectedId)) return;
+        detail = nextDetail;
         detailWarning = openedResult?.warning || '';
         await loadHandoffs(id);
         await markViewedRead(id);
       } catch (error) {
-        if (!page.isConnected || selectedId !== id) return;
+        if (!page.isConnected || selectedId !== id || !detailLedger.canCommit(token, selectedId)) return;
         detail = { error: error.message };
       } finally {
         if (selectedId === id) loadingDetail = false;
@@ -492,8 +501,9 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
       ensureSelection();
       if (selectedId) {
         const target = selectedId;
+        const token = detailLedger.beginRequest(target);
         const nextDetail = await fetchDetailWithTools(target).catch(() => null);
-        if (!page.isConnected || selectedId !== target || !nextDetail) return;
+        if (!page.isConnected || !nextDetail || !detailLedger.commit(token, selectedId)) return;
         detail = nextDetail;
         await loadHandoffs(target);
         if (Number(nextDetail.session?.unread || state.sessions.find(s => s.id === target)?.unread || 0) > 0) {
@@ -1071,7 +1081,14 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
           if (selectedId) {
             const selectedAfter = fresh.sessions.find(x => x.id === selectedId);
             if (selectedId !== selectedBefore?.id || selectedAfter?.message_count !== detail?.session?.message_count || selectedAfter?.updated_at !== detail?.session?.updated_at) {
-              try { detail = await call('mwAgentSession', { id: selectedId }); detailWarning = ''; await loadHandoffs(selectedId); } catch {}
+              const target = selectedId;
+              const token = detailLedger.beginRequest(target);
+              try {
+                const nextDetail = await fetchDetailWithTools(target);
+                if (page.isConnected && detailLedger.commit(token, selectedId)) {
+                  detail = nextDetail; detailWarning = ''; await loadHandoffs(target);
+                }
+              } catch {}
             }
           }
           const selectedRow = state.sessions.find(s => s.id === selectedId);
