@@ -41,6 +41,7 @@ let codexBus;
 let doubaoBus;
 let agentChat;
 let agentSyncer;
+let hotSyncTimer;
 let codexWatcher;
 let agentHandoff;
 let a2aServer;
@@ -134,6 +135,19 @@ else {
       onError:error=>{try{mw.addNotice({kind:'warn',source:'sync',title:'后台自动更新会话失败',body:error?.message||'同步失败'});}catch{}},
     });
     agentSyncer.start();
+    // 热会话高频同步：默认每 20 秒只查活跃会话与近期文件变化（AGENTHUB_HOT_SYNC_INTERVAL_MS 可调，0 关闭）
+    const hotIntervalRaw = Number(process.env.AGENTHUB_HOT_SYNC_INTERVAL_MS);
+    const hotSyncMs = Number.isFinite(hotIntervalRaw) && hotIntervalRaw >= 0 ? (hotIntervalRaw || 0) : 20_000;
+    if (hotSyncMs > 0) {
+      hotSyncTimer = setInterval(() => {
+        try {
+          const st = mw.agentSessions();
+          if (!st.enabled || st.autoSyncMs <= 0) return;
+          agentChat.syncHot().catch(() => {});
+        } catch {}
+      }, hotSyncMs);
+      hotSyncTimer.unref?.();
+    }
     const runRoot = join(home,'doubao-runs');
     const mobileStaticDir = join(app.getAppPath(),'desktop','generated','mobile-app');
     const actions = desktopActions = createDesktopActions({
@@ -189,5 +203,5 @@ else {
       bridge.stop().catch(()=>{}).finally(()=>app.quit());
     }
   });
-  app.on('will-quit',()=>{remoteController?.stop().catch(()=>{});codexBus?.close();doubaoBus?.close();agentSyncer?.stop();codexWatcher?.stop();a2aServer?.stop().catch(()=>{});wecomServer?.stop().catch(()=>{});wecomDelivery?.stop().catch(()=>{});wecomChannel?.stop();mw?.close();store?.close();});
+  app.on('will-quit',()=>{remoteController?.stop().catch(()=>{});codexBus?.close();doubaoBus?.close();agentSyncer?.stop();if(hotSyncTimer)clearInterval(hotSyncTimer);codexWatcher?.stop();a2aServer?.stop().catch(()=>{});wecomServer?.stop().catch(()=>{});wecomDelivery?.stop().catch(()=>{});wecomChannel?.stop();mw?.close();store?.close();});
 }

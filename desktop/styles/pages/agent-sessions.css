@@ -105,6 +105,11 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.mw-agent-session-cwd.mw-agent-session-preview {
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--muted);
+}
 .mw-agent-session-empty { padding: 14px 10px; }
 .mw-agent-session-placeholder { padding: 18px; }
 

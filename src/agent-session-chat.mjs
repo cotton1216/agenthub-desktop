@@ -690,7 +690,73 @@ export function createAgentSessionChat({
     return { interrupted: true, sessionId: id, turnId: entry.turnId };
   }
 
-  return { syncAll, toggleSync, openSession, sendMessage, sendNewSessionTurn, interrupt, isBusy: id => inFlight.has(id), runningTurns: () => [...runningTurns.entries()].map(([id, v]) => ({ sessionId: id, turnId: v.turnId })) };
+  let hotSyncInFlight = null;
+
+  /**
+   * 热会话轻量高频同步（默认由桌面主进程每 20 秒调用）：
+   * 只查豆包第一页 50 条元数据并对源有新消息的活跃会话补导（单轮最多 maxDoubao 个），
+   * 同时按签名检查最近 hotWindowMs 内有更新的 WorkBuddy/如意本地文件；不写消息中心通知。
+   */
+  function syncHot({ maxDoubao = 4, hotWindowMs = 10 * 60 * 1000 } = {}) {
+    if (hotSyncInFlight) return hotSyncInFlight;
+    if (syncInFlight) return Promise.resolve({ skipped: 'sync-running' });
+    hotSyncInFlight = (async () => {
+      if (!mw.agentSessions().enabled) return { skipped: 'disabled' };
+      const now = Date.now();
+      const stats = { doubaoChecked: 0, doubaoExported: 0, localChanged: 0 };
+      try {
+        const list = await listDoubao({ env, maxPages: 1, pageSize: 50 });
+        const firstPage = (Array.isArray(list) ? list : []).slice(0, 50);
+        for (const item of firstPage) {
+          mw.upsertExternalSession({ agentType: 'doubao', externalId: item.cliSession, title: item.title, updatedAt: item.updatedAt });
+        }
+        stats.doubaoChecked = firstPage.length;
+        const rowsById = new Map();
+        for (const s of mw.agentSessions().sessions) {
+          if (s.agent_type === 'doubao') rowsById.set(s.external_id, s);
+        }
+        const candidates = firstPage.map(i => rowsById.get(i.cliSession)).filter(row => row && shouldExportDoubao({ cliSession: row.external_id, updatedAt: row.updated_at }, row, now)).slice(0, Math.max(1, maxDoubao));
+        for (const row of candidates) {
+          try { const { wrote } = await exportDoubaoIntoCache(row); if (wrote) stats.doubaoExported++; } catch {}
+          await new Promise(resolve => setImmediate(resolve));
+        }
+      } catch {}
+
+      for (const kind of ['workbuddy', 'ruyi']) {
+        try {
+          const scan = kind === 'workbuddy' ? scanWorkBuddySessions({ env }) : scanRuyiSessions({ env });
+          if (!scan.available) continue;
+          for (const item of (scan.items || [])) {
+            if (now - Number(item.updatedAt || 0) > hotWindowMs) continue;
+            try {
+              const r = mw.syncExternalSessionHistory({
+                agentType: kind,
+                externalId: item.externalId,
+                title: item.title || undefined,
+                cwd: item.cwd,
+                startedAt: item.startedAt,
+                updatedAt: item.updatedAt,
+                sourcePath: item.sourcePath,
+                sourceMtime: item.sourceMtime,
+                sourceSize: item.sourceSize,
+                sourcePinned: item.sourcePinned,
+                signature: item.signature,
+                loadMessages: kind === 'workbuddy'
+                  ? () => readWorkBuddySessionMessages(item.sourcePath).messages
+                  : () => readRuyiSessionById(item.externalId, { env })?.messages || [],
+              });
+              if (r.changed) stats.localChanged++;
+            } catch {}
+          }
+        } catch {}
+      }
+      if (stats.doubaoExported || stats.localChanged) emitChanged({ reason: 'hot-sync' });
+      return stats;
+    })().finally(() => { hotSyncInFlight = null; });
+    return hotSyncInFlight;
+  }
+
+  return { syncAll, syncHot, toggleSync, openSession, sendMessage, sendNewSessionTurn, interrupt, isBusy: id => inFlight.has(id), runningTurns: () => [...runningTurns.entries()].map(([id, v]) => ({ sessionId: id, turnId: v.turnId })) };
 }
 
 

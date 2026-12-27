@@ -12,7 +12,8 @@ data class SessionItem(
     val messageCount: Long,
     val pinned: Boolean,
     val unread: Int,
-    val snippet: String
+    val snippet: String,
+    val preview: String = ""
 ) {
     companion object {
         fun fromJson(o: JSONObject) = SessionItem(
@@ -24,7 +25,8 @@ data class SessionItem(
             messageCount = o.optLong("message_count", 0L),
             pinned = o.optBoolean("pinned", o.optInt("pinned", 0) == 1),
             unread = o.optInt("unread", 0),
-            snippet = o.optString("snippet")
+            snippet = o.optString("snippet"),
+            preview = o.optString("preview")
         )
     }
 }

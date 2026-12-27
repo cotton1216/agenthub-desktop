@@ -32,6 +32,7 @@ const ARG_SANITIZERS = {
     agentType: typeof arg?.agentType === 'string' ? arg.agentType : 'all',
     pinnedOnly: Boolean(arg?.pinnedOnly),
     unreadOnly: Boolean(arg?.unreadOnly),
+    ...(arg?.hideEmpty ? { hideEmpty: true } : {}),
   }),
   mwAgentSession: arg => ({ id: String(arg?.id || '') }),
   mwAgentSessionOpen: arg => ({ id: String(arg?.id || ''), refresh: Boolean(arg?.refresh) }),
