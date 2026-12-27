@@ -777,7 +777,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
       readAllBtn.className = 'mw-agent-read-all-btn';
       listTools.append(readAllBtn);
     }
-    listTools.append(hideEmptyFilterLabel, unreadFilterLabel, make('span', query || pinnedOnly || unreadOnly || hideEmpty ? `${visible.length} / ${state.totalSessions} 个` : `${visible.length} 个`, 'mw-agent-session-count'));
+    listTools.append(make('span', query || pinnedOnly || unreadOnly || hideEmpty ? `${visible.length} / ${state.totalSessions} 个` : `${visible.length} 个`, 'mw-agent-session-count'));
     listTitle.append(listTools);
     const listFilters = make('div', '', 'mw-agent-session-list-filters');
     const listStats = make('div', '', 'mw-agent-list-stats');
@@ -790,6 +790,9 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     const listSearchRow = make('div', '', 'mw-agent-list-search-row');
     listSearchRow.append(searchInput, pinFilterLabel);
     listFilters.append(listSearchRow);
+    const checkRow = make('div', '', 'mw-agent-filter-check-row');
+    checkRow.append(hideEmptyFilterLabel, unreadFilterLabel);
+    listFilters.append(checkRow);
     const listHeader = make('div', '', 'mw-agent-session-list-header');
     listHeader.append(listTitle, listFilters);
     listPane.append(listHeader);
