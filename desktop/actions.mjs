@@ -5,6 +5,8 @@ import { projectRoot, readAgents, readIndex, saveAgents, saveIndex } from '../sr
 import { listCliSessions } from '../src/cli-sessions.mjs';
 import { doubaoPrompt, findDoubao, runDoubao } from '../src/doubao.mjs';
 import { Fault, required } from '../src/store.mjs';
+import { createCodexModelCatalog } from '../src/agent-session-model-catalog.mjs';
+import { resolveDataHome } from '../src/data-home.mjs';
 
 /**
  * 桌面端 IPC 动作表工厂（从 main.mjs 抽离，供 Electron IPC 与移动端白名单调用器共用同一套 handler）。
@@ -15,6 +17,7 @@ export function createDesktopActions({
   dialog, clipboard, getWin, runRoot, autoOnboardSpaceQuietly, localAgentAutoEffective,
   discoverLocalAgents, notifySessionsChanged, extraActions = {}, wecomChannel,
 }) {
+  const modelCatalog = createCodexModelCatalog({ cacheDir: resolveDataHome({ env: process.env }) });
   let activeRun;
     const workspacePath = async path => {
       if (path == null) return null;
@@ -166,6 +169,8 @@ export function createDesktopActions({
       mwAgentSessions:data=>mw.agentSessions(data),
       mwAgentSessionAutoSync:data=>{const next=mw.setAgentAutoSync(data);agentSyncer.restart();return next;},
       mwAgentSession:data=>mw.agentSession(data),
+      mwAgentSessionModels:data=>modelCatalog.list({ refresh: Boolean(data?.refresh) }),
+      mwAgentSessionSetModel:data=>mw.agentSessionSetModel(data),
       mwAgentSessionsToggle:data=>agentChat.toggleSync(data),
       mwAgentSessionsSync:()=>agentChat.syncAll(),
       mwAgentSessionOpen:data=>agentChat.openSession(data),

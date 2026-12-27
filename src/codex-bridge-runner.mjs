@@ -60,13 +60,14 @@ export function createCodexBridgeRunner({ env = process.env, clientFactory = nul
     else signal?.addEventListener('abort', onAbort, { once: true });
   });
 
-  async function resumeThreadOnce(activeClient, threadId, workdir) {
+  async function resumeThreadOnce(activeClient, threadId, workdir, model = '') {
     return activeClient.call('thread/resume', {
       threadId, cwd: workdir, excludeTurns: true, approvalPolicy: 'never', sandbox: 'workspace-write',
+      ...(model ? { model } : {}),
     }, { timeoutMs: 60_000 });
   }
 
-  async function resumeThread(activeClient, threadId, workdir, { signal, lockStrategy = 'fork' } = {}) {
+  async function resumeThread(activeClient, threadId, workdir, { signal, lockStrategy = 'fork', model = '' } = {}) {
     if (lockStrategy === 'queue') {
       // 排队等锁模式：最长等待 DEFAULT_LOCK_QUEUE_MS 并指数退避，适合等待短暂 turn 结束。
       const budget = DEFAULT_LOCK_QUEUE_MS;
@@ -75,7 +76,7 @@ export function createCodexBridgeRunner({ env = process.env, clientFactory = nul
       let lastErr = null;
       while (Date.now() - startedAt < budget) {
         if (signal?.aborted) throw new Fault(499, String(signal.reason || '执行已中止'));
-        try { return await resumeThreadOnce(activeClient, threadId, workdir); } catch (error) {
+        try { return await resumeThreadOnce(activeClient, threadId, workdir, model); } catch (error) {
           if (!isActiveWriterError(error)) throw friendlyThreadError(error, threadId);
           lastErr = error;
           await sleepAbortable(Math.min(delay, 8000), signal);
@@ -87,7 +88,7 @@ export function createCodexBridgeRunner({ env = process.env, clientFactory = nul
     for (let attempt = 0; attempt < RESUME_RETRY_TIMES; attempt++) {
       if (signal?.aborted) throw new Fault(499, String(signal.reason || '执行已中止'));
       try {
-        return await resumeThreadOnce(activeClient, threadId, workdir);
+        return await resumeThreadOnce(activeClient, threadId, workdir, model);
       } catch (error) {
         if (isActiveWriterError(error) && attempt < RESUME_RETRY_TIMES - 1) {
           await sleepAbortable(RESUME_RETRY_DELAY_MS, signal);
@@ -147,7 +148,7 @@ export function createCodexBridgeRunner({ env = process.env, clientFactory = nul
   }
 
   async function executeTurnOnThread(activeClient, {
-    execThreadId, workdir, prompt, timeoutMs = DEFAULT_TIMEOUT_MS,
+    execThreadId, workdir, prompt, model = '', effort = '', timeoutMs = DEFAULT_TIMEOUT_MS,
     idleTimeoutMs = 0, timeoutStatus = 502, onEvent = null, signal,
   }) {
     const completedMessages = [];
@@ -199,6 +200,8 @@ export function createCodexBridgeRunner({ env = process.env, clientFactory = nul
         threadId: execThreadId,
         cwd: workdir,
         input: [{ type: 'text', text: String(prompt ?? '') }],
+        ...(model ? { model } : {}),
+        ...(effort ? { effort } : {}),
         approvalPolicy: 'never',
         sandboxPolicy: { type: 'workspaceWrite' },
       }, { timeoutMs: 60_000 });
@@ -260,6 +263,7 @@ export function createCodexBridgeRunner({ env = process.env, clientFactory = nul
   async function runCodexTurn({
     bin, cliSession, workdir, prompt, threadTitle, timeoutMs = DEFAULT_TIMEOUT_MS,
     idleTimeoutMs = 0, timeoutStatus = 502, onEvent = null, signal, contextFallback = '', lockStrategy,
+    model = '', effort = '',
   }) {
     if (!bin || typeof bin !== 'string') throw new Fault(400, '未找到 Codex CLI');
     if (signal?.aborted) throw new Fault(499, String(signal.reason || '执行已中止'));
@@ -290,13 +294,13 @@ export function createCodexBridgeRunner({ env = process.env, clientFactory = nul
       }
       emitLine({ type: 'thread.started', thread_id: threadId });
       const { text } = await executeTurnOnThread(activeClient, {
-        execThreadId: threadId, workdir, prompt, timeoutMs, idleTimeoutMs, timeoutStatus, onEvent, signal,
+        execThreadId: threadId, workdir, prompt, model, effort, timeoutMs, idleTimeoutMs, timeoutStatus, onEvent, signal,
       });
       return { text, cliSession: threadId };
     }
 
     try {
-      await resumeThread(activeClient, threadId, workdir, { signal, lockStrategy: strategy === 'queue' ? 'queue' : 'default' });
+      await resumeThread(activeClient, threadId, workdir, { signal, lockStrategy: strategy === 'queue' ? 'queue' : 'default', model });
     } catch (error) {
       if (signal?.aborted || error?.status === 499) throw new Fault(499, String(signal?.reason || '执行已中止'));
       if (isActiveWriterError(error) && strategy === 'fork') {
@@ -306,7 +310,7 @@ export function createCodexBridgeRunner({ env = process.env, clientFactory = nul
         if (knownForkId) {
           // 优先复用该原线程此前创建的持久分支，避免每次写锁都在桌面侧边栏新增一个分支会话
           try {
-            await resumeThread(activeClient, knownForkId, workdir, { signal, lockStrategy: 'default' });
+            await resumeThread(activeClient, knownForkId, workdir, { signal, lockStrategy: 'default', model });
             forkId = knownForkId;
           } catch (resumeForkErr) {
             if (signal?.aborted) throw new Fault(499, String(signal?.reason || '执行已中止'));
@@ -326,6 +330,8 @@ export function createCodexBridgeRunner({ env = process.env, clientFactory = nul
         const { text } = await executeTurnOnThread(activeClient, {
           execThreadId: forkId,
           workdir,
+          model,
+          effort,
           prompt: finalPrompt,
           timeoutMs,
           idleTimeoutMs,
@@ -341,7 +347,7 @@ export function createCodexBridgeRunner({ env = process.env, clientFactory = nul
 
     emitLine({ type: 'thread.started', thread_id: threadId });
     const { text } = await executeTurnOnThread(activeClient, {
-      execThreadId: threadId, workdir, prompt, timeoutMs, idleTimeoutMs, timeoutStatus, onEvent, signal,
+      execThreadId: threadId, workdir, prompt, model, effort, timeoutMs, idleTimeoutMs, timeoutStatus, onEvent, signal,
     });
     return { text, cliSession: threadId };
   }

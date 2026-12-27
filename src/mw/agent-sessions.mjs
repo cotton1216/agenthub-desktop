@@ -111,6 +111,10 @@ function toMessage(row) {
   return { seq: row.seq, role: row.role, body: row.body, at: row.at, external_id: row.external_id, kind: row.kind || 'chat', meta };
 }
 
+const MODEL_KEY_PREFIX = 'agent_session_model:';
+const EFFORT_KEY_PREFIX = 'agent_session_effort:';
+export const ALLOWED_SESSION_EFFORTS = new Set(['', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
+
 export function createAgentSessions(ctx, { codexSessionsDir, codexHome } = {}) {
   const { all, one, write, tx } = ctx;
   const directory = () => codexSessionsDir || defaultCodexSessionsDir();
@@ -125,12 +129,23 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome } = {}) {
     try { return statSync(directory()).isDirectory(); } catch { return false; }
   };
 
-  function detailOf(id) {
-    const session = one(`SELECT ${SESSION_COLUMNS} FROM mw_agent_session WHERE id=?`, id);
+  function attachSessionModel(session) {
+    if (!session) return session;
+    session.model = String(setting(MODEL_KEY_PREFIX + session.id) || '');
+    session.effort = String(setting(EFFORT_KEY_PREFIX + session.id) || '');
+    return session;
+  }
+
+  function detailOf(id, { fromSeq } = {}) {
+    const session = attachSessionModel(one(`SELECT ${SESSION_COLUMNS} FROM mw_agent_session WHERE id=?`, id));
     if (!session) throw new Fault(404, 'Agent 会话不存在或已清空');
     session.unread = Number(one(`SELECT COUNT(*) AS n FROM mw_agent_message WHERE session=? AND role='assistant' AND seq>?`, id, session.last_read_seq)?.n || 0);
-    const messages = all('SELECT seq,role,body,at,external_id,kind,meta FROM mw_agent_message WHERE session=? ORDER BY seq', id).map(toMessage);
-    return { session, messages };
+    const incremental = Number.isInteger(fromSeq) && fromSeq > 0;
+    const messages = (incremental
+      ? all('SELECT seq,role,body,at,external_id,kind,meta FROM mw_agent_message WHERE session=? AND seq>=? ORDER BY seq', id, fromSeq)
+      : all('SELECT seq,role,body,at,external_id,kind,meta FROM mw_agent_message WHERE session=? ORDER BY seq', id)).map(toMessage);
+    const stats = one('SELECT COUNT(*) AS total, COALESCE(MAX(seq),0) AS maxSeq, COALESCE(MIN(seq),0) AS minSeq FROM mw_agent_message WHERE session=?', id) || {};
+    return { session, messages, totalMessages: Number(stats.total || 0), maxSeq: Number(stats.maxSeq || 0), minSeq: Number(stats.minSeq || 0), incremental };
   }
 
   function unreadSummary() {
@@ -189,6 +204,7 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome } = {}) {
     const sql = `SELECT ${SESSION_COLUMNS}, ${UNREAD_SUBQUERY} AS unread_count, ${previewSubquery} AS preview_body FROM mw_agent_session${where.length ? ' WHERE ' + where.join(' AND ') : ''} ORDER BY pinned DESC, updated_at DESC, id DESC`;
     const sessions = all(sql, ...args).map(row => {
       row.unread = Number(row.unread_count || 0);
+      attachSessionModel(row);
       delete row.unread_count;
       const text = String(row.preview_body || '').replace(/\s+/g, ' ').trim();
       delete row.preview_body;
@@ -231,7 +247,26 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome } = {}) {
     agentSession(data) {
       const id = typeof data === 'string' ? data : data?.id;
       if (typeof id !== 'string' || !id || id.length > 200) throw new Fault(400, '无效的会话 ID');
-      return detailOf(id);
+      const rawFrom = typeof data === 'object' && data !== null ? Number(data.fromSeq) : NaN;
+      const fromSeq = Number.isInteger(rawFrom) && rawFrom > 0 && rawFrom <= 2_000_000_000 ? rawFrom : undefined;
+      return detailOf(id, { fromSeq });
+    },
+
+    agentSessionSetModel(data) {
+      const id = typeof data?.id === 'string' ? data.id : '';
+      if (!id || id.length > 200) throw new Fault(400, '无效的会话 ID');
+      const session = one(`SELECT ${SESSION_COLUMNS} FROM mw_agent_session WHERE id=?`, id);
+      if (!session) throw new Fault(404, 'Agent 会话不存在');
+      const model = String(data?.model ?? '').trim();
+      if (model.length > 80 || (model && !/^[\w.:/-]+$/.test(model))) {
+        throw new Fault(400, '模型标识只能包含字母、数字、点、下划线、冒号、斜杠或短横线（80 字以内）');
+      }
+      const effort = String(data?.effort ?? '').trim().toLowerCase();
+      if (!ALLOWED_SESSION_EFFORTS.has(effort)) throw new Fault(400, '不支持的推理强度');
+      setSetting(MODEL_KEY_PREFIX + id, model);
+      setSetting(EFFORT_KEY_PREFIX + id, effort);
+      attachSessionModel(session);
+      return { id, model, effort, session };
     },
 
     setAgentSync(data) {

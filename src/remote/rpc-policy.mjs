@@ -10,6 +10,8 @@ export const MOBILE_RPC_METHODS = new Set([
   'mwAgentSession',
   'mwAgentSessionOpen',
   'mwAgentSessionSend',
+  'mwAgentSessionModels',
+  'mwAgentSessionSetModel',
   'mwAgentUploadChunk',
   'mwAgentSessionInterrupt',
   'mwAgentSessionPin',
@@ -34,7 +36,17 @@ const ARG_SANITIZERS = {
     unreadOnly: Boolean(arg?.unreadOnly),
     ...(arg?.hideEmpty ? { hideEmpty: true } : {}),
   }),
-  mwAgentSession: arg => ({ id: String(arg?.id || '') }),
+  mwAgentSession: arg => ({
+    id: String(arg?.id || ''),
+    ...(Number.isFinite(Number(arg?.fromSeq)) && Number(arg.fromSeq) > 0
+      ? { fromSeq: Math.min(2_000_000_000, Math.floor(Number(arg.fromSeq))) } : {}),
+  }),
+  mwAgentSessionModels: arg => ({ refresh: Boolean(arg?.refresh) }),
+  mwAgentSessionSetModel: arg => ({
+    id: String(arg?.id || '').slice(0, 200),
+    model: String(arg?.model || '').trim().slice(0, 80),
+    effort: String(arg?.effort || '').trim().slice(0, 20),
+  }),
   mwAgentSessionOpen: arg => ({ id: String(arg?.id || ''), refresh: Boolean(arg?.refresh) }),
   mwAgentSessionSend: arg => ({
     id: String(arg?.id || ''),
