@@ -125,7 +125,7 @@ export async function runMobileScenario(ctx) {
     await ctx.wait(async () => ctx.run(`(() => { const b = document.querySelector('#mAccessTakeoverBar'); return b && !b.hidden && document.querySelector('#mAccessStatusRow')?.textContent.includes('已被另一实例接管'); })()`));
     // 等待超过基础退避时间，确认桌面没有自动重连互顶
     await new Promise(r => setTimeout(r, 1200));
-    assert.equal([...relay.onlineHosts.values()][0] === hostRecBefore, true, '4009 后桌面不得自动重连互顶');
+    assert.equal(relay.onlineHosts.size, 0, '4009 后桌面不得自动重连互顶（中继上不应有任何新宿主上线）');
     await ctx.screenshot(join(ASSETS, '20261227-relay-replaced-takeover.png'));
     await ctx.click('#mAccessTakeoverBtn');
     await ctx.wait(async () => {
