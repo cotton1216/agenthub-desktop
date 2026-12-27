@@ -23,7 +23,7 @@ const LOCAL_HISTORY_TYPES = new Set(['workbuddy', 'ruyi']);
 
 export const AGENT_TYPE_LABELS = { codex: 'Codex', doubao: '豆包', workbuddy: 'WorkBuddy', ruyi: '如意' };
 
-export function formatSyncSummary(sync, doubaoCount = 0, localHistory = null) {
+export function formatSyncSummary(sync, doubaoCount = 0, localHistory = null, doubaoBody = null) {
   const parts = [`已同步 ${Number(sync?.synced || 0)} 个会话`];
   if (sync?.skipped) parts.push(`跳过 ${sync.skipped} 个未变化文件`);
   if (sync?.renamed) parts.push(`更新 ${sync.renamed} 个标题`);
@@ -32,9 +32,27 @@ export function formatSyncSummary(sync, doubaoCount = 0, localHistory = null) {
   if (sync?.truncated) parts.push(`仅处理最近 ${sync.handledFiles} / ${sync.totalFiles} 个文件`);
   if (sync?.errors?.length) parts.push(`${sync.errors.length} 个文件读取失败`);
   if (doubaoCount) parts.push(`收录 ${doubaoCount} 个豆包会话`);
+  if (doubaoBody?.exported) parts.push(`补豆包正文 ${doubaoBody.exported} 个`);
   if (localHistory?.workbuddyCount) parts.push(`收录 ${localHistory.workbuddyCount} 个 WorkBuddy 会话`);
   if (localHistory?.ruyiCount) parts.push(`收录 ${localHistory.ruyiCount} 个如意会话`);
   return parts.join('，');
+}
+
+/**
+ * 豆包 --export 只输出 [{query,response}] 不带时间戳。
+ * 为缺失 at 的消息按会话最后更新时间向前均匀回推并严格单调递增，避免全部消息挤在同一个拉取时刻导致排序错乱。
+ */
+export function withMonotonicTimes(messages, sourceUpdatedAt) {
+  const list = Array.isArray(messages) ? messages : [];
+  if (!list.length || list.every(m => Number(m.at) > 0)) return list;
+  const end = Number(sourceUpdatedAt) > 0 ? Number(sourceUpdatedAt) : Date.now();
+  const span = Math.min(Math.max(list.length, 2) * 60_000, 90 * 24 * 3600 * 1000);
+  const start = end - span;
+  const n = list.length;
+  return list.map((m, i) => ({
+    ...m,
+    at: Number(m.at) > 0 ? Number(m.at) : (n > 1 ? start + Math.floor(((span - n) * i) / n) + i : end),
+  }));
 }
 
 export function parseDoubaoExport(stdout) {
@@ -144,6 +162,8 @@ export function createAgentSessionChat({
     ? Number(env.AGENTHUB_CHAT_TIMEOUT_MS || env.AGENTHUB_BRIDGE_TIMEOUT_MS) : 30 * 60_000,
   idleTimeoutMs = Number(env.AGENTHUB_CHAT_IDLE_TIMEOUT_MS) > 0 ? Number(env.AGENTHUB_CHAT_IDLE_TIMEOUT_MS) : 5 * 60_000,
   doubaoPermissionMode = env.AGENTHUB_DOUBAO_PERMISSION_MODE || 'always_allow',
+  doubaoBodyBatch = Number(env.AGENTHUB_DOUBAO_SYNC_EXPORT_BATCH) > 0 ? Number(env.AGENTHUB_DOUBAO_SYNC_EXPORT_BATCH) : 24,
+  doubaoBodyConcurrency = 3,
   liveIntervalMs = 200,
   fallbackWorkdir,
   onChanged,
@@ -175,6 +195,7 @@ export function createAgentSessionChat({
         }
       }
       let doubaoCount = 0;
+      let doubaoBody = { exported: 0, failed: 0 };
       if (includeDoubao) {
         try {
           const list = await listDoubao({ env });
@@ -187,6 +208,7 @@ export function createAgentSessionChat({
             });
             doubaoCount++;
           }
+          doubaoBody = await syncDoubaoBodies(list);
         } catch (error) {
           const message = error instanceof Fault ? error.message : (error.message || '读取失败');
           record({ kind: 'warn', source: 'sync', title: '豆包会话列表读取失败', body: message });
@@ -250,7 +272,7 @@ export function createAgentSessionChat({
           record({ kind: 'warn', source: 'sync', title: '如意会话读取失败', body: error?.message || '读取失败' });
         }
       }
-      const summary = formatSyncSummary(next.sync, doubaoCount, localHistory);
+      const summary = formatSyncSummary(next.sync, doubaoCount, localHistory, doubaoBody);
       mw.setAgentSetting('agent_sync:last_auto_sync_at', Date.now());
       mw.setAgentSetting('agent_sync:last_auto_summary', summary);
       if (notifySummary) {
@@ -258,7 +280,7 @@ export function createAgentSessionChat({
         record({ kind: hasWarn ? 'warn' : 'success', source: 'sync', title: 'Agent 会话同步', body: summary });
       }
       emitChanged({ reason: 'sync' });
-      return { ...mw.agentSessions(), sync: next.sync, doubaoCount, workbuddyCount: localHistory.workbuddyCount, ruyiCount: localHistory.ruyiCount, notice: summary };
+      return { ...mw.agentSessions(), sync: next.sync, doubaoCount, doubaoBodyExported: doubaoBody.exported, workbuddyCount: localHistory.workbuddyCount, ruyiCount: localHistory.ruyiCount, notice: summary };
     })().finally(() => { syncInFlight = null; });
     return syncInFlight;
   }
@@ -283,6 +305,102 @@ export function createAgentSessionChat({
   }
 
   const exportInFlight = new Map();
+  const DOUBAO_META_PREFIX = 'doubao_export_meta:';
+  const DOUBAO_EMPTY_REPROBE_MS = 24 * 3600 * 1000;
+
+  function readDoubaoMeta(externalId) {
+    try {
+      const raw = mw.getAgentSetting(DOUBAO_META_PREFIX + externalId);
+      if (!raw) return null;
+      const parsed = JSON.parse(String(raw));
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function writeDoubaoMeta(externalId, meta) {
+    try { mw.setAgentSetting(DOUBAO_META_PREFIX + externalId, JSON.stringify(meta)); } catch {}
+  }
+
+  /** 判断一个豆包会话是否缺正文或源会话有新消息需要重导（已导出且 updatedAt 未变时不重复导出） */
+  function shouldExportDoubao({ cliSession, updatedAt }, sessionRow, now = Date.now()) {
+    const meta = readDoubaoMeta(cliSession);
+    const localCount = sessionRow ? Number(sessionRow.message_count || 0) : 0;
+    if (!meta) return true;
+    if (Number(updatedAt || 0) > Number(meta.sourceUpdatedAt || 0)) return true;
+    if (localCount === 0) {
+      const lastCount = Number(meta.count || 0);
+      if (lastCount > 0) return true;
+      return now - Number(meta.exportedAt || 0) >= DOUBAO_EMPTY_REPROBE_MS;
+    }
+    return false;
+  }
+
+  /** 豆包单会话导出落库（单飞去重）：补单调时间戳、写导出签名元数据，空导出不清空已有非空缓存 */
+  function exportDoubaoIntoCache(sessionRow) {
+    const running = exportInFlight.get(sessionRow.id);
+    if (running) return running;
+    const task = (async () => {
+      const bin = resolve('doubao', env);
+      const cwd = validWorkdir([sessionRow.cwd, fallbackWorkdir, homedir()]);
+      const raw = await runExport({ bin, cliSession: sessionRow.external_id, workdir: cwd, env });
+      const cleaned = (Array.isArray(raw) ? raw : []).filter(m => m && (m.role === 'user' || m.role === 'assistant') && String(m.body ?? '').trim());
+      const messages = withMonotonicTimes(cleaned, sessionRow.updated_at);
+      const before = mw.agentSession({ id: sessionRow.id });
+      if (!messages.length && before.messages.length) {
+        return { detail: before, wrote: false };
+      }
+      const updated = mw.replaceSessionMessages(sessionRow.id, messages);
+      writeDoubaoMeta(sessionRow.external_id, {
+        sourceUpdatedAt: Number(sessionRow.updated_at) || 0,
+        exportedAt: Date.now(),
+        count: messages.length,
+      });
+      return { detail: updated, wrote: messages.length > 0 };
+    })().finally(() => {
+      if (exportInFlight.get(sessionRow.id) === task) exportInFlight.delete(sessionRow.id);
+    });
+    exportInFlight.set(sessionRow.id, task);
+    return task;
+  }
+
+  /** 后台增量补齐豆包正文：按 updatedAt 降序优先补最近活跃会话，小并发池执行避免打满本机进程 */
+  async function syncDoubaoBodies(list, { maxExports = doubaoBodyBatch, concurrency = doubaoBodyConcurrency } = {}) {
+    const result = { exported: 0, failed: 0 };
+    const limit = Math.max(0, Number(maxExports) || 0);
+    if (!limit || !Array.isArray(list) || !list.length) return result;
+    const rowsById = new Map();
+    try {
+      for (const s of mw.agentSessions().sessions) {
+        if (s.agent_type === 'doubao') rowsById.set(s.external_id, s);
+      }
+    } catch { return result; }
+
+    const now = Date.now();
+    const candidates = [];
+    for (const item of list) {
+      const row = rowsById.get(item.cliSession);
+      if (row && shouldExportDoubao(item, row, now)) candidates.push(row);
+    }
+    const batch = candidates.slice(0, limit);
+    let index = 0;
+    const worker = async () => {
+      while (index < batch.length) {
+        const row = batch[index++];
+        try {
+          const { wrote } = await exportDoubaoIntoCache(row);
+          if (wrote) result.exported++;
+        } catch {
+          result.failed++;
+        }
+        await new Promise(resolve => setImmediate(resolve));
+      }
+    };
+    const workers = Array.from({ length: Math.max(1, Math.min(Number(concurrency) || 3, batch.length || 1)) }, () => worker());
+    await Promise.all(workers);
+    return result;
+  }
 
   async function openSession({ id, refresh = false } = {}) {
     let detail = mw.agentSession({ id });
@@ -330,30 +448,25 @@ export function createAgentSessionChat({
       }
     }
     if (detail.session.agent_type !== 'doubao') return { ...detail, warning: '' };
-    if (!refresh && detail.messages.length) return { ...detail, warning: '' };
-    const running = exportInFlight.get(detail.session.id);
-    if (running) {
-      try { await running; } catch {}
-      detail = mw.agentSession({ id });
-      if (detail.messages.length) return { ...detail, warning: '' };
+    if (!refresh) {
+      // 有缓存且源 updatedAt 未推进时直接返回缓存；源有新消息或本地无正文才自动导出
+      if (!shouldExportDoubao({ cliSession: detail.session.external_id, updatedAt: detail.session.updated_at }, detail.session)) {
+        return { ...detail, warning: '' };
+      }
+      // 空会话刚确认过无正文（10 分钟内）不反复打 CLI
+      const meta = readDoubaoMeta(detail.session.external_id);
+      if (!detail.messages.length && meta && Number(meta.count) === 0 && Date.now() - Number(meta.exportedAt || 0) < 10 * 60_000) {
+        return { ...detail, warning: '' };
+      }
     }
-    const task = (async () => {
-      const bin = resolve('doubao', env);
-      const cwd = validWorkdir([detail.session.cwd, fallbackWorkdir, homedir()]);
-      const messages = await runExport({ bin, cliSession: detail.session.external_id, workdir: cwd, env });
-      return mw.replaceSessionMessages(detail.session.id, messages);
-    })();
-    exportInFlight.set(detail.session.id, task);
     try {
-      const updated = await task;
+      const { detail: updated } = await exportDoubaoIntoCache(detail.session);
       return { ...updated, warning: '' };
     } catch (error) {
       const message = error instanceof Fault ? error.message : (error.message || '导出失败');
       if (detail.messages.length) return { ...detail, warning: '豆包历史刷新失败，展示本机缓存：' + message };
       record({ kind: 'error', source: 'conversation', title: '会话历史读取失败', body: `${detail.session.title}：${message}` });
       throw new Fault(502, '读取豆包会话历史失败：' + message);
-    } finally {
-      if (exportInFlight.get(detail.session.id) === task) exportInFlight.delete(detail.session.id);
     }
   }
 
