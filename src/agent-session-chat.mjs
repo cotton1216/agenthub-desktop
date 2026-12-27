@@ -490,7 +490,7 @@ export function createAgentSessionChat({
       }
       const authUpdatedAt = hashChanged
         ? Math.max(sourceUpdatedAt || 0, localRealAt, checkNow)
-        : (Math.max(sourceUpdatedAt || 0, localRealAt) || beforeLastAt || checkNow);
+        : (Math.max(sourceUpdatedAt || 0, localRealAt, Math.min(checkNow, Number(meta?.contentArrivedAt) || 0)) || beforeLastAt || checkNow);
       const updated = mw.replaceSessionMessages(sessionRow.id, messages, { updatedAt: authUpdatedAt });
       writeDoubaoMeta(sessionRow.external_id, {
         sourceUpdatedAt,

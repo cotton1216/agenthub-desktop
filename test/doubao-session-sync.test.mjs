@@ -386,6 +386,38 @@ test('旧口径 timeVersion 缺失迁移时清洗 +8h 污染并回到真实源�
   assert(maxAt <= realSourceAt + 5000, '消息插值时间也清洗到真实源时间窗口内');
 });
 
+test('timeVersion 4→5 迁移保留 contentArrivedAt 列表时间与插值终点，不被停滞源时间拉回', async t => {
+  const sourceAt = Date.parse('2026-12-27T10:28:02+08:00');
+  const arrivedAt = sourceAt + 21 * 3600_000; // 21小时后才发现的新内容窗口
+  const { db, chat } = setup(t, {
+    listDoubao: async () => [{ adapter: 'doubao', cliSession: 'v4mig', title: 'v4迁移会话', updatedAt: sourceAt }],
+    runExport: async () => [
+      { role: 'user', body: '第一条提问' },
+      { role: 'assistant', body: '第一条回答' },
+      { role: 'user', body: '第二条提问' },
+      { role: 'assistant', body: '第二条回答' },
+    ],
+  });
+  db.setAgentSync({ enabled: true });
+  await chat.syncAll({ notifySummary: false });
+  const row0 = db.agentSessions().sessions.find(s => s.external_id === 'v4mig');
+  // 伪造 v4 口径：源时间停滞、但已有 contentArrivedAt（07:33），末尾曾被压在 23:23 附近
+  db.setAgentSetting('doubao_export_meta:v4mig', JSON.stringify({
+    sourceUpdatedAt: sourceAt,
+    sourceHash: JSON.parse(db.getAgentSetting('doubao_export_meta:v4mig')).sourceHash,
+    timeVersion: 4,
+    contentArrivedAt: arrivedAt,
+    checkedAt: arrivedAt,
+    exportedAt: arrivedAt,
+  }));
+  db.setSessionUpdatedAt(row0.id, arrivedAt);
+  await chat.openSession({ id: row0.id, refresh: true });
+  const row1 = db.agentSessions().sessions.find(s => s.external_id === 'v4mig');
+  assert.equal(row1.updated_at, arrivedAt, '迁移重插正文时列表 updated_at 不得从 contentArrivedAt 回落到停滞源时间');
+  const meta1 = JSON.parse(db.getAgentSetting('doubao_export_meta:v4mig'));
+  assert.equal(meta1.timeVersion, 5);
+});
+
 test('历史豆包会话重导校验绝不把 updated_at 刷成当前时间；旧 meta 缺 sourceHash 或已被污染时间自动幂等并回落修复', async t => {
   const oldSourceAt = Date.now() - 48 * 3600_000; // 两天前的真实会话
   const { db, chat, state } = setup(t, {
