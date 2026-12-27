@@ -42,7 +42,7 @@ const PROVIDER = 'codex';
 const ENABLED_KEY = 'agent_sync:codex:enabled';
 const LAST_SYNC_KEY = 'agent_sync:codex:last_sync';
 const PARSER_VERSION_KEY = 'agent_sync:codex:parser_version';
-const PARSER_VERSION = '5';
+const PARSER_VERSION = '6';
 
 function threadGroupKey(file) {
   const uuid = codexThreadIdFromPath(file.path);
