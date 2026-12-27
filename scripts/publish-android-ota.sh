@@ -17,7 +17,7 @@ SHA="$(shasum -a 256 "$APK" | awk '{print $1}')"
 scp -q "$APK" "${HOST_ALIAS}:${REMOTE_DIR}/${REMOTE_APK}"
 ssh "$HOST_ALIAS" "chmod 644 ${REMOTE_DIR}/${REMOTE_APK}"
 
-TMP_JSON="$(mktemp /tmp/native-android-version.XXXXXX.json)"
+TMP_JSON="$(mktemp /tmp/native-android-version.XXXXXX)"
 python3 - "$VCODE" "$VNAME" "${PUBLIC_BASE}/${REMOTE_APK}" "$SHA" "$NOTES" > "$TMP_JSON" <<'PY'
 import json, sys
 vc, vn, url, sha, notes = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
@@ -36,7 +36,7 @@ ssh "$HOST_ALIAS" "chmod 644 ${REMOTE_DIR}/native-android-version.json.tmp && cp
 rm -f "$TMP_JSON"
 
 # 线上强校验：清单 apkUrl 非空、versionCode 正确、SHA 与远端 APK 一致（用 App 的 OkHttp UA 避免被 WAF 拦截）
-TMP_VERIFY_APK="$(mktemp /tmp/ah-ota-verify.XXXXXX.apk)"
+TMP_VERIFY_APK="$(mktemp /tmp/ah-ota-verify.XXXXXX)"
 curl -fsSL -A "okhttp/4.12.0" "${PUBLIC_BASE}/native-android-version.json?t=verify" -o "${TMP_JSON}.online"
 ONLINE_APK_URL="$(python3 -c "import json;o=json.load(open('${TMP_JSON}.online'));assert o.get('versionCode')==$VCODE and o.get('apkUrl') and isinstance(o.get('notes'),str),o;print(o['apkUrl'])")"
 curl -fsSL -A "okhttp/4.12.0" "$ONLINE_APK_URL" -o "$TMP_VERIFY_APK"
