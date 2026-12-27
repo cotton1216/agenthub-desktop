@@ -73,11 +73,21 @@ shasum -a 256 AgentHub-Native-1.3.2.apk
 
 ## 截图
 
+### 桌面端（浅色 / 深色双主题）
+
 | 深色主题 | 浅色主题 |
 | :---: | :---: |
 | [![深色主题：Agent 会话与官方 Logo](./docs/assets/readme/desktop-dark.png)](./docs/assets/readme/desktop-dark.png) | [![浅色主题：Agent 会话与官方 Logo](./docs/assets/readme/desktop-light.png)](./docs/assets/readme/desktop-light.png) |
 
 *支持浅色 / 深色 / 跟随系统主题切换，点击上方截图查看原图。会话列表与详情胶囊展示 Codex、豆包、WorkBuddy 等官方真实 Logo，未读会话以红色角标提醒。*
+
+### 原生 Android 移动端（v1.3.2 真实运行截图）
+
+| 会话列表（官方 Logo 头像与未读角标） | 聊天详情（微信式气泡与语音输入栏） |
+| :---: | :---: |
+| [![Android 原生会话列表](./docs/assets/readme/mobile-sessions.png)](./docs/assets/readme/mobile-sessions.png) | [![Android 原生聊天气泡详情](./docs/assets/readme/mobile-detail.png)](./docs/assets/readme/mobile-detail.png) |
+
+*原生 Kotlin 客户端（非 WebView 套壳）：会话头像与圆标展示 Codex、豆包、WorkBuddy、如意官方真实 Logo；我的消息中「我 + 时间」靠右、浅蓝气泡按内容自适应宽度（wrap_content），智能体消息左侧官方 Logo 头像配白色气泡并支持 Markdown / 代码块复制；底部为「语音麦克风 + 输入框 + 打断/发送 + 附件 ＋」栏。*
 
 ## 核心能力
 
