@@ -30,6 +30,16 @@ import java.util.concurrent.ConcurrentHashMap
 
 object MessageCardBuilder {
     private val timeFmt = SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
+
+    /** 跨列表重绘保留的展开状态集合（key 为消息稳定标识），避免后台刷新重建 View 后被自动折叠 */
+    private val expandedCards = ConcurrentHashMap.newKeySet<String>()
+    private fun stableMsgKey(sessionId: String, msg: MessageItem): String {
+        val base = msg.id.ifBlank {
+            if (msg.seq > 0) "seq${msg.seq}" else "${msg.at}:${msg.role}:${msg.body.hashCode()}"
+        }
+        return "$sessionId:$base"
+    }
+
     private val imageDataCache = ConcurrentHashMap<String, String>()
     private val bareImagePathRegex = Regex("(/[\\w./\\-()\\u4e00-\\u9fa5]+\\.(?:png|jpe?g|webp|gif))", RegexOption.IGNORE_CASE)
     /** 宽度随内容收缩但不超过上限的容器，保证短消息窄气泡、长消息满气泡宽（微信气泡手感） */
@@ -76,7 +86,7 @@ object MessageCardBuilder {
     }
 
     /** 把气泡与 meta（名字+时间）包装为左右对齐行；meta 在气泡上方 wrap_content，不会撑大气泡 */
-    private fun wrapInAvatarRow(ctx: android.content.Context, card: View, isUser: Boolean, sessionId: String, metaText: String, metaTime: String): View {
+    private fun wrapInAvatarRow(ctx: android.content.Context, card: View, isUser: Boolean, sessionId: String, metaText: String, metaTime: String, trailing: TextView? = null): View {
         val row = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.TOP
@@ -99,6 +109,11 @@ object MessageCardBuilder {
                 textSize = 11f
                 setTextColor(ctx.colorRes(R.color.ah_muted))
                 setPadding(ctx.dp(6), 0, 0, 0)
+            })
+        }
+        if (trailing != null) {
+            metaRow.addView(trailing, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = ctx.dp(10)
             })
         }
 
@@ -221,12 +236,14 @@ object MessageCardBuilder {
         }
         header.addView(statusTitle, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
+        val stepsKey = stableMsgKey(sessionId, msg) + ":steps"
+        val initialShowSteps = expandedCards.contains(stepsKey)
         val stepsBox = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
+            visibility = if (initialShowSteps) View.VISIBLE else View.GONE
         }
         val toggleTv = TextView(ctx).apply {
-            text = "展开步骤"
+            text = if (initialShowSteps) "收起步骤" else "展开步骤"
             textSize = 11.5f
             setTextColor(ctx.colorRes(R.color.ah_accent))
             visibility = if (msg.steps.isNotEmpty()) View.VISIBLE else View.GONE
@@ -262,6 +279,7 @@ object MessageCardBuilder {
         card.setOnClickListener {
             if (msg.steps.isEmpty()) return@setOnClickListener
             val show = stepsBox.visibility != View.VISIBLE
+            if (show) expandedCards.add(stepsKey) else expandedCards.remove(stepsKey)
             stepsBox.visibility = if (show) View.VISIBLE else View.GONE
             toggleTv.text = if (show) "收起步骤" else "展开步骤"
         }
@@ -673,35 +691,43 @@ object MessageCardBuilder {
             setPadding(ctx.dp(10), ctx.dp(7), ctx.dp(10), ctx.dp(8))
             background = bubbleDrawable(ctx, ctx.colorRes(R.color.ah_surface_2), false)
         }
-        val head = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        val purple = Color.parseColor("#8B5CF6")
-        head.addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
-        val toggleTv = TextView(ctx).apply {
-            text = "展开"
-            textSize = 11.5f
-            setTextColor(ctx.colorRes(R.color.ah_accent))
-        }
-        head.addView(toggleTv)
-        card.addView(head)
+        val instrKey = stableMsgKey(sessionId, msg) + ":instr"
+        var expanded = expandedCards.contains(instrKey)
 
         val bodyTv = TextView(ctx).apply {
             text = info.body
             textSize = 12.5f
-            maxLines = 2
-            ellipsize = android.text.TextUtils.TruncateAt.END
+            maxLines = if (expanded) 1000 else 2
+            ellipsize = if (expanded) null else android.text.TextUtils.TruncateAt.END
             setLineSpacing(0f, 1.2f)
             setTextColor(ctx.colorRes(R.color.ah_text))
         }
-        card.addView(bodyTv, vmatchWrap(top = ctx.dp(6)))
+        card.addView(bodyTv)
 
-        var expanded = false
+        val applyExpand = { exp: Boolean ->
+            bodyTv.maxLines = if (exp) 1000 else 2
+            bodyTv.ellipsize = if (exp) null else android.text.TextUtils.TruncateAt.END
+            if (exp) expandedCards.add(instrKey) else expandedCards.remove(instrKey)
+        }
         card.setOnClickListener {
             expanded = !expanded
-            bodyTv.maxLines = if (expanded) 1000 else 2
-            bodyTv.ellipsize = if (expanded) null else android.text.TextUtils.TruncateAt.END
+            applyExpand(expanded)
+            // 通知外部 meta 行的「展开/收起」文字同步刷新（通过 tag 存的引用）
+            (card.tag as? Runnable)?.run()
+        }
+        val toggleTv = TextView(ctx).apply {
+            text = if (expanded) "收起" else "展开"
+            textSize = 11.5f
+            setTextColor(ctx.colorRes(R.color.ah_accent))
+            setPadding(ctx.dp(6), 0, 0, 0)
+        }
+        card.tag = Runnable { toggleTv.text = if (bodyTv.maxLines > 2) "收起" else "展开" }
+        toggleTv.setOnClickListener {
+            expanded = !expanded
+            applyExpand(expanded)
             toggleTv.text = if (expanded) "收起" else "展开"
         }
-        return wrapInAvatarRow(ctx, card, false, sessionId, "定时统筹指令", if (msg.at > 0) timeFmt.format(Date(msg.at)) else "")
+        return wrapInAvatarRow(ctx, card, false, sessionId, "定时统筹指令", if (msg.at > 0) timeFmt.format(Date(msg.at)) else "", toggleTv)
     }
 
 }
