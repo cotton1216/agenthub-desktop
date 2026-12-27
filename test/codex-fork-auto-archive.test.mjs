@@ -181,7 +181,8 @@ test('同步器过滤影子线程：forkMap 中记录的代跑 forkId 不作为�
     [KNOWN_FORK_IDS_KEY]: [forkId],
   }));
   const synced = db.syncAgentSessions();
-  assert.equal(synced.sync.synced, 1, '只同步原会话，跳过 fork 影子线程');
+  assert.equal(synced.sync.synced, 0, '原会话签名未变无需重写，fork 被跳过不入库');
+  assert.equal(synced.sessions.length, 1);
   assert.equal(synced.sync.forkPurged, 1, '自动清除 1 条已入库的 fork 残留会话');
   assert.equal(synced.sessions.length, 1);
   assert.equal(synced.sessions[0].external_id, originId);
