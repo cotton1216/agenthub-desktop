@@ -10,13 +10,13 @@ window.PORTAL_PROJECTS.agenthub = {
     desc: '把散在不同客户端里的 AI 智能体收拢到同一个工作台：只读同步真实会话、文件变更实时上屏、随时直聊或跨智能体 @ 交接。数据保存在你的电脑本地，扫码就能把整套工作台装进口袋。',
     badges: [
       { text: '桌面端 v0.1.2', type: 'blue' },
-      { text: 'Android v1.3.9 (215)', type: 'green' },
+      { text: 'Android v1.3.10 (216)', type: 'green' },
       { text: 'Node.js ≥ 22.13', type: '' },
       { text: '支持 macOS / Windows / Android / iOS', type: 'purple' },
     ],
     banner: 'assets/hero-portal.png',
     ctas: [
-      { text: '下载 Android 安装包', href: 'https://ah-relay.kfxh.work/dl/AgentHub-Native-1.3.9.apk', style: 'light', external: true },
+      { text: '下载 Android 安装包', href: 'https://ah-relay.kfxh.work/dl/AgentHub-Native-1.3.10.apk', style: 'light', external: true },
       { text: '查看使用说明', to: 'guide', style: 'outline-light' },
       { text: 'GitHub 仓库', href: 'https://github.com/cotton1216/agenthub-desktop', style: 'outline-light', external: true },
     ],
@@ -58,17 +58,17 @@ window.PORTAL_PROJECTS.agenthub = {
     {
       id: 'mobile', label: '原生 Android 移动端',
       items: [
-        { title: '会话列表（v1.3.9 实拍）', sub: '下划线 Tab 跟手滑动切换、单指示器联动、本地缓存秒显与官方 Logo', src: 'assets/mobile-sessions.png' },
-        { title: '聊天详情（v1.3.9 实拍）', sub: 'Codex 模型/推理强度切换、长规划折叠与悬浮回到底部', src: 'assets/mobile-detail.png' },
+        { title: '会话列表（v1.3.10 实拍）', sub: '下划线 Tab 跟手滑动切换、单指示器联动、本地缓存秒显与官方 Logo', src: 'assets/mobile-sessions.png' },
+        { title: '聊天详情（v1.3.10 实拍）', sub: 'Codex 模型/推理强度切换、长规划折叠与悬浮回到底部', src: 'assets/mobile-detail.png' },
       ],
     },
   ],
   downloads: [
     {
-      platform: 'Android（原生 Kotlin）', featured: true, badge: '推荐 · v1.3.9',
+      platform: 'Android（原生 Kotlin）', featured: true, badge: '推荐 · v1.3.10',
       desc: 'Android 8.0 及以上可用。全新 Linear 下划线筛选与品牌图标，支持左右滑切会话类型、App 内检查更新并保留配对信息。',
-      link: 'https://ah-relay.kfxh.work/dl/AgentHub-Native-1.3.9.apk',
-      linkLabel: '下载 AgentHub-Native-1.3.9.apk',
+      link: 'https://ah-relay.kfxh.work/dl/AgentHub-Native-1.3.10.apk',
+      linkLabel: '下载 AgentHub-Native-1.3.10.apk',
       sha256: 'e541a6190fb1bffbfbbb5ecc09948631a73033f177325eeb99bc93c951526e85',
     },
     {
@@ -107,8 +107,8 @@ window.PORTAL_PROJECTS.agenthub = {
         { type: 'p', text: 'AgentHub 由「桌面端 Hub（Electron）」和「手机原生 App」组成。所有会话与凭据默认保存在电脑用户目录下的 ~/.agenthub（Windows 为 C:\\Users\\<用户>\\.agenthub）。' },
         { type: 'h3', text: '1. 安装 Android 手机端' },
         { type: 'p', text: '直接下载公网安装包并安装到手机（支持 Android 8.0+）：' },
-        { type: 'linkbox', text: '下载 AgentHub-Native-1.3.9.apk（公网直链）', href: 'https://ah-relay.kfxh.work/dl/AgentHub-Native-1.3.9.apk' },
-        { type: 'callout', tone: 'success', title: '覆盖安装保留配对', text: '已装过旧版原生 App 的设备可直接覆盖安装 1.3.9（或在 App 内「我的 → 检查更新」直接升级），已配对的信息会保留，无需重新扫码。' },
+        { type: 'linkbox', text: '下载 AgentHub-Native-1.3.10.apk（公网直链）', href: 'https://ah-relay.kfxh.work/dl/AgentHub-Native-1.3.10.apk' },
+        { type: 'callout', tone: 'success', title: '覆盖安装保留配对', text: '已装过旧版原生 App 的设备可直接覆盖安装 1.3.10（或在 App 内「我的 → 检查更新」直接升级），已配对的信息会保留，无需重新扫码。' },
         { type: 'h3', text: '2. 安装或运行桌面端' },
         { type: 'steps', items: [
           { title: '下载安装包（macOS / Windows）', desc: '在仓库 GitHub Actions 页手动运行「桌面安装包构建」工作流，运行完成后在页面底部 Artifacts 下载（保留 30 天）。或推送 v* 标签自动打包并创建 Release。' },
@@ -173,7 +173,16 @@ window.PORTAL_PROJECTS.agenthub = {
   ],
   releases: [
     {
-      version: 'v1.3.9 (215)', date: '2026-12-27', tag: '当前最新', type: 'green',
+      version: 'v1.3.10 (216)', date: '2026-12-27', tag: '当前最新', type: 'green',
+      title: '热修复：原生 Android 会话详情页白屏（仅见中段胶囊）彻底修复',
+      items: [
+        '根因修复：详情头部工具块与置顶之间的占位裸 View 未设固定 LayoutParams，默认 WRAP_CONTENT 在 AOSP View.onMeasure 下直接吃满父布局 AT_MOST 剩余宽高（实测 1380×3065px），导致纯白 header 盖满全屏、标题压成 0 宽、置顶挤出屏外、下方消息与输入区全部消失；改为固定尺寸 Space（dp(6)×dp(1)）彻底恢复。',
+        '小窗紧凑加固：极小自由窗口/悬浮小窗（宽 <260dp 或高 <200dp）自动隐藏次要胶囊与状态/模型条并把高度留给消息区，窗口放大后自动恢复完整布局。',
+        '验证：模拟器按用户同几何尺寸 1440×3200 / 540dpi 实测，标题、工具块、置顶、模型条、消息流、底部输入栏同屏完整显示；testDebugUnitTest、npm test、桌面冒烟全部通过；证书指纹与线上一致可直接覆盖安装。',
+      ],
+    },
+    {
+      version: 'v1.3.9 (215)', date: '2026-12-27', tag: '上一版', type: 'blue',
       title: '移动端五大体验升级：模型/推理强度切换、丝滑滑切、回到底部、本地缓存增量与模型探测集成',
       items: [
         'Codex 会话手机端切换模型与推理强度（原生 Android / H5 / iOS 全支持）：后端通过 Codex app-server model/list 拉取模型目录与各模型真实 efforts 档位动态展示（如部分模型仅 low/high 两档），切换后从下一轮对话生效；非 Codex 会话不显示模型条，豆包 ACP 不支持 set_model。',
@@ -181,7 +190,7 @@ window.PORTAL_PROJECTS.agenthub = {
         '规划详情回到底部与长规划阅读体验：详情页新增悬浮「↓ 回到底部」胶囊（带新消息提示），点击平滑滚回底部；长自动规划卡正文超 360 字默认折叠为 120dp 预览可一键展开/收起；用户离开底部阅读时后台增量刷新保持原滚动位置不再强行拽到底部。',
         '移动端会话本地缓存与增量同步（原生 Android / H5 / iOS）：会话列表与详情先秒显本地缓存再拉网络，详情按 fromSeq（overlap 50 条）增量拉取并原地合并更新 progress 卡片，缺口自动补全量；详情后台刷新指纹去重保留输入框光标，同时兼容主干思考摘要与工具块开关。',
         '集成 ai-model-prober-android 核心能力到原生 Android「我的 → 模型探测与可用性校验」：支持配置 OpenAI 兼容网关拉取模型列表、真实推理 SSE 首包校验、并发批量校验/取消/单条重试（401/403 自动中止整批，404 判不可用，非只看模型列表）；API Key 仅用 Android Keystore AES-256-GCM 加密存本机私有 SQLite 不上传不经 RPC；实测可用模型自动回填到会话模型选择器。',
-        '发版说明：本版融合 origin/main 已上线的 1.3.8 执行治理与 blocks 模型（避免版本回退，versionCode 升至 215 / versionName 1.3.9），已合并并解决详情渲染与 RPC 白名单冲突；模型探测页按范围取舍内置在原生 Android，iOS 本轮含模型切换/滑切/缓存/回到底部四项能力。',
+        '发版说明：本版融合 origin/main 已上线的 1.3.8 执行治理与 blocks 模型（避免版本回退，versionCode 升至 216 / versionName 1.3.10），已合并并解决详情渲染与 RPC 白名单冲突；模型探测页按范围取舍内置在原生 Android，iOS 本轮含模型切换/滑切/缓存/回到底部四项能力。',
       ],
     },
     {

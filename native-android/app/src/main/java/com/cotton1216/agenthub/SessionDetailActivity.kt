@@ -91,6 +91,11 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
     private lateinit var effortChipTv: TextView
     private var backBottomBtn: TextView? = null
     private var backBtnVisible = false
+    private var lastBarsTop = 0
+    private var compactHeaderMode = false
+    private var compactTinyMode = false
+    private var tinyTipShown = false
+    private var rootLayoutRef: ViewGroup? = null
     private val localCache by lazy { SessionLocalCache(applicationContext) }
     private var cachedRawMessages: List<org.json.JSONObject> = emptyList()
     private var detailRpcInFlight = false
@@ -204,7 +209,9 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         }
         updateToolsBtn()
         headerView.addView(toolsTv)
-        headerView.addView(View(this).apply { minimumWidth = dp(6) })
+        // Spacer must have explicit fixed-size LayoutParams; a bare View with default
+        // WRAP_CONTENT measures itself to the parent's full AT_MOST width and height.
+        headerView.addView(android.widget.Space(this), LinearLayout.LayoutParams(dp(6), dp(1)))
         headerView.addView(pinTv)
         root.addView(headerView)
         root.addView(View(this).apply { setBackgroundColor(colorRes(R.color.ah_line)) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxOf(1, (resources.displayMetrics.density * 0.5f).toInt())))
@@ -384,12 +391,17 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         composerWrap.addView(composer)
         root.addView(composerWrap)
 
+        root.addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
+            updateWindowModeForSize(right - left, bottom - top)
+        }
+        rootLayoutRef = root
         setContentView(root)
         WindowCompat.getInsetsController(window, root).isAppearanceLightStatusBars = !isNight()
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
-            headerView.setPadding(dp(8), dp(8) + bars.top, dp(10), dp(8))
+            lastBarsTop = if (bars.top in 0..dp(120)) bars.top else 0
+            applyHeaderPadding()
             // adjustNothing 下窗口不缩放，直接用 translationY 将整条输入栏平移到键盘正上方（不改变布局高度，杜绝 LinearLayout 测量挤压）
             composerWrap.setPadding(0, 0, 0, if (ime.bottom > 0) 0 else bars.bottom)
             composerWrap.translationY = -ime.bottom.toFloat()
@@ -541,7 +553,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
 
     private fun updateToolsBtn() {
         if (!::toolsTv.isInitialized) return
-        toolsTv.visibility = if (agentType == "doubao") View.GONE else View.VISIBLE
+        toolsTv.visibility = if (agentType == "doubao" || compactHeaderMode) View.GONE else View.VISIBLE
         toolsTv.text = if (showTools) "工具块 开(${toolBlocksCount})" else "工具块"
         toolsTv.setTextColor(colorRes(if (showTools) R.color.ah_surface else R.color.ah_accent))
         toolsTv.background = roundBg(colorRes(if (showTools) R.color.ah_accent else R.color.ah_surface_2), dp(8).toFloat())
@@ -654,6 +666,50 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         } catch (_: Exception) {}
     }
 
+    override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean) {
+        super.onMultiWindowModeChanged(isInMultiWindowMode)
+        val v = rootLayoutRef ?: return
+        v.post { if (rootRefReadyCheck()) updateWindowModeForSize(v.width, v.height) }
+    }
+
+    private fun rootRefReadyCheck(): Boolean = ::headerView.isInitialized && ::composerWrap.isInitialized
+
+    private fun applyHeaderPadding() {
+        if (!::headerView.isInitialized) return
+        val topInset = if (compactTinyMode) 0 else lastBarsTop
+        val padH = if (compactHeaderMode) dp(6) else dp(8)
+        val padEnd = if (compactHeaderMode) dp(8) else dp(10)
+        val padV = if (compactTinyMode) dp(3) else dp(8)
+        headerView.setPadding(padH, padV + topInset, padEnd, padV)
+    }
+
+    /** 极小自由窗口/小窗尺寸下切换紧凑视图，避免固定头部与工具条把小高度根容器全部占满并裁掉消息区 */
+    private fun updateWindowModeForSize(w: Int, h: Int) {
+        if (w <= 0 || h <= 0 || !rootRefReadyCheck()) return
+        val density = resources.displayMetrics.density
+        val wDp = w / density
+        val hDp = h / density
+        val nextCompactHeader = if (compactHeaderMode) wDp < 280f else wDp < 260f
+        val nextTiny = if (compactTinyMode) hDp < 220f else hDp < 200f
+        if (nextCompactHeader == compactHeaderMode && nextTiny == compactTinyMode) return
+        compactHeaderMode = nextCompactHeader
+        compactTinyMode = nextTiny
+        android.util.Log.i(
+            "SessionDetail",
+            "window mode switch: ${w}x${h}px (${wDp}dp x ${hDp}dp) multiWindow=$isInMultiWindowMode pip=$isInPictureInPictureMode"
+        )
+        applyHeaderPadding()
+        updateToolsBtn()
+        pinTv.visibility = if (compactHeaderMode) View.GONE else View.VISIBLE
+        modelBar.visibility = if (agentType == "codex" && !compactTinyMode) View.VISIBLE else View.GONE
+        stateBarTv.visibility = if (compactTinyMode) View.GONE else View.VISIBLE
+        composerWrap.visibility = if (compactTinyMode) View.GONE else View.VISIBLE
+        if (compactTinyMode && !tinyTipShown) {
+            tinyTipShown = true
+            Toast.makeText(this, "窗口过小已切紧凑视图；放大窗口可恢复输入与工具条", Toast.LENGTH_LONG).show()
+        }
+    }
+
     override fun onPause() {
         HubClient.get(this).removeListener(this)
         handler.removeCallbacks(pollRunnable)
@@ -705,7 +761,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         pinned = session.optInt("pinned", 0) == 1 || session.optBoolean("pinned", false)
         sessionModel = session.optString("model", sessionModel)
         sessionEffort = session.optString("effort", sessionEffort)
-        modelBar.visibility = if (agentType == "codex") View.VISIBLE else View.GONE
+        modelBar.visibility = if (agentType == "codex" && !compactTinyMode) View.VISIBLE else View.GONE
         updateModelBar()
         updatePinText()
     }
