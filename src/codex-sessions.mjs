@@ -82,6 +82,12 @@ export function isCodexNoiseText(text) {
   return NOISE_TEXT_PREFIXES.some(prefix => head.startsWith(prefix));
 }
 
+/** Codex thread/start 会注入独立的 <environment_context> 系统消息；纯环境块整条丢弃，若与真实输入同条则剥离环境块保留正文。 */
+export function stripEnvironmentContextBlocks(text) {
+  if (typeof text !== 'string' || !text.toLowerCase().includes('<environment_context')) return text;
+  return text.replace(/<environment_context\b[^>]*>[\s\S]*?<\/environment_context>/gi, '').replace(/<environment_context\b[^>]*$/gi, '').trim();
+}
+
 function cleanHumanTitle(raw) {
   const text = cleanTitle(raw);
   return text && !isCodexNoiseText(text) ? text : '';
@@ -296,7 +302,7 @@ function parseRolloutText(raw, { fileMtime, initialMeta = null }) {
     if (p.type !== 'message') continue;
     const role = p.role;
     if (role !== 'user' && role !== 'assistant') continue;
-    const rawText = messageText(p);
+    const rawText = role === 'user' ? stripEnvironmentContextBlocks(messageText(p)) : messageText(p);
     const images = messageImages(p);
     if (!rawText && !images.length) continue;
     let text = redactSecrets(rawText);

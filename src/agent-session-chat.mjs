@@ -1,8 +1,8 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { realpathSync, statSync } from 'node:fs';
+import { readdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { parse as parsePath, resolve as resolvePath } from 'node:path';
+import { dirname as dirnamePath, parse as parsePath, resolve as resolvePath, sep as pathSep } from 'node:path';
 import { Fault } from './store.mjs';
 import { chatBusy, chatNotRunning } from './chat-errors.mjs';
 import { resolveCli, runCliTurn } from './cli-adapters.mjs';
@@ -704,12 +704,72 @@ export function createAgentSessionChat({
     }
   }
 
+
+  function recentProjectWorkdir() {
+    try {
+      const home = homedir();
+      for (const item of mw.agentSessions({})?.sessions || []) {
+        const c = item?.cwd;
+        if (!c || c === home) continue;
+        const real = validWorkdir([c]);
+        if (real && real !== home) return real;
+      }
+    } catch {}
+    return '';
+  }
+
+  function defaultWorkdir() {
+    return validWorkdir([fallbackWorkdir, recentProjectWorkdir(), homedir()]) || homedir();
+  }
+
+  function browseWorkdir({ path: rawPath } = {}) {
+    const home = realpathSync(homedir());
+    const fallback = defaultWorkdir();
+    let target = typeof rawPath === 'string' && rawPath.trim() ? rawPath.trim() : fallback;
+    if (target === '~') target = home;
+    else if (target.startsWith('~/')) target = resolvePath(home, target.slice(2));
+    let real;
+    try { real = realpathSync(resolvePath(target)); } catch { throw new Fault(400, '该目录在电脑上不存在'); }
+    if (real !== home && !real.startsWith(home + pathSep)) throw new Fault(403, '为保护隐私，仅支持浏览电脑用户目录内的文件夹');
+    if (!statSync(real).isDirectory()) throw new Fault(400, '所选路径不是文件夹');
+    const parentDir = real === home ? null : dirnamePath(real);
+    const safeParent = parentDir && (parentDir === home || parentDir.startsWith(home + pathSep)) ? parentDir : null;
+    const entries = [];
+    for (const ent of readdirSync(real, { withFileTypes: true })) {
+      if (ent.name.startsWith('.') || ent.name === 'node_modules') continue;
+      const full = resolvePath(real, ent.name);
+      let isDir = ent.isDirectory();
+      if (!isDir && ent.isSymbolicLink()) { try { isDir = statSync(full).isDirectory(); } catch {} }
+      if (!isDir) continue;
+      // 符号链接若指向用户目录外则跳过，防越界
+      try { const rp = realpathSync(full); if (rp !== home && !rp.startsWith(home + pathSep)) continue; } catch { continue; }
+      let isGit = false;
+      try { isGit = statSync(resolvePath(full, '.git')).isDirectory(); } catch {}
+      entries.push({ name: ent.name, path: full, isGit });
+    }
+    entries.sort((a, b) => Number(b.isGit) - Number(a.isGit) || a.name.localeCompare(b.name, 'zh-Hans-CN'));
+    const recents = [];
+    const seen = new Set();
+    try {
+      for (const item of mw.agentSessions({})?.sessions || []) {
+        const c = item?.cwd;
+        if (!c || c === home) continue;
+        const realC = validWorkdir([c]);
+        if (!realC || realC === home || seen.has(realC)) continue;
+        seen.add(realC);
+        recents.push(realC);
+        if (recents.length >= 10) break;
+      }
+    } catch {}
+    return { current: real, parent: safeParent, home, defaultDir: fallback, recents, dirs: entries.slice(0, 100), truncated: entries.length > 100 };
+  }
+
   async function createSession({ agentType = 'codex', title = '', workdir = '' } = {}) {
     const adapter = String(agentType || '').trim();
     if (!SUPPORTED_CHAT_TYPES.has(adapter)) {
       throw new Fault(400, `${AGENT_TYPE_LABELS[adapter] || adapter || '该'} 类型暂不支持新建直聊会话（当前支持 Codex、豆包与如意；WorkBuddy 仅同步只读）`);
     }
-    const targetDir = validWorkdir([workdir, fallbackWorkdir, homedir()]) || homedir();
+    const targetDir = validWorkdir([workdir, defaultWorkdir()]) || homedir();
     const row = mw.createPendingSession({
       agentType: adapter,
       title: String(title || '').trim().slice(0, 80),
@@ -982,7 +1042,7 @@ export function createAgentSessionChat({
     }
   } catch {}
 
-  return { syncAll, syncHot, toggleSync, openSession, createSession, continueConversation, sendMessage, sendNewSessionTurn, interrupt, listSendQueue: args => mw.listAgentSendQueue(args || {}), cancelQueuedSend: args => mw.cancelAgentSendQueue(String(args?.queueId || '')), isBusy: id => inFlight.has(id), reconcileOrphanProgress, runningTurns: () => [...runningTurns.entries()].map(([id, v]) => ({ sessionId: id, turnId: v.turnId })) };
+  return { syncAll, syncHot, toggleSync, openSession, createSession, browseWorkdir, continueConversation, sendMessage, sendNewSessionTurn, interrupt, listSendQueue: args => mw.listAgentSendQueue(args || {}), cancelQueuedSend: args => mw.cancelAgentSendQueue(String(args?.queueId || '')), isBusy: id => inFlight.has(id), reconcileOrphanProgress, runningTurns: () => [...runningTurns.entries()].map(([id, v]) => ({ sessionId: id, turnId: v.turnId })) };
 }
 
 
