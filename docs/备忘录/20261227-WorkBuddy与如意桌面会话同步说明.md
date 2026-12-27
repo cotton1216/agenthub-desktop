@@ -2,7 +2,8 @@
 
 ## 范围与效果
 - 桌面端「Agent 会话」与手机原生 App（v1.3.4+）统一展示 **Codex、豆包、WorkBuddy、如意** 四类历史会话。
-- WorkBuddy 与如意本期定位为**本地历史只读同步 + 支持 @ 交接**：可查看正文、搜索、按类型筛选、置顶、未读角标、「刷新历史」重读源文件；也可在输入框通过「@ 智能体交接」把任务转交给 Codex 或豆包执行，不开放直接输入直聊。
+- **WorkBuddy** 定位为**本地历史只读同步 + 支持 @ 交接**：可查看正文、搜索、按类型筛选、置顶、未读角标、「刷新历史」重读源文件；也可在输入框通过「@ 智能体交接」把任务转交给 Codex、豆包或如意执行，**不开放直接输入直聊**（无公开 CLI/ACP，本期不逆向本地 SDK）。
+- **如意（ruyi / dsh 二开）已于 2026-12-27 开放直接输入直聊**：默认走 `dsh --profile acp` 常驻 ACP 总线（续接 `session-<uuid>`、每轮 best-effort `session/close` 释放跨进程锁），ACP 进程启动/握手失败自动回退 `dsh --profile headless --json` 一次性通道；自动复用 `~/.xianxingtong/.credentials.yaml` 的网关 key 与 `ai.thchengtay.com` 模型网关（精简 patch 注入，详见 [修复记录](../修复记录/20261227-如意dsh会话ACP直聊与WorkBuddy限制说明.md)）。如意同样支持 @ 交接。
 - 同步开关沿用「Agent 会话」顶部的「启用会话同步」总开关（默认关闭，隐私优先）；开启后进入页面、手动「立即同步」和后台周期同步（默认 1 分钟）都会同时增量同步四家历史。若本机未安装 Codex（无 `~/.codex/sessions`），自动跳过 Codex 不影响其余三家。
 
 ## 数据来源（全程只读，不改第三方客户端任何数据）
@@ -36,3 +37,4 @@
 - 原生 Android（1.3.4 / versionCode 210）：
   - `TabSwipeLogic.kt` 筛选 Tab 增加「如意」（位于 WorkBuddy 后、只看未读前），支持横滑切换与胶囊筛选。
   - `SessionDetailActivity.kt` 在 `workbuddy` / `ruyi` 会话正文为空时也触发一次 `mwAgentSessionOpen` 兜底加载。
+- **2026-12-27 增补：如意直聊通道**：如意会话详情输入框已开放直接对话（PC / 手机 H5 / Android 原生 / iOS 筛选 Tab），后端走 dsh ACP 常驻总线 + headless 兜底，鉴权与 patch、错误码、开关与回滚详见 [修复记录](../修复记录/20261227-如意dsh会话ACP直聊与WorkBuddy限制说明.md)。WorkBuddy 仍维持只读 + @ 交接。
