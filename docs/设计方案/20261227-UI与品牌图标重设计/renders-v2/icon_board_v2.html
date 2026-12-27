@@ -1,0 +1,657 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+* { box-sizing:border-box; margin:0; padding:0; }
+body { font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif; background:#F1F2F7; width:1760px; height:1060px; padding:34px 38px; color:#18181B; letter-spacing:-0.01em; }
+.hd h1 { font-size:26px; font-weight:700; letter-spacing:-0.03em; }
+.hd p { font-size:14px; color:#6B7280; margin-top:6px; }
+.grid { display:grid; grid-template-columns:repeat(4,1fr); gap:22px; margin-top:26px; }
+.cand { background:#fff; border:1px solid #E4E4E7; border-radius:22px; padding:22px 22px; box-shadow:0 8px 24px -14px rgba(17,24,39,.12); }
+.top-vis { display:flex; justify-content:center; padding:12px 0 20px; background:linear-gradient(180deg,#F8F9FD,#F1F2F8); border-radius:16px; border:1px solid #F1F2F6; margin-bottom:18px; }
+.big-icon { width:216px; height:216px; border-radius:49px; overflow:hidden; box-shadow:0 20px 36px -12px rgba(31,41,55,.32),0 2px 6px rgba(0,0,0,.08); }
+.big-icon svg { width:100%; height:100%; display:block; }
+h3 { font-size:18px; font-weight:700; }
+.sub-name { font-size:12px; color:#4F46E5; font-weight:600; margin:4px 0 10px; }
+.desc { font-size:12.8px; line-height:1.62; color:#52525B; min-height:84px; }
+.ctx-title { font-size:11px; font-weight:600; color:#9CA3AF; letter-spacing:.04em; margin:13px 0 8px; }
+.dock { background:rgba(226,229,240,.9); border:1px solid #fff; border-radius:18px; padding:10px 12px; display:flex; gap:10px; }
+.dock-i { width:50px; height:50px; border-radius:11px; overflow:hidden; box-shadow:0 2px 5px rgba(0,0,0,.14); }
+.dock-i svg { width:100%; height:100%; display:block; }
+.dock-grey { width:50px; height:50px; border-radius:11px; background:linear-gradient(135deg,#E5E7EB,#D1D5DB); }
+.mask-row { display:flex; gap:18px; }
+.mask-c { width:74px; height:74px; border-radius:50%; overflow:hidden; border:1px solid #E5E7EB; box-shadow:0 3px 8px rgba(0,0,0,.08); }
+.mask-c svg { width:100%; height:100%; display:block; }
+.mask-s { width:74px; height:74px; border-radius:20px; overflow:hidden; border:1px solid #E5E7EB; box-shadow:0 3px 8px rgba(0,0,0,.08); }
+.mask-s svg { width:100%; height:100%; display:block; }
+.mask-cap { font-size:11px; color:#9CA3AF; margin-top:4px; text-align:center; }
+.small-row { display:flex; align-items:flex-end; gap:16px; padding:12px; background:#F8F9FC; border-radius:12px; }
+.sm-i { overflow:hidden; box-shadow:0 1px 3px rgba(0,0,0,.15); }
+.sm-i svg { width:100%; height:100%; display:block; }
+.foot { margin-top:22px; font-size:12.5px; color:#6B7280; background:#fff; border:1px solid #E4E4E7; border-radius:12px; padding:12px 18px; }
+</style></head><body>
+<div class="hd"><h1>品牌图标候选 · 第二轮（光影材质版）</h1><p>全部纯矢量 SVG 母版；PC（macOS / Windows）与 Android / iOS / 门户共用同一主符号。选定后运行一键脚本生成全部尺寸与 Android Adaptive Icon 前景层。</p></div>
+<div class="grid"><div class="cand">
+      <div class="top-vis"><div class="big-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<defs>
+  <filter id="D1_stackDrop" x="-30%" y="-30%" width="160%" height="180%"><feDropShadow dx="0" dy="24" stdDeviation="26" flood-color="#090820" flood-opacity="0.45"/></filter>
+  <linearGradient id="D1_bg1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#292D48"/><stop offset="0.55" stop-color="#171A2C"/><stop offset="1" stop-color="#0E0F1B"/></linearGradient>
+  <radialGradient id="D1_glow1" cx="0.5" cy="0.44" r="0.5"><stop offset="0" stop-color="#6366F1" stop-opacity="0.42"/><stop offset="1" stop-color="#6366F1" stop-opacity="0"/></radialGradient>
+  <linearGradient id="D1_topPlate" x1="0.15" y1="0" x2="0.9" y2="1"><stop offset="0" stop-color="#E9E4FF"/><stop offset="0.28" stop-color="#B7A6FF"/><stop offset="0.68" stop-color="#6D5DFB"/><stop offset="1" stop-color="#4F46E5"/></linearGradient>
+  <linearGradient id="D1_midPlate" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8B7CFF"/><stop offset="1" stop-color="#4338CA"/></linearGradient>
+  <linearGradient id="D1_botPlate" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#414B8C"/><stop offset="1" stop-color="#272D59"/></linearGradient>
+  <linearGradient id="D1_coreWhite" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#E0E7FF"/></linearGradient>
+</defs>
+<rect width="1024" height="1024" fill="url(#D1_bg1)"/>
+<ellipse cx="512" cy="500" rx="460" ry="430" fill="url(#D1_glow1)"/>
+<g filter="url(#D1_stackDrop)">
+  <path d="M473.6 542.4 Q512 521.0 550.4 542.4 L769.6 664.6 Q808.0 686 769.6 707.4 L550.4 829.6 Q512 851.0 473.6 829.6 L254.4 707.4 Q216.0 686 254.4 664.6 Z" fill="url(#D1_botPlate)" stroke="#818CF8" stroke-opacity="0.35" stroke-width="4"/>
+  <path d="M473.6 422.4 Q512 401.0 550.4 422.4 L769.6 544.6 Q808.0 566 769.6 587.4 L550.4 709.6 Q512 731.0 473.6 709.6 L254.4 587.4 Q216.0 566 254.4 544.6 Z" fill="url(#D1_midPlate)" stroke="#DDD6FE" stroke-opacity="0.28" stroke-width="4"/>
+  <path d="M473.6 316.5 Q512 295.0 550.4 316.5 L775.6 442.5 Q814.0 464 775.6 485.5 L550.4 611.5 Q512 633.0 473.6 611.5 L248.4 485.5 Q210.0 464 248.4 442.5 Z" fill="#4338CA"/>
+  <path d="M473.6 296.5 Q512 275.0 550.4 296.5 L775.6 422.5 Q814.0 444 775.6 465.5 L550.4 591.5 Q512 613.0 473.6 591.5 L248.4 465.5 Q210.0 444 248.4 422.5 Z" fill="url(#D1_topPlate)" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="3"/>
+  <path d="M489.3 397.6 Q512 385.0 534.7 397.6 L595.3 431.4 Q618.0 444 595.3 456.6 L534.7 490.4 Q512 503.0 489.3 490.4 L428.7 456.6 Q406.0 444 428.7 431.4 Z" fill="url(#D1_coreWhite)"/>
+</g>
+</svg></div></div>
+      <h3>D1 · 叠层中枢</h3><div class="sub-name">分层编排 · 模块化栈</div><div class="desc">三层悬浮板材叠放代表多智能体分层编排与 M/W 架构，顶板高光与亮芯聚焦中枢调度。立体感和秩序感最均衡。</div>
+      <div class="ctx-title">Mac Dock 实际观感</div>
+      <div class="dock"><div class="dock-i"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<defs>
+  <filter id="D1_stackDrop" x="-30%" y="-30%" width="160%" height="180%"><feDropShadow dx="0" dy="24" stdDeviation="26" flood-color="#090820" flood-opacity="0.45"/></filter>
+  <linearGradient id="D1_bg1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#292D48"/><stop offset="0.55" stop-color="#171A2C"/><stop offset="1" stop-color="#0E0F1B"/></linearGradient>
+  <radialGradient id="D1_glow1" cx="0.5" cy="0.44" r="0.5"><stop offset="0" stop-color="#6366F1" stop-opacity="0.42"/><stop offset="1" stop-color="#6366F1" stop-opacity="0"/></radialGradient>
+  <linearGradient id="D1_topPlate" x1="0.15" y1="0" x2="0.9" y2="1"><stop offset="0" stop-color="#E9E4FF"/><stop offset="0.28" stop-color="#B7A6FF"/><stop offset="0.68" stop-color="#6D5DFB"/><stop offset="1" stop-color="#4F46E5"/></linearGradient>
+  <linearGradient id="D1_midPlate" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8B7CFF"/><stop offset="1" stop-color="#4338CA"/></linearGradient>
+  <linearGradient id="D1_botPlate" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#414B8C"/><stop offset="1" stop-color="#272D59"/></linearGradient>
+  <linearGradient id="D1_coreWhite" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#E0E7FF"/></linearGradient>
+</defs>
+<rect width="1024" height="1024" fill="url(#D1_bg1)"/>
+<ellipse cx="512" cy="500" rx="460" ry="430" fill="url(#D1_glow1)"/>
+<g filter="url(#D1_stackDrop)">
+  <path d="M473.6 542.4 Q512 521.0 550.4 542.4 L769.6 664.6 Q808.0 686 769.6 707.4 L550.4 829.6 Q512 851.0 473.6 829.6 L254.4 707.4 Q216.0 686 254.4 664.6 Z" fill="url(#D1_botPlate)" stroke="#818CF8" stroke-opacity="0.35" stroke-width="4"/>
+  <path d="M473.6 422.4 Q512 401.0 550.4 422.4 L769.6 544.6 Q808.0 566 769.6 587.4 L550.4 709.6 Q512 731.0 473.6 709.6 L254.4 587.4 Q216.0 566 254.4 544.6 Z" fill="url(#D1_midPlate)" stroke="#DDD6FE" stroke-opacity="0.28" stroke-width="4"/>
+  <path d="M473.6 316.5 Q512 295.0 550.4 316.5 L775.6 442.5 Q814.0 464 775.6 485.5 L550.4 611.5 Q512 633.0 473.6 611.5 L248.4 485.5 Q210.0 464 248.4 442.5 Z" fill="#4338CA"/>
+  <path d="M473.6 296.5 Q512 275.0 550.4 296.5 L775.6 422.5 Q814.0 444 775.6 465.5 L550.4 591.5 Q512 613.0 473.6 591.5 L248.4 465.5 Q210.0 444 248.4 422.5 Z" fill="url(#D1_topPlate)" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="3"/>
+  <path d="M489.3 397.6 Q512 385.0 534.7 397.6 L595.3 431.4 Q618.0 444 595.3 456.6 L534.7 490.4 Q512 503.0 489.3 490.4 L428.7 456.6 Q406.0 444 428.7 431.4 Z" fill="url(#D1_coreWhite)"/>
+</g>
+</svg></div><div class="dock-grey"></div><div class="dock-grey"></div><div class="dock-i" style="background:linear-gradient(135deg,#f59e0b,#ef4444);border-radius:11px"></div></div>
+      <div class="ctx-title">Android 圆形 / 圆角遮罩</div>
+      <div class="mask-row">
+        <div><div class="mask-c"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<defs>
+  <filter id="D1_stackDrop" x="-30%" y="-30%" width="160%" height="180%"><feDropShadow dx="0" dy="24" stdDeviation="26" flood-color="#090820" flood-opacity="0.45"/></filter>
+  <linearGradient id="D1_bg1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#292D48"/><stop offset="0.55" stop-color="#171A2C"/><stop offset="1" stop-color="#0E0F1B"/></linearGradient>
+  <radialGradient id="D1_glow1" cx="0.5" cy="0.44" r="0.5"><stop offset="0" stop-color="#6366F1" stop-opacity="0.42"/><stop offset="1" stop-color="#6366F1" stop-opacity="0"/></radialGradient>
+  <linearGradient id="D1_topPlate" x1="0.15" y1="0" x2="0.9" y2="1"><stop offset="0" stop-color="#E9E4FF"/><stop offset="0.28" stop-color="#B7A6FF"/><stop offset="0.68" stop-color="#6D5DFB"/><stop offset="1" stop-color="#4F46E5"/></linearGradient>
+  <linearGradient id="D1_midPlate" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8B7CFF"/><stop offset="1" stop-color="#4338CA"/></linearGradient>
+  <linearGradient id="D1_botPlate" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#414B8C"/><stop offset="1" stop-color="#272D59"/></linearGradient>
+  <linearGradient id="D1_coreWhite" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#E0E7FF"/></linearGradient>
+</defs>
+<rect width="1024" height="1024" fill="url(#D1_bg1)"/>
+<ellipse cx="512" cy="500" rx="460" ry="430" fill="url(#D1_glow1)"/>
+<g filter="url(#D1_stackDrop)">
+  <path d="M473.6 542.4 Q512 521.0 550.4 542.4 L769.6 664.6 Q808.0 686 769.6 707.4 L550.4 829.6 Q512 851.0 473.6 829.6 L254.4 707.4 Q216.0 686 254.4 664.6 Z" fill="url(#D1_botPlate)" stroke="#818CF8" stroke-opacity="0.35" stroke-width="4"/>
+  <path d="M473.6 422.4 Q512 401.0 550.4 422.4 L769.6 544.6 Q808.0 566 769.6 587.4 L550.4 709.6 Q512 731.0 473.6 709.6 L254.4 587.4 Q216.0 566 254.4 544.6 Z" fill="url(#D1_midPlate)" stroke="#DDD6FE" stroke-opacity="0.28" stroke-width="4"/>
+  <path d="M473.6 316.5 Q512 295.0 550.4 316.5 L775.6 442.5 Q814.0 464 775.6 485.5 L550.4 611.5 Q512 633.0 473.6 611.5 L248.4 485.5 Q210.0 464 248.4 442.5 Z" fill="#4338CA"/>
+  <path d="M473.6 296.5 Q512 275.0 550.4 296.5 L775.6 422.5 Q814.0 444 775.6 465.5 L550.4 591.5 Q512 613.0 473.6 591.5 L248.4 465.5 Q210.0 444 248.4 422.5 Z" fill="url(#D1_topPlate)" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="3"/>
+  <path d="M489.3 397.6 Q512 385.0 534.7 397.6 L595.3 431.4 Q618.0 444 595.3 456.6 L534.7 490.4 Q512 503.0 489.3 490.4 L428.7 456.6 Q406.0 444 428.7 431.4 Z" fill="url(#D1_coreWhite)"/>
+</g>
+</svg></div><div class="mask-cap">圆形裁剪</div></div>
+        <div><div class="mask-s"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<defs>
+  <filter id="D1_stackDrop" x="-30%" y="-30%" width="160%" height="180%"><feDropShadow dx="0" dy="24" stdDeviation="26" flood-color="#090820" flood-opacity="0.45"/></filter>
+  <linearGradient id="D1_bg1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#292D48"/><stop offset="0.55" stop-color="#171A2C"/><stop offset="1" stop-color="#0E0F1B"/></linearGradient>
+  <radialGradient id="D1_glow1" cx="0.5" cy="0.44" r="0.5"><stop offset="0" stop-color="#6366F1" stop-opacity="0.42"/><stop offset="1" stop-color="#6366F1" stop-opacity="0"/></radialGradient>
+  <linearGradient id="D1_topPlate" x1="0.15" y1="0" x2="0.9" y2="1"><stop offset="0" stop-color="#E9E4FF"/><stop offset="0.28" stop-color="#B7A6FF"/><stop offset="0.68" stop-color="#6D5DFB"/><stop offset="1" stop-color="#4F46E5"/></linearGradient>
+  <linearGradient id="D1_midPlate" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8B7CFF"/><stop offset="1" stop-color="#4338CA"/></linearGradient>
+  <linearGradient id="D1_botPlate" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#414B8C"/><stop offset="1" stop-color="#272D59"/></linearGradient>
+  <linearGradient id="D1_coreWhite" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#E0E7FF"/></linearGradient>
+</defs>
+<rect width="1024" height="1024" fill="url(#D1_bg1)"/>
+<ellipse cx="512" cy="500" rx="460" ry="430" fill="url(#D1_glow1)"/>
+<g filter="url(#D1_stackDrop)">
+  <path d="M473.6 542.4 Q512 521.0 550.4 542.4 L769.6 664.6 Q808.0 686 769.6 707.4 L550.4 829.6 Q512 851.0 473.6 829.6 L254.4 707.4 Q216.0 686 254.4 664.6 Z" fill="url(#D1_botPlate)" stroke="#818CF8" stroke-opacity="0.35" stroke-width="4"/>
+  <path d="M473.6 422.4 Q512 401.0 550.4 422.4 L769.6 544.6 Q808.0 566 769.6 587.4 L550.4 709.6 Q512 731.0 473.6 709.6 L254.4 587.4 Q216.0 566 254.4 544.6 Z" fill="url(#D1_midPlate)" stroke="#DDD6FE" stroke-opacity="0.28" stroke-width="4"/>
+  <path d="M473.6 316.5 Q512 295.0 550.4 316.5 L775.6 442.5 Q814.0 464 775.6 485.5 L550.4 611.5 Q512 633.0 473.6 611.5 L248.4 485.5 Q210.0 464 248.4 442.5 Z" fill="#4338CA"/>
+  <path d="M473.6 296.5 Q512 275.0 550.4 296.5 L775.6 422.5 Q814.0 444 775.6 465.5 L550.4 591.5 Q512 613.0 473.6 591.5 L248.4 465.5 Q210.0 444 248.4 422.5 Z" fill="url(#D1_topPlate)" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="3"/>
+  <path d="M489.3 397.6 Q512 385.0 534.7 397.6 L595.3 431.4 Q618.0 444 595.3 456.6 L534.7 490.4 Q512 503.0 489.3 490.4 L428.7 456.6 Q406.0 444 428.7 431.4 Z" fill="url(#D1_coreWhite)"/>
+</g>
+</svg></div><div class="mask-cap">圆角方形</div></div>
+      </div>
+      <div class="ctx-title">小尺寸清晰度（48 / 32 / 24 px）</div>
+      <div class="small-row">
+        <div class="sm-i" style="width:48px;height:48px;border-radius:11px"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<defs>
+  <filter id="D1_stackDrop" x="-30%" y="-30%" width="160%" height="180%"><feDropShadow dx="0" dy="24" stdDeviation="26" flood-color="#090820" flood-opacity="0.45"/></filter>
+  <linearGradient id="D1_bg1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#292D48"/><stop offset="0.55" stop-color="#171A2C"/><stop offset="1" stop-color="#0E0F1B"/></linearGradient>
+  <radialGradient id="D1_glow1" cx="0.5" cy="0.44" r="0.5"><stop offset="0" stop-color="#6366F1" stop-opacity="0.42"/><stop offset="1" stop-color="#6366F1" stop-opacity="0"/></radialGradient>
+  <linearGradient id="D1_topPlate" x1="0.15" y1="0" x2="0.9" y2="1"><stop offset="0" stop-color="#E9E4FF"/><stop offset="0.28" stop-color="#B7A6FF"/><stop offset="0.68" stop-color="#6D5DFB"/><stop offset="1" stop-color="#4F46E5"/></linearGradient>
+  <linearGradient id="D1_midPlate" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8B7CFF"/><stop offset="1" stop-color="#4338CA"/></linearGradient>
+  <linearGradient id="D1_botPlate" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#414B8C"/><stop offset="1" stop-color="#272D59"/></linearGradient>
+  <linearGradient id="D1_coreWhite" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#E0E7FF"/></linearGradient>
+</defs>
+<rect width="1024" height="1024" fill="url(#D1_bg1)"/>
+<ellipse cx="512" cy="500" rx="460" ry="430" fill="url(#D1_glow1)"/>
+<g filter="url(#D1_stackDrop)">
+  <path d="M473.6 542.4 Q512 521.0 550.4 542.4 L769.6 664.6 Q808.0 686 769.6 707.4 L550.4 829.6 Q512 851.0 473.6 829.6 L254.4 707.4 Q216.0 686 254.4 664.6 Z" fill="url(#D1_botPlate)" stroke="#818CF8" stroke-opacity="0.35" stroke-width="4"/>
+  <path d="M473.6 422.4 Q512 401.0 550.4 422.4 L769.6 544.6 Q808.0 566 769.6 587.4 L550.4 709.6 Q512 731.0 473.6 709.6 L254.4 587.4 Q216.0 566 254.4 544.6 Z" fill="url(#D1_midPlate)" stroke="#DDD6FE" stroke-opacity="0.28" stroke-width="4"/>
+  <path d="M473.6 316.5 Q512 295.0 550.4 316.5 L775.6 442.5 Q814.0 464 775.6 485.5 L550.4 611.5 Q512 633.0 473.6 611.5 L248.4 485.5 Q210.0 464 248.4 442.5 Z" fill="#4338CA"/>
+  <path d="M473.6 296.5 Q512 275.0 550.4 296.5 L775.6 422.5 Q814.0 444 775.6 465.5 L550.4 591.5 Q512 613.0 473.6 591.5 L248.4 465.5 Q210.0 444 248.4 422.5 Z" fill="url(#D1_topPlate)" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="3"/>
+  <path d="M489.3 397.6 Q512 385.0 534.7 397.6 L595.3 431.4 Q618.0 444 595.3 456.6 L534.7 490.4 Q512 503.0 489.3 490.4 L428.7 456.6 Q406.0 444 428.7 431.4 Z" fill="url(#D1_coreWhite)"/>
+</g>
+</svg></div>
+        <div class="sm-i" style="width:32px;height:32px;border-radius:7px"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<defs>
+  <filter id="D1_stackDrop" x="-30%" y="-30%" width="160%" height="180%"><feDropShadow dx="0" dy="24" stdDeviation="26" flood-color="#090820" flood-opacity="0.45"/></filter>
+  <linearGradient id="D1_bg1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#292D48"/><stop offset="0.55" stop-color="#171A2C"/><stop offset="1" stop-color="#0E0F1B"/></linearGradient>
+  <radialGradient id="D1_glow1" cx="0.5" cy="0.44" r="0.5"><stop offset="0" stop-color="#6366F1" stop-opacity="0.42"/><stop offset="1" stop-color="#6366F1" stop-opacity="0"/></radialGradient>
+  <linearGradient id="D1_topPlate" x1="0.15" y1="0" x2="0.9" y2="1"><stop offset="0" stop-color="#E9E4FF"/><stop offset="0.28" stop-color="#B7A6FF"/><stop offset="0.68" stop-color="#6D5DFB"/><stop offset="1" stop-color="#4F46E5"/></linearGradient>
+  <linearGradient id="D1_midPlate" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8B7CFF"/><stop offset="1" stop-color="#4338CA"/></linearGradient>
+  <linearGradient id="D1_botPlate" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#414B8C"/><stop offset="1" stop-color="#272D59"/></linearGradient>
+  <linearGradient id="D1_coreWhite" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#E0E7FF"/></linearGradient>
+</defs>
+<rect width="1024" height="1024" fill="url(#D1_bg1)"/>
+<ellipse cx="512" cy="500" rx="460" ry="430" fill="url(#D1_glow1)"/>
+<g filter="url(#D1_stackDrop)">
+  <path d="M473.6 542.4 Q512 521.0 550.4 542.4 L769.6 664.6 Q808.0 686 769.6 707.4 L550.4 829.6 Q512 851.0 473.6 829.6 L254.4 707.4 Q216.0 686 254.4 664.6 Z" fill="url(#D1_botPlate)" stroke="#818CF8" stroke-opacity="0.35" stroke-width="4"/>
+  <path d="M473.6 422.4 Q512 401.0 550.4 422.4 L769.6 544.6 Q808.0 566 769.6 587.4 L550.4 709.6 Q512 731.0 473.6 709.6 L254.4 587.4 Q216.0 566 254.4 544.6 Z" fill="url(#D1_midPlate)" stroke="#DDD6FE" stroke-opacity="0.28" stroke-width="4"/>
+  <path d="M473.6 316.5 Q512 295.0 550.4 316.5 L775.6 442.5 Q814.0 464 775.6 485.5 L550.4 611.5 Q512 633.0 473.6 611.5 L248.4 485.5 Q210.0 464 248.4 442.5 Z" fill="#4338CA"/>
+  <path d="M473.6 296.5 Q512 275.0 550.4 296.5 L775.6 422.5 Q814.0 444 775.6 465.5 L550.4 591.5 Q512 613.0 473.6 591.5 L248.4 465.5 Q210.0 444 248.4 422.5 Z" fill="url(#D1_topPlate)" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="3"/>
+  <path d="M489.3 397.6 Q512 385.0 534.7 397.6 L595.3 431.4 Q618.0 444 595.3 456.6 L534.7 490.4 Q512 503.0 489.3 490.4 L428.7 456.6 Q406.0 444 428.7 431.4 Z" fill="url(#D1_coreWhite)"/>
+</g>
+</svg></div>
+        <div class="sm-i" style="width:24px;height:24px;border-radius:5px"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<defs>
+  <filter id="D1_stackDrop" x="-30%" y="-30%" width="160%" height="180%"><feDropShadow dx="0" dy="24" stdDeviation="26" flood-color="#090820" flood-opacity="0.45"/></filter>
+  <linearGradient id="D1_bg1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#292D48"/><stop offset="0.55" stop-color="#171A2C"/><stop offset="1" stop-color="#0E0F1B"/></linearGradient>
+  <radialGradient id="D1_glow1" cx="0.5" cy="0.44" r="0.5"><stop offset="0" stop-color="#6366F1" stop-opacity="0.42"/><stop offset="1" stop-color="#6366F1" stop-opacity="0"/></radialGradient>
+  <linearGradient id="D1_topPlate" x1="0.15" y1="0" x2="0.9" y2="1"><stop offset="0" stop-color="#E9E4FF"/><stop offset="0.28" stop-color="#B7A6FF"/><stop offset="0.68" stop-color="#6D5DFB"/><stop offset="1" stop-color="#4F46E5"/></linearGradient>
+  <linearGradient id="D1_midPlate" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8B7CFF"/><stop offset="1" stop-color="#4338CA"/></linearGradient>
+  <linearGradient id="D1_botPlate" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#414B8C"/><stop offset="1" stop-color="#272D59"/></linearGradient>
+  <linearGradient id="D1_coreWhite" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#E0E7FF"/></linearGradient>
+</defs>
+<rect width="1024" height="1024" fill="url(#D1_bg1)"/>
+<ellipse cx="512" cy="500" rx="460" ry="430" fill="url(#D1_glow1)"/>
+<g filter="url(#D1_stackDrop)">
+  <path d="M473.6 542.4 Q512 521.0 550.4 542.4 L769.6 664.6 Q808.0 686 769.6 707.4 L550.4 829.6 Q512 851.0 473.6 829.6 L254.4 707.4 Q216.0 686 254.4 664.6 Z" fill="url(#D1_botPlate)" stroke="#818CF8" stroke-opacity="0.35" stroke-width="4"/>
+  <path d="M473.6 422.4 Q512 401.0 550.4 422.4 L769.6 544.6 Q808.0 566 769.6 587.4 L550.4 709.6 Q512 731.0 473.6 709.6 L254.4 587.4 Q216.0 566 254.4 544.6 Z" fill="url(#D1_midPlate)" stroke="#DDD6FE" stroke-opacity="0.28" stroke-width="4"/>
+  <path d="M473.6 316.5 Q512 295.0 550.4 316.5 L775.6 442.5 Q814.0 464 775.6 485.5 L550.4 611.5 Q512 633.0 473.6 611.5 L248.4 485.5 Q210.0 464 248.4 442.5 Z" fill="#4338CA"/>
+  <path d="M473.6 296.5 Q512 275.0 550.4 296.5 L775.6 422.5 Q814.0 444 775.6 465.5 L550.4 591.5 Q512 613.0 473.6 591.5 L248.4 465.5 Q210.0 444 248.4 422.5 Z" fill="url(#D1_topPlate)" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="3"/>
+  <path d="M489.3 397.6 Q512 385.0 534.7 397.6 L595.3 431.4 Q618.0 444 595.3 456.6 L534.7 490.4 Q512 503.0 489.3 490.4 L428.7 456.6 Q406.0 444 428.7 431.4 Z" fill="url(#D1_coreWhite)"/>
+</g>
+</svg></div>
+      </div>
+    </div><div class="cand">
+      <div class="top-vis"><div class="big-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<defs>
+  
+  <filter id="D2_softShadow" x="-35%" y="-35%" width="170%" height="180%">
+    <feDropShadow dx="0" dy="24" stdDeviation="28" flood-color="#070814" flood-opacity="0.42"/>
+  </filter>
+
+  <linearGradient id="D2_bg2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#252A46"/><stop offset="0.55" stop-color="#14172B"/><stop offset="1" stop-color="#0B0C17"/></linearGradient>
+  <radialGradient id="D2_aura2" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#6366F1" stop-opacity="0.48"/><stop offset="1" stop-color="#6366F1" stop-opacity="0"/></radialGradient>
+  <radialGradient id="D2_coreSphere" cx="0.34" cy="0.28" r="0.75"><stop offset="0" stop-color="#FFFFFF"/><stop offset="0.2" stop-color="#DDD6FE"/><stop offset="0.52" stop-color="#8B5CF6"/><stop offset="0.84" stop-color="#4F46E5"/><stop offset="1" stop-color="#312E81"/></radialGradient>
+  <linearGradient id="D2_ringGrad" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#38BDF8"/><stop offset="0.45" stop-color="#818CF8"/><stop offset="0.8" stop-color="#C4B5FD"/><stop offset="1" stop-color="#F5F3FF"/></linearGradient>
+  <radialGradient id="D2_satGrad" cx="0.35" cy="0.3" r="0.7"><stop offset="0" stop-color="#FFFFFF"/><stop offset="0.5" stop-color="#67E8F9"/><stop offset="1" stop-color="#2563EB"/></radialGradient>
+</defs>
+<rect width="1024" height="1024" fill="url(#D2_bg2)"/>
+<circle cx="512" cy="512" r="460" fill="url(#D2_aura2)"/>
+<g transform="rotate(-26 512 512)">
+  <ellipse cx="512" cy="512" rx="372" ry="152" fill="none" stroke="#4338CA" stroke-width="36" opacity="0.65"/>
+</g>
+<g filter="url(#D2_softShadow)">
+  <circle cx="512" cy="512" r="170" fill="url(#D2_coreSphere)"/>
+</g>
+<g transform="rotate(-26 512 512)">
+  <!-- 前半圈：与后半圈同 rx/ry=152 椭圆，避免左右接口错位的弧线，直接用椭圆参数半弧 -->
+  <path d="M 140 512 A 372 152 0 0 0 884 512" fill="none" stroke="url(#D2_ringGrad)" stroke-width="36" stroke-linecap="butt"/>
+</g>
+<g filter="url(#D2_softShadow)">
+  <circle cx="792" cy="262" r="48" fill="url(#D2_satGrad)"/>
+</g>
+</svg></div></div>
+      <h3>D2 · 星轨中枢</h3><div class="sub-name">环绕协同 · 单一核心</div><div class="desc">发光核心球体被渐变能量环包裹，象征 Hub 统一调度多个环绕协同的智能体节点。空间感强，偏科技感。</div>
+      <div class="ctx-title">Mac Dock 实际观感</div>
+      <div class="dock"><div class="dock-i"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<defs>
+  
+  <filter id="D2_softShadow" x="-35%" y="-35%" width="170%" height="180%">
+    <feDropShadow dx="0" dy="24" stdDeviation="28" flood-color="#070814" flood-opacity="0.42"/>
+  </filter>
+
+  <linearGradient id="D2_bg2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#252A46"/><stop offset="0.55" stop-color="#14172B"/><stop offset="1" stop-color="#0B0C17"/></linearGradient>
+  <radialGradient id="D2_aura2" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#6366F1" stop-opacity="0.48"/><stop offset="1" stop-color="#6366F1" stop-opacity="0"/></radialGradient>
+  <radialGradient id="D2_coreSphere" cx="0.34" cy="0.28" r="0.75"><stop offset="0" stop-color="#FFFFFF"/><stop offset="0.2" stop-color="#DDD6FE"/><stop offset="0.52" stop-color="#8B5CF6"/><stop offset="0.84" stop-color="#4F46E5"/><stop offset="1" stop-color="#312E81"/></radialGradient>
+  <linearGradient id="D2_ringGrad" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#38BDF8"/><stop offset="0.45" stop-color="#818CF8"/><stop offset="0.8" stop-color="#C4B5FD"/><stop offset="1" stop-color="#F5F3FF"/></linearGradient>
+  <radialGradient id="D2_satGrad" cx="0.35" cy="0.3" r="0.7"><stop offset="0" stop-color="#FFFFFF"/><stop offset="0.5" stop-color="#67E8F9"/><stop offset="1" stop-color="#2563EB"/></radialGradient>
+</defs>
+<rect width="1024" height="1024" fill="url(#D2_bg2)"/>
+<circle cx="512" cy="512" r="460" fill="url(#D2_aura2)"/>
+<g transform="rotate(-26 512 512)">
+  <ellipse cx="512" cy="512" rx="372" ry="152" fill="none" stroke="#4338CA" stroke-width="36" opacity="0.65"/>
+</g>
+<g filter="url(#D2_softShadow)">
+  <circle cx="512" cy="512" r="170" fill="url(#D2_coreSphere)"/>
+</g>
+<g transform="rotate(-26 512 512)">
+  <!-- 前半圈：与后半圈同 rx/ry=152 椭圆，避免左右接口错位的弧线，直接用椭圆参数半弧 -->
+  <path d="M 140 512 A 372 152 0 0 0 884 512" fill="none" stroke="url(#D2_ringGrad)" stroke-width="36" stroke-linecap="butt"/>
+</g>
+<g filter="url(#D2_softShadow)">
+  <circle cx="792" cy="262" r="48" fill="url(#D2_satGrad)"/>
+</g>
+</svg></div><div class="dock-grey"></div><div class="dock-grey"></div><div class="dock-i" style="background:linear-gradient(135deg,#f59e0b,#ef4444);border-radius:11px"></div></div>
+      <div class="ctx-title">Android 圆形 / 圆角遮罩</div>
+      <div class="mask-row">
+        <div><div class="mask-c"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<defs>
+  
+  <filter id="D2_softShadow" x="-35%" y="-35%" width="170%" height="180%">
+    <feDropShadow dx="0" dy="24" stdDeviation="28" flood-color="#070814" flood-opacity="0.42"/>
+  </filter>
+
+  <linearGradient id="D2_bg2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#252A46"/><stop offset="0.55" stop-color="#14172B"/><stop offset="1" stop-color="#0B0C17"/></linearGradient>
+  <radialGradient id="D2_aura2" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#6366F1" stop-opacity="0.48"/><stop offset="1" stop-color="#6366F1" stop-opacity="0"/></radialGradient>
+  <radialGradient id="D2_coreSphere" cx="0.34" cy="0.28" r="0.75"><stop offset="0" stop-color="#FFFFFF"/><stop offset="0.2" stop-color="#DDD6FE"/><stop offset="0.52" stop-color="#8B5CF6"/><stop offset="0.84" stop-color="#4F46E5"/><stop offset="1" stop-color="#312E81"/></radialGradient>
+  <linearGradient id="D2_ringGrad" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#38BDF8"/><stop offset="0.45" stop-color="#818CF8"/><stop offset="0.8" stop-color="#C4B5FD"/><stop offset="1" stop-color="#F5F3FF"/></linearGradient>
+  <radialGradient id="D2_satGrad" cx="0.35" cy="0.3" r="0.7"><stop offset="0" stop-color="#FFFFFF"/><stop offset="0.5" stop-color="#67E8F9"/><stop offset="1" stop-color="#2563EB"/></radialGradient>
+</defs>
+<rect width="1024" height="1024" fill="url(#D2_bg2)"/>
+<circle cx="512" cy="512" r="460" fill="url(#D2_aura2)"/>
+<g transform="rotate(-26 512 512)">
+  <ellipse cx="512" cy="512" rx="372" ry="152" fill="none" stroke="#4338CA" stroke-width="36" opacity="0.65"/>
+</g>
+<g filter="url(#D2_softShadow)">
+  <circle cx="512" cy="512" r="170" fill="url(#D2_coreSphere)"/>
+</g>
+<g transform="rotate(-26 512 512)">
+  <!-- 前半圈：与后半圈同 rx/ry=152 椭圆，避免左右接口错位的弧线，直接用椭圆参数半弧 -->
+  <path d="M 140 512 A 372 152 0 0 0 884 512" fill="none" stroke="url(#D2_ringGrad)" stroke-width="36" stroke-linecap="butt"/>
+</g>
+<g filter="url(#D2_softShadow)">
+  <circle cx="792" cy="262" r="48" fill="url(#D2_satGrad)"/>
+</g>
+</svg></div><div class="mask-cap">圆形裁剪</div></div>
+        <div><div class="mask-s"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<defs>
+  
+  <filter id="D2_softShadow" x="-35%" y="-35%" width="170%" height="180%">
+    <feDropShadow dx="0" dy="24" stdDeviation="28" flood-color="#070814" flood-opacity="0.42"/>
+  </filter>
+
+  <linearGradient id="D2_bg2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#252A46"/><stop offset="0.55" stop-color="#14172B"/><stop offset="1" stop-color="#0B0C17"/></linearGradient>
+  <radialGradient id="D2_aura2" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#6366F1" stop-opacity="0.48"/><stop offset="1" stop-color="#6366F1" stop-opacity="0"/></radialGradient>
+  <radialGradient id="D2_coreSphere" cx="0.34" cy="0.28" r="0.75"><stop offset="0" stop-color="#FFFFFF"/><stop offset="0.2" stop-color="#DDD6FE"/><stop offset="0.52" stop-color="#8B5CF6"/><stop offset="0.84" stop-color="#4F46E5"/><stop offset="1" stop-color="#312E81"/></radialGradient>
+  <linearGradient id="D2_ringGrad" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#38BDF8"/><stop offset="0.45" stop-color="#818CF8"/><stop offset="0.8" stop-color="#C4B5FD"/><stop offset="1" stop-color="#F5F3FF"/></linearGradient>
+  <radialGradient id="D2_satGrad" cx="0.35" cy="0.3" r="0.7"><stop offset="0" stop-color="#FFFFFF"/><stop offset="0.5" stop-color="#67E8F9"/><stop offset="1" stop-color="#2563EB"/></radialGradient>
+</defs>
+<rect width="1024" height="1024" fill="url(#D2_bg2)"/>
+<circle cx="512" cy="512" r="460" fill="url(#D2_aura2)"/>
+<g transform="rotate(-26 512 512)">
+  <ellipse cx="512" cy="512" rx="372" ry="152" fill="none" stroke="#4338CA" stroke-width="36" opacity="0.65"/>
+</g>
+<g filter="url(#D2_softShadow)">
+  <circle cx="512" cy="512" r="170" fill="url(#D2_coreSphere)"/>
+</g>
+<g transform="rotate(-26 512 512)">
+  <!-- 前半圈：与后半圈同 rx/ry=152 椭圆，避免左右接口错位的弧线，直接用椭圆参数半弧 -->
+  <path d="M 140 512 A 372 152 0 0 0 884 512" fill="none" stroke="url(#D2_ringGrad)" stroke-width="36" stroke-linecap="butt"/>
+</g>
+<g filter="url(#D2_softShadow)">
+  <circle cx="792" cy="262" r="48" fill="url(#D2_satGrad)"/>
+</g>
+</svg></div><div class="mask-cap">圆角方形</div></div>
+      </div>
+      <div class="ctx-title">小尺寸清晰度（48 / 32 / 24 px）</div>
+      <div class="small-row">
+        <div class="sm-i" style="width:48px;height:48px;border-radius:11px"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<defs>
+  
+  <filter id="D2_softShadow" x="-35%" y="-35%" width="170%" height="180%">
+    <feDropShadow dx="0" dy="24" stdDeviation="28" flood-color="#070814" flood-opacity="0.42"/>
+  </filter>
+
+  <linearGradient id="D2_bg2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#252A46"/><stop offset="0.55" stop-color="#14172B"/><stop offset="1" stop-color="#0B0C17"/></linearGradient>
+  <radialGradient id="D2_aura2" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#6366F1" stop-opacity="0.48"/><stop offset="1" stop-color="#6366F1" stop-opacity="0"/></radialGradient>
+  <radialGradient id="D2_coreSphere" cx="0.34" cy="0.28" r="0.75"><stop offset="0" stop-color="#FFFFFF"/><stop offset="0.2" stop-color="#DDD6FE"/><stop offset="0.52" stop-color="#8B5CF6"/><stop offset="0.84" stop-color="#4F46E5"/><stop offset="1" stop-color="#312E81"/></radialGradient>
+  <linearGradient id="D2_ringGrad" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#38BDF8"/><stop offset="0.45" stop-color="#818CF8"/><stop offset="0.8" stop-color="#C4B5FD"/><stop offset="1" stop-color="#F5F3FF"/></linearGradient>
+  <radialGradient id="D2_satGrad" cx="0.35" cy="0.3" r="0.7"><stop offset="0" stop-color="#FFFFFF"/><stop offset="0.5" stop-color="#67E8F9"/><stop offset="1" stop-color="#2563EB"/></radialGradient>
+</defs>
+<rect width="1024" height="1024" fill="url(#D2_bg2)"/>
+<circle cx="512" cy="512" r="460" fill="url(#D2_aura2)"/>
+<g transform="rotate(-26 512 512)">
+  <ellipse cx="512" cy="512" rx="372" ry="152" fill="none" stroke="#4338CA" stroke-width="36" opacity="0.65"/>
+</g>
+<g filter="url(#D2_softShadow)">
+  <circle cx="512" cy="512" r="170" fill="url(#D2_coreSphere)"/>
+</g>
+<g transform="rotate(-26 512 512)">
+  <!-- 前半圈：与后半圈同 rx/ry=152 椭圆，避免左右接口错位的弧线，直接用椭圆参数半弧 -->
+  <path d="M 140 512 A 372 152 0 0 0 884 512" fill="none" stroke="url(#D2_ringGrad)" stroke-width="36" stroke-linecap="butt"/>
+</g>
+<g filter="url(#D2_softShadow)">
+  <circle cx="792" cy="262" r="48" fill="url(#D2_satGrad)"/>
+</g>
+</svg></div>
+        <div class="sm-i" style="width:32px;height:32px;border-radius:7px"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<defs>
+  
+  <filter id="D2_softShadow" x="-35%" y="-35%" width="170%" height="180%">
+    <feDropShadow dx="0" dy="24" stdDeviation="28" flood-color="#070814" flood-opacity="0.42"/>
+  </filter>
+
+  <linearGradient id="D2_bg2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#252A46"/><stop offset="0.55" stop-color="#14172B"/><stop offset="1" stop-color="#0B0C17"/></linearGradient>
+  <radialGradient id="D2_aura2" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#6366F1" stop-opacity="0.48"/><stop offset="1" stop-color="#6366F1" stop-opacity="0"/></radialGradient>
+  <radialGradient id="D2_coreSphere" cx="0.34" cy="0.28" r="0.75"><stop offset="0" stop-color="#FFFFFF"/><stop offset="0.2" stop-color="#DDD6FE"/><stop offset="0.52" stop-color="#8B5CF6"/><stop offset="0.84" stop-color="#4F46E5"/><stop offset="1" stop-color="#312E81"/></radialGradient>
+  <linearGradient id="D2_ringGrad" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#38BDF8"/><stop offset="0.45" stop-color="#818CF8"/><stop offset="0.8" stop-color="#C4B5FD"/><stop offset="1" stop-color="#F5F3FF"/></linearGradient>
+  <radialGradient id="D2_satGrad" cx="0.35" cy="0.3" r="0.7"><stop offset="0" stop-color="#FFFFFF"/><stop offset="0.5" stop-color="#67E8F9"/><stop offset="1" stop-color="#2563EB"/></radialGradient>
+</defs>
+<rect width="1024" height="1024" fill="url(#D2_bg2)"/>
+<circle cx="512" cy="512" r="460" fill="url(#D2_aura2)"/>
+<g transform="rotate(-26 512 512)">
+  <ellipse cx="512" cy="512" rx="372" ry="152" fill="none" stroke="#4338CA" stroke-width="36" opacity="0.65"/>
+</g>
+<g filter="url(#D2_softShadow)">
+  <circle cx="512" cy="512" r="170" fill="url(#D2_coreSphere)"/>
+</g>
+<g transform="rotate(-26 512 512)">
+  <!-- 前半圈：与后半圈同 rx/ry=152 椭圆，避免左右接口错位的弧线，直接用椭圆参数半弧 -->
+  <path d="M 140 512 A 372 152 0 0 0 884 512" fill="none" stroke="url(#D2_ringGrad)" stroke-width="36" stroke-linecap="butt"/>
+</g>
+<g filter="url(#D2_softShadow)">
+  <circle cx="792" cy="262" r="48" fill="url(#D2_satGrad)"/>
+</g>
+</svg></div>
+        <div class="sm-i" style="width:24px;height:24px;border-radius:5px"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<defs>
+  
+  <filter id="D2_softShadow" x="-35%" y="-35%" width="170%" height="180%">
+    <feDropShadow dx="0" dy="24" stdDeviation="28" flood-color="#070814" flood-opacity="0.42"/>
+  </filter>
+
+  <linearGradient id="D2_bg2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#252A46"/><stop offset="0.55" stop-color="#14172B"/><stop offset="1" stop-color="#0B0C17"/></linearGradient>
+  <radialGradient id="D2_aura2" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#6366F1" stop-opacity="0.48"/><stop offset="1" stop-color="#6366F1" stop-opacity="0"/></radialGradient>
+  <radialGradient id="D2_coreSphere" cx="0.34" cy="0.28" r="0.75"><stop offset="0" stop-color="#FFFFFF"/><stop offset="0.2" stop-color="#DDD6FE"/><stop offset="0.52" stop-color="#8B5CF6"/><stop offset="0.84" stop-color="#4F46E5"/><stop offset="1" stop-color="#312E81"/></radialGradient>
+  <linearGradient id="D2_ringGrad" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#38BDF8"/><stop offset="0.45" stop-color="#818CF8"/><stop offset="0.8" stop-color="#C4B5FD"/><stop offset="1" stop-color="#F5F3FF"/></linearGradient>
+  <radialGradient id="D2_satGrad" cx="0.35" cy="0.3" r="0.7"><stop offset="0" stop-color="#FFFFFF"/><stop offset="0.5" stop-color="#67E8F9"/><stop offset="1" stop-color="#2563EB"/></radialGradient>
+</defs>
+<rect width="1024" height="1024" fill="url(#D2_bg2)"/>
+<circle cx="512" cy="512" r="460" fill="url(#D2_aura2)"/>
+<g transform="rotate(-26 512 512)">
+  <ellipse cx="512" cy="512" rx="372" ry="152" fill="none" stroke="#4338CA" stroke-width="36" opacity="0.65"/>
+</g>
+<g filter="url(#D2_softShadow)">
+  <circle cx="512" cy="512" r="170" fill="url(#D2_coreSphere)"/>
+</g>
+<g transform="rotate(-26 512 512)">
+  <!-- 前半圈：与后半圈同 rx/ry=152 椭圆，避免左右接口错位的弧线，直接用椭圆参数半弧 -->
+  <path d="M 140 512 A 372 152 0 0 0 884 512" fill="none" stroke="url(#D2_ringGrad)" stroke-width="36" stroke-linecap="butt"/>
+</g>
+<g filter="url(#D2_softShadow)">
+  <circle cx="792" cy="262" r="48" fill="url(#D2_satGrad)"/>
+</g>
+</svg></div>
+      </div>
+    </div><div class="cand">
+      <div class="top-vis"><div class="big-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<defs>
+  <filter id="D3_starDrop" x="-30%" y="-30%" width="170%" height="180%"><feDropShadow dx="0" dy="26" stdDeviation="30" flood-color="#1E1B4B" flood-opacity="0.38"/></filter>
+  <linearGradient id="D3_bg3" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7C6FF7"/><stop offset="0.45" stop-color="#5B4FE8"/><stop offset="1" stop-color="#3730A3"/></linearGradient>
+  <radialGradient id="D3_glow3" cx="0.32" cy="0.22" r="0.8"><stop offset="0" stop-color="#E0E7FF" stop-opacity="0.45"/><stop offset="1" stop-color="#4F46E5" stop-opacity="0"/></radialGradient>
+  <linearGradient id="D3_starFill" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="0.5" stop-color="#F8FAFF"/><stop offset="1" stop-color="#C7D2FE"/></linearGradient>
+</defs>
+<rect width="1024" height="1024" fill="url(#D3_bg3)"/>
+<rect width="1024" height="1024" fill="url(#D3_glow3)"/>
+<g filter="url(#D3_starDrop)">
+  <path d="M 482 242 C 489.0 487.3 528.7 527.0 774 534 C 528.7 541.0 489.0 580.7 482 826 C 475.0 580.7 435.3 541.0 190 534 C 435.3 527.0 475.0 487.3 482 242 Z" fill="url(#D3_starFill)"/>
+  <path d="M 786 174 C 788.1 236.3 799.7 247.9 862 250 C 799.7 252.1 788.1 263.7 786 326 C 783.9 263.7 772.3 252.1 710 250 C 772.3 247.9 783.9 236.3 786 174 Z" fill="#FFFFFF"/>
+</g>
+</svg></div></div>
+      <h3>D3 · 棱镜星芒</h3><div class="sub-name">智能火花 · 轻盈明亮</div><div class="desc">亮蓝紫底配四瓣对称棱镜星芒，代表 AI 灵感与执行火花。亮色界面下最醒目，图标在 Dock 里非常跳脱干净。</div>
+      <div class="ctx-title">Mac Dock 实际观感</div>
+      <div class="dock"><div class="dock-i"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<defs>
+  <filter id="D3_starDrop" x="-30%" y="-30%" width="170%" height="180%"><feDropShadow dx="0" dy="26" stdDeviation="30" flood-color="#1E1B4B" flood-opacity="0.38"/></filter>
+  <linearGradient id="D3_bg3" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7C6FF7"/><stop offset="0.45" stop-color="#5B4FE8"/><stop offset="1" stop-color="#3730A3"/></linearGradient>
+  <radialGradient id="D3_glow3" cx="0.32" cy="0.22" r="0.8"><stop offset="0" stop-color="#E0E7FF" stop-opacity="0.45"/><stop offset="1" stop-color="#4F46E5" stop-opacity="0"/></radialGradient>
+  <linearGradient id="D3_starFill" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="0.5" stop-color="#F8FAFF"/><stop offset="1" stop-color="#C7D2FE"/></linearGradient>
+</defs>
+<rect width="1024" height="1024" fill="url(#D3_bg3)"/>
+<rect width="1024" height="1024" fill="url(#D3_glow3)"/>
+<g filter="url(#D3_starDrop)">
+  <path d="M 482 242 C 489.0 487.3 528.7 527.0 774 534 C 528.7 541.0 489.0 580.7 482 826 C 475.0 580.7 435.3 541.0 190 534 C 435.3 527.0 475.0 487.3 482 242 Z" fill="url(#D3_starFill)"/>
+  <path d="M 786 174 C 788.1 236.3 799.7 247.9 862 250 C 799.7 252.1 788.1 263.7 786 326 C 783.9 263.7 772.3 252.1 710 250 C 772.3 247.9 783.9 236.3 786 174 Z" fill="#FFFFFF"/>
+</g>
+</svg></div><div class="dock-grey"></div><div class="dock-grey"></div><div class="dock-i" style="background:linear-gradient(135deg,#f59e0b,#ef4444);border-radius:11px"></div></div>
+      <div class="ctx-title">Android 圆形 / 圆角遮罩</div>
+      <div class="mask-row">
+        <div><div class="mask-c"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<defs>
+  <filter id="D3_starDrop" x="-30%" y="-30%" width="170%" height="180%"><feDropShadow dx="0" dy="26" stdDeviation="30" flood-color="#1E1B4B" flood-opacity="0.38"/></filter>
+  <linearGradient id="D3_bg3" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7C6FF7"/><stop offset="0.45" stop-color="#5B4FE8"/><stop offset="1" stop-color="#3730A3"/></linearGradient>
+  <radialGradient id="D3_glow3" cx="0.32" cy="0.22" r="0.8"><stop offset="0" stop-color="#E0E7FF" stop-opacity="0.45"/><stop offset="1" stop-color="#4F46E5" stop-opacity="0"/></radialGradient>
+  <linearGradient id="D3_starFill" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="0.5" stop-color="#F8FAFF"/><stop offset="1" stop-color="#C7D2FE"/></linearGradient>
+</defs>
+<rect width="1024" height="1024" fill="url(#D3_bg3)"/>
+<rect width="1024" height="1024" fill="url(#D3_glow3)"/>
+<g filter="url(#D3_starDrop)">
+  <path d="M 482 242 C 489.0 487.3 528.7 527.0 774 534 C 528.7 541.0 489.0 580.7 482 826 C 475.0 580.7 435.3 541.0 190 534 C 435.3 527.0 475.0 487.3 482 242 Z" fill="url(#D3_starFill)"/>
+  <path d="M 786 174 C 788.1 236.3 799.7 247.9 862 250 C 799.7 252.1 788.1 263.7 786 326 C 783.9 263.7 772.3 252.1 710 250 C 772.3 247.9 783.9 236.3 786 174 Z" fill="#FFFFFF"/>
+</g>
+</svg></div><div class="mask-cap">圆形裁剪</div></div>
+        <div><div class="mask-s"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<defs>
+  <filter id="D3_starDrop" x="-30%" y="-30%" width="170%" height="180%"><feDropShadow dx="0" dy="26" stdDeviation="30" flood-color="#1E1B4B" flood-opacity="0.38"/></filter>
+  <linearGradient id="D3_bg3" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7C6FF7"/><stop offset="0.45" stop-color="#5B4FE8"/><stop offset="1" stop-color="#3730A3"/></linearGradient>
+  <radialGradient id="D3_glow3" cx="0.32" cy="0.22" r="0.8"><stop offset="0" stop-color="#E0E7FF" stop-opacity="0.45"/><stop offset="1" stop-color="#4F46E5" stop-opacity="0"/></radialGradient>
+  <linearGradient id="D3_starFill" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="0.5" stop-color="#F8FAFF"/><stop offset="1" stop-color="#C7D2FE"/></linearGradient>
+</defs>
+<rect width="1024" height="1024" fill="url(#D3_bg3)"/>
+<rect width="1024" height="1024" fill="url(#D3_glow3)"/>
+<g filter="url(#D3_starDrop)">
+  <path d="M 482 242 C 489.0 487.3 528.7 527.0 774 534 C 528.7 541.0 489.0 580.7 482 826 C 475.0 580.7 435.3 541.0 190 534 C 435.3 527.0 475.0 487.3 482 242 Z" fill="url(#D3_starFill)"/>
+  <path d="M 786 174 C 788.1 236.3 799.7 247.9 862 250 C 799.7 252.1 788.1 263.7 786 326 C 783.9 263.7 772.3 252.1 710 250 C 772.3 247.9 783.9 236.3 786 174 Z" fill="#FFFFFF"/>
+</g>
+</svg></div><div class="mask-cap">圆角方形</div></div>
+      </div>
+      <div class="ctx-title">小尺寸清晰度（48 / 32 / 24 px）</div>
+      <div class="small-row">
+        <div class="sm-i" style="width:48px;height:48px;border-radius:11px"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<defs>
+  <filter id="D3_starDrop" x="-30%" y="-30%" width="170%" height="180%"><feDropShadow dx="0" dy="26" stdDeviation="30" flood-color="#1E1B4B" flood-opacity="0.38"/></filter>
+  <linearGradient id="D3_bg3" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7C6FF7"/><stop offset="0.45" stop-color="#5B4FE8"/><stop offset="1" stop-color="#3730A3"/></linearGradient>
+  <radialGradient id="D3_glow3" cx="0.32" cy="0.22" r="0.8"><stop offset="0" stop-color="#E0E7FF" stop-opacity="0.45"/><stop offset="1" stop-color="#4F46E5" stop-opacity="0"/></radialGradient>
+  <linearGradient id="D3_starFill" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="0.5" stop-color="#F8FAFF"/><stop offset="1" stop-color="#C7D2FE"/></linearGradient>
+</defs>
+<rect width="1024" height="1024" fill="url(#D3_bg3)"/>
+<rect width="1024" height="1024" fill="url(#D3_glow3)"/>
+<g filter="url(#D3_starDrop)">
+  <path d="M 482 242 C 489.0 487.3 528.7 527.0 774 534 C 528.7 541.0 489.0 580.7 482 826 C 475.0 580.7 435.3 541.0 190 534 C 435.3 527.0 475.0 487.3 482 242 Z" fill="url(#D3_starFill)"/>
+  <path d="M 786 174 C 788.1 236.3 799.7 247.9 862 250 C 799.7 252.1 788.1 263.7 786 326 C 783.9 263.7 772.3 252.1 710 250 C 772.3 247.9 783.9 236.3 786 174 Z" fill="#FFFFFF"/>
+</g>
+</svg></div>
+        <div class="sm-i" style="width:32px;height:32px;border-radius:7px"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<defs>
+  <filter id="D3_starDrop" x="-30%" y="-30%" width="170%" height="180%"><feDropShadow dx="0" dy="26" stdDeviation="30" flood-color="#1E1B4B" flood-opacity="0.38"/></filter>
+  <linearGradient id="D3_bg3" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7C6FF7"/><stop offset="0.45" stop-color="#5B4FE8"/><stop offset="1" stop-color="#3730A3"/></linearGradient>
+  <radialGradient id="D3_glow3" cx="0.32" cy="0.22" r="0.8"><stop offset="0" stop-color="#E0E7FF" stop-opacity="0.45"/><stop offset="1" stop-color="#4F46E5" stop-opacity="0"/></radialGradient>
+  <linearGradient id="D3_starFill" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="0.5" stop-color="#F8FAFF"/><stop offset="1" stop-color="#C7D2FE"/></linearGradient>
+</defs>
+<rect width="1024" height="1024" fill="url(#D3_bg3)"/>
+<rect width="1024" height="1024" fill="url(#D3_glow3)"/>
+<g filter="url(#D3_starDrop)">
+  <path d="M 482 242 C 489.0 487.3 528.7 527.0 774 534 C 528.7 541.0 489.0 580.7 482 826 C 475.0 580.7 435.3 541.0 190 534 C 435.3 527.0 475.0 487.3 482 242 Z" fill="url(#D3_starFill)"/>
+  <path d="M 786 174 C 788.1 236.3 799.7 247.9 862 250 C 799.7 252.1 788.1 263.7 786 326 C 783.9 263.7 772.3 252.1 710 250 C 772.3 247.9 783.9 236.3 786 174 Z" fill="#FFFFFF"/>
+</g>
+</svg></div>
+        <div class="sm-i" style="width:24px;height:24px;border-radius:5px"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<defs>
+  <filter id="D3_starDrop" x="-30%" y="-30%" width="170%" height="180%"><feDropShadow dx="0" dy="26" stdDeviation="30" flood-color="#1E1B4B" flood-opacity="0.38"/></filter>
+  <linearGradient id="D3_bg3" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7C6FF7"/><stop offset="0.45" stop-color="#5B4FE8"/><stop offset="1" stop-color="#3730A3"/></linearGradient>
+  <radialGradient id="D3_glow3" cx="0.32" cy="0.22" r="0.8"><stop offset="0" stop-color="#E0E7FF" stop-opacity="0.45"/><stop offset="1" stop-color="#4F46E5" stop-opacity="0"/></radialGradient>
+  <linearGradient id="D3_starFill" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="0.5" stop-color="#F8FAFF"/><stop offset="1" stop-color="#C7D2FE"/></linearGradient>
+</defs>
+<rect width="1024" height="1024" fill="url(#D3_bg3)"/>
+<rect width="1024" height="1024" fill="url(#D3_glow3)"/>
+<g filter="url(#D3_starDrop)">
+  <path d="M 482 242 C 489.0 487.3 528.7 527.0 774 534 C 528.7 541.0 489.0 580.7 482 826 C 475.0 580.7 435.3 541.0 190 534 C 435.3 527.0 475.0 487.3 482 242 Z" fill="url(#D3_starFill)"/>
+  <path d="M 786 174 C 788.1 236.3 799.7 247.9 862 250 C 799.7 252.1 788.1 263.7 786 326 C 783.9 263.7 772.3 252.1 710 250 C 772.3 247.9 783.9 236.3 786 174 Z" fill="#FFFFFF"/>
+</g>
+</svg></div>
+      </div>
+    </div><div class="cand">
+      <div class="top-vis"><div class="big-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<defs>
+  <filter id="D4_linkDrop" x="-30%" y="-30%" width="170%" height="170%"><feDropShadow dx="0" dy="22" stdDeviation="26" flood-color="#050614" flood-opacity="0.5"/></filter>
+  <linearGradient id="D4_bg4" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#232840"/><stop offset="1" stop-color="#0F1120"/></linearGradient>
+  <radialGradient id="D4_glow4" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#38BDF8" stop-opacity="0.2"/><stop offset="1" stop-color="#6366F1" stop-opacity="0"/></radialGradient>
+  <linearGradient id="D4_loopCyan" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#A5F3FC"/><stop offset="0.4" stop-color="#38BDF8"/><stop offset="1" stop-color="#2563EB"/></linearGradient>
+  <linearGradient id="D4_loopViolet" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#DDD6FE"/><stop offset="0.4" stop-color="#8B5CF6"/><stop offset="1" stop-color="#4F46E5"/></linearGradient>
+  <clipPath id="D4_underCross">
+    <rect x="560" y="505" width="150" height="150" transform="rotate(-40 635 580)"/>
+  </clipPath>
+</defs>
+<rect width="1024" height="1024" fill="url(#D4_bg4)"/>
+<circle cx="512" cy="512" r="430" fill="url(#D4_glow4)"/>
+<g filter="url(#D4_linkDrop)">
+  <g transform="rotate(-40 424 586)"><rect x="198" y="416" width="452" height="340" rx="170" fill="none" stroke="url(#D4_loopViolet)" stroke-width="72"/></g>
+  <g transform="rotate(-40 600 438)"><rect x="374" y="268" width="452" height="340" rx="170" fill="none" stroke="url(#D4_loopCyan)" stroke-width="72"/></g>
+  <g clip-path="url(#D4_underCross)">
+    <g transform="rotate(-40 424 586)"><rect x="198" y="416" width="452" height="340" rx="170" fill="none" stroke="url(#D4_loopViolet)" stroke-width="72"/></g>
+  </g>
+</g>
+</svg></div></div>
+      <h3>D4 · 交织纽带</h3><div class="sub-name">无缝交接 · 双端互通</div><div class="desc">青蓝与紫罗兰双环一上一下真实互扣，直接呼应 AgentHub 核心的「@ 智能体交接与回执路由」。辨识度高。</div>
+      <div class="ctx-title">Mac Dock 实际观感</div>
+      <div class="dock"><div class="dock-i"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<defs>
+  <filter id="D4_linkDrop" x="-30%" y="-30%" width="170%" height="170%"><feDropShadow dx="0" dy="22" stdDeviation="26" flood-color="#050614" flood-opacity="0.5"/></filter>
+  <linearGradient id="D4_bg4" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#232840"/><stop offset="1" stop-color="#0F1120"/></linearGradient>
+  <radialGradient id="D4_glow4" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#38BDF8" stop-opacity="0.2"/><stop offset="1" stop-color="#6366F1" stop-opacity="0"/></radialGradient>
+  <linearGradient id="D4_loopCyan" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#A5F3FC"/><stop offset="0.4" stop-color="#38BDF8"/><stop offset="1" stop-color="#2563EB"/></linearGradient>
+  <linearGradient id="D4_loopViolet" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#DDD6FE"/><stop offset="0.4" stop-color="#8B5CF6"/><stop offset="1" stop-color="#4F46E5"/></linearGradient>
+  <clipPath id="D4_underCross">
+    <rect x="560" y="505" width="150" height="150" transform="rotate(-40 635 580)"/>
+  </clipPath>
+</defs>
+<rect width="1024" height="1024" fill="url(#D4_bg4)"/>
+<circle cx="512" cy="512" r="430" fill="url(#D4_glow4)"/>
+<g filter="url(#D4_linkDrop)">
+  <g transform="rotate(-40 424 586)"><rect x="198" y="416" width="452" height="340" rx="170" fill="none" stroke="url(#D4_loopViolet)" stroke-width="72"/></g>
+  <g transform="rotate(-40 600 438)"><rect x="374" y="268" width="452" height="340" rx="170" fill="none" stroke="url(#D4_loopCyan)" stroke-width="72"/></g>
+  <g clip-path="url(#D4_underCross)">
+    <g transform="rotate(-40 424 586)"><rect x="198" y="416" width="452" height="340" rx="170" fill="none" stroke="url(#D4_loopViolet)" stroke-width="72"/></g>
+  </g>
+</g>
+</svg></div><div class="dock-grey"></div><div class="dock-grey"></div><div class="dock-i" style="background:linear-gradient(135deg,#f59e0b,#ef4444);border-radius:11px"></div></div>
+      <div class="ctx-title">Android 圆形 / 圆角遮罩</div>
+      <div class="mask-row">
+        <div><div class="mask-c"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<defs>
+  <filter id="D4_linkDrop" x="-30%" y="-30%" width="170%" height="170%"><feDropShadow dx="0" dy="22" stdDeviation="26" flood-color="#050614" flood-opacity="0.5"/></filter>
+  <linearGradient id="D4_bg4" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#232840"/><stop offset="1" stop-color="#0F1120"/></linearGradient>
+  <radialGradient id="D4_glow4" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#38BDF8" stop-opacity="0.2"/><stop offset="1" stop-color="#6366F1" stop-opacity="0"/></radialGradient>
+  <linearGradient id="D4_loopCyan" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#A5F3FC"/><stop offset="0.4" stop-color="#38BDF8"/><stop offset="1" stop-color="#2563EB"/></linearGradient>
+  <linearGradient id="D4_loopViolet" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#DDD6FE"/><stop offset="0.4" stop-color="#8B5CF6"/><stop offset="1" stop-color="#4F46E5"/></linearGradient>
+  <clipPath id="D4_underCross">
+    <rect x="560" y="505" width="150" height="150" transform="rotate(-40 635 580)"/>
+  </clipPath>
+</defs>
+<rect width="1024" height="1024" fill="url(#D4_bg4)"/>
+<circle cx="512" cy="512" r="430" fill="url(#D4_glow4)"/>
+<g filter="url(#D4_linkDrop)">
+  <g transform="rotate(-40 424 586)"><rect x="198" y="416" width="452" height="340" rx="170" fill="none" stroke="url(#D4_loopViolet)" stroke-width="72"/></g>
+  <g transform="rotate(-40 600 438)"><rect x="374" y="268" width="452" height="340" rx="170" fill="none" stroke="url(#D4_loopCyan)" stroke-width="72"/></g>
+  <g clip-path="url(#D4_underCross)">
+    <g transform="rotate(-40 424 586)"><rect x="198" y="416" width="452" height="340" rx="170" fill="none" stroke="url(#D4_loopViolet)" stroke-width="72"/></g>
+  </g>
+</g>
+</svg></div><div class="mask-cap">圆形裁剪</div></div>
+        <div><div class="mask-s"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<defs>
+  <filter id="D4_linkDrop" x="-30%" y="-30%" width="170%" height="170%"><feDropShadow dx="0" dy="22" stdDeviation="26" flood-color="#050614" flood-opacity="0.5"/></filter>
+  <linearGradient id="D4_bg4" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#232840"/><stop offset="1" stop-color="#0F1120"/></linearGradient>
+  <radialGradient id="D4_glow4" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#38BDF8" stop-opacity="0.2"/><stop offset="1" stop-color="#6366F1" stop-opacity="0"/></radialGradient>
+  <linearGradient id="D4_loopCyan" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#A5F3FC"/><stop offset="0.4" stop-color="#38BDF8"/><stop offset="1" stop-color="#2563EB"/></linearGradient>
+  <linearGradient id="D4_loopViolet" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#DDD6FE"/><stop offset="0.4" stop-color="#8B5CF6"/><stop offset="1" stop-color="#4F46E5"/></linearGradient>
+  <clipPath id="D4_underCross">
+    <rect x="560" y="505" width="150" height="150" transform="rotate(-40 635 580)"/>
+  </clipPath>
+</defs>
+<rect width="1024" height="1024" fill="url(#D4_bg4)"/>
+<circle cx="512" cy="512" r="430" fill="url(#D4_glow4)"/>
+<g filter="url(#D4_linkDrop)">
+  <g transform="rotate(-40 424 586)"><rect x="198" y="416" width="452" height="340" rx="170" fill="none" stroke="url(#D4_loopViolet)" stroke-width="72"/></g>
+  <g transform="rotate(-40 600 438)"><rect x="374" y="268" width="452" height="340" rx="170" fill="none" stroke="url(#D4_loopCyan)" stroke-width="72"/></g>
+  <g clip-path="url(#D4_underCross)">
+    <g transform="rotate(-40 424 586)"><rect x="198" y="416" width="452" height="340" rx="170" fill="none" stroke="url(#D4_loopViolet)" stroke-width="72"/></g>
+  </g>
+</g>
+</svg></div><div class="mask-cap">圆角方形</div></div>
+      </div>
+      <div class="ctx-title">小尺寸清晰度（48 / 32 / 24 px）</div>
+      <div class="small-row">
+        <div class="sm-i" style="width:48px;height:48px;border-radius:11px"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<defs>
+  <filter id="D4_linkDrop" x="-30%" y="-30%" width="170%" height="170%"><feDropShadow dx="0" dy="22" stdDeviation="26" flood-color="#050614" flood-opacity="0.5"/></filter>
+  <linearGradient id="D4_bg4" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#232840"/><stop offset="1" stop-color="#0F1120"/></linearGradient>
+  <radialGradient id="D4_glow4" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#38BDF8" stop-opacity="0.2"/><stop offset="1" stop-color="#6366F1" stop-opacity="0"/></radialGradient>
+  <linearGradient id="D4_loopCyan" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#A5F3FC"/><stop offset="0.4" stop-color="#38BDF8"/><stop offset="1" stop-color="#2563EB"/></linearGradient>
+  <linearGradient id="D4_loopViolet" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#DDD6FE"/><stop offset="0.4" stop-color="#8B5CF6"/><stop offset="1" stop-color="#4F46E5"/></linearGradient>
+  <clipPath id="D4_underCross">
+    <rect x="560" y="505" width="150" height="150" transform="rotate(-40 635 580)"/>
+  </clipPath>
+</defs>
+<rect width="1024" height="1024" fill="url(#D4_bg4)"/>
+<circle cx="512" cy="512" r="430" fill="url(#D4_glow4)"/>
+<g filter="url(#D4_linkDrop)">
+  <g transform="rotate(-40 424 586)"><rect x="198" y="416" width="452" height="340" rx="170" fill="none" stroke="url(#D4_loopViolet)" stroke-width="72"/></g>
+  <g transform="rotate(-40 600 438)"><rect x="374" y="268" width="452" height="340" rx="170" fill="none" stroke="url(#D4_loopCyan)" stroke-width="72"/></g>
+  <g clip-path="url(#D4_underCross)">
+    <g transform="rotate(-40 424 586)"><rect x="198" y="416" width="452" height="340" rx="170" fill="none" stroke="url(#D4_loopViolet)" stroke-width="72"/></g>
+  </g>
+</g>
+</svg></div>
+        <div class="sm-i" style="width:32px;height:32px;border-radius:7px"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<defs>
+  <filter id="D4_linkDrop" x="-30%" y="-30%" width="170%" height="170%"><feDropShadow dx="0" dy="22" stdDeviation="26" flood-color="#050614" flood-opacity="0.5"/></filter>
+  <linearGradient id="D4_bg4" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#232840"/><stop offset="1" stop-color="#0F1120"/></linearGradient>
+  <radialGradient id="D4_glow4" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#38BDF8" stop-opacity="0.2"/><stop offset="1" stop-color="#6366F1" stop-opacity="0"/></radialGradient>
+  <linearGradient id="D4_loopCyan" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#A5F3FC"/><stop offset="0.4" stop-color="#38BDF8"/><stop offset="1" stop-color="#2563EB"/></linearGradient>
+  <linearGradient id="D4_loopViolet" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#DDD6FE"/><stop offset="0.4" stop-color="#8B5CF6"/><stop offset="1" stop-color="#4F46E5"/></linearGradient>
+  <clipPath id="D4_underCross">
+    <rect x="560" y="505" width="150" height="150" transform="rotate(-40 635 580)"/>
+  </clipPath>
+</defs>
+<rect width="1024" height="1024" fill="url(#D4_bg4)"/>
+<circle cx="512" cy="512" r="430" fill="url(#D4_glow4)"/>
+<g filter="url(#D4_linkDrop)">
+  <g transform="rotate(-40 424 586)"><rect x="198" y="416" width="452" height="340" rx="170" fill="none" stroke="url(#D4_loopViolet)" stroke-width="72"/></g>
+  <g transform="rotate(-40 600 438)"><rect x="374" y="268" width="452" height="340" rx="170" fill="none" stroke="url(#D4_loopCyan)" stroke-width="72"/></g>
+  <g clip-path="url(#D4_underCross)">
+    <g transform="rotate(-40 424 586)"><rect x="198" y="416" width="452" height="340" rx="170" fill="none" stroke="url(#D4_loopViolet)" stroke-width="72"/></g>
+  </g>
+</g>
+</svg></div>
+        <div class="sm-i" style="width:24px;height:24px;border-radius:5px"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<defs>
+  <filter id="D4_linkDrop" x="-30%" y="-30%" width="170%" height="170%"><feDropShadow dx="0" dy="22" stdDeviation="26" flood-color="#050614" flood-opacity="0.5"/></filter>
+  <linearGradient id="D4_bg4" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#232840"/><stop offset="1" stop-color="#0F1120"/></linearGradient>
+  <radialGradient id="D4_glow4" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#38BDF8" stop-opacity="0.2"/><stop offset="1" stop-color="#6366F1" stop-opacity="0"/></radialGradient>
+  <linearGradient id="D4_loopCyan" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#A5F3FC"/><stop offset="0.4" stop-color="#38BDF8"/><stop offset="1" stop-color="#2563EB"/></linearGradient>
+  <linearGradient id="D4_loopViolet" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#DDD6FE"/><stop offset="0.4" stop-color="#8B5CF6"/><stop offset="1" stop-color="#4F46E5"/></linearGradient>
+  <clipPath id="D4_underCross">
+    <rect x="560" y="505" width="150" height="150" transform="rotate(-40 635 580)"/>
+  </clipPath>
+</defs>
+<rect width="1024" height="1024" fill="url(#D4_bg4)"/>
+<circle cx="512" cy="512" r="430" fill="url(#D4_glow4)"/>
+<g filter="url(#D4_linkDrop)">
+  <g transform="rotate(-40 424 586)"><rect x="198" y="416" width="452" height="340" rx="170" fill="none" stroke="url(#D4_loopViolet)" stroke-width="72"/></g>
+  <g transform="rotate(-40 600 438)"><rect x="374" y="268" width="452" height="340" rx="170" fill="none" stroke="url(#D4_loopCyan)" stroke-width="72"/></g>
+  <g clip-path="url(#D4_underCross)">
+    <g transform="rotate(-40 424 586)"><rect x="198" y="416" width="452" height="340" rx="170" fill="none" stroke="url(#D4_loopViolet)" stroke-width="72"/></g>
+  </g>
+</g>
+</svg></div>
+      </div>
+    </div></div>
+<div class="foot">Android Adaptive Icon 说明：背景层取图标主底色/渐变，前景层取中心主符号并按 66dp 安全区缩放，系统套圆或方蒙版时图形依然完整居中。</div>
+</body></html>

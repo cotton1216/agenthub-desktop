@@ -19,6 +19,7 @@
   <link rel="stylesheet" href="styles/pages/notices.css">
   <link rel="stylesheet" href="styles/pages/agent-sessions.css">
   <link rel="stylesheet" href="styles/orca-skin.css">
+  <link rel="stylesheet" href="styles/linear-paper-skin.css">
   <link rel="stylesheet" href="styles/components-mobile-access.css">
   <link rel="stylesheet" href="components/markdown-editor.css">
   <script src="renderer.js" defer></script>
@@ -27,7 +28,7 @@
 </head>
 <body>
   <header class="app-header" id="appHeader">
-    <div class="app-brand"><strong>AgentHub</strong> <span class="app-subtitle">本机协作控制台</span><span class="app-header-collapsed-hint">顶栏已收起</span></div>
+    <div class="app-brand"><span class="app-logo-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"><path d="M12 3.5 20.5 8 12 12.5 3.5 8 12 3.5z"/><path d="m4.5 12 7.5 4.2 7.5-4.2" opacity=".85"/></svg></span><strong>AgentHub</strong> <span class="app-subtitle">本机协作控制台</span><span class="app-header-collapsed-hint">顶栏已收起</span></div>
     <nav class="app-nav" aria-label="模块"><button id="openMw" type="button" aria-pressed="true">项目集空间</button><button id="openDrill" type="button" aria-pressed="false">接入演练</button></nav>
     <div class="app-preferences">
       <div class="app-theme-switch" id="mwThemeSwitch" role="group" aria-label="界面主题">
@@ -37,7 +38,7 @@
       </div>
       <div class="app-space-switch" id="mwSpaceSwitch"><label for="mwSpaces" hidden>项目集</label><select id="mwSpaces" aria-label="切换项目集" hidden></select><button id="mwNew" type="button">＋ 新建项目集</button></div>
     </div>
-    <button id="mwHeaderToggle" class="app-header-toggle" type="button" aria-expanded="true" aria-controls="appHeader" aria-label="收起顶栏" title="收起顶栏"><span class="app-header-toggle-icon" aria-hidden="true">▴</span></button>
+    <button id="mwHeaderToggle" class="app-header-toggle" type="button" aria-expanded="true" aria-controls="appHeader" aria-label="收起顶栏" title="收起顶栏"><span class="app-header-toggle-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 14 6-6 6 6"/></svg></span></button>
   </header>
   <div class="layout" id="drillLayout" hidden>
     <aside><div class="bar"><h2>接入演练</h2><button id="new" type="button">＋ 新建</button></div><nav id="tasks" aria-label="演练任务"></nav></aside>

@@ -36,7 +36,8 @@ function pinTooltip(session) {
 }
 
 function pinButton(session, onTogglePin, extraClass = '') {
-  const pin = make('span', session.pinned ? '📌 置顶' : '📌', ('mw-agent-session-pin ' + extraClass).trim());
+  const pin = make('span', '', ('mw-agent-session-pin ' + extraClass).trim());
+  pin.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"/><path d="M9 3.5h6l-1.2 6.5 3.7 2.5H6.5l3.7-2.5L9 3.5z"/></svg>';
   if (session.pinned) pin.classList.add('is-pinned');
   pin.setAttribute('role', 'button');
   pin.setAttribute('tabindex', '0');
@@ -685,7 +686,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     titleRow.append(make('h3', session.title));
     const actions = make('div', '', 'mw-agent-session-detail-actions');
     const detailPin = pinButton(session, togglePin, 'mw-agent-detail-pin');
-    if (!session.pinned) detailPin.textContent = '📌 置顶';
+    detailPin.append(document.createTextNode(session.pinned ? '已置顶' : '置顶'));
     actions.append(detailPin);
     if (session.agent_type === 'doubao') {
       const refreshBtn = btn(refreshingHistory === session.id ? '刷新中…' : '刷新历史', () => refreshHistory(session.id));

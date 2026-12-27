@@ -577,8 +577,8 @@ async function runAgentSessionsPage(ctx) {
   await wait(() => run("document.querySelectorAll('.mw-agent-session-row').length === 1"));
   await run("document.querySelector('.mw-agent-session-row[data-agent-type=\"codex\"]').click()");
   await wait(() => run("document.querySelector('.mw-agent-session-detail-head .mw-agent-type-pill')?.textContent === 'Codex'"));
-  assert.ok(await run("document.querySelectorAll('.mw-agent-type-tab .mw-agent-logo svg').length >= 4"), '类型标签显示内置智能体 Logo');
-  assert.ok(await run("document.querySelector('.mw-agent-type-pill .mw-agent-logo svg') !== null"), '会话胶囊显示 Logo');
+  assert.ok(await run("document.querySelectorAll('.mw-agent-type-tab .mw-agent-logo > svg, .mw-agent-type-tab .mw-agent-logo > img.mw-agent-logo-img').length >= 4"), '类型标签显示内置智能体 Logo');
+  assert.ok(await run("document.querySelector('.mw-agent-type-pill .mw-agent-logo > svg, .mw-agent-type-pill .mw-agent-logo > img.mw-agent-logo-img') !== null"), '会话胶囊显示 Logo');
 
   // 本机 A2A 服务已在 Electron 主进程启动，添加自身为外部 A2A 智能体验证 Agent Card 拉取与列表缓存
   const selfA2a = await run("window.agentHub.mwA2aStatus().then(r=>r.data)");

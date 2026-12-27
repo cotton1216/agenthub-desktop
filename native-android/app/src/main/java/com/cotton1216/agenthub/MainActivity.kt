@@ -108,14 +108,10 @@ class MainActivity : AppCompatActivity(), HubClient.Listener {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(24), dp(48), dp(24), dp(32))
         }
-        box.addView(TextView(this).apply {
-            text = "AH"
-            textSize = 28f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            background = roundBg(colorRes(R.color.ah_accent), dp(16).toFloat())
-        }, LinearLayout.LayoutParams(dp(68), dp(68)))
+        box.addView(android.widget.ImageView(this).apply {
+            setImageResource(R.mipmap.ic_launcher)
+            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+        }, LinearLayout.LayoutParams(dp(72), dp(72)))
 
         box.addView(TextView(this).apply {
             text = "连接你的 AgentHub"
@@ -158,7 +154,7 @@ class MainActivity : AppCompatActivity(), HubClient.Listener {
         }
 
         val scanBtn = TextView(this).apply {
-            text = "📷  扫码配对"
+            text = "扫码配对"
             textSize = 15f
             gravity = Gravity.CENTER
             setTypeface(typeface, android.graphics.Typeface.BOLD)
@@ -234,28 +230,40 @@ class MainActivity : AppCompatActivity(), HubClient.Listener {
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14), dp(10), dp(10), dp(8))
+            setPadding(dp(14), dp(10), dp(12), dp(10))
             setBackgroundColor(colorRes(R.color.ah_surface))
         }
-        statusPill = TextView(this).apply {
-            text = "● 连接中…"
-            textSize = 12.5f
+        bar.addView(android.widget.ImageView(this).apply {
+            setImageResource(R.mipmap.ic_launcher)
+            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+        }, LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(10) })
+        val headTextCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        headTextCol.addView(TextView(this).apply {
+            text = "AgentHub"
+            textSize = 15f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setTextColor(colorRes(R.color.ah_text))
+        })
+        statusPill = TextView(this).apply {
+            text = "连接中…"
+            textSize = 11.5f
+            setTypeface(typeface, android.graphics.Typeface.NORMAL)
             setTextColor(colorRes(R.color.ah_muted))
-        }
-        bar.addView(statusPill, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }.also { headTextCol.addView(it) }
+        bar.addView(headTextCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
         val syncBtn = TextView(this).apply {
             text = "立即同步"
-            textSize = 12.5f
+            textSize = 12f
             gravity = Gravity.CENTER
             setTextColor(colorRes(R.color.ah_accent))
-            background = roundBg(ctxTint(), dp(8).toFloat())
-            setPadding(dp(10), dp(6), dp(10), dp(6))
+            background = roundBg(colorRes(R.color.ah_surface), dp(8).toFloat(), colorRes(R.color.ah_line), dp(1))
+            setPadding(dp(11), dp(6), dp(11), dp(6))
             setOnClickListener { triggerSync(this) }
         }
         bar.addView(syncBtn)
         mainCol.addView(bar)
+        mainCol.addView(android.view.View(this).apply { setBackgroundColor(colorRes(R.color.ah_line)) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxOf(1, (resources.displayMetrics.density * 0.5f).toInt())))
 
         containerId = View.generateViewId()
         val container = FrameLayout(this)
@@ -263,6 +271,14 @@ class MainActivity : AppCompatActivity(), HubClient.Listener {
         mainCol.addView(container, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         val nav = BottomNavigationView(this).apply {
+            val tintStates = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+            val tintColors = intArrayOf(colorRes(R.color.ah_accent), colorRes(R.color.ah_muted))
+            itemActiveIndicatorColor = android.content.res.ColorStateList.valueOf(android.graphics.Color.TRANSPARENT)
+            itemIconTintList = android.content.res.ColorStateList(tintStates, tintColors)
+            itemTextColor = android.content.res.ColorStateList(tintStates, tintColors)
+            itemRippleColor = android.content.res.ColorStateList.valueOf(withAlpha(colorRes(R.color.ah_accent), 30))
+            setBackgroundColor(colorRes(R.color.ah_surface))
+            labelVisibilityMode = com.google.android.material.navigation.NavigationBarView.LABEL_VISIBILITY_LABELED
             menu.add(0, 1001, 0, "会话").setIcon(R.drawable.ic_tab_chat)
             menu.add(0, 1002, 1, "通知").setIcon(R.drawable.ic_tab_bell)
             menu.add(0, 1003, 2, "我的").setIcon(R.drawable.ic_tab_me)
@@ -276,6 +292,7 @@ class MainActivity : AppCompatActivity(), HubClient.Listener {
             }
         }
         bottomNav = nav
+        mainCol.addView(android.view.View(this).apply { setBackgroundColor(colorRes(R.color.ah_line)) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxOf(1, (resources.displayMetrics.density * 0.5f).toInt())))
         mainCol.addView(nav)
 
         root.addView(mainCol, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -302,15 +319,15 @@ class MainActivity : AppCompatActivity(), HubClient.Listener {
         val pill = statusPill ?: return
         when (s) {
             ConnState.ONLINE -> {
-                pill.text = "● 桌面在线 · ${hub.deviceName}"
+                pill.text = "在线 · ${hub.deviceName}"
                 pill.setTextColor(colorRes(R.color.ah_green))
             }
             ConnState.HOST_OFFLINE -> {
-                pill.text = "● 桌面端离线"
+                pill.text = "桌面端离线"
                 pill.setTextColor(Color.parseColor("#D97706"))
             }
             ConnState.NEED_PAIR, ConnState.DISCONNECTED -> {
-                pill.text = "● 未连接"
+                pill.text = "未连接"
                 pill.setTextColor(colorRes(R.color.ah_muted))
             }
             else -> {

@@ -1,6 +1,7 @@
 import { renderMessageHtml, isAutomationMessage } from '../components/automation-format.mjs';
 import { extractImagePaths } from '../mw/components/session-image-paths.mjs';
 import { MobileTransport, httpToWsBase, defaultRelayWsFromLocation, isNativeShell } from './transport.mjs';
+import { agentLogoDataUrl, BRAND_LOGO } from './brand-assets.mjs';
 
 const STORAGE_KEY = 'ah.mobile.session.v1';
 const TYPE_LABELS = { codex: 'Codex', doubao: '豆包', workbuddy: 'WorkBuddy' };
@@ -429,11 +430,20 @@ function drawBanner() {
   }
 }
 
+const svgWrap = inner => `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
+const TAB_ICONS = {
+  sessions: svgWrap('<path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5c-1.4 0-2.8-.3-4-.9L3 20.5l1.4-5.5A8.5 8.5 0 1 1 21 11.5z"/>'),
+  notices: svgWrap('<path d="M18 8a6 6 0 0 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/>'),
+  me: svgWrap('<circle cx="12" cy="8" r="4"/><path d="M5 21a7 7 0 0 1 14 0"/>'),
+};
+const PIN_ICON_SVG = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"/><path d="M9 3.5h6l-1.2 6.5 3.7 2.5H6.5l3.7-2.5L9 3.5z"/></svg>';
+
 function topbar({ title, back = false, actions = [] }) {
   const dotClass = state.conn === 'online' ? 'is-online' : (state.conn === 'connecting' || state.conn === 'reconnecting' ? 'is-busy' : 'is-offline');
   return el('header', { class: 'm-topbar' }, [
     back ? el('button', { class: 'm-back-btn', type: 'button', 'aria-label': '返回会话列表', text: '‹', onClick: backToList }) : null,
     el('div', { class: 'm-topbar-title-wrap' }, [
+      !back ? el('img', { class: 'm-brand-logo', src: BRAND_LOGO, alt: '' }) : null,
       el('span', { class: 'm-status-dot ' + dotClass, title: state.conn === 'online' ? '已连接' : '未连接' }),
       el('h1', { class: 'm-topbar-title', text: title }),
     ]),
@@ -456,12 +466,12 @@ function tabbar() {
       if (key === 'notices' && !state.notices?.rows) refreshNoticesQuiet(); else draw();
       if (key === 'notices') refreshNoticesQuiet();
     },
-  }, [el('span', { class: 'm-tab-icon', text: icon }), el('span', { text: label }), b]);
+  }, [el('span', { class: 'm-tab-icon', html: TAB_ICONS[icon] || '' }), el('span', { text: label }), b]);
 
   return el('nav', { class: 'm-tabbar', 'aria-label': '移动端主导航' }, [
-    item('sessions', '💬', '会话', badge(unread)),
-    item('notices', '🔔', '通知', badge(noticeUnread)),
-    item('me', '⚙️', '我的', null),
+    item('sessions', 'sessions', '会话', badge(unread)),
+    item('notices', 'notices', '通知', badge(noticeUnread)),
+    item('me', 'me', '我的', null),
   ]);
 }
 
@@ -524,8 +534,14 @@ function drawSessions() {
     ]),
   ]);
 
+  const selectTypeTab = async nextType => {
+    if (state.agentType === nextType) return;
+    state.agentType = nextType;
+    try { await refreshList(); draw(); } catch (err) { toast(err.message); }
+  };
+
   const page = el('div', { class: 'm-page' }, [
-    topbar({ title: 'Agent 会话', actions: syncActions }),
+    topbar({ title: '会话', actions: syncActions }),
     el('div', { id: 'mBanner', class: 'm-banner', hidden: state.conn === 'online' }, [
       el('span', { class: 'm-banner-text' }), el('button', { type: 'button', text: '重连', onClick: reconnectNow }),
     ]),
@@ -536,10 +552,7 @@ function drawSessions() {
         'aria-selected': String(state.agentType === t),
         class: 'm-type-tab' + (state.agentType === t ? ' is-active' : ''),
         text: t === 'all' ? '全部' : typeLabel(t),
-        onClick: async () => {
-          state.agentType = t;
-          try { await refreshList(); draw(); } catch (err) { toast(err.message); }
-        },
+        onClick: () => selectTypeTab(t),
       }))),
       el('div', { class: 'm-filter-row' }, [searchInput,
         el('label', { class: 'm-check-label' }, [
@@ -558,7 +571,22 @@ function drawSessions() {
         } }) : null,
       ]),
     ]),
-    el('main', { class: 'm-scroll-body' }, [listWrap]),
+    (() => {
+      let sx = 0, sy = 0;
+      return el('main', {
+        class: 'm-scroll-body m-sessions-scroll',
+        ontouchstart: e => { const t = e.touches[0]; if (t) { sx = t.clientX; sy = t.clientY; } },
+        ontouchend: e => {
+          const t = e.changedTouches[0];
+          if (!t) return;
+          const dx = t.clientX - sx, dy = t.clientY - sy;
+          if (Math.abs(dx) < 64 || Math.abs(dx) < Math.abs(dy) * 1.6) return;
+          const cur = Math.max(0, types.indexOf(state.agentType));
+          const next = Math.max(0, Math.min(types.length - 1, cur + (dx < 0 ? 1 : -1)));
+          if (next !== cur) selectTypeTab(types[next]);
+        },
+      }, [listWrap]);
+    })(),
     tabbar(),
   ]);
   app.replaceChildren(page);
@@ -576,19 +604,24 @@ function drawSessionsKeepFocus(inputEl, cursorPos) {
 
 function sessionRow(sess) {
   const lastBody = sess.snippet || shortCwd(sess.cwd);
+  const logoUrl = agentLogoDataUrl(sess.agent_type);
   return el('button', {
     type: 'button',
     class: 'm-session-row' + (state.detailId === sess.id ? ' is-current' : ''),
     onClick: () => openDetail(sess.id),
   }, [
-    el('div', { class: 'm-session-row-top' }, [
-      el('span', { class: 'm-row-pill', html: pillHtml(sess.agent_type) }),
-      el('span', { class: 'm-session-title', text: sess.title || '未命名会话' }),
-      sess.pinned ? el('span', { class: 'm-pin-mark', text: '📌', title: '已置顶' }) : null,
-      sess.unread > 0 ? el('span', { class: 'm-unread-badge', text: sess.unread > 99 ? '99+' : String(sess.unread) }) : null,
+    el('span', { class: 'm-row-avatar', 'aria-hidden': 'true' }, [
+      logoUrl ? el('img', { class: 'm-row-logo', src: logoUrl, alt: '' }) : el('span', { class: 'm-row-logo-letter', text: typeLabel(sess.agent_type).slice(0, 1) }),
     ]),
-    el('div', { class: 'm-session-row-sub', text: lastBody }),
-    el('div', { class: 'm-session-row-meta', text: `${sess.message_count || 0} 条 · ${fmtTime(sess.updated_at)}` }),
+    el('div', { class: 'm-row-body' }, [
+      el('div', { class: 'm-session-row-top' }, [
+        el('span', { class: 'm-session-title', text: sess.title || '未命名会话' }),
+        sess.pinned ? el('span', { class: 'm-pin-mark', html: PIN_ICON_SVG, title: '已置顶' }) : null,
+        sess.unread > 0 ? el('span', { class: 'm-unread-badge', text: sess.unread > 99 ? '99+' : String(sess.unread) }) : null,
+      ]),
+      el('div', { class: 'm-session-row-sub', text: lastBody }),
+      el('div', { class: 'm-session-row-meta', text: `${sess.message_count || 0} 条 · ${fmtTime(sess.updated_at)}` }),
+    ]),
   ]);
 }
 

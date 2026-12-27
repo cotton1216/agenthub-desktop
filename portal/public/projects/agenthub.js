@@ -51,21 +51,21 @@ window.PORTAL_PROJECTS.agenthub = {
     {
       id: 'desktop', label: '桌面端（浅色 / 深色）',
       items: [
-        { title: '深色主题', sub: '炭灰细分割线 + 官方真实 Logo 胶囊 + 未读角标', src: 'assets/desktop-dark.png' },
-        { title: '浅色主题', sub: '清爽中性锌灰配色，支持跟随系统自动切换', src: 'assets/desktop-light.png' },
+        { title: '深色主题', sub: 'Linear 石墨深色 + 下划线类型 Tab + 中性类型胶囊', src: 'assets/desktop-dark.png' },
+        { title: '浅色主题', sub: '纸感浅灰画布 + 品牌靛蓝强调 + 官方 Logo 会话列表', src: 'assets/desktop-light.png' },
       ],
     },
     {
       id: 'mobile', label: '原生 Android 移动端',
       items: [
-        { title: '会话列表（v1.3.2 实拍）', sub: '官方真实 Logo 圆形头像、未读角标、类型筛选与搜索', src: 'assets/mobile-sessions.png' },
-        { title: '聊天详情（v1.3.2 实拍）', sub: '右侧「我 + 时间」自适应气泡 + 代码块复制 + 底部语音输入栏', src: 'assets/mobile-detail.png' },
+        { title: '会话列表（v1.3.4 新 UI）', sub: '官方 Logo 头像、线性置顶标、下划线 Tab 与左右滑动切换', src: 'assets/mobile-sessions.png' },
+        { title: '聊天详情（v1.3.4 新 UI）', sub: '无框助手正文 + 柔和靛蓝用户气泡 + 底部语音/键盘输入栏', src: 'assets/mobile-detail.png' },
       ],
     },
   ],
   downloads: [
     {
-      platform: 'Android（原生 Kotlin）', featured: true, badge: '推荐 · v1.3.2',
+      platform: 'Android（原生 Kotlin）', featured: true, badge: '推荐 · v1.3.4',
       desc: 'Android 8.0 及以上可用。支持 App 内检查更新、覆盖安装保留配对信息。',
       link: 'https://ah-relay.kfxh.work/dl/AgentHub-Native-1.3.2.apk',
       linkLabel: '下载 AgentHub-Native-1.3.2.apk',

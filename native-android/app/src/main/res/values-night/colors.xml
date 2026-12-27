@@ -1,24 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ah_bg">#0F1115</color>
-    <color name="ah_surface">#1A1D24</color>
-    <color name="ah_surface_2">#252932</color>
-    <color name="ah_text">#F3F4F6</color>
-    <color name="ah_muted">#9CA3AF</color>
-    <color name="ah_line">#2C313B</color>
-    <color name="ah_accent">#4C8DFF</color>
-    <color name="ah_user_bubble">#1D2B45</color>
+    <color name="ah_bg">#141416</color>
+    <color name="ah_surface">#1C1C1F</color>
+    <color name="ah_surface_2">#26262B</color>
+    <color name="ah_text">#ECECEF</color>
+    <color name="ah_muted">#8E8E9B</color>
+    <color name="ah_line">#2A2A30</color>
+    <color name="ah_accent">#7B72F6</color>
+    <color name="ah_user_bubble">#2B254B</color>
     <color name="ah_green">#22C55E</color>
-    <color name="ah_tag_codex_bg">#1C2C4D</color>
-    <color name="ah_tag_codex_text">#93B4FF</color>
-    <color name="ah_tag_doubao_bg">#3A251B</color>
-    <color name="ah_tag_doubao_text">#FFA372</color>
-    <color name="ah_tag_workbuddy_bg">#2C2145</color>
-    <color name="ah_tag_workbuddy_text">#C4B0FF</color>
-    <color name="ah_tag_ruyi_bg">#173333</color>
-    <color name="ah_tag_ruyi_text">#7EE2D5</color>
-    <color name="ah_tag_pin_bg">#3B2E17</color>
-    <color name="ah_tag_pin_text">#F3C46B</color>
-    <color name="ah_tag_branch_bg">#1C2E52</color>
-    <color name="ah_tag_branch_text">#8DB6FF</color>
+    <color name="ah_tag_codex_bg">#2A2A32</color>
+    <color name="ah_tag_codex_text">#C4C4CE</color>
+    <color name="ah_tag_doubao_bg">#2A2A32</color>
+    <color name="ah_tag_doubao_text">#C4C4CE</color>
+    <color name="ah_tag_workbuddy_bg">#2A2A32</color>
+    <color name="ah_tag_workbuddy_text">#C4C4CE</color>
+    <color name="ah_tag_ruyi_bg">#2A2A32</color>
+    <color name="ah_tag_ruyi_text">#C4C4CE</color>
+    <color name="ah_tag_pin_bg">#2A2A32</color>
+    <color name="ah_tag_pin_text">#C4C4CE</color>
+    <color name="ah_tag_branch_bg">#2A2A32</color>
+    <color name="ah_tag_branch_text">#B0B0BC</color>
 </resources>

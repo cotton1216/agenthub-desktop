@@ -1,0 +1,29 @@
+<!doctype html><html><body style="margin:0"><div style="width:1024px;height:1024px;overflow:hidden"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<defs>
+  
+  <filter id="softShadow" x="-35%" y="-35%" width="170%" height="180%">
+    <feDropShadow dx="0" dy="24" stdDeviation="28" flood-color="#070814" flood-opacity="0.42"/>
+  </filter>
+
+  <linearGradient id="bg2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#252A46"/><stop offset="0.55" stop-color="#14172B"/><stop offset="1" stop-color="#0B0C17"/></linearGradient>
+  <radialGradient id="aura2" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#6366F1" stop-opacity="0.48"/><stop offset="1" stop-color="#6366F1" stop-opacity="0"/></radialGradient>
+  <radialGradient id="coreSphere" cx="0.34" cy="0.28" r="0.75"><stop offset="0" stop-color="#FFFFFF"/><stop offset="0.2" stop-color="#DDD6FE"/><stop offset="0.52" stop-color="#8B5CF6"/><stop offset="0.84" stop-color="#4F46E5"/><stop offset="1" stop-color="#312E81"/></radialGradient>
+  <linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#38BDF8"/><stop offset="0.45" stop-color="#818CF8"/><stop offset="0.8" stop-color="#C4B5FD"/><stop offset="1" stop-color="#F5F3FF"/></linearGradient>
+  <radialGradient id="satGrad" cx="0.35" cy="0.3" r="0.7"><stop offset="0" stop-color="#FFFFFF"/><stop offset="0.5" stop-color="#67E8F9"/><stop offset="1" stop-color="#2563EB"/></radialGradient>
+</defs>
+<rect width="1024" height="1024" fill="url(#bg2)"/>
+<circle cx="512" cy="512" r="460" fill="url(#aura2)"/>
+<g transform="rotate(-26 512 512)">
+  <ellipse cx="512" cy="512" rx="372" ry="152" fill="none" stroke="#4338CA" stroke-width="32" opacity="0.65"/>
+</g>
+<g filter="url(#softShadow)">
+  <circle cx="512" cy="512" r="170" fill="url(#coreSphere)"/>
+</g>
+<g transform="rotate(-26 512 512)">
+  <!-- 前半圈：与后半圈同 rx/ry=152 椭圆，避免左右接口错位的弧线，直接用椭圆参数半弧 -->
+  <path d="M 140 512 A 372 152 0 0 0 884 512" fill="none" stroke="url(#ringGrad)" stroke-width="38" stroke-linecap="round"/>
+</g>
+<g filter="url(#softShadow)">
+  <circle cx="792" cy="262" r="48" fill="url(#satGrad)"/>
+</g>
+</svg></div></body></html>

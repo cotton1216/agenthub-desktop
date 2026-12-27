@@ -6,16 +6,16 @@ export async function runThemeScenario(ctx) {
   assert.equal(await run("localStorage.getItem('mw.theme')"), null, '新环境默认未写入主题偏好');
   assert.equal(await run("document.querySelector('#mwThemeSwitch [data-theme-choice=light]').getAttribute('aria-pressed')"), 'true');
   assert.equal(await run('document.documentElement.dataset.theme'), 'light', '默认保持浅色主题');
-  assert.equal(await run("getComputedStyle(document.documentElement).backgroundColor"), 'rgb(244, 244, 245)');
+  assert.equal(await run("getComputedStyle(document.documentElement).backgroundColor"), 'rgb(246, 246, 244)');
 
   await click('#mwThemeSwitch [data-theme-choice=dark]');
   await wait(() => run("document.documentElement.dataset.theme==='dark'"));
   assert.equal(await run("localStorage.getItem('mw.theme')"), 'dark');
   assert.equal(await run("document.querySelector('#mwThemeSwitch [data-theme-choice=dark]').getAttribute('aria-pressed')"), 'true');
-  assert.equal(await run("getComputedStyle(document.documentElement).backgroundColor"), 'rgb(19, 19, 19)');
-  assert.equal(await run("getComputedStyle(document.querySelector('.app-header')).backgroundColor"), 'rgb(28, 28, 28)');
-  assert.equal(await run("getComputedStyle(document.querySelector('#openMw')).backgroundColor"), 'rgb(28, 28, 28)');
-  assert.equal(await run("getComputedStyle(document.body).color"), 'rgb(228, 228, 231)');
+  assert.equal(await run("getComputedStyle(document.documentElement).backgroundColor"), 'rgb(20, 20, 22)');
+  assert.equal(await run("getComputedStyle(document.querySelector('.app-header')).backgroundColor"), 'rgb(28, 28, 31)');
+  assert.equal(await run("getComputedStyle(document.querySelector('.app-nav button[aria-pressed=true]')).backgroundColor"), 'rgb(35, 35, 39)');
+  assert.equal(await run("getComputedStyle(document.body).color"), 'rgb(236, 236, 239)');
 
   await run('location.reload()');
   await new Promise(resolve => setTimeout(resolve, 900));
@@ -26,7 +26,7 @@ export async function runThemeScenario(ctx) {
   await click('#mwThemeSwitch [data-theme-choice=light]');
   await wait(() => run("document.documentElement.dataset.theme==='light'"));
   assert.equal(await run("localStorage.getItem('mw.theme')"), 'light');
-  assert.equal(await run("getComputedStyle(document.documentElement).backgroundColor"), 'rgb(244, 244, 245)');
+  assert.equal(await run("getComputedStyle(document.documentElement).backgroundColor"), 'rgb(246, 246, 244)');
   assert.equal(await run("getComputedStyle(document.querySelector('.app-header')).backgroundColor"), 'rgb(255, 255, 255)');
 
   await click('#mwThemeSwitch [data-theme-choice=system]');

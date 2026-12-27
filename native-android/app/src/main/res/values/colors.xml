@@ -1,24 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ah_bg">#F6F7F9</color>
+    <color name="ah_bg">#F6F6F4</color>
     <color name="ah_surface">#FFFFFF</color>
-    <color name="ah_surface_2">#EEF1F5</color>
-    <color name="ah_text">#111827</color>
-    <color name="ah_muted">#6B7280</color>
-    <color name="ah_line">#E5E7EB</color>
-    <color name="ah_accent">#2F6BFF</color>
-    <color name="ah_user_bubble">#EAF2FF</color>
+    <color name="ah_surface_2">#F1F1EF</color>
+    <color name="ah_text">#1C1C20</color>
+    <color name="ah_muted">#73737E</color>
+    <color name="ah_line">#EAEAE8</color>
+    <color name="ah_accent">#5B4FE8</color>
+    <color name="ah_user_bubble">#EFEDFC</color>
     <color name="ah_green">#16A34A</color>
-    <color name="ah_tag_codex_bg">#EAF1FF</color>
-    <color name="ah_tag_codex_text">#1D4ED8</color>
-    <color name="ah_tag_doubao_bg">#FFF0E6</color>
-    <color name="ah_tag_doubao_text">#D14A0E</color>
-    <color name="ah_tag_workbuddy_bg">#F1EBFF</color>
-    <color name="ah_tag_workbuddy_text">#6D28D9</color>
-    <color name="ah_tag_ruyi_bg">#E6F5F3</color>
-    <color name="ah_tag_ruyi_text">#0F766E</color>
-    <color name="ah_tag_pin_bg">#FFF4D9</color>
-    <color name="ah_tag_pin_text">#B45309</color>
-    <color name="ah_tag_branch_bg">#EBF2FF</color>
-    <color name="ah_tag_branch_text">#2F6BFF</color>
+    <color name="ah_tag_codex_bg">#F2F2F5</color>
+    <color name="ah_tag_codex_text">#52525B</color>
+    <color name="ah_tag_doubao_bg">#F2F2F5</color>
+    <color name="ah_tag_doubao_text">#52525B</color>
+    <color name="ah_tag_workbuddy_bg">#F2F2F5</color>
+    <color name="ah_tag_workbuddy_text">#52525B</color>
+    <color name="ah_tag_ruyi_bg">#F2F2F5</color>
+    <color name="ah_tag_ruyi_text">#52525B</color>
+    <color name="ah_tag_pin_bg">#F2F2F5</color>
+    <color name="ah_tag_pin_text">#52525B</color>
+    <color name="ah_tag_branch_bg">#F2F2F5</color>
+    <color name="ah_tag_branch_text">#6B6B78</color>
 </resources>

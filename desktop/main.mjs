@@ -173,7 +173,7 @@ else {
       });
     }
     remoteController.start().catch(error=>console.warn('[agenthub] 移动端接入服务启动失败：',error?.message||error));
-    win = new BrowserWindow({width:1160,height:760,minWidth:680,minHeight:520,
+    win = new BrowserWindow({width:1240,height:800,minWidth:680,minHeight:520,...(process.platform==='darwin'?{titleBarStyle:'hiddenInset',trafficLightPosition:{x:14,y:10}}:{}),
       title:'AgentHub Desktop',icon:join(here,'..','build','icon.png'),webPreferences:{preload:join(here,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});
     win.on('close',event=>{if(desktopActions?._hasActiveRun?.()) event.preventDefault();});
     win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
