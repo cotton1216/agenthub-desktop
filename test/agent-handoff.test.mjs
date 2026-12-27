@@ -80,6 +80,29 @@ function setup(t) {
   return { root, workdir, mw, srcA, makeSession, handoff, turnCalls, docFile };
 }
 
+test('如意（ruyi/dsh）会话可作为交接目标，WorkBuddy 仍被过滤', async t => {
+  const { mw, srcA, handoff } = setup(t);
+  const ruyi = mw.upsertExternalSession({ agentType: 'ruyi', externalId: 'ry-target-1', title: '如意执行会话', cwd: '/tmp', updatedAt: Date.now() });
+  const wb = mw.upsertExternalSession({ agentType: 'workbuddy', externalId: 'wb-target-1', title: 'WorkBuddy 会话', cwd: '/tmp', updatedAt: Date.now() });
+  const targets = handoff.targets({ sourceSessionId: srcA.id });
+  const ids = targets.sessions.map(s => s.sessionId);
+  assert.ok(ids.includes(ruyi.id), '如意会话应出现在交接目标中');
+  assert.ok(!ids.includes(wb.id), 'WorkBuddy 仍不可交接（只读 + 无公开 CLI）');
+  assert.ok(targets.sessions.some(s => s.agentType === 'ruyi'));
+
+  // 直接 start 到 ruyi 目标：chat 层无 dshBus 时走注入的 mock runTurn（adapter 映射为 dsh），链路应完成。
+  const result = await handoff.start({
+    sourceSessionId: srcA.id,
+    body: '普通回复 请处理',
+    targets: [{ kind: 'session', ref: ruyi.id, label: ruyi.title, agentType: 'ruyi' }],
+    needReceipt: false, injectCli: false, wait: true,
+  });
+  const record = mw.getHandoff(result.handoffs[0].id);
+  assert.equal(record.status, 'completed', record.error || '如意交接应完成');
+  const detail = mw.agentSession({ id: ruyi.id });
+  assert.ok(detail.messages.some(m => m.role === 'assistant' && m.body.includes('普通回复')), '交接执行结果写入如意目标会话');
+});
+
 test('并发多路交接乱序完成时，回执仍准确回到各自 from_session，不串会话', async t => {
   const { mw, srcA, makeSession, handoff, workdir } = setup(t);
   const b = makeSession('tgt-b', 'B 执行智能体');
