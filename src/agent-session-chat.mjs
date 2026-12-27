@@ -597,7 +597,7 @@ export function createAgentSessionChat({
         signal: controller.signal,
         onEvent: tracker.onLine,
         // 仅供写锁自动 fork 临时分支时补充最近 Hub 轮次上下文（平时直连原线程不消费）。
-        contextFallback: viaCodexBus ? buildHubContextFallback(detail.messages, `local:turn-user-${turnId}`) : '',
+        contextFallback: (viaCodexBus || viaRuyiAcp) ? buildHubContextFallback(detail.messages, `local:turn-user-${turnId}`) : '',
       };
       let result;
       try {

@@ -5,6 +5,7 @@
  * - 如意：正文与标题事件在 ~/.xianxingtong/sessions/<cwd>/session-xxx/session.v4.jsonl.zstd（多帧追加 zstd 压缩）。
  */
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
+import { defaultRuyiForkMapFile, loadKnownRuyiForkIds } from './ruyi-fork-map.mjs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -367,6 +368,7 @@ export function scanRuyiSessions({ env = process.env, homeDir = homedir(), limit
   // 先扫描全部文件的元数据（按 mtime+size 缓存），过滤导入暂存与空会话后再截断 limit，
   // 避免 chat-import 导入的数百条「当前时间」转储会话把真实桌面交互会话挤出前 500。
   const allFiles = listRuyiSessionFiles(dirs);
+  const knownForkIds = loadKnownRuyiForkIds(defaultRuyiForkMapFile(env));
   const alive = new Set();
   const candidates = [];
   const excludedIds = [];
@@ -396,8 +398,8 @@ export function scanRuyiSessions({ env = process.env, homeDir = homedir(), limit
       }
     }
     if (!meta.externalId) continue;
-    if (meta.isNonChat || meta.messageCount === 0) {
-      excludedIds.push(meta.externalId); // 非真实聊天会话或空壳会话，一并清理库中旧残留
+    if (meta.isNonChat || meta.messageCount === 0 || knownForkIds.has(meta.externalId)) {
+      excludedIds.push(meta.externalId); // 非真实聊天会话、空壳会话或代跑影子 fork，一并清理库中旧残留
       continue;
     }
     ruyiPathIndex.set(meta.externalId, { path: f.path, mtimeMs: f.mtimeMs, size: f.size });

@@ -171,6 +171,7 @@ function setup(t) {
   mkdirSync(join(ruyiHome, 'profiles'), { recursive: true });
   const { scriptPath, logPath, statePath } = writeFakeRuyiAcp(dir);
   const env = {
+    AGENTHUB_RUYI_FORK_ENABLED: process.env.AGENTHUB_RUYI_FORK_ENABLED || '0',
     ...process.env,
     AGENTHUB_RUYI_HOME: ruyiHome,
     AGENTHUB_RUYI_DSH_ENTRY: scriptPath,
