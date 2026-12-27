@@ -185,4 +185,24 @@ fun main() = println("hi")
     }
 
     private fun assertFalse(v: Boolean) = org.junit.Assert.assertFalse(v)
+
+    @Test
+    fun doubaoBareImageLinksAndRichCardRenderAsImages() {
+        val body = "截图如下：\n\n[Image](https://aka.doubaocdn.com/s/aaa)\n[Image](https://aka.doubaocdn.com/s/bbb)\n[Screenshot](https://aka.doubaocdn.com/s/ccc)"
+        val blocks = MarkdownParser.parse(body)
+        val imgs = blocks.filterIsInstance<MdBlock.Image>()
+        assertEquals(3, imgs.size)
+        assertEquals("https://aka.doubaocdn.com/s/aaa", imgs[0].src)
+        assertEquals("https://aka.doubaocdn.com/s/ccc", imgs[2].src)
+        assertTrue(blocks.filterIsInstance<MdBlock.Paragraph>().none { it.text.contains("[Image]") || it.text.contains("[Screenshot]") })
+
+        val card = """前文 <RichMediaCard>{"refs":["https://aka.doubaocdn.com/s/r1","https://aka.doubaocdn.com/s/r2"]}</RichMediaCard> 后文"""
+        val cblocks = MarkdownParser.parse(card)
+        assertEquals(2, cblocks.filterIsInstance<MdBlock.Image>().size)
+        assertTrue(cblocks.none { it is MdBlock.XmlBlock })
+
+        val normalLink = MarkdownParser.parse("详见 [官网文档](https://example.com/guide) 说明")
+        assertEquals(0, normalLink.filterIsInstance<MdBlock.Image>().size)
+        assertTrue(normalLink.filterIsInstance<MdBlock.Paragraph>().any { it.text.contains("[官网文档](https://example.com/guide)") })
+    }
 }

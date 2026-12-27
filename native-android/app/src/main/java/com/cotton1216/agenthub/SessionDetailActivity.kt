@@ -203,10 +203,10 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         })
 
         pinTv = TextView(this).apply {
-            textSize = 12f
-            setTextColor(colorRes(R.color.ah_accent))
-            setPadding(dp(8), dp(5), dp(8), dp(5))
-            setBackground(roundBg(colorRes(R.color.ah_surface_2), dp(8).toFloat()))
+            text = ""
+            gravity = Gravity.CENTER
+            background = null
+            setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_pin_small, 0, 0, 0)
             setOnClickListener { togglePin() }
         }
         updatePinText()
@@ -226,7 +226,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         // Spacer must have explicit fixed-size LayoutParams; a bare View with default
         // WRAP_CONTENT measures itself to the parent's full AT_MOST width and height.
         headerView.addView(android.widget.Space(this), LinearLayout.LayoutParams(dp(6), dp(1)))
-        headerView.addView(pinTv)
+        headerView.addView(pinTv, LinearLayout.LayoutParams(dp(34), dp(34)))
         root.addView(headerView)
         root.addView(View(this).apply { setBackgroundColor(colorRes(R.color.ah_line)) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxOf(1, (resources.displayMetrics.density * 0.5f).toInt())))
 
@@ -554,7 +554,9 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
     }
 
     private fun updatePinText() {
-        pinTv.text = if (pinned) "已置顶" else "置顶"
+        pinTv.text = ""
+        pinTv.contentDescription = if (pinned) "已置顶" else "置顶"
+        pinTv.compoundDrawableTintList = android.content.res.ColorStateList.valueOf(colorRes(if (pinned) R.color.ah_accent else R.color.ah_muted))
     }
 
     private fun updateToolsBtn() {
@@ -755,7 +757,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             lastSavedCacheFp = cacheFingerprintOf(cached.messages)
             cached.session?.let { applySessionMeta(it) }
             val items = cached.messages.map { MessageItem.fromJson(it) }
-                .sortedBy { if (it.at > 0) it.at else Long.MAX_VALUE }
+                .sortedWith(compareBy({ if (it.at > 0) it.at else Long.MAX_VALUE }, { it.seq }))
             renderMessageItems(items, scrollBottom = true, keepScroll = false)
             lastMaxSeqSeen = SessionCacheMerger.maxSeqOf(cachedRawMessages)
             if (HubClient.get(this).isOnline && !freshNetworkArrived) {
@@ -929,7 +931,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             }
 
             val sortedList = merged.messages.map { MessageItem.fromJson(it) }
-                .sortedBy { if (it.at > 0) it.at else Long.MAX_VALUE }
+                .sortedWith(compareBy({ if (it.at > 0) it.at else Long.MAX_VALUE }, { it.seq }))
             val curMax = SessionCacheMerger.maxSeqOf(merged.messages)
             if (lastMaxSeqSeen > 0L && curMax > lastMaxSeqSeen && distanceToBottomPx() > dp(360)) {
                 newBelowCount += (curMax - lastMaxSeqSeen).toInt().coerceAtMost(99)
@@ -1061,7 +1063,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             val rows = mutableListOf<MixedRow>()
             for (m in list) rows.add(MixedRow(msg = m, at = if (m.at > 0) m.at else Long.MAX_VALUE))
             if (showTools) for (t in tools) rows.add(MixedRow(tool = t, at = if (t.at > 0) t.at else Long.MAX_VALUE))
-            rows.sortBy { it.at }
+            rows.sortWith(compareBy({ it.at }, { it.msg?.seq ?: 0L }))
             for (r in rows) {
                 val m = r.msg
                 if (m != null) {

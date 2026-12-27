@@ -75,5 +75,7 @@ test('会话消息里指向图片的 Markdown 链接渲染为图片预览槽，�
   assert.doesNotMatch(html, /<img\b/);
   const normal = renderMarkdownMessage('请看 [文档](https://example.com/page.html)');
   assert.ok(normal.includes('markdown-preview-link') && !normal.includes('mw-md-image-slot'));
+  const cdnLink = renderMarkdownMessage('[Image](https://aka.doubaocdn.com/s/abc123)');
+  assert.ok(cdnLink.includes('mw-md-image-slot') && !cdnLink.includes('markdown-preview-link'), '无扩展名 CDN 的 [Image] 链接也渲染为图片槽');
   assert.ok(!renderMarkdownPreview('[Image](' + realUrl + ')').includes('mw-md-image-slot'), '编辑器预览不渲染图片');
 });

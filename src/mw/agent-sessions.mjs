@@ -6,7 +6,7 @@ import { createBodySearchIndex } from './body-search-index.mjs';
 
 const LOCAL_EXTERNAL_PREFIX = 'local:';
 function localRemainder(existingLocal, incoming) {
-  const bodyOf = m => String(m.body ?? m.text ?? '');
+  const bodyOf = m => String(m.body ?? m.text ?? '').trim();
   const counts = new Map();
   for (const m of incoming) {
     const key = m.role + '\u0000' + bodyOf(m);

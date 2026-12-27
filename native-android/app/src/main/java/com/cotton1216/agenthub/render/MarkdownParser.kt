@@ -16,6 +16,20 @@ sealed class MdBlock {
 
 object MarkdownParser {
     private val imageLineRegex = Regex("^!\\[([^\\]]*)]\\(([^\\s)]+)(?:\\s+\"[^\"]*\")?\\)$")
+    private val inlineImageTokenRegex = Regex("""!?\[([^\]]*)]\(([^\s)]+)(?:\s+"[^"]*")?\)""")
+    private val mediaLinkLabelRegex = Regex("^(?:image|screenshot|photo|picture|图片|截图)$", RegexOption.IGNORE_CASE)
+    private val richMediaCardRegex = Regex("<RichMediaCard>\\s*([\\s\\S]*?)\\s*</RichMediaCard>")
+    private val urlInTagRegex = Regex("https?://[^\\s\"'\\]]+")
+
+    private fun isImageLinkUrl(url: String): Boolean {
+        val s = url.trim()
+        return Regex("\\.(png|jpe?g|webp|gif|svg)(?:\\?|#|$)", RegexOption.IGNORE_CASE).containsMatchIn(s) ||
+            s.contains("~tplv") || s.contains("doubaocdn.com/s/")
+    }
+
+    private fun isImageLinkToken(rawMatch: String, label: String, url: String): Boolean {
+        return rawMatch.startsWith("!") || mediaLinkLabelRegex.matches(label.trim()) || isImageLinkUrl(url)
+    }
 
     /**
      * 将消息正文切分为可原生渲染的块：
@@ -26,7 +40,12 @@ object MarkdownParser {
         val auto = AutomationParser.parse(raw)
         if (auto != null) return listOf(MdBlock.Automation(auto))
 
-        val lines = raw.replace("\r\n", "\n").split('\n')
+        // 豆包富媒体卡片导出为 <RichMediaCard>{"refs":[...]}</RichMediaCard>，先展开成 Markdown 图片语法
+        val expandedRaw = richMediaCardRegex.replace(raw) { m ->
+            val urls = urlInTagRegex.findAll(m.groupValues[1]).map { it.value }.toList()
+            if (urls.isEmpty()) "" else "\n\n" + urls.joinToString("\n\n") { "![Image]($it)" } + "\n\n"
+        }
+        val lines = expandedRaw.replace("\r\n", "\n").split('\n')
         val blocks = mutableListOf<MdBlock>()
         val para = StringBuilder()
         val bullets = mutableListOf<String>()
@@ -37,20 +56,38 @@ object MarkdownParser {
         fun flushPara() {
             val s = para.toString().trim()
             if (s.isNotEmpty()) {
-                // 段落里嵌入的独立图片行拆出，便于直接 Glide 显示
-                val subLines = s.split('\n')
+                // 段落中/独占一行的图片（含豆包导出的 [Image](url)、[Screenshot](url) 无感叹号链接）拆成独立图片块
                 val buf = StringBuilder()
-                for (sl in subLines) {
-                    val m = imageLineRegex.find(sl.trim())
-                    if (m != null) {
-                        if (buf.isNotEmpty()) { blocks.add(MdBlock.Paragraph(buf.toString().trim())); buf.clear() }
-                        blocks.add(MdBlock.Image(m.groupValues[2], m.groupValues[1]))
-                    } else {
+                fun pushPara() {
+                    if (buf.isNotEmpty()) { blocks.add(MdBlock.Paragraph(buf.toString().trim())); buf.clear() }
+                }
+                for (sl in s.split('\n')) {
+                    var last = 0
+                    var lineChanged = false
+                    for (m in inlineImageTokenRegex.findAll(sl)) {
+                        val label = m.groupValues[1]
+                        val url = m.groupValues[2]
+                        if (!isImageLinkToken(m.value, label, url)) continue
+                        val before = sl.substring(last, m.range.first).trim()
+                        if (before.isNotEmpty()) {
+                            if (buf.isNotEmpty()) buf.append('\n')
+                            buf.append(before)
+                            pushPara()
+                        } else if (!lineChanged && last == 0) {
+                            // 行首即图片，先收起此前段落缓冲
+                            pushPara()
+                        }
+                        blocks.add(MdBlock.Image(url, label.trim()))
+                        last = m.range.last + 1
+                        lineChanged = true
+                    }
+                    val tail = if (lineChanged) sl.substring(last).trim() else sl
+                    if (tail.isNotEmpty()) {
                         if (buf.isNotEmpty()) buf.append('\n')
-                        buf.append(sl)
+                        buf.append(tail)
                     }
                 }
-                if (buf.isNotEmpty()) blocks.add(MdBlock.Paragraph(buf.toString().trim()))
+                pushPara()
             }
             para.clear()
         }

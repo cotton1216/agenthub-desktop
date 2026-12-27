@@ -54,6 +54,21 @@ export function listCodexCliSessions(env = process.env) {
   return result.sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
+/**
+ * 解析豆包 CLI `--list --json` 的 updated_at。
+ * 实测 doubao CLI 把 UTC 墙上时间错误标成 `+08:00`（如真实 18:28 CST = 10:28 UTC 输出成 "2026-12-27T10:28:02+08:00"），
+ * 直接 Date.parse 会再减 8 小时，导致刚聊完的会话列表时间变成当天上午 10:28。这里统一把日期时间主体按 UTC 解释。
+ */
+export function parseDoubaoUpdatedAt(value) {
+  const s = String(value ?? '').trim();
+  const m = s.match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?)/);
+  if (m) {
+    const ms = Date.parse(`${m[1]}T${m[2]}Z`);
+    if (Number.isFinite(ms)) return ms;
+  }
+  return Date.parse(s) || 0;
+}
+
 export function parseDoubaoSessionListPage(stdout) {
   const text = String(stdout ?? '');
   // 优先整段（或首个 { 到最后一个 }）解析，兼容 pretty-print 多行 JSON 与末尾带日志前缀/后缀
@@ -77,7 +92,7 @@ export function parseDoubaoSessionListPage(stdout) {
           cliSession: String(item.session_id),
           title: String(item.title || '豆包会话 ' + String(item.session_id).slice(0, 8)),
           workdir: '',
-          updatedAt: Date.parse(item.updated_at || '') || 0,
+          updatedAt: parseDoubaoUpdatedAt(item.updated_at),
         }));
       const nextCursor = typeof parsed.result.next_cursor === 'string' ? parsed.result.next_cursor.trim() : '';
       const hasMore = Boolean(parsed.result.has_more) && Boolean(nextCursor);
