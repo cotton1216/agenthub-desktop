@@ -5,6 +5,14 @@ import { Fault } from './store.mjs';
 import { AUTO_CLI_SESSION } from './cli-adapters.mjs';
 import { createCodexAppServerClient, rpcErrorMessage } from './codex-app-server.mjs';
 import { appServerNotificationToTurnLine } from './codex-app-server-events.mjs';
+import {
+  defaultForkMapFile,
+  KNOWN_FORK_IDS_KEY,
+  normalizeKnownForkIds,
+  readForkMapData,
+  shouldAutoArchiveFork,
+  writeForkMapData,
+} from './codex-fork-map.mjs';
 
 const DEFAULT_TIMEOUT_MS = 10 * 60_000;
 const RESUME_RETRY_TIMES = 3;
@@ -100,19 +108,38 @@ export function createCodexBridgeRunner({ env = process.env, clientFactory = nul
     throw new Fault(502, 'Codex 会话恢复失败');
   }
 
-  const forkMapFile = env.AGENTHUB_CODEX_FORK_MAP_FILE
-    || path.join(env.AGENTHUB_HOME || path.join(os.homedir(), '.agenthub'), 'codex-fork-branches.json');
+  const forkMapFile = defaultForkMapFile(env);
 
   function readForkMap() {
-    try { return JSON.parse(fs.readFileSync(forkMapFile, 'utf8')) || {}; } catch { return {}; }
+    return readForkMapData(forkMapFile);
   }
 
   function saveForkBranch(threadId, forkId) {
     try {
       const map = readForkMap();
       map[threadId] = { forkId, updatedAt: Date.now() };
-      fs.mkdirSync(path.dirname(forkMapFile), { recursive: true });
-      fs.writeFileSync(forkMapFile, JSON.stringify(map, null, 2), 'utf8');
+      map[KNOWN_FORK_IDS_KEY] = normalizeKnownForkIds([...(Array.isArray(map[KNOWN_FORK_IDS_KEY]) ? map[KNOWN_FORK_IDS_KEY] : []), forkId]);
+      writeForkMapData(forkMapFile, map);
+    } catch {}
+  }
+
+  /** 归档完成后把指向该 forkId 的活跃映射标记为已归档（下次写锁不再复用旧分支），并永久保留在影子线程黑名单中。 */
+  function markForkBranchArchived(forkId) {
+    try {
+      const map = readForkMap();
+      let touched = false;
+      for (const [key, entry] of Object.entries(map)) {
+        if (key.startsWith('__')) continue;
+        if (entry && typeof entry === 'object' && entry.forkId === forkId && !entry.archived) {
+          map[key] = { forkId, archived: true, updatedAt: Date.now() };
+          touched = true;
+        }
+      }
+      const known = Array.isArray(map[KNOWN_FORK_IDS_KEY]) ? map[KNOWN_FORK_IDS_KEY] : [];
+      if (touched || !known.includes(forkId)) {
+        map[KNOWN_FORK_IDS_KEY] = normalizeKnownForkIds([...known, forkId]);
+        writeForkMapData(forkMapFile, map);
+      }
     } catch {}
   }
 
@@ -304,11 +331,12 @@ export function createCodexBridgeRunner({ env = process.env, clientFactory = nul
     } catch (error) {
       if (signal?.aborted || error?.status === 499) throw new Fault(499, String(signal?.reason || '执行已中止'));
       if (isActiveWriterError(error) && strategy === 'fork') {
-        const knownForkId = readForkMap()[threadId]?.forkId || '';
+        const knownEntry = readForkMap()[threadId];
+        const knownForkId = (knownEntry && !knownEntry.archived ? knownEntry.forkId : '') || '';
         let forkId = null;
         let isNewFork = false;
         if (knownForkId) {
-          // 优先复用该原线程此前创建的持久分支，避免每次写锁都在桌面侧边栏新增一个分支会话
+          // 优先复用该原线程此前创建的持久分支（未归档时），避免每次写锁都在桌面侧边栏新增一个分支会话
           try {
             await resumeThread(activeClient, knownForkId, workdir, { signal, lockStrategy: 'default', model });
             forkId = knownForkId;
@@ -325,22 +353,33 @@ export function createCodexBridgeRunner({ env = process.env, clientFactory = nul
             throw friendlyThreadError(forkErr, threadId);
           }
         }
-        emitLine({ type: 'thread.started', thread_id: threadId, forkThreadId: forkId });
-        const finalPrompt = isNewFork ? buildPromptWithFallback(prompt, contextFallback) : String(prompt ?? '');
-        const { text } = await executeTurnOnThread(activeClient, {
-          execThreadId: forkId,
-          workdir,
-          model,
-          effort,
-          prompt: finalPrompt,
-          timeoutMs,
-          idleTimeoutMs,
-          timeoutStatus,
-          onEvent,
-          signal,
-        });
-        // 对外仍归属原 threadId，保证下次桌面释放写锁后自动回到原线程续接。
-        return { text, cliSession: threadId, viaFork: true, forkThreadId: forkId };
+        try {
+          emitLine({ type: 'thread.started', thread_id: threadId, forkThreadId: forkId });
+          const finalPrompt = isNewFork ? buildPromptWithFallback(prompt, contextFallback) : String(prompt ?? '');
+          const { text } = await executeTurnOnThread(activeClient, {
+            execThreadId: forkId,
+            workdir,
+            model,
+            effort,
+            prompt: finalPrompt,
+            timeoutMs,
+            idleTimeoutMs,
+            timeoutStatus,
+            onEvent,
+            signal,
+          });
+          // 对外仍归属原 threadId，保证下次桌面释放写锁后自动回到原线程续接。
+          return { text, cliSession: threadId, viaFork: true, forkThreadId: forkId };
+        } finally {
+          // 自动回收手机分支：executeTurnOnThread 已在 finally 释放 thread/unsubscribe 订阅后，归档该 fork 线程使其不再堆积在桌面侧边栏；
+          // 归档成功才标记映射为已归档；若桌面打开该分支占着写锁导致归档被拒，则保留映射供下次继续复用同一分支，不会越建越多。
+          if (shouldAutoArchiveFork(env)) {
+            try {
+              await activeClient.call('thread/archive', { threadId: forkId }, { timeoutMs: 15_000 });
+              markForkBranchArchived(forkId);
+            } catch {}
+          }
+        }
       }
       throw friendlyThreadError(error, threadId);
     }

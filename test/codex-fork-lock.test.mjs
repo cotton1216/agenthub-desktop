@@ -44,7 +44,7 @@ test('默认写锁策略：原线程 active writer 时自动 fork 落盘持久�
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
   const mapFile = path.join(tmp, 'branches.json');
   const mock = createMockClient({ resumeFails: true });
-  const runner = createCodexBridgeRunner({ env: { AGENTHUB_CODEX_LOCK_STRATEGY: 'fork', AGENTHUB_CODEX_FORK_MAP_FILE: mapFile }, clientFactory: () => mock });
+  const runner = createCodexBridgeRunner({ env: { AGENTHUB_CODEX_LOCK_STRATEGY: 'fork', AGENTHUB_CODEX_FORK_MAP_FILE: mapFile, AGENTHUB_CODEX_FORK_AUTO_ARCHIVE: '0' }, clientFactory: () => mock });
   const lines = [];
   const r = await runner.runCodexTurn({
     bin: '/fake/codex', cliSession: 'thread-locked-1', workdir: '/tmp', prompt: '查看最新进展', threadTitle: 'ADP 项目统筹',
