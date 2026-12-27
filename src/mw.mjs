@@ -17,9 +17,8 @@ import { createWecomStore } from './mw/wecom.mjs';
 
 export function openMw(filename, options = {}) {
   const db = openDatabase(filename);
-  const ctx = createContext(db);
-  return {
-    close: () => db.close(),
+  const ctx = createContext(db, { filename });
+  const parts = {
     ...createSpaces(ctx),
     ...createSessions(ctx),
     ...createRequirements(ctx),
@@ -34,5 +33,9 @@ export function openMw(filename, options = {}) {
     ...createNotices(ctx),
     ...createHandoffs(ctx),
     ...createA2aStore(ctx),
+  };
+  return {
+    ...parts,
+    close: () => { try { parts.closeBodySearchIndex?.(); } catch {} db.close(); },
   };
 }

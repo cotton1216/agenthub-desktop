@@ -34,8 +34,8 @@ const ARG_SANITIZERS = {
     unreadOnly: Boolean(arg?.unreadOnly),
     ...(arg?.hideEmpty ? { hideEmpty: true } : {}),
   }),
-  mwAgentSession: arg => ({ id: String(arg?.id || '') }),
-  mwAgentSessionOpen: arg => ({ id: String(arg?.id || ''), refresh: Boolean(arg?.refresh) }),
+  mwAgentSession: arg => ({ id: String(arg?.id || ''), ...(arg?.includeTools ? { includeTools: true } : {}) }),
+  mwAgentSessionOpen: arg => ({ id: String(arg?.id || ''), refresh: Boolean(arg?.refresh), ...(arg?.includeTools ? { includeTools: true } : {}) }),
   mwAgentSessionSend: arg => ({
     id: String(arg?.id || ''),
     body: String(arg?.body ?? arg?.text ?? '').slice(0, 20000),

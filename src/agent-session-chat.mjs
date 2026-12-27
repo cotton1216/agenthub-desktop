@@ -232,7 +232,7 @@ export function createAgentSessionChat({
                   sourceSize: item.sourceSize,
                   sourcePinned: item.sourcePinned,
                   signature: item.signature,
-                  loadMessages: () => readWorkBuddySessionMessages(item.sourcePath).messages,
+                  loadMessages: () => readWorkBuddySessionMessages(item.sourcePath),
                 });
                 localHistory.workbuddyCount++;
               } catch { localHistory.errors++; }
@@ -261,7 +261,7 @@ export function createAgentSessionChat({
                   sourceMtime: item.sourceMtime,
                   sourceSize: item.sourceSize,
                   signature: item.signature,
-                  loadMessages: () => readRuyiSessionById(item.externalId, { env })?.messages || [],
+                  loadMessages: () => { const r = readRuyiSessionById(item.externalId, { env }); return { messages: r?.messages || [], toolEvents: r?.toolEvents || [] }; },
                 });
                 localHistory.ruyiCount++;
               } catch { localHistory.errors++; }
@@ -402,14 +402,14 @@ export function createAgentSessionChat({
     return result;
   }
 
-  async function openSession({ id, refresh = false } = {}) {
-    let detail = mw.agentSession({ id });
+  async function openSession({ id, refresh = false, includeTools = false } = {}) {
+    let detail = mw.agentSession({ id, includeTools });
     if (LOCAL_HISTORY_TYPES.has(detail.session.agent_type)) {
       if (!refresh && detail.messages.length) return { ...detail, warning: '' };
       const running = exportInFlight.get(detail.session.id);
       if (running) {
         try { await running; } catch {}
-        detail = mw.agentSession({ id });
+        detail = mw.agentSession({ id, includeTools });
         if (detail.messages.length) return { ...detail, warning: '' };
       }
       const agentType = detail.session.agent_type;
@@ -432,8 +432,9 @@ export function createAgentSessionChat({
           sourceSize: found.sourceSize,
           signature: found.signature,
           messages: found.messages,
+          toolEvents: found.toolEvents || [],
         }, { force: true });
-        return mw.agentSession({ id: detail.session.id });
+        return mw.agentSession({ id: detail.session.id, includeTools });
       })();
       exportInFlight.set(detail.session.id, task);
       try {
@@ -447,7 +448,17 @@ export function createAgentSessionChat({
         if (exportInFlight.get(detail.session.id) === task) exportInFlight.delete(detail.session.id);
       }
     }
-    if (detail.session.agent_type !== 'doubao') return { ...detail, warning: '' };
+    if (detail.session.agent_type !== 'doubao') {
+      if (refresh && detail.session.agent_type === 'codex') {
+        try {
+          mw.syncAgentSessions({ paths: detail.session.source_path ? [detail.session.source_path] : [] });
+          return { ...mw.agentSession({ id, includeTools }), warning: '' };
+        } catch (error) {
+          return { ...mw.agentSession({ id, includeTools }), warning: 'Codex 历史重读失败：' + (error?.message || '未知错误') };
+        }
+      }
+      return { ...detail, warning: '' };
+    }
     if (!refresh) {
       // 有缓存且源 updatedAt 未推进时直接返回缓存；源有新消息或本地无正文才自动导出
       if (!shouldExportDoubao({ cliSession: detail.session.external_id, updatedAt: detail.session.updated_at }, detail.session)) {
@@ -742,8 +753,8 @@ export function createAgentSessionChat({
                 sourcePinned: item.sourcePinned,
                 signature: item.signature,
                 loadMessages: kind === 'workbuddy'
-                  ? () => readWorkBuddySessionMessages(item.sourcePath).messages
-                  : () => readRuyiSessionById(item.externalId, { env })?.messages || [],
+                  ? () => readWorkBuddySessionMessages(item.sourcePath)
+                  : () => { const r = readRuyiSessionById(item.externalId, { env }); return { messages: r?.messages || [], toolEvents: r?.toolEvents || [] }; },
               });
               if (r.changed) stats.localChanged++;
             } catch {}
