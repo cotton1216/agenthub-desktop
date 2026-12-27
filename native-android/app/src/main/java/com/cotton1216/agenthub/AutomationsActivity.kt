@@ -35,6 +35,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.cotton1216.agenthub.net.HubClient
+import com.cotton1216.agenthub.net.ConnState
 import com.cotton1216.agenthub.render.MessageCardBuilder
 import com.cotton1216.agenthub.ui.*
 import com.google.android.material.switchmaterial.SwitchMaterial
@@ -49,6 +50,25 @@ class AutomationsActivity : Activity() {
     private var codexItems: List<CodexAutomationUiItem> = emptyList()
     private var hubItems: List<HubAutomationUiItem> = emptyList()
     private var initialLoading = true
+    private var lastConnectAttemptAt = 0L
+    private var lastHubOnline = false
+    private val hubListener = object : HubClient.Listener {
+        override fun onStateChanged(state: ConnState, detail: String) {
+            val online = state == ConnState.ONLINE
+            if (online && !lastHubOnline && !isFinishing && !isDestroyed) {
+                loadData(quiet = true)
+            } else if (!online && !lastHubOnline && !isFinishing && !isDestroyed && !initialLoading) {
+                renderEmptyAndTabs()
+            }
+            lastHubOnline = online
+        }
+        override fun onDataChanged(reason: String) {
+            if ((reason == "hello-ok" || reason == "paired") && !isFinishing && !isDestroyed) {
+                lastHubOnline = true
+                loadData(quiet = true)
+            }
+        }
+    }
 
     private val codexPendingIds = HashSet<String>()
     private val hubPendingIds = HashSet<String>()
@@ -84,6 +104,9 @@ class AutomationsActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         buildUi()
+        lastHubOnline = hub.isOnline
+        hub.addListener(hubListener)
+        ensureConnected()
         loadData(quiet = false)
     }
 
@@ -99,6 +122,7 @@ class AutomationsActivity : Activity() {
     }
 
     override fun onDestroy() {
+        hub.removeListener(hubListener)
         uiHandler.removeCallbacks(pollRunnable)
         super.onDestroy()
     }
@@ -185,7 +209,7 @@ class AutomationsActivity : Activity() {
                 setBackgroundColor(colorRes(R.color.ah_accent))
                 visibility = View.INVISIBLE
             }
-            box.addView(tv)
+            box.addView(tv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             box.addView(indicator, LinearLayout.LayoutParams(dp(40), dp(2)))
             tabsBar.addView(box, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             return Triple(box, tv, indicator)
@@ -261,7 +285,15 @@ class AutomationsActivity : Activity() {
 
     // ---------------- 数据加载与 RPC ----------------
 
+    private fun ensureConnected() {
+        if (!hub.isOnline && hub.hasSession() && System.currentTimeMillis() - lastConnectAttemptAt > 4000L) {
+            lastConnectAttemptAt = System.currentTimeMillis()
+            hub.connectSaved()
+        }
+    }
+
     private fun loadData(quiet: Boolean) {
+        ensureConnected()
         if (!hub.isOnline) {
             if (!quiet) toast("桌面未连接，请确认桌面端 AgentHub 在线后重试")
             codexSrl.isRefreshing = false
@@ -541,7 +573,7 @@ class AutomationsActivity : Activity() {
 
         fun currentSchedule(): AutomationSchedule = AutomationSchedule(
             freq = freq,
-            interval = intervalEt.text.toString().trim().toIntOrNull()?.coerceAtLeast(1) ?: 1,
+            interval = if (freq == "MINUTELY" || freq == "HOURLY") (intervalEt.text.toString().trim().toIntOrNull()?.coerceAtLeast(1) ?: 1) else 1,
             hour = hourVal,
             minute = minuteVal,
             weekdays = WEEK_ORDER_LIST.filter { it in weekdaySet },
@@ -574,6 +606,7 @@ class AutomationsActivity : Activity() {
                     if (freq != code) {
                         // 切到分钟时给一个合理默认间隔
                         if (code == "MINUTELY" && (intervalEt.text.toString().toIntOrNull() ?: 1) <= 1) intervalEt.setText("5")
+                        if (code == "DAILY" || code == "WEEKLY") intervalEt.setText("1")
                         freq = code
                         refreshScheduleViews()
                     }
@@ -629,7 +662,8 @@ class AutomationsActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(2), dp(10), dp(2), dp(2))
             addView(TextView(this@AutomationsActivity).apply { text = "保存后立即启用"; textSize = 14f; setTextColor(colorRes(R.color.ah_text)) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(SwitchMaterial(this@AutomationsActivity).apply { isChecked = enabledVal; styleSwitch(this); setOnCheckedChangeListener { _, c -> enabledVal = c } })
+            val esw = SwitchMaterial(this@AutomationsActivity).apply { isChecked = enabledVal; styleSwitch(this); setOnCheckedChangeListener { _, c -> enabledVal = c } }
+            addView(esw, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         formBox.addView(enableRow, vmatchWrap(top = dp(6)))
 
@@ -771,6 +805,7 @@ class AutomationsActivity : Activity() {
 
     private fun hLine(): View = View(this).apply {
         setBackgroundColor(colorRes(R.color.ah_line))
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxOf(1, dp(1)))
     }
 
     private fun textBtn(label: String, color: Int, size: Float, onClick: () -> Unit) = TextView(this).apply {
@@ -809,7 +844,7 @@ class AutomationsActivity : Activity() {
             ellipsize = android.text.TextUtils.TruncateAt.END
             setTextColor(colorRes(R.color.ah_text))
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(8) })
-        row.addView(switch)
+        row.addView(switch, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         addView(row, vmatchWrap())
     }
 
