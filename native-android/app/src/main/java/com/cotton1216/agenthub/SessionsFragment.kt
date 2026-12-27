@@ -224,6 +224,17 @@ class SessionsFragment : Fragment(), HubClient.Listener {
         summaryRow.addView(sortModeBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             marginEnd = ctx.dp(6)
         })
+        val newSessionBtn = TextView(ctx).apply {
+            text = "＋ 新建"
+            textSize = 11.5f
+            setTextColor(ctx.colorRes(R.color.ah_accent))
+            background = roundBg(ctx.colorRes(R.color.ah_surface_2), ctx.dp(11).toFloat())
+            setPadding(ctx.dp(10), ctx.dp(3), ctx.dp(10), ctx.dp(3))
+            setOnClickListener { showNewSessionDialog() }
+        }
+        summaryRow.addView(newSessionBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            marginEnd = ctx.dp(6)
+        })
         summaryRow.addView(hideEmptyTv)
         updateHideEmptyToggle()
         root.addView(summaryRow)
@@ -900,6 +911,20 @@ class SessionsFragment : Fragment(), HubClient.Listener {
                     android.widget.Toast.LENGTH_SHORT
                 ).show()
             }
+        }
+    }
+
+    private fun showNewSessionDialog() {
+        val act = activity as? android.app.Activity ?: return
+        com.cotton1216.agenthub.ui.NewSessionDialog.show(act) { sid, title, agentType ->
+            if (!isAdded) return@show
+            com.cotton1216.agenthub.render.MessageCardBuilder.setAgentType(sid, agentType)
+            val intent = Intent(requireContext(), SessionDetailActivity::class.java)
+            intent.putExtra("sessionId", sid)
+            intent.putExtra("title", title)
+            intent.putExtra("agentType", agentType)
+            startActivity(intent)
+            loadSessions(quiet = true)
         }
     }
 
