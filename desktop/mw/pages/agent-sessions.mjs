@@ -321,7 +321,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
       await call('mwAgentSessionOpen', { id, refresh: true, includeTools: showToolBlocks });
       if (!page.isConnected || selectedId !== id) return;
       detail = await fetchDetailWithTools(id);
-      detailWarning = result.warning || '';
+      detailWarning = detail?.warning || '';
       state = await call('mwAgentSessions', filterArgs());
       draw();
       await markViewedRead(selectedId);
@@ -371,7 +371,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
         await call('mwAgentSessionOpen', { id, includeTools: showToolBlocks });
         if (!page.isConnected || selectedId !== id) return;
         detail = await fetchDetailWithTools(id);
-        detailWarning = result.warning || '';
+        detailWarning = detail?.warning || '';
         await loadHandoffs(id);
         await markViewedRead(id);
       } catch (error) {
