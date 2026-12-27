@@ -32,6 +32,100 @@ object MessageCardBuilder {
     private val timeFmt = SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
     private val imageDataCache = ConcurrentHashMap<String, String>()
     private val bareImagePathRegex = Regex("(/[\\w./\\-()\\u4e00-\\u9fa5]+\\.(?:png|jpe?g|webp|gif))", RegexOption.IGNORE_CASE)
+    /** 宽度随内容收缩但不超过上限的容器，保证短消息窄气泡、长消息满气泡宽（微信气泡手感） */
+    private class MaxWidthLinearLayout(ctx: android.content.Context, private val maxWidthPx: Int) : LinearLayout(ctx) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val specSize = MeasureSpec.getSize(widthMeasureSpec)
+            val cap = if (specSize <= 0) maxWidthPx else minOf(specSize, maxWidthPx)
+            super.onMeasure(MeasureSpec.makeMeasureSpec(cap, MeasureSpec.AT_MOST), heightMeasureSpec)
+        }
+    }
+
+    private fun chatAvatar(ctx: android.content.Context, isUser: Boolean, sessionId: String): View {
+        val size = ctx.dp(36)
+        return TextView(ctx).apply {
+            text = if (isUser) "我" else agentAvatarChar(agentTypeCache[sessionId] ?: "codex")
+            gravity = Gravity.CENTER
+            textSize = 13f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            val bg = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(if (isUser) ctx.colorRes(R.color.ah_accent) else agentAvatarColor(agentTypeCache[sessionId] ?: "codex"))
+            }
+            background = bg
+            layoutParams = LinearLayout.LayoutParams(size, size)
+        }
+    }
+
+
+    private fun bubbleDrawable(ctx: android.content.Context, color: Int, isUser: Boolean): android.graphics.drawable.GradientDrawable {
+        val r = ctx.dp(14).toFloat()
+        val small = ctx.dp(4).toFloat()
+        return android.graphics.drawable.GradientDrawable().apply {
+            setColor(color)
+            // 顺序：左上, 右上, 右下, 左下（小尾巴角朝向头像一侧）
+            cornerRadii = if (isUser) floatArrayOf(r, r, small, small, r, r, r, r)
+                          else floatArrayOf(small, small, r, r, r, r, r, r)
+        }
+    }
+
+    private fun screenBubbleMax(ctx: android.content.Context): Int {
+        val screenW = ctx.resources.displayMetrics.widthPixels
+        return (screenW * 0.74f).toInt() - ctx.dp(44)
+    }
+
+    /** 把气泡与 meta（名字+时间）包装为左右对齐行；meta 在气泡上方 wrap_content，不会撑大气泡 */
+    private fun wrapInAvatarRow(ctx: android.content.Context, card: View, isUser: Boolean, sessionId: String, metaText: String, metaTime: String): View {
+        val row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.TOP
+        }
+        val avatar = chatAvatar(ctx, isUser, sessionId)
+        val metaRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = if (isUser) Gravity.END else Gravity.START
+        }
+        val accent = ctx.colorRes(R.color.ah_accent)
+        metaRow.addView(TextView(ctx).apply {
+            text = metaText
+            textSize = 11.5f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(if (isUser) accent else ctx.colorRes(R.color.ah_muted))
+        })
+        if (metaTime.isNotEmpty()) {
+            metaRow.addView(TextView(ctx).apply {
+                text = metaTime
+                textSize = 11f
+                setTextColor(ctx.colorRes(R.color.ah_muted))
+                setPadding(ctx.dp(6), 0, 0, 0)
+            })
+        }
+
+        val maxColW = (ctx.resources.displayMetrics.widthPixels * 0.76f).toInt() - ctx.dp(44)
+        // 带 maxWidth 的包装容器承载 metaRow + card，宽度随内容收缩
+        val outerCol = MaxWidthLinearLayout(ctx, maxColW).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(metaRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = ctx.dp(3)
+                gravity = if (isUser) Gravity.END else Gravity.START
+            })
+            addView(card, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                gravity = if (isUser) Gravity.END else Gravity.START
+            })
+        }
+
+        if (isUser) {
+            row.addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
+            row.addView(outerCol, wrapWrap(right = ctx.dp(8)))
+            row.addView(avatar)
+        } else {
+            row.addView(avatar)
+            row.addView(outerCol, wrapWrap(left = ctx.dp(8)))
+            row.addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
+        }
+        return row
+    }
 
     fun build(ctx: android.content.Context, sessionId: String, msg: MessageItem, onChanged: () -> Unit): View {
         val container = LinearLayout(ctx).apply {
@@ -46,48 +140,35 @@ object MessageCardBuilder {
         if (msg.isUser && msg.body.contains("<external_automation_run>")) {
             val autoInfo = AutomationParser.parse(msg.body)
             if (autoInfo != null && autoInfo.isInstruction) {
-                return buildAutomationInstructionCard(ctx, msg, autoInfo)
+                return buildAutomationInstructionCard(ctx, sessionId, msg, autoInfo)
             }
         }
 
         val isUser = msg.isUser
-        val bubbleBg = if (isUser) ctx.colorRes(R.color.ah_user_bubble) else ctx.colorRes(R.color.ah_surface)
-        val bubbleStroke = if (isUser) null else ctx.colorRes(R.color.ah_line)
-
-        val card = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(ctx.dp(12), ctx.dp(10), ctx.dp(12), ctx.dp(10))
-            background = roundBg(bubbleBg, ctx.dp(14).toFloat(), bubbleStroke, ctx.dp(1))
-        }
-
-        // 顶部 meta 行：类型胶囊 + 时间 + 分支代执行标记
-        val metaRow = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val typeName = if (isUser) "你" else agentLabel(agentTypeCache[sessionId] ?: "agent")
-        if (isUser) {
-            metaRow.addView(ctx.makePill("我", ctx.withAlpha(ctx.colorRes(R.color.ah_accent), 32), ctx.colorRes(R.color.ah_accent)))
+        val bubbleBg = if (isUser) {
+            if (ctx.isNight()) Color.parseColor("#223657") else Color.parseColor("#D8E8FF")
         } else {
-            val (dot, textC) = agentPillColors(agentTypeCache[sessionId] ?: "codex")
-            metaRow.addView(ctx.makePill(typeName, ctx.withAlpha(dot, 34), textC))
+            ctx.colorRes(R.color.ah_surface)
         }
+
+        val card = MaxWidthLinearLayout(ctx, screenBubbleMax(ctx)).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(ctx.dp(11), ctx.dp(9), ctx.dp(11), ctx.dp(9))
+            background = bubbleDrawable(ctx, bubbleBg, isUser)
+        }
+
         if (msg.forked) {
-            metaRow.addView(ctx.makePill("分支执行·桌面可见", ctx.withAlpha(Color.parseColor("#F59E0B"), 42), Color.parseColor("#B45309")), layoutParams().apply { marginStart = ctx.dp(6) })
+            val forkTag = TextView(ctx).apply {
+                text = "分支执行 · 桌面可见"
+                textSize = 10.5f
+                setTextColor(if (ctx.isNight()) Color.parseColor("#FBBF24") else Color.parseColor("#B45309"))
+                setPadding(0, 0, 0, ctx.dp(4))
+            }
+            card.addView(forkTag, wrapWrap(bottom = ctx.dp(2)))
         }
-        val timeTv = TextView(ctx).apply {
-            text = if (msg.at > 0) timeFmt.format(Date(msg.at)) else ""
-            textSize = 11f
-            setTextColor(ctx.colorRes(R.color.ah_muted))
-        }
-        metaRow.addView(timeTv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-            gravity = Gravity.END
-        })
-        card.addView(metaRow)
 
         // 正文块
         val bodyCol = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        // 自动生成的附件占位文本（如纯图片时的 [图片] xxx.png）不再重复显示成文字行
         val nonEmptyLines = msg.body.lines().map { it.trim() }.filter { it.isNotEmpty() }
         val onlyPlaceholderText = nonEmptyLines.isNotEmpty() && nonEmptyLines.all { it.startsWith("[图片] ") || it.startsWith("[文件] ") }
         val effectiveBody = if (onlyPlaceholderText) "" else msg.body
@@ -95,27 +176,21 @@ object MessageCardBuilder {
             renderBlocks(ctx, sessionId, bodyCol, effectiveBody, msg.images, onChanged)
         } else {
             for (src in msg.images) {
-                bodyCol.addView(buildImageView(ctx, sessionId, src), vmatchWrap(top = ctx.dp(6), bottom = ctx.dp(4)))
+                bodyCol.addView(buildImageView(ctx, sessionId, src), wrapWrap(top = ctx.dp(2)))
             }
         }
-        card.addView(bodyCol, vmatchWrap(top = ctx.dp(6)))
+        card.addView(bodyCol, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
-        // 非图片附件渲染为文件卡片（PDF/Excel/PPT/Word/ZIP 等）
         val nonImageFiles = msg.files.filter { !isImageFileName(it.name, it.mime) }
         for (f in nonImageFiles) {
-            card.addView(buildFileCard(ctx, f), vmatchWrap(top = ctx.dp(6), bottom = ctx.dp(2)))
+            card.addView(buildFileCard(ctx, f), wrapWrap(top = ctx.dp(6), bottom = ctx.dp(2)))
         }
 
-        if (isUser) {
-            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            lp.setMargins(ctx.dp(20), ctx.dp(4), ctx.dp(4), ctx.dp(4))
-            container.addView(card, lp)
-        } else {
-            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            lp.setMargins(ctx.dp(4), ctx.dp(4), ctx.dp(20), ctx.dp(4))
-            container.addView(card, lp)
-        }
-        return container
+        val metaName = if (isUser) "我" else agentLabel(agentTypeCache[sessionId] ?: "codex")
+        val metaTime = if (msg.at > 0) timeFmt.format(Date(msg.at)) else ""
+        val row = wrapInAvatarRow(ctx, card, isUser, sessionId, metaName, metaTime)
+        row.setPadding(0, ctx.dp(3), 0, ctx.dp(3))
+        return row
     }
 
     private val agentTypeCache = ConcurrentHashMap<String, String>()
@@ -191,7 +266,7 @@ object MessageCardBuilder {
             toggleTv.text = if (show) "收起步骤" else "展开步骤"
         }
         outer.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            setMargins(ctx.dp(8), ctx.dp(4), ctx.dp(8), ctx.dp(4))
+            setMargins(ctx.dp(44), ctx.dp(3), ctx.dp(24), ctx.dp(3))
         })
 
         // 模型已产出的正式回复正文：单独用完整 Markdown 富文本渲染（粗体/代码/列表/表格全部生效）
@@ -199,12 +274,12 @@ object MessageCardBuilder {
         if (replyText.isNotBlank()) {
             val bodyCard = LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(ctx.dp(12), ctx.dp(10), ctx.dp(12), ctx.dp(10))
-                background = roundBg(ctx.colorRes(R.color.ah_surface), ctx.dp(14).toFloat(), ctx.colorRes(R.color.ah_line), ctx.dp(1))
+                setPadding(ctx.dp(11), ctx.dp(9), ctx.dp(11), ctx.dp(9))
+                background = bubbleDrawable(ctx, ctx.colorRes(R.color.ah_surface), false)
             }
             renderBlocks(ctx, sessionId, bodyCard, replyText, msg.images, onChanged)
             outer.addView(bodyCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                setMargins(ctx.dp(8), ctx.dp(4), ctx.dp(20), ctx.dp(6))
+                setMargins(ctx.dp(44), ctx.dp(3), ctx.dp(24), ctx.dp(5))
             })
         }
         return outer
@@ -236,14 +311,19 @@ object MessageCardBuilder {
                     }, vmatchWrap(bottom = ctx.dp(2)))
                 }
                 is MdBlock.Paragraph -> {
-                    parent.addView(TextView(ctx).apply {
+                    val tv = TextView(ctx).apply {
                         text = RichText.inline(b.text)
-                        textSize = 14.5f
-                        setLineSpacing(ctx.dp(3).toFloat(), 1.0f)
+                        textSize = 15f
+                        setLineSpacing(ctx.dp(2).toFloat(), 1.0f)
                         setTextColor(ctx.colorRes(R.color.ah_text))
-                        setTextIsSelectable(true)
+                        // 不开启 selectable，避免长按选中文本 ActionMode 与输入框焦点互抢导致无法打字；改为长按复制
+                        isFocusable = false
+                        isFocusableInTouchMode = false
                         RichText.setupLinkClickable(this)
-                    }, vmatchWrap(top = ctx.dp(2), bottom = ctx.dp(2)))
+                        val copyText = b.text
+                        setOnLongClickListener { copyToClipboard(ctx, "文本", copyText); true }
+                    }
+                    parent.addView(tv, wrapWrap(top = ctx.dp(1), bottom = ctx.dp(1)))
                 }
                 is MdBlock.Bullets -> {
                     val listBox = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
@@ -268,9 +348,9 @@ object MessageCardBuilder {
                             topMargin = ctx.dp(3)
                         })
                     }
-                    parent.addView(listBox, vmatchWrap(top = ctx.dp(2), bottom = ctx.dp(4), left = ctx.dp(4)))
+                    parent.addView(listBox, wrapWrap(top = ctx.dp(1), bottom = ctx.dp(3)))
                 }
-                is MdBlock.Table -> parent.addView(buildMarkdownTable(ctx, b), vmatchWrap(top = ctx.dp(6), bottom = ctx.dp(6)))
+                is MdBlock.Table -> parent.addView(buildMarkdownTable(ctx, b), wrapWrap(top = ctx.dp(4), bottom = ctx.dp(4)))
                 is MdBlock.ProgressBar -> parent.addView(buildNativeProgressBar(ctx, b.percent), vmatchWrap(top = ctx.dp(4), bottom = ctx.dp(4)))
                 is MdBlock.Quote -> {
                     val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
@@ -352,7 +432,7 @@ object MessageCardBuilder {
         val card = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(ctx.dp(10), ctx.dp(8), ctx.dp(10), ctx.dp(8))
-            background = roundBg(ctx.withAlpha(accent, 18), ctx.dp(10).toFloat(), ctx.withAlpha(accent, 90), ctx.dp(1))
+            background = roundBg(ctx.withAlpha(accent, if (ctx.isNight()) 30 else 14), ctx.dp(8).toFloat())
         }
         val head = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         head.addView(ctx.makePill(if (info.isInstruction) "自动规划指令" else "自动规划", ctx.withAlpha(accent, 40), accent))
@@ -586,24 +666,16 @@ object MessageCardBuilder {
     }
 
 
-    private fun buildAutomationInstructionCard(ctx: android.content.Context, msg: MessageItem, info: AutomationInfo): View {
+    private fun buildAutomationInstructionCard(ctx: android.content.Context, sessionId: String, msg: MessageItem, info: AutomationInfo): View {
         val outer = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        val card = LinearLayout(ctx).apply {
+        val card = MaxWidthLinearLayout(ctx, (ctx.resources.displayMetrics.widthPixels * 0.78f).toInt() - ctx.dp(44)).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(ctx.dp(10), ctx.dp(8), ctx.dp(10), ctx.dp(8))
-            background = roundBg(ctx.colorRes(R.color.ah_surface_2), ctx.dp(12).toFloat(), ctx.colorRes(R.color.ah_line), ctx.dp(1))
+            setPadding(ctx.dp(10), ctx.dp(7), ctx.dp(10), ctx.dp(8))
+            background = bubbleDrawable(ctx, ctx.colorRes(R.color.ah_surface_2), false)
         }
         val head = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val purple = Color.parseColor("#8B5CF6")
-        head.addView(ctx.makePill("定时统筹指令", ctx.withAlpha(purple, 36), purple))
-        val timeTv = TextView(ctx).apply {
-            text = if (msg.at > 0) timeFmt.format(Date(msg.at)) else ""
-            textSize = 11f
-            setTextColor(ctx.colorRes(R.color.ah_muted))
-        }
-        head.addView(timeTv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-            marginStart = ctx.dp(8); gravity = Gravity.CENTER_VERTICAL
-        })
+        head.addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
         val toggleTv = TextView(ctx).apply {
             text = "展开"
             textSize = 11.5f
@@ -629,10 +701,7 @@ object MessageCardBuilder {
             bodyTv.ellipsize = if (expanded) null else android.text.TextUtils.TruncateAt.END
             toggleTv.text = if (expanded) "收起" else "展开"
         }
-        outer.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            setMargins(ctx.dp(4), ctx.dp(4), ctx.dp(36), ctx.dp(4))
-        })
-        return outer
+        return wrapInAvatarRow(ctx, card, false, sessionId, "定时统筹指令", if (msg.at > 0) timeFmt.format(Date(msg.at)) else "")
     }
 
 }

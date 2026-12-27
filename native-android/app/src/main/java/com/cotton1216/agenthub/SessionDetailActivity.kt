@@ -1,6 +1,17 @@
 package com.cotton1216.agenthub
 
+import android.Manifest
 import android.app.AlertDialog
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.drawable.GradientDrawable
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.view.MotionEvent
+import android.view.inputmethod.InputMethodManager
+import android.widget.ImageView
+import androidx.core.content.ContextCompat
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
@@ -62,6 +73,15 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
     private lateinit var pendingRow: LinearLayout
     private lateinit var headerView: LinearLayout
     private lateinit var composerWrap: LinearLayout
+    private lateinit var micBtn: ImageView
+    private var lastListFingerprint: String = ""
+
+    // 语音输入（原生 SpeechRecognizer 流式转写，不支持时自动回退系统听写弹窗）
+    private var speechRecognizer: SpeechRecognizer? = null
+    private var listeningVoice = false
+    private var voicePrefixText = ""
+    private var voiceAccumText = ""
+    private var voiceRestartAttempts = 0
 
     private val pendingFiles = mutableListOf<PendingFile>()
     private val MAX_FILE_BYTES = 30L * 1024L * 1024L
@@ -82,8 +102,21 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
     }
 
     private val eventReload = Runnable { loadDetail(scrollBottom = true, quiet = true) }
-    private val firstScrollRunnable = Runnable {
-        scrollView.post { scrollView.fullScroll(View.FOCUS_DOWN) }
+    // 纯滚动到底部，不用 fullScroll(FOCUS_DOWN) 避免后台刷新抢走输入框焦点
+    private val firstScrollRunnable = Runnable { scrollToBottomNow() }
+
+    private val voicePermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startVoiceInput() else Toast.makeText(this, "需要麦克风权限才能语音输入", Toast.LENGTH_SHORT).show()
+    }
+    private val voiceIntentLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val texts = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+        if (result.resultCode == RESULT_OK && !texts.isNullOrEmpty() && texts[0].isNotBlank()) {
+            val base = inputEt.text.toString().trimEnd()
+            val merged = if (base.isEmpty()) texts[0] else "$base ${texts[0]}"
+            inputEt.setText(merged)
+            inputEt.setSelection(merged.length)
+            inputEt.requestFocus()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -155,15 +188,15 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         scrollView = NestedScrollView(this)
         messagesCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(8), dp(4), dp(8), dp(14))
+            setPadding(dp(10), dp(4), dp(10), dp(14))
         }
         scrollView.addView(messagesCol)
         root.addView(scrollView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        // 底部：待发送附件预览条 + 输入栏（含「＋」附件按钮）
+        // 底部：待发送附件预览条 + 微信式输入栏（左语音麦克风、中圆角白底输入框、右发送与「＋」）
         composerWrap = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(colorRes(R.color.ah_surface))
+            setBackgroundColor(colorRes(R.color.ah_surface_2))
         }
         pendingRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -182,38 +215,48 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             setPadding(dp(10), dp(8), dp(10), dp(10))
         }
 
-        composer.addView(TextView(this).apply {
-            text = "＋"
-            textSize = 22f
-            gravity = Gravity.CENTER
-            setTextColor(colorRes(R.color.ah_text))
-            background = roundBg(colorRes(R.color.ah_bg), dp(22).toFloat(), colorRes(R.color.ah_line), dp(1))
-            setOnClickListener { showAttachMenu() }
-        }, LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(8); bottomMargin = dp(1) })
+        micBtn = ImageView(this).apply {
+            setImageResource(R.drawable.ic_mic)
+            setPadding(dp(9), dp(9), dp(9), dp(9))
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            background = roundBg(colorRes(R.color.ah_surface), dp(20).toFloat(), colorRes(R.color.ah_line), dp(1))
+            contentDescription = "语音输入"
+            setOnClickListener { onMicClicked() }
+        }
+        composer.addView(micBtn, LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(8) })
 
         inputEt = EditText(this).apply {
-            hint = "给 ${agentLabel(agentType)} 发消息或点 ＋ 发文件…"
-            textSize = 14f
+            hint = "发消息…"
+            textSize = 15f
             minLines = 1
-            maxLines = 4
+            maxLines = 5
+            isFocusable = true
+            isFocusableInTouchMode = true
+            isCursorVisible = true
             setTextColor(colorRes(R.color.ah_text))
             setHintTextColor(colorRes(R.color.ah_muted))
             setPadding(dp(12), dp(10), dp(12), dp(10))
-            background = roundBg(colorRes(R.color.ah_bg), dp(10).toFloat(), colorRes(R.color.ah_line), dp(1))
+            background = roundBg(colorRes(R.color.ah_surface), dp(10).toFloat(), colorRes(R.color.ah_line), dp(1))
+            // 显式夺回焦点并弹键盘，修复后台刷新后偶发点输入框无法打字
+            setOnTouchListener { _, ev ->
+                if (ev.action == MotionEvent.ACTION_UP && !inputEt.hasFocus()) inputEt.requestFocus()
+                false
+            }
+            setOnClickListener { ensureInputFocused() }
         }
         composer.addView(inputEt, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
 
         interruptBtn = TextView(this).apply {
             text = "打断"
-            textSize = 14f
+            textSize = 13.5f
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
             background = roundBg(Color.parseColor("#EF4444"), dp(10).toFloat())
-            setPadding(dp(12), dp(11), dp(12), dp(11))
+            setPadding(dp(11), dp(10), dp(11), dp(10))
             visibility = View.GONE
             setOnClickListener { interruptTurn() }
         }
-        composer.addView(interruptBtn, layoutParams().apply { marginEnd = dp(6) })
+        composer.addView(interruptBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)).apply { marginEnd = dp(6) })
 
         sendBtn = TextView(this).apply {
             text = "发送"
@@ -222,10 +265,20 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
             background = roundBg(colorRes(R.color.ah_accent), dp(10).toFloat())
-            setPadding(dp(16), dp(11), dp(16), dp(11))
+            setPadding(dp(14), dp(11), dp(14), dp(11))
             setOnClickListener { sendMessage() }
         }
-        composer.addView(sendBtn)
+        composer.addView(sendBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)).apply { marginEnd = dp(8) })
+
+        composer.addView(TextView(this).apply {
+            text = "＋"
+            textSize = 22f
+            gravity = Gravity.CENTER
+            setTextColor(colorRes(R.color.ah_text))
+            background = roundBg(colorRes(R.color.ah_surface), dp(20).toFloat(), colorRes(R.color.ah_line), dp(1))
+            setOnClickListener { showAttachMenu() }
+        }, LinearLayout.LayoutParams(dp(40), dp(40)))
+
         composerWrap.addView(composer)
         root.addView(composerWrap)
 
@@ -243,7 +296,9 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             val bottomPad = if (ime.bottom > 0) ime.bottom + composerH + dp(8) else 0
             scrollView.setPadding(0, 0, 0, bottomPad)
             if (ime.bottom > 0) {
-                scrollView.post { scrollView.fullScroll(View.FOCUS_DOWN) }
+                scrollView.post { scrollToBottomNow() }
+            } else if (composerWrap.translationY != 0f) {
+                composerWrap.translationY = 0f
             }
             insets
         }
@@ -401,7 +456,14 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         HubClient.get(this).removeListener(this)
         handler.removeCallbacks(pollRunnable)
         handler.removeCallbacks(eventReload)
+        if (listeningVoice) stopVoiceInput()
         super.onPause()
+    }
+
+    override fun onDestroy() {
+        stopVoiceInput()
+        handler.removeCallbacksAndMessages(null)
+        super.onDestroy()
     }
 
     private fun scheduleNextPoll() {
@@ -448,14 +510,30 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             // 按真实发生时间 at 升序排列（增量补录的历史消息 seq 较大但 at 较早，不能按 seq 直接排）
             val sortedList = list.sortedBy { if (it.at > 0) it.at else Long.MAX_VALUE }
             val running = sortedList.any { it.isRunningProgress } || sending
-            stateBarTv.text = when {
-                uploading -> stateBarTv.text
-                sending -> "消息发送中，回复实时同步…"
-                running -> "正在执行，可在下方打断…"
-                else -> if (pendingFiles.isNotEmpty()) "已选 ${pendingFiles.size} 个附件，点「发送」上传并发送" else ""
+            if (!listeningVoice) {
+                stateBarTv.text = when {
+                    uploading -> stateBarTv.text
+                    sending -> "消息发送中，回复实时同步…"
+                    running -> "正在执行，可在下方打断…"
+                    else -> if (pendingFiles.isNotEmpty()) "已选 ${pendingFiles.size} 个附件，点「发送」发送" else ""
+                }
             }
             updateButtons(running)
 
+            // 指纹去重：内容未变化的后台轮询不重建消息列表，彻底避免输入框焦点/光标被反复打断
+            val fp = buildString {
+                append(titleTv.text).append(';').append(pinned).append(';')
+                for (m in sortedList) {
+                    append(m.seq).append(':').append(m.kind).append(':').append(m.status).append(':')
+                        .append(m.stepCount).append(':').append(m.forked).append(':')
+                        .append(m.body.hashCode()).append(':').append(m.currentText.hashCode()).append(':')
+                        .append(m.images.size).append(':').append(m.files.size).append('|')
+                }
+            }
+            if (fp == lastListFingerprint && messagesCol.childCount > 0) return@rpc
+            lastListFingerprint = fp
+
+            val hadInputFocus = inputEt.hasFocus()
             val atBottom = !scrollView.canScrollVertically(1) || scrollBottom
             messagesCol.removeAllViews()
             if (list.isEmpty()) {
@@ -471,7 +549,8 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
                     messagesCol.addView(MessageCardBuilder.build(this, sessionId, m) {})
                 }
             }
-            if (atBottom) handler.post(firstScrollRunnable)
+            if (atBottom) scrollView.post { scrollToBottomNow() }
+            if (hadInputFocus && !inputEt.hasFocus()) inputEt.requestFocus()
 
             hub.rpc("mwAgentSessionMarkRead", JSONObject().put("id", sessionId), timeoutMs = 10_000) {}
         }
@@ -606,6 +685,182 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         HubClient.get(this).rpc("mwAgentSessionInterrupt", JSONObject().put("id", sessionId), timeoutMs = 15_000) { res ->
             Toast.makeText(this, if (res.isSuccess) "已发送打断指令" else (res.exceptionOrNull()?.message ?: "打断失败"), Toast.LENGTH_SHORT).show()
             handler.postDelayed({ loadDetail(scrollBottom = false, quiet = true) }, 500)
+        }
+    }
+
+
+    private fun scrollToBottomNow() {
+        try {
+            val child = scrollView.getChildAt(0) ?: return
+            val target = maxOf(0, child.height - scrollView.height + child.paddingBottom)
+            scrollView.scrollTo(0, target)
+        } catch (_: Exception) {}
+    }
+
+    private fun ensureInputFocused() {
+        try {
+            inputEt.isFocusable = true
+            inputEt.isFocusableInTouchMode = true
+            inputEt.requestFocus()
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+            imm.showSoftInput(inputEt, InputMethodManager.SHOW_IMPLICIT)
+        } catch (_: Exception) {}
+    }
+
+    // ---------- 语音输入 ----------
+    private fun onMicClicked() {
+        if (listeningVoice) {
+            stopVoiceInput()
+            ensureInputFocused()
+            return
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            voicePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        startVoiceInput()
+    }
+
+    private fun startVoiceInput() {
+        if (listeningVoice) return
+        voicePrefixText = inputEt.text.toString().trimEnd()
+        voiceAccumText = ""
+        voiceRestartAttempts = 0
+        try {
+            if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+                launchSystemVoiceIntent()
+                return
+            }
+            val rec = SpeechRecognizer.createSpeechRecognizer(this)
+            speechRecognizer = rec
+            rec.setRecognitionListener(voiceListener)
+            listeningVoice = true
+            updateMicVisual()
+            stateBarTv.text = "🎤 正在聆听，请说话… 说完点左侧麦克风结束"
+            startListeningInternal(rec)
+        } catch (_: Exception) {
+            try { speechRecognizer?.destroy() } catch (_: Exception) {}
+            speechRecognizer = null
+            listeningVoice = false
+            updateMicVisual()
+            launchSystemVoiceIntent()
+        }
+    }
+
+    private fun startListeningInternal(rec: SpeechRecognizer) {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "zh-CN")
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
+        }
+        rec.startListening(intent)
+    }
+
+    private fun appendSegment(base: String, seg: String): String {
+        val a = base.trimEnd()
+        val b = seg.trim()
+        if (b.isEmpty()) return a
+        return if (a.isEmpty()) b else "$a $b"
+    }
+
+    private fun renderVoiceDraft(partial: String = "") {
+        val head = if (voicePrefixText.isEmpty()) voiceAccumText else appendSegment(voicePrefixText, voiceAccumText)
+        val full = if (partial.isBlank()) head else appendSegment(head, partial)
+        inputEt.setText(full)
+        inputEt.setSelection(full.length)
+    }
+
+    private val voiceListener = object : RecognitionListener {
+        override fun onReadyForSpeech(params: android.os.Bundle?) {}
+        override fun onBeginningOfSpeech() { voiceRestartAttempts = 0 }
+        override fun onRmsChanged(rmsdB: Float) {}
+        override fun onBufferReceived(buffer: ByteArray?) {}
+        override fun onEndOfSpeech() {
+            if (listeningVoice) scheduleRestartListening(450L)
+        }
+        override fun onError(error: Int) {
+            if (!listeningVoice) return
+            when (error) {
+                SpeechRecognizer.ERROR_NO_MATCH,
+                SpeechRecognizer.ERROR_SPEECH_TIMEOUT,
+                SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> scheduleRestartListening(450L)
+                SpeechRecognizer.ERROR_CLIENT -> {
+                    stopVoiceInput()
+                }
+                else -> {
+                    // 连续异常时停止监听并保留已识别文字，避免死循环弹错
+                    val hadText = voiceAccumText.isNotEmpty()
+                    stopVoiceInput()
+                    if (!hadText) Toast.makeText(this@SessionDetailActivity, "未听清内容，可再点麦克风重试（也可点键盘上的语音键）", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        override fun onResults(results: android.os.Bundle?) {
+            val list = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+            val best = list?.firstOrNull()?.trim().orEmpty()
+            if (best.isNotEmpty()) {
+                voiceAccumText = appendSegment(voiceAccumText, best)
+                renderVoiceDraft("")
+            }
+            if (listeningVoice) scheduleRestartListening(250L)
+        }
+        override fun onPartialResults(partialResults: android.os.Bundle?) {
+            val list = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+            val best = list?.firstOrNull().orEmpty()
+            if (best.isNotEmpty()) renderVoiceDraft(best)
+        }
+        override fun onEvent(eventType: Int, params: android.os.Bundle?) {}
+    }
+
+    private fun scheduleRestartListening(delayMs: Long) {
+        if (!listeningVoice || isFinishing || isDestroyed) return
+        if (voiceRestartAttempts++ > 20) {
+            stopVoiceInput()
+            return
+        }
+        handler.postDelayed({
+            val rec = speechRecognizer ?: return@postDelayed
+            if (listeningVoice) {
+                try { startListeningInternal(rec) } catch (_: Exception) { stopVoiceInput() }
+            }
+        }, delayMs)
+    }
+
+    private fun stopVoiceInput() {
+        listeningVoice = false
+        val rec = speechRecognizer
+        speechRecognizer = null
+        try { rec?.stopListening() } catch (_: Exception) {}
+        try { rec?.destroy() } catch (_: Exception) {}
+        if (::micBtn.isInitialized) updateMicVisual()
+        if (listeningVoice == false && ::stateBarTv.isInitialized && stateBarTv.text.toString().startsWith("🎤")) {
+            stateBarTv.text = ""
+        }
+    }
+
+    private fun updateMicVisual() {
+        if (!::micBtn.isInitialized) return
+        if (listeningVoice) {
+            micBtn.background = roundBg(colorRes(R.color.ah_accent), dp(20).toFloat())
+            micBtn.setColorFilter(Color.WHITE)
+        } else {
+            micBtn.background = roundBg(colorRes(R.color.ah_surface), dp(20).toFloat(), colorRes(R.color.ah_line), dp(1))
+            micBtn.setColorFilter(colorRes(R.color.ah_text))
+        }
+    }
+
+    private fun launchSystemVoiceIntent() {
+        try {
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "zh-CN")
+                putExtra(RecognizerIntent.EXTRA_PROMPT, "请说出要发送的内容")
+            }
+            voiceIntentLauncher.launch(intent)
+        } catch (_: Exception) {
+            Toast.makeText(this, "当前手机未安装语音识别服务，可改用键盘自带的语音输入", Toast.LENGTH_LONG).show()
         }
     }
 
