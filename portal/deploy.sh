@@ -29,10 +29,15 @@ shutil.copy2(conf, bak)
 start_mark = '# BEGIN project-portal'
 end_mark = '# END project-portal'
 block = f'''{start_mark}
-    location ^~ /portal/ {{
+    location /portal/ {{
         root /www/wwwroot/ah-portal;
         index index.html;
         try_files \$uri \$uri/ /portal/index.html;
+    }}
+    # 图片/脚本/样式等资源若路径不存在返回真实 404，不回退成 HTML（防破图拿到 text/html）
+    location ~* ^/portal/.+\\.(?:png|jpe?g|svg|webp|ico|css|js|json|woff2?)$ {{
+        root /www/wwwroot/ah-portal;
+        try_files \$uri =404;
     }}
 {end_mark}'''
 

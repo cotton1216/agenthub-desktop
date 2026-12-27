@@ -14,7 +14,7 @@ window.PORTAL_PROJECTS.agenthub = {
       { text: 'Node.js ≥ 22.13', type: '' },
       { text: '支持 macOS / Windows / Android / iOS', type: 'purple' },
     ],
-    banner: 'assets/hero.png',
+    banner: 'assets/hero-portal.png',
     ctas: [
       { text: '下载 Android 安装包', href: 'https://ah-relay.kfxh.work/dl/AgentHub-Native-1.3.2.apk', style: 'light', external: true },
       { text: '查看使用说明', to: 'guide', style: 'outline-light' },
@@ -23,15 +23,15 @@ window.PORTAL_PROJECTS.agenthub = {
   },
   features: [
     {
-      icon: 'logo-codex.png', title: '多智能体统一会话视图',
+      icon: 'assets/logo-codex.png', title: '多智能体统一会话视图',
       desc: 'Codex、豆包等会话统一汇入 Hub 本地会话库，展示各智能体官方真实 Logo。支持标题/目录/正文搜索、类型筛选、只看置顶与未读红点角标。',
     },
     {
-      icon: 'logo-doubao.png', title: '原生气泡与流式语音输入',
+      icon: 'assets/logo-doubao.png', title: '原生气泡与流式语音输入',
       desc: 'Android 原生 Kotlin 客户端（非 WebView 套壳）：我的消息与时间靠右、气泡随内容自适应宽度；语音说话实时转文字进输入框，确认后再发送。',
     },
     {
-      icon: 'logo-workbuddy.png', title: '写锁自动落盘分支代跑',
+      icon: 'assets/logo-workbuddy.png', title: '写锁自动落盘分支代跑',
       desc: '桌面 Codex 标签页占着写锁也不用你手动去关。Hub 自动落盘正式持久分支（原名 · 手机分支）代跑，产出在桌面侧边栏同样可见。',
     },
     {
@@ -39,7 +39,7 @@ window.PORTAL_PROJECTS.agenthub = {
       desc: 'Codex 会话目录文件监听配合增量同步，多段上下文压缩文件自动归组合并，超 20MB 超长会话也能正常解析最近消息。',
     },
     {
-      icon: 'logo-ruyi.png', title: '会话内 @ 交接与标准 A2A',
+      icon: 'assets/logo-ruyi.png', title: '会话内 @ 交接与标准 A2A',
       desc: '在任意会话里 @ 其他智能体即可交接任务，自动携带工作目录、相关文档与压缩历史摘要，回执精准路由回原会话，内置标准 A2A 服务端与客户端。',
     },
     {

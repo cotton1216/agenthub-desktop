@@ -201,7 +201,7 @@
           <div class="feature-grid">
             ${p.features.map(f => `
               <div class="feature-card">
-                <div class="feature-icon">${f.icon ? `<img src="${asset(f.icon)}" alt="" />` : iconSvg(f.glyph)}</div>
+                <div class="feature-icon">${f.icon ? `<img src="${asset(f.icon.startsWith('assets/') || f.icon.startsWith('http') ? f.icon : 'assets/' + f.icon)}" alt="" />` : iconSvg(f.glyph)}</div>
                 <h3>${esc(f.title)}</h3>
                 <p>${esc(f.desc)}</p>
               </div>`).join('')}
