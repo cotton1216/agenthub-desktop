@@ -126,6 +126,8 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
     private var revealFullText = ""
     private var revealShown = 0
     private var revealFollowBottom = false
+    private var revealStartCount = 0
+    private var revealDurationMs = 1200.0
 
     private data class DetailCell(
         val key: String,
@@ -1199,6 +1201,9 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             revealMsg = rc.msg
             revealFullText = rc.msg.body
             revealShown = revealStartChars.coerceIn(0, revealFullText.length)
+            revealStartCount = revealShown
+            // 按约 190 字/秒的节奏匀速揭示（约 1.1s ~ 3.5s），既不生硬弹出也不拖泥带水
+            revealDurationMs = ((revealFullText.length - revealStartCount) / 190.0 * 1000.0).coerceIn(1100.0, 3500.0)
             revealFollowBottom = atBottom
             val tick = object : Runnable {
                 override fun run() {
@@ -1210,7 +1215,9 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
                         finishActiveRevealNow()
                         return
                     }
-                    val step = maxOf(5, (remain * 0.28).toInt() + 1)
+                    val tickMs = 36L
+                    val pace = (revealFullText.length - revealStartCount).coerceAtLeast(20) * tickMs / revealDurationMs
+                    val step = maxOf(3, pace.toInt())
                     revealShown = minOf(targetLen, revealShown + step)
                     val fm = revealMsg ?: return
                     val done = revealShown >= targetLen
@@ -1218,7 +1225,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
                     setSlotChild(slot, com.cotton1216.agenthub.render.MessageCardBuilder.build(this@SessionDetailActivity, sessionId, display) {})
                     if (revealFollowBottom && !scrollView.isPressed) scrollToBottomNow()
                     if (!done) {
-                        handler.postDelayed(this, 28L)
+                        handler.postDelayed(this, tickMs)
                     } else {
                         revealRunnable = null
                         revealActiveKey = null
