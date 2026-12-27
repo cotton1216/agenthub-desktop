@@ -646,10 +646,10 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     const bar = make('div', '', 'mw-agent-send-queue-bar');
     bar.style.cssText = 'margin:6px 0;padding:8px 12px;border:1px solid rgba(59,130,246,.35);background:rgba(59,130,246,.08);border-radius:10px;font-size:12px;display:flex;flex-direction:column;gap:6px;';
     bar.append(make('div', `⏳ 排队中 ${sessionQueue.length} 条消息（当前回合完成后将按序自动执行，重启不丢失）`, 'muted'));
-    for (const item of sessionQueue) {
+    for (const [idx, item] of sessionQueue.entries()) {
       const row = make('div', '', '');
       row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;';
-      row.append(make('span', `#${item.position} · ${String(item.body || '').slice(0, 60)}`, ''));
+      row.append(make('span', `#${idx + 1} · ${String(item.body || '').slice(0, 60)}`, ''));
       const cancelBtn = btn('取消排队', async () => {
         try { await call('mwAgentSendQueueCancel', { queueId: item.id }); await loadHandoffs(session.id); drawBody(); }
         catch (err) { errors.set(session.id, err.message); drawBody(); }
