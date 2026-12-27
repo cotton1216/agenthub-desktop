@@ -184,7 +184,7 @@ export function createDesktopActions({
       mwAgentSessionsToggle:data=>agentChat.toggleSync(data),
       mwAgentSessionsSync:()=>agentChat.syncAll(),
       mwAgentSessionOpen:data=>agentChat.openSession(data),
-      mwAgentSessionCreate:data=>agentChat.createSession(data||{}),mwAgentBrowseWorkdir:data=>agentChat.browseWorkdir(data||{}),
+      mwAgentSessionCreate:data=>agentChat.createSession(data||{}),mwAgentBrowseWorkdir:data=>agentChat.browseWorkdir(data||{}),mwAgentCreateWorkdir:data=>agentChat.createWorkdir(data||{}),
       mwAgentSessionSend:data=>agentChat.sendMessage(data).catch(error=>{if(error?.status===499)return{interrupted:true,...mw.agentSession({id:data?.id})};throw error;}),
       mwAgentSessionContinue:data=>agentChat.continueConversation(data||{}),
       mwAgentSendQueue:data=>({ queue: agentChat.listSendQueue({ sessionId: data?.sessionId || data?.id || undefined, limit: data?.limit }), activeTurns: agentChat.runningTurns() }),
