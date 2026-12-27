@@ -58,7 +58,8 @@ data class MessageItem(
     val files: List<MessageFile> = emptyList(),
     val currentText: String = "",
     val runningTool: String = "",
-    val steps: List<ProgressStep> = emptyList()
+    val steps: List<ProgressStep> = emptyList(),
+    val reasoning: String = ""
 ) {
     val isUser: Boolean get() = role == "user"
     val isRunningProgress: Boolean get() = kind == "progress" && status == "running"
@@ -90,6 +91,20 @@ data class MessageItem(
                     if (fname.isNotEmpty() && fpath.isNotEmpty()) files.add(MessageFile(fname, fpath, fo.optLong("size", 0), fo.optString("mime")))
                 }
             }
+            val reasoningText = run {
+                val b = StringBuilder()
+                val barr = meta?.optJSONArray("blocks")
+                if (barr != null) {
+                    for (i in 0 until barr.length()) {
+                        val bo = barr.optJSONObject(i) ?: continue
+                        if (bo.optString("type") == "reasoning") {
+                            val t = bo.optString("text").trim()
+                            if (t.isNotEmpty()) { if (b.isNotEmpty()) b.append("\n\n"); b.append(t) }
+                        }
+                    }
+                }
+                b.toString()
+            }
             return MessageItem(
                 id = o.optString("id"),
                 seq = o.optLong("seq", 0L),
@@ -116,7 +131,8 @@ data class MessageItem(
                         }
                     }
                     out
-                }
+                },
+                reasoning = reasoningText
             )
         }
     }

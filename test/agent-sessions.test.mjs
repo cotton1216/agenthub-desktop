@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -229,11 +229,18 @@ test('本地会话搜索与筛选查询只读 SQLite，支持正文摘要与特�
 
     assert.equal(db.agentSessions({ query: '季度目标' }).sessions.length, 2, '按标题模糊匹配');
     assert.equal(db.agentSessions({ query: 'db-alpha' }).sessions.length, 1, '按 external_id 匹配');
-    assert.equal(db.agentSessions({ query: '蓝色鲸鱼' }).sessions.length, 1, '按消息正文匹配');
+    assert.equal(db.agentSessions({ query: '蓝色鲸鱼' }).sessions.length, 0, '默认未授权正文索引：不搜聊天正文');
+    assert.equal(existsSync(join(rootDir, 'session-body-index.sqlite')), false, '未授权前绝不创建索引文件');
+    db.bodySearchIndex({ enabled: true });
+    assert.equal(existsSync(join(rootDir, 'session-body-index.sqlite')), true, '授权后创建独立索引文件');
+    assert.equal(db.agentSessions({ query: '蓝色鲸鱼' }).sessions.length, 1, '授权开启后按消息正文匹配');
     const bodyHit = db.agentSessions({ query: '蓝色鲸鱼' }).sessions[0];
     assert.match(bodyHit.snippet, /蓝色鲸鱼/, '正文命中返回匹配片段');
     assert.equal(db.agentSessions({ query: '蓝色鲸鱼' }).sessions[0].external_id, 'db-alpha-1');
     assert.equal(db.agentSessions({ query: '100%' }).sessions.length, 1, '百分号字面量转义不误匹配');
+    db.bodySearchIndex({ enabled: false });
+    assert.equal(db.agentSessions({ query: '蓝色鲸鱼' }).sessions.length, 0, '关闭授权后立即恢复只搜标题/ID');
+    assert.equal(existsSync(join(rootDir, 'session-body-index.sqlite')), false, '关闭授权时删除独立索引文件');
     assert.equal(db.agentSessions({ query: 'db_alpha' }).sessions.length, 0, '下划线不作为通配符');
     assert.equal(db.agentSessions({ query: '季度目标', agentType: 'doubao', pinnedOnly: true }).sessions.length, 1, '组合类型与只看置顶');
     assert.equal(db.agentSessions({ query: '季度目标', agentType: 'codex' }).sessions.length, 0);
@@ -331,7 +338,7 @@ test('同一 Codex 线程多个 rollout 分段合并去重：旧段绝不覆盖�
   assert.equal(noName.sessions[0].title, '压缩前的真实需求');
 
   const raw = new DatabaseSync(join(root, 'test.sqlite'), { readOnly: true });
-  assert.equal(raw.prepare("SELECT value FROM mw_setting WHERE key='agent_sync:codex:parser_version'").get().value, '4');
+  assert.equal(raw.prepare("SELECT value FROM mw_setting WHERE key='agent_sync:codex:parser_version'").get().value, '5');
   assert.ok(raw.prepare('SELECT source_signature FROM mw_agent_session WHERE id=?').get(`codex:${tid}`).source_signature.includes(newPath));
   raw.close();
 });

@@ -7,7 +7,7 @@ import { scrollToBottom } from '../scroll-position.mjs';
 import { renderRichText } from '../components/rich-text.mjs';
 import { agentLogo } from '../agent-logos.mjs';
 import { createHandoffController } from '../components/handoff-composer.mjs';
-import { renderSessionMessage, hasRunningTurn } from '../components/session-message-item.mjs';
+import { renderSessionMessage, renderToolBlock, hasRunningTurn } from '../components/session-message-item.mjs';
 import { typeLabel, typePill } from '../components/agent-type-pill.mjs';
 
 const BASE_TYPES = [
@@ -141,6 +141,8 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
   let pinnedOnly = false;
   let unreadOnly = false;
   let hideEmpty = localStorage.getItem('mw-agent-sessions-hide-empty') !== '0';
+  let showToolBlocks = false;
+  let bodyIndexBusy = false;
   let searchTimer = null;
   let pollTimer = null;
   let unsubscribePush = null;
@@ -148,6 +150,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
   let liveRefreshing = false;
   let lastLiveSignature = '';
   let handoffMap = new Map();
+  let sessionQueue = [];
   let refreshingHistory = null;
   let filtering = false;
   let filterSeq = 0;
@@ -159,7 +162,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
   const toolbar = make('div', '', 'mw-agent-session-toolbar');
   const searchInput = make('input', '', 'mw-agent-session-search');
   searchInput.type = 'search';
-  searchInput.placeholder = '搜索标题、目录、ID 或消息内容…';
+  searchInput.placeholder = '搜索标题、目录、ID（正文搜索未开启）…';
   searchInput.setAttribute('aria-label', '搜索 Agent 会话');
   const pinFilterLabel = make('label', '', 'mw-agent-session-pinned-filter');
   const pinFilterCheck = make('input');
@@ -223,6 +226,37 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
       ...s.sessions.map(x => `${x.id}:${x.message_count}:${x.pinned}:${x.title}:${x.updated_at}:${x.unread || 0}:${x.preview || ''}`)].join('|');
   }
 
+  async function fetchDetailWithTools(id) {
+    const base = await call('mwAgentSession', { id });
+    if (!showToolBlocks) return { session: base.session, messages: base.messages, toolBlocksCount: base.toolBlocksCount || 0, toolBlocks: base.toolBlocks || [] };
+    const full = await call('mwAgentSession', { id, includeTools: true });
+    return { session: full.session, messages: full.messages, toolBlocksCount: full.toolBlocksCount || 0, toolBlocks: full.toolBlocks || [] };
+  }
+
+  async function toggleToolBlocks() {
+    if (!selectedId) return;
+    showToolBlocks = !showToolBlocks;
+    try {
+      detail = await fetchDetailWithTools(selectedId);
+      drawBody();
+    } catch (error) {
+      detailWarning = error?.message || String(error);
+      drawBody();
+    }
+  }
+
+  async function toggleBodyIndex() {
+    if (bodyIndexBusy || !state) return;
+    bodyIndexBusy = true;
+    try {
+      await call('mwAgentSessionsIndex', { enabled: !state.bodyIndex?.enabled });
+      await loadLocalSessions({ reopenDetail: false });
+    } finally {
+      bodyIndexBusy = false;
+      if (page.isConnected) drawBody();
+    }
+  }
+
   async function loadLocalSessions({ reopenDetail = false } = {}) {
     const seq = ++filterSeq;
     filtering = true;
@@ -237,7 +271,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
       draw();
       if (selectedId && changed) await openSession(selectedId);
       else if (selectedId && detail) {
-        try { detail = await call('mwAgentSession', { id: selectedId }); } catch {}
+        try { detail = await fetchDetailWithTools(selectedId); } catch {}
         await loadHandoffs(selectedId);
         if (page.isConnected) drawBody();
       }
@@ -284,9 +318,9 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     refreshingHistory = id;
     drawBody();
     try {
-      const result = await call('mwAgentSessionOpen', { id, refresh: true });
+      await call('mwAgentSessionOpen', { id, refresh: true, includeTools: showToolBlocks });
       if (!page.isConnected || selectedId !== id) return;
-      detail = { session: result.session, messages: result.messages };
+      detail = await fetchDetailWithTools(id);
       detailWarning = result.warning || '';
       state = await call('mwAgentSessions', filterArgs());
       draw();
@@ -334,9 +368,9 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
       loadingDetail = true;
       detailWarning = '';
       try {
-        const result = await call('mwAgentSessionOpen', { id });
+        await call('mwAgentSessionOpen', { id, includeTools: showToolBlocks });
         if (!page.isConnected || selectedId !== id) return;
-        detail = { session: result.session, messages: result.messages };
+        detail = await fetchDetailWithTools(id);
         detailWarning = result.warning || '';
         await loadHandoffs(id);
         await markViewedRead(id);
@@ -434,11 +468,16 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
       const rows = await call('mwAgentHandoffs', { sessionId, limit: 100 });
       handoffMap = new Map((Array.isArray(rows) ? rows : []).map(h => [h.id, h]));
     } catch { handoffMap = new Map(); }
+    try {
+      const q = await call('mwAgentSendQueue', { sessionId });
+      const list = Array.isArray(q?.queue) ? q.queue : [];
+      sessionQueue = selectedId === sessionId ? list.filter(x => x.status === 'queued') : [];
+    } catch { sessionQueue = []; }
   }
 
   function liveSignature() {
     const msgs = (detail?.messages || []).map(m => `${m.seq}:${m.kind}:${m.body.length}:${m.body.slice(-48)}:${m.meta?.status || ''}`).join('|');
-    const hos = [...handoffMap.values()].map(h => `${h.id}:${h.status}`).join('|');
+    const hos = [...handoffMap.values()].map(h => `${h.id}:${h.status}`).join('|') + '|q:' + sessionQueue.map(q => `${q.id}:${q.status}`).join(',');
     const unreadSig = (state?.sessions || []).map(x => `${x.id}:${x.unread || 0}`).join(',');
     return `${selectedId}|${msgs}|${hos}|${errors.get(selectedId || '') || ''}|${unreadSig}`;
   }
@@ -453,9 +492,9 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
       ensureSelection();
       if (selectedId) {
         const target = selectedId;
-        const nextDetail = await call('mwAgentSession', { id: target }).catch(() => null);
+        const nextDetail = await fetchDetailWithTools(target).catch(() => null);
         if (!page.isConnected || selectedId !== target || !nextDetail) return;
-        detail = { session: nextDetail.session, messages: nextDetail.messages };
+        detail = nextDetail;
         await loadHandoffs(target);
         if (Number(nextDetail.session?.unread || state.sessions.find(s => s.id === target)?.unread || 0) > 0) {
           await markViewedRead(target);
@@ -476,7 +515,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
       await loadLocalSessions({ reopenDetail: false });
       if (!selectedId) return;
       const target = selectedId;
-      detail = await call('mwAgentSession', { id: target });
+      detail = await fetchDetailWithTools(target);
       await loadHandoffs(target);
       if (!page.isConnected || selectedId !== target) return;
       drawBody(true);
@@ -531,12 +570,15 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     errors.delete(sessionId);
     drawBody(true);
     try {
-      const result = await call('mwAgentSessionSend', { id: sessionId, body: text, workdir: app.current?.root });
+      const result = await call('mwAgentSessionSend', { id: sessionId, body: text, workdir: app.current?.root, queue: true });
       try {
         const fresh = await call('mwAgentSessions', filterArgs());
         if (state) state = { ...state, sessions: fresh.sessions, totalSessions: fresh.totalSessions };
       } catch {}
-      if (page.isConnected && selectedId === sessionId) {
+      if (result?.queued) {
+        errors.delete(sessionId);
+        try { const freshDetail = await call('mwAgentSession', { id: sessionId }); detail = freshDetail; } catch {}
+      } else if (page.isConnected && selectedId === sessionId) {
         detail = { session: result.session, messages: result.messages };
         detailWarning = '';
         await loadHandoffs(sessionId);
@@ -590,7 +632,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
       drafts.set(sessionId, '');
       await loadLocalSessions({ reopenDetail: false });
       if (page.isConnected && selectedId === sessionId) {
-        detail = await call('mwAgentSession', { id: sessionId });
+        detail = await fetchDetailWithTools(sessionId);
         await loadHandoffs(sessionId);
         drawBody(true);
       }
@@ -598,6 +640,78 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
       errors.set(sessionId, error.message);
       if (page.isConnected) drawBody();
     }
+  }
+
+  function renderQueueBar(session) {
+    const bar = make('div', '', 'mw-agent-send-queue-bar');
+    bar.style.cssText = 'margin:6px 0;padding:8px 12px;border:1px solid rgba(59,130,246,.35);background:rgba(59,130,246,.08);border-radius:10px;font-size:12px;display:flex;flex-direction:column;gap:6px;';
+    bar.append(make('div', `⏳ 排队中 ${sessionQueue.length} 条消息（当前回合完成后将按序自动执行，重启不丢失）`, 'muted'));
+    for (const item of sessionQueue) {
+      const row = make('div', '', '');
+      row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;';
+      row.append(make('span', `#${item.position} · ${String(item.body || '').slice(0, 60)}`, ''));
+      const cancelBtn = btn('取消排队', async () => {
+        try { await call('mwAgentSendQueueCancel', { queueId: item.id }); await loadHandoffs(session.id); drawBody(); }
+        catch (err) { errors.set(session.id, err.message); drawBody(); }
+      });
+      cancelBtn.className = 'mw-btn-sm mw-agent-queue-cancel-btn';
+      row.append(cancelBtn);
+      bar.append(row);
+    }
+    return bar;
+  }
+
+  async function openWorktreeModal(handoffId) {
+    if (!handoffId) return;
+    let data;
+    try { data = await call('mwAgentHandoffWorktree', { id: handoffId }); }
+    catch (err) { window.alert('读取工作树信息失败：' + err.message); return; }
+    if (!data?.info) { window.alert('该交接未启用独立工作树隔离'); return; }
+    const { info, diff, safety } = data;
+    const overlay = make('div', '', 'mw-wt-modal-overlay');
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.42);display:flex;align-items:center;justify-content:center;padding:24px;';
+    const card = make('div', '', 'mw-wt-modal-card');
+    card.style.cssText = 'background:#fff;color:#111827;max-width:860px;width:100%;max-height:86vh;overflow:auto;border-radius:14px;padding:20px 22px;box-shadow:0 20px 60px rgba(0,0,0,.25);';
+    const titleRow = make('div', '', '');
+    titleRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;';
+    titleRow.append(make('strong', '🌿 独立工作树与代码变更验收', ''));
+    titleRow.append(btn('关闭', () => overlay.remove()));
+    card.append(titleRow);
+    const metaPre = make('pre', [
+      `目录：${info.path}${info.removed ? '（已移除）' : ''}`,
+      `分支：${info.branch}（保留不删） · 起点提交：${String(info.baseCommit || '').slice(0, 12)}`,
+      `变更统计：${diff.fileCount || 0} 个文件（+${diff.additions || 0} / -${diff.deletions || 0}）`,
+    ].join('\n'), '');
+    metaPre.style.cssText = 'white-space:pre-wrap;font-size:12px;background:#f3f4f6;padding:10px 12px;border-radius:8px;';
+    card.append(metaPre);
+    if (!safety?.safe && safety?.reasons?.length) card.append(make('p', '安全提示：' + safety.reasons.join('；'), ''));
+    if (Array.isArray(diff.files) && diff.files.length) {
+      const list = make('ul', '', '');
+      list.style.cssText = 'font-size:12px;padding-left:18px;';
+      for (const f of diff.files.slice(0, 50)) list.append(make('li', `[${f.status}] ${f.path}`, ''));
+      card.append(list);
+    }
+    if (diff.patch) {
+      const patchPre = make('pre', diff.patch.slice(0, 40000), '');
+      patchPre.style.cssText = 'font-size:11px;line-height:1.45;background:#0f172a;color:#e2e8f0;padding:12px;border-radius:8px;overflow:auto;max-height:320px;';
+      card.append(patchPre);
+    }
+    const btnRow = make('div', '', '');
+    btnRow.style.cssText = 'display:flex;justify-content:flex-end;gap:10px;margin-top:12px;';
+    if (!info.removed) {
+      btnRow.append(btn('安全清理工作树（保留分支）', async () => {
+        try {
+          const res = await call('mwAgentHandoffWorktreeCleanup', { id: handoffId });
+          window.alert(res.removed ? '已安全移除工作树目录，分支保留。' : ('未移除：' + (res.reasons || []).join('；')));
+          overlay.remove();
+          void openWorktreeModal(handoffId);
+        } catch (err) { window.alert('清理失败：' + err.message); }
+      }));
+    }
+    card.append(btnRow);
+    overlay.append(card);
+    overlay.addEventListener('click', e => { if (e.target === overlay) overlay.remove(); });
+    document.body.append(overlay);
   }
 
   function renderComposer(session) {
@@ -705,6 +819,12 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     const actions = make('div', '', 'mw-agent-session-detail-actions');
     const detailPin = pinButton(session, togglePin, 'mw-agent-detail-pin');
     detailPin.append(document.createTextNode(session.pinned ? '已置顶' : '置顶'));
+    if (session.agent_type !== 'doubao') {
+      const toolsBtn = btn(showToolBlocks ? `工具块 开(${detail.toolBlocksCount || 0})` : '工具块', toggleToolBlocks);
+      toolsBtn.className = 'mw-agent-tools-toggle' + (showToolBlocks ? ' is-active' : '');
+      toolsBtn.title = '借鉴 Orca Journal blocks：按时间线查看会话中的工具调用与输出块（默认收起详情，不参与正文索引）';
+      actions.append(toolsBtn);
+    }
     actions.append(detailPin);
     if (['doubao', 'workbuddy', 'ruyi'].includes(session.agent_type)) {
       const refreshBtn = btn(refreshingHistory === session.id ? '刷新中…' : '刷新历史', () => refreshHistory(session.id));
@@ -720,13 +840,44 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     pane.append(head);
 
     const transcript = make('ol', '', 'mw-agent-transcript');
-    for (const message of messages) {
-      transcript.append(renderSessionMessage({
-        message, session, typeLabel, fmtTime, handoffMap,
-        onOpenSession: targetId => selectSession(targetId),
-        onCancelHandoff: cancelHandoff,
-        onRetryHandoff: retryHandoff,
-      }));
+    if (showToolBlocks) {
+      const timeline = [
+        ...messages.map((message, idx) => ({ t: Number(message.at) || 0, ord: idx * 2, message })),
+        ...(Array.isArray(detail.toolBlocks) ? detail.toolBlocks : []).map((tb, idx) => ({ t: Number(tb.at) || 0, ord: idx * 2 + 1, tb })),
+      ];
+      // 工具块若有时间戳则按时间插入；无时间戳的统一附在末尾
+      timeline.sort((a, b) => (a.t && b.t ? a.t - b.t : (a.t ? -1 : b.t ? 1 : a.ord - b.ord)) || a.ord - b.ord);
+      for (const entry of timeline) {
+        if (entry.message) {
+          transcript.append(renderSessionMessage({
+            message: entry.message, session, typeLabel, fmtTime, handoffMap,
+            onOpenSession: targetId => selectSession(targetId),
+            onCancelHandoff: cancelHandoff,
+            onRetryHandoff: retryHandoff,
+            onWorktreeDetail: openWorktreeModal,
+          }));
+        } else {
+          transcript.append(renderToolBlock(entry.tb));
+        }
+      }
+      if (!detail.toolBlocks?.length && session.agent_type !== 'doubao') {
+        const hint = make('li', '', 'mw-agent-tool-empty-hint');
+        hint.append(
+          document.createTextNode('当前缓存暂未收录工具调用块（旧缓存或未同步）。'),
+          btn('立即重读并加载工具块', () => refreshHistory(session.id)),
+        );
+        transcript.append(hint);
+      }
+    } else {
+      for (const message of messages) {
+        transcript.append(renderSessionMessage({
+          message, session, typeLabel, fmtTime, handoffMap,
+          onOpenSession: targetId => selectSession(targetId),
+          onCancelHandoff: cancelHandoff,
+          onRetryHandoff: retryHandoff,
+          onWorktreeDetail: openWorktreeModal,
+        }));
+      }
     }
     if (!messages.length) {
       transcript.append(make('li', '该会话暂无文本历史，可直接在下方发送第一条消息。', 'muted mw-agent-session-placeholder'));
@@ -737,6 +888,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     }
     pane.append(transcript);
     if (detailWarning) pane.append(make('p', detailWarning, 'mw-agent-session-warn notice'));
+    if (sessionQueue.length) pane.append(renderQueueBar(session));
     pane.append(renderComposer(session));
     return pane;
   }
@@ -794,9 +946,32 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     const listSearchRow = make('div', '', 'mw-agent-list-search-row');
     listSearchRow.append(searchInput, pinFilterLabel);
     listFilters.append(listSearchRow);
+    const bi = state.bodyIndex || { enabled: false };
+    searchInput.placeholder = bi.enabled ? '搜索标题、目录、ID 或正文…' : '搜索标题、目录、ID（正文搜索未开启）…';
     const checkRow = make('div', '', 'mw-agent-filter-check-row');
     checkRow.append(hideEmptyFilterLabel, unreadFilterLabel);
+    const biBtn = btn(
+      bodyIndexBusy ? '索引处理中…' : (bi.enabled ? '正文索引：开' : '正文索引：关'),
+      toggleBodyIndex,
+    );
+    biBtn.type = 'button';
+    biBtn.className = 'mw-agent-body-index-btn' + (bi.enabled ? ' is-on' : '');
+    biBtn.title = bi.enabled
+      ? '本机正文全文索引已开启（仅聊天正文入索引，工具输出不入；仅存本机独立文件）。点击关闭并删除本机索引文件。此授权仅本机桌面可操作。'
+      : '默认关闭（借鉴 Orca 按电脑授权）：开启后仅在本机独立文件建立聊天正文索引，支持中文/英文全文搜索，不上传、不含工具输出。仅本机桌面可开启。';
+    biBtn.disabled = bodyIndexBusy;
+    checkRow.append(biBtn);
     listFilters.append(checkRow);
+    if (query && !bi.enabled) {
+      const tip = make('div', '', 'mw-agent-body-index-tip');
+      tip.append(
+        document.createTextNode('当前仅匹配标题、目录和会话 ID，未搜聊天正文。'),
+        btn('开启正文索引', toggleBodyIndex),
+      );
+      listFilters.append(tip);
+    } else if (bi.enabled && bi.pending && query) {
+      listFilters.append(make('div', `正文索引后台构建中（已收录 ${bi.indexedSessions} 个会话），最新内容稍后自动可搜。`, 'mw-agent-body-index-tip'));
+    }
     const listHeader = make('div', '', 'mw-agent-session-list-header');
     listHeader.append(listTitle, listFilters);
     listPane.append(listHeader);
