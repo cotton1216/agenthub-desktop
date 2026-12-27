@@ -32,7 +32,7 @@
 ## 四、验证
 
 - 单测：`npm test` **191/191 全绿**（新增 `test/relay-connector.test.mjs` 4009 停手与 `takeOver` 用例、`test/detail-snapshot-ledger.test.mjs` 乱序与切会话拒绝用例）。
-- Android JVM 单测与构建：`./gradlew testDebugUnitTest assembleRelease` 全绿（`HubReconnectLogicTest` 新增前台探活/切换判定用例，`SessionCacheMergerTest` 新增全量快照保留尾部新消息用例），版本升级至 `1.3.17 (223)`。
+- Android JVM 单测与构建：`./gradlew testDebugUnitTest assembleRelease` 全绿（`HubReconnectLogicTest` 新增前台探活/切换判定用例，`SessionCacheMergerTest` 新增全量快照保留尾部新消息用例），版本升级至 `1.3.18 (224)`。
 - 桌面烟测：`npm run build && npm run test:desktop` 全绿；`scenario-mobile.mjs` 新增真实链路：测试中继对桌面发 `4009` 关闭 → 断言 `replaced=true` 且 1.2s 后中继 `onlineHosts` 无新宿主上线（未自动重连） → 弹窗显示接管条 → 点击「改用这台桌面接入」→ 桌面恢复 `connected`。
 - 真实桌面重启后 CDP 检查 `mwMobileAccessStatus().relay` 正常连接公网中继（结果见交付说明）。
 - 截图：
