@@ -110,6 +110,16 @@
   font-size: 12px;
   color: var(--muted);
 }
+.mw-agent-filter-check-row {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  margin-top: 6px;
+  padding: 0 2px;
+}
+.mw-agent-filter-check-row label { white-space: nowrap; }
+.mw-agent-session-count { white-space: nowrap; flex-shrink: 0; }
+.mw-agent-pane-tools { white-space: nowrap; flex-shrink: 0; }
 .mw-agent-session-empty { padding: 14px 10px; }
 .mw-agent-session-placeholder { padding: 18px; }
 
