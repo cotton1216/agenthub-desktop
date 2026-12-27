@@ -194,6 +194,8 @@ export function createDesktopActions({
       mwWecomMessage:id=>mw.wecomMessage(id),
       mwAgentSessionInterrupt:data=>agentChat.interrupt(data),
       mwAgentSessionPin:data=>mw.setAgentSessionPin(data),
+      mwAgentSessionOrderGet:()=>mw.getAgentSessionOrder(),
+      mwAgentSessionOrderSave:data=>mw.setAgentSessionOrder(data),
       mwAgentSessionMarkRead:data=>mw.markAgentSessionRead(data),
       mwAgentSessionUnread:()=>mw.agentSessionUnread(),
       mwAgentHandoffTargets:data=>agentHandoff.targets(data),

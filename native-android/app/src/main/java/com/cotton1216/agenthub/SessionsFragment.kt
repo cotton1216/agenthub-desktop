@@ -12,6 +12,7 @@ import android.text.TextUtils
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.LayoutInflater
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
@@ -20,6 +21,7 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.fragment.app.Fragment
+import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
@@ -27,6 +29,7 @@ import androidx.viewpager2.widget.ViewPager2
 import com.cotton1216.agenthub.model.SessionItem
 import com.cotton1216.agenthub.net.HubClient
 import com.cotton1216.agenthub.ui.*
+import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -47,6 +50,11 @@ class SessionsFragment : Fragment(), HubClient.Listener {
         var lastFetchAt = 0L
         var summaryText: String = "正在加载…"
         var summaryReady = false
+        var rv: RecyclerView? = null
+        var sortMode = false
+        var sortDirty = false
+        var itemTouchHelper: ItemTouchHelper? = null
+        fun scopeKey(): String = SessionOrderLogic.scopeKey(filterType, unreadOnly)
     }
 
     private class PageVH(
@@ -73,6 +81,10 @@ class SessionsFragment : Fragment(), HubClient.Listener {
     private val memoryListCache = LinkedHashMap<String, JSONObject>()
     private val activeFetchKeys = HashSet<String>()
     private var hideEmptyTv: TextView? = null
+    private var sortModeBtn: TextView? = null
+    private var resetOrderBtn: TextView? = null
+    private val manualOrders = HashMap<String, List<String>>()
+    private var lastOrderFetchAt = 0L
     private val pinInFlight = HashSet<String>()
     private val pinOverrides = HashMap<String, Pair<Boolean, Long>>()
     private val timeFmt = SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
@@ -90,6 +102,7 @@ class SessionsFragment : Fragment(), HubClient.Listener {
         val ctx = requireContext()
         localCache = com.cotton1216.agenthub.cache.SessionLocalCache(ctx)
         hideEmpty = ctx.getSharedPreferences("agenthub_ui", android.content.Context.MODE_PRIVATE).getBoolean("hideEmptySessions", true)
+        loadManualOrdersFromPrefs(ctx)
         val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(colorRes(R.color.ah_surface))
@@ -168,6 +181,32 @@ class SessionsFragment : Fragment(), HubClient.Listener {
                 loadSessions(quiet = false)
             }
         }
+        resetOrderBtn = TextView(ctx).apply {
+            text = "恢复默认"
+            textSize = 11f
+            setTextColor(ctx.colorRes(R.color.ah_muted))
+            background = roundBg(ctx.colorRes(R.color.ah_surface_2), ctx.dp(11).toFloat())
+            setPadding(ctx.dp(9), ctx.dp(3), ctx.dp(9), ctx.dp(3))
+            visibility = View.GONE
+            setOnClickListener { resetManualOrderForCurrentPage() }
+        }
+        sortModeBtn = TextView(ctx).apply {
+            text = "手动排序"
+            textSize = 11f
+            setTextColor(ctx.colorRes(R.color.ah_accent))
+            background = roundBg(ctx.colorRes(R.color.ah_surface_2), ctx.dp(11).toFloat())
+            setPadding(ctx.dp(10), ctx.dp(3), ctx.dp(10), ctx.dp(3))
+            setOnClickListener {
+                val ps = pageStates[currentPageIdx]
+                setSortMode(ps, !ps.sortMode)
+            }
+        }
+        summaryRow.addView(resetOrderBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            marginEnd = ctx.dp(6)
+        })
+        summaryRow.addView(sortModeBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            marginEnd = ctx.dp(6)
+        })
         summaryRow.addView(hideEmptyTv)
         updateHideEmptyToggle()
         root.addView(summaryRow)
@@ -204,9 +243,36 @@ class SessionsFragment : Fragment(), HubClient.Listener {
                     val ps = pageStates[position]
                     ps.srl = holder.srl
                     ps.emptyTv = holder.emptyTv
-                    val ad = SessionAdapter(ps.items, onClick = { item -> openDetail(item) }, onTogglePin = { item -> toggleItemPin(item) })
+                    ps.rv = holder.rv
+                    val ad = SessionAdapter(
+                        ps.items,
+                        onClick = { item -> if (!ps.sortMode) openDetail(item) },
+                        onTogglePin = { item -> if (!ps.sortMode) toggleItemPin(item) },
+                        sortModeProvider = { ps.sortMode },
+                        onStartDrag = { vh -> if (ps.sortMode) ps.itemTouchHelper?.startDrag(vh) }
+                    )
                     ps.adapter = ad
                     holder.rv.adapter = ad
+                    ps.itemTouchHelper?.attachToRecyclerView(null)
+                    val touchCb = object : ItemTouchHelper.SimpleCallback(ItemTouchHelper.UP or ItemTouchHelper.DOWN, 0) {
+                        override fun isLongPressDragEnabled(): Boolean = ps.sortMode
+                        override fun onMove(rv: RecyclerView, viewHolder: RecyclerView.ViewHolder, target: RecyclerView.ViewHolder): Boolean {
+                            val from = viewHolder.bindingAdapterPosition
+                            val to = target.bindingAdapterPosition
+                            if (!SessionOrderLogic.move(ps.items, from, to)) return false
+                            ad.notifyItemMoved(from, to)
+                            ps.sortDirty = true
+                            return true
+                        }
+                        override fun onSwiped(viewHolder: RecyclerView.ViewHolder, direction: Int) {}
+                        override fun clearView(rv: RecyclerView, viewHolder: RecyclerView.ViewHolder) {
+                            super.clearView(rv, viewHolder)
+                            viewHolder.itemView.alpha = 1f
+                        }
+                    }
+                    val helper = ItemTouchHelper(touchCb)
+                    ps.itemTouchHelper = helper
+                    helper.attachToRecyclerView(holder.rv)
                     holder.srl.setOnRefreshListener { loadPage(ps.index, quiet = false) }
                     updateEmptyView(ps)
                     ps.summaryText.takeIf { it.isNotEmpty() }?.let {
@@ -220,7 +286,11 @@ class SessionsFragment : Fragment(), HubClient.Listener {
 
                 override fun onViewRecycled(holder: PageVH) {
                     for (ps in pageStates) {
-                        if (ps.srl === holder.srl) { ps.srl = null; ps.adapter = null; ps.emptyTv = null }
+                        if (ps.srl === holder.srl) {
+                            ps.itemTouchHelper?.attachToRecyclerView(null)
+                            ps.itemTouchHelper = null
+                            ps.srl = null; ps.adapter = null; ps.emptyTv = null; ps.rv = null
+                        }
                     }
                     holder.rv.adapter = null
                     super.onViewRecycled(holder)
@@ -232,11 +302,13 @@ class SessionsFragment : Fragment(), HubClient.Listener {
                 }
 
                 override fun onPageSelected(position: Int) {
+                    val oldPage = pageStates[currentPageIdx]
+                    if (position != oldPage.index && oldPage.sortMode) setSortMode(oldPage, false)
                     val changed = currentPageIdx != position
                     currentPageIdx = position
                     updateFilterPillStyles()
                     if (changed || !pageStates[position].summaryReady) loadSessions(quiet = true)
-                    summaryTv?.text = pageStates[position].summaryText
+                    updateSortModeUi()
                     loadNeighborPages(position)
                 }
 
@@ -267,6 +339,7 @@ class SessionsFragment : Fragment(), HubClient.Listener {
         invalidateAllPages()
         loadSessions(quiet = false)
         loadNeighborPages(currentPageIdx)
+        fetchOrdersFromHub(force = false)
     }
 
     private fun invalidateAllPages() {
@@ -398,7 +471,9 @@ class SessionsFragment : Fragment(), HubClient.Listener {
                 else -> { pinOverrides.remove(item.id); item }
             }
         }
-        val list = SessionListAndChatLogic.filterByType(merged, ps.filterType)
+        if (ps.sortMode) { ps.summaryReady = true; return }
+        val manual = manualOrders[ps.scopeKey()].orEmpty()
+        val list = SessionOrderLogic.applyOrder(SessionListAndChatLogic.filterByType(merged, ps.filterType), manual) { it.id }
         val sig = buildString {
             append(pageListKey(ps)).append('#').append(list.size)
             for (s in list) append(s.id).append(':').append(s.title).append(':').append(s.unread).append(':').append(s.pinned).append(':').append(s.snippet.hashCode()).append(':').append(s.updatedAt).append(';')
@@ -420,7 +495,7 @@ class SessionsFragment : Fragment(), HubClient.Listener {
         ps.summaryReady = true
         ps.summaryText = if (qNow.isNotEmpty() && !bodyIndexEnabled && list.isEmpty())
             "未匹配标题/目录 · 聊天正文搜索需先在电脑桌面开启「正文索引」"
-            else "共 ${list.size} 个会话 · ${unreadMsg} 条未读"
+            else "共 ${list.size} 个会话 · ${unreadMsg} 条未读" + if (manual.isNotEmpty()) " · 已自定义排序" else ""
         if (ps.index == currentPageIdx) summaryTv?.text = ps.summaryText
         updateEmptyView(ps)
     }
@@ -465,13 +540,152 @@ class SessionsFragment : Fragment(), HubClient.Listener {
         super.onPause()
     }
 
+    private fun defaultOrder(items: List<SessionItem>): List<SessionItem> =
+        items.sortedWith(compareByDescending<SessionItem> { it.pinned }.thenByDescending { it.updatedAt }.thenByDescending { it.id })
+
     private fun sortPageInPlace(ps: PageState) {
-        val sorted = ps.items.sortedWith(
-            compareByDescending<SessionItem> { it.pinned }.thenByDescending { it.updatedAt }.thenByDescending { it.id }
-        )
+        val base = defaultOrder(ps.items.toList())
+        val sorted = SessionOrderLogic.applyOrder(base, manualOrders[ps.scopeKey()].orEmpty()) { it.id }
         ps.items.clear()
         ps.items.addAll(sorted)
         ps.adapter?.notifyDataSetChanged()
+    }
+
+    private fun manualPrefKey(scope: String) = "sessionManualOrder_" + scope
+
+    private fun loadManualOrdersFromPrefs(ctx: android.content.Context) {
+        val prefs = ctx.getSharedPreferences("agenthub_ui", android.content.Context.MODE_PRIVATE)
+        for (ps in pageStates) {
+            val scope = ps.scopeKey()
+            val raw = prefs.getString(manualPrefKey(scope), null) ?: continue
+            try {
+                val arr = JSONArray(raw)
+                val ids = ArrayList<String>()
+                for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotBlank() }?.let { ids.add(it) }
+                if (ids.isNotEmpty()) manualOrders[scope] = ids
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun persistManualOrderLocal(scope: String, ids: List<String>) {
+        val ctx = context ?: return
+        val ed = ctx.getSharedPreferences("agenthub_ui", android.content.Context.MODE_PRIVATE).edit()
+        if (ids.isEmpty()) { manualOrders.remove(scope); ed.remove(manualPrefKey(scope)) }
+        else { manualOrders[scope] = ids; ed.putString(manualPrefKey(scope), JSONArray(ids).toString()) }
+        ed.apply()
+    }
+
+    private fun pushManualOrderToHub(scope: String, ids: List<String>) {
+        val hub = HubClient.get(requireContext())
+        if (!hub.isOnline) {
+            android.widget.Toast.makeText(requireContext(), "已保存在本机（离线状态，联网后可重试同步）", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        val arr = JSONArray()
+        ids.forEach { arr.put(it) }
+        hub.rpc("mwAgentSessionOrderSave", JSONObject().put("scope", scope).put("ids", arr), timeoutMs = 15_000) { res ->
+            if (!isAdded) return@rpc
+            if (res.isSuccess) {
+                android.widget.Toast.makeText(requireContext(), if (ids.isEmpty()) "已恢复默认排序" else "排序已保存并同步", android.widget.Toast.LENGTH_SHORT).show()
+            } else {
+                android.widget.Toast.makeText(requireContext(), "已保存在本机，多端同步未成功：" + (res.exceptionOrNull()?.message ?: "").take(40), android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun setSortMode(ps: PageState, enable: Boolean) {
+        if (enable) {
+            if (ps.items.isEmpty()) {
+                android.widget.Toast.makeText(requireContext(), "当前列表为空，暂无可排序会话", android.widget.Toast.LENGTH_SHORT).show()
+                return
+            }
+            ps.sortMode = true
+            ps.sortDirty = false
+            ps.srl?.isRefreshing = false
+            updateSortModeUi()
+        } else {
+            ps.sortMode = false
+            val scope = ps.scopeKey()
+            if (ps.sortDirty) {
+                val ids = ps.items.map { it.id }
+                persistManualOrderLocal(scope, ids)
+                pushManualOrderToHub(scope, ids)
+            } else {
+                sortPageInPlace(ps)
+            }
+            ps.sortDirty = false
+            // 完成后立即刷新一次最新列表（applyListData 会按 manualOrders 应用顺序）
+            ps.appliedKey = null
+            loadPage(ps.index, quiet = true)
+            updateSortModeUi()
+        }
+    }
+
+    private fun resetManualOrderForCurrentPage() {
+        val ps = pageStates[currentPageIdx]
+        val scope = ps.scopeKey()
+        persistManualOrderLocal(scope, emptyList())
+        if (ps.sortMode) {
+            val base = defaultOrder(ps.items.toList())
+            ps.items.clear()
+            ps.items.addAll(base)
+            ps.adapter?.notifyDataSetChanged()
+            ps.sortDirty = false
+        } else {
+            ps.appliedKey = null
+            loadPage(ps.index, quiet = true)
+        }
+        pushManualOrderToHub(scope, emptyList())
+        updateSortModeUi()
+    }
+
+    private fun updateSortModeUi() {
+        val ctx = context ?: return
+        val ps = pageStates[currentPageIdx]
+        sortModeBtn?.let { btn ->
+            btn.text = if (ps.sortMode) "完成排序" else "手动排序"
+            btn.setTextColor(if (ps.sortMode) Color.WHITE else ctx.colorRes(R.color.ah_accent))
+            btn.background = roundBg(if (ps.sortMode) ctx.colorRes(R.color.ah_accent) else ctx.colorRes(R.color.ah_surface_2), ctx.dp(11).toFloat())
+        }
+        resetOrderBtn?.visibility = if (ps.sortMode) View.VISIBLE else View.GONE
+        hideEmptyTv?.visibility = if (ps.sortMode) View.GONE else View.VISIBLE
+        if (ps.sortMode) {
+            summaryTv?.text = "排序模式 · 拖右侧 ≡ 或长按行调整"
+        } else {
+            val suffix = if (manualOrders[ps.scopeKey()].orEmpty().isNotEmpty()) " · 已自定义排序" else ""
+            summaryTv?.text = ps.summaryText.removeSuffix(" · 已自定义排序") + suffix
+        }
+        ps.adapter?.notifyDataSetChanged()
+        updateEmptyView(ps)
+    }
+
+    private fun fetchOrdersFromHub(force: Boolean) {
+        val ctx = context ?: return
+        val hub = HubClient.get(ctx)
+        if (!hub.isOnline) return
+        val now = System.currentTimeMillis()
+        if (!force && now - lastOrderFetchAt < 20_000L) return
+        lastOrderFetchAt = now
+        hub.rpc("mwAgentSessionOrderGet", JSONObject(), timeoutMs = 10_000) { res ->
+            if (!isAdded || !res.isSuccess) return@rpc
+            val root = res.getOrNull() ?: return@rpc
+            val obj = if (root.has("orders")) root else root.optJSONObject("data") ?: root
+            val orders = obj.optJSONObject("orders") ?: return@rpc
+            var changed = false
+            val it = orders.keys()
+            while (it.hasNext()) {
+                val scope = it.next()
+                val arr = orders.optJSONArray(scope) ?: continue
+                val ids = ArrayList<String>()
+                for (i in 0 until arr.length()) arr.optString(i).takeIf { s -> s.isNotBlank() }?.let { ids.add(it) }
+                persistManualOrderLocal(scope, ids)
+                changed = true
+            }
+            if (changed) {
+                for (ps in pageStates) if (!ps.sortMode) sortPageInPlace(ps)
+                updateSortModeUi()
+            }
+        }
     }
 
     private fun setPinAcrossPages(sessionId: String, pinned: Boolean) {
@@ -538,6 +752,7 @@ class SessionsFragment : Fragment(), HubClient.Listener {
     private fun loadPage(pageIdx: Int, quiet: Boolean) {
         if (pageIdx !in pageStates.indices) return
         val ps = pageStates[pageIdx]
+        if (ps.sortMode) { ps.srl?.isRefreshing = false; return }
         ps.lastFetchAt = System.currentTimeMillis()
         val hub = HubClient.get(requireContext())
         val key = pageListKey(ps)
@@ -611,7 +826,9 @@ class SessionsFragment : Fragment(), HubClient.Listener {
 class SessionAdapter(
     private val data: List<SessionItem>,
     private val onClick: (SessionItem) -> Unit,
-    private val onTogglePin: (SessionItem) -> Unit
+    private val onTogglePin: (SessionItem) -> Unit,
+    private val sortModeProvider: () -> Boolean = { false },
+    private val onStartDrag: (RecyclerView.ViewHolder) -> Unit = {}
 ) : RecyclerView.Adapter<SessionAdapter.VH>() {
 
     class VH(val outer: LinearLayout) : RecyclerView.ViewHolder(outer)
@@ -745,10 +962,30 @@ class SessionAdapter(
             }, FrameLayout.LayoutParams(ctx.dp(17), ctx.dp(17), Gravity.CENTER))
         }
         pinBtn.setOnClickListener { onTogglePin(item) }
-        line1.addView(pinBtn, LinearLayout.LayoutParams(ctx.dp(32), ctx.dp(32)).apply {
-            marginStart = ctx.dp(2)
-            marginEnd = ctx.dp(-2)
-        })
+        if (sortModeProvider()) {
+            val handle = TextView(ctx).apply {
+                text = "≡"
+                textSize = 20f
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(ctx.colorRes(R.color.ah_accent))
+                gravity = Gravity.CENTER
+                contentDescription = "拖动排序"
+                background = roundBg(ctx.colorRes(R.color.ah_surface_2), ctx.dp(8).toFloat())
+                setOnTouchListener { _, ev ->
+                    if (ev.actionMasked == MotionEvent.ACTION_DOWN) onStartDrag(holder)
+                    true
+                }
+            }
+            line1.addView(handle, LinearLayout.LayoutParams(ctx.dp(32), ctx.dp(32)).apply {
+                marginStart = ctx.dp(2)
+                marginEnd = ctx.dp(-2)
+            })
+        } else {
+            line1.addView(pinBtn, LinearLayout.LayoutParams(ctx.dp(32), ctx.dp(32)).apply {
+                marginStart = ctx.dp(2)
+                marginEnd = ctx.dp(-2)
+            })
+        }
         content.addView(line1)
 
         val line2 = LinearLayout(ctx).apply {
@@ -786,6 +1023,6 @@ class SessionAdapter(
         row.addView(content, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
             marginStart = ctx.dp(12)
         })
-        row.setOnClickListener { onClick(item) }
+        row.setOnClickListener { if (!sortModeProvider()) onClick(item) }
     }
 }

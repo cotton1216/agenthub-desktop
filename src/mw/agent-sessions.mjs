@@ -565,6 +565,43 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFil
       return state();
     },
 
+    /** 移动端会话手动排序：按 scope 存储有序会话 ID 数组到 mw_setting，空数组表示清除（恢复默认） */
+    getAgentSessionOrder() {
+      const prefix = 'agent_session_manual_order:';
+      const rows = all('SELECT key,value FROM mw_setting WHERE key LIKE ?', prefix + '%');
+      const orders = {};
+      for (const r of rows || []) {
+        const scope = String(r.key || '').slice(prefix.length);
+        if (!/^[a-zA-Z0-9:_-]{1,40}$/.test(scope)) continue;
+        try {
+          const arr = JSON.parse(String(r.value || '[]'));
+          if (Array.isArray(arr) && arr.length) {
+            orders[scope] = arr.map(x => String(x)).filter(Boolean).slice(0, 600);
+          }
+        } catch { /* 忽略损坏的本地配置 */ }
+      }
+      return { orders };
+    },
+
+    setAgentSessionOrder(data) {
+      const scope = String(data?.scope ?? '').trim();
+      if (!/^[a-zA-Z0-9:_-]{1,40}$/.test(scope)) throw new Fault(400, '无效的排序范围 scope');
+      if (!Array.isArray(data?.ids)) throw new Fault(400, '缺少排序会话列表 ids');
+      const seen = new Set();
+      const ids = [];
+      for (const raw of data.ids) {
+        const id = String(raw ?? '').trim();
+        if (!id || id.length > 300 || seen.has(id)) continue;
+        seen.add(id);
+        ids.push(id);
+        if (ids.length >= 600) break;
+      }
+      const key = 'agent_session_manual_order:' + scope;
+      if (ids.length === 0) write('DELETE FROM mw_setting WHERE key=?', key);
+      else setSetting(key, JSON.stringify(ids));
+      return { ok: true, scope, count: ids.length, updatedAt: Date.now() };
+    },
+
     upsertExternalSession({ agentType, externalId, title, cwd, updatedAt }) {
       if (!['codex', 'doubao', 'workbuddy', 'ruyi'].includes(agentType)) throw new Fault(400, '不支持的 agent_type');
       if (typeof externalId !== 'string' || !externalId.trim() || externalId.length > 200) throw new Fault(400, '无效的会话 ID');
