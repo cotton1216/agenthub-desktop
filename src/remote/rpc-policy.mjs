@@ -35,7 +35,37 @@ export const MOBILE_RPC_METHODS = new Set([
   'mwNoticeSummary',
   'mwNoticeRead',
   'mwList',
+  'mwAutomationList',
+  'mwAutomationCodexToggle',
+  'mwAutomationHubCreate',
+  'mwAutomationHubUpdate',
+  'mwAutomationHubToggle',
+  'mwAutomationHubDelete',
+  'mwAutomationHubRunNow',
+  'mwAutomationTargetSessions',
 ]);
+
+const sanitizeAutomationSchedule = s => {
+  if (!s || typeof s !== 'object') return undefined;
+  const out = { freq: String(s.freq || '').trim().toUpperCase().slice(0, 12) };
+  for (const k of ['interval', 'hour', 'minute']) {
+    if (s[k] !== undefined && s[k] !== null && s[k] !== '') out[k] = Math.floor(Number(s[k]) || 0);
+  }
+  if (Array.isArray(s.weekdays)) out.weekdays = s.weekdays.slice(0, 7).map(x => String(x).slice(0, 2).toUpperCase());
+  return out;
+};
+const hubPayloadSanitizer = (arg, requireEnabled = false) => {
+  const schedule = sanitizeAutomationSchedule(arg?.schedule);
+  return {
+    ...(arg?.id ? { id: String(arg.id).slice(0, 64) } : {}),
+    ...(arg?.title !== undefined ? { title: String(arg.title || '').slice(0, 120) } : {}),
+    ...(arg?.sessionId !== undefined ? { sessionId: String(arg.sessionId || '').slice(0, 200) } : {}),
+    ...(arg?.body !== undefined ? { body: String(arg.body || '').slice(0, 10000) } : {}),
+    ...(schedule ? { schedule } : {}),
+    ...(arg?.enabled !== undefined ? { enabled: Boolean(arg.enabled) } : (requireEnabled ? { enabled: true } : {})),
+  };
+};
+
 
 const ARG_SANITIZERS = {
   mwAgentSessions: arg => ({
@@ -105,6 +135,15 @@ const ARG_SANITIZERS = {
   mwAgentSessionImage: arg => ({ src: String(arg?.src || '').slice(0, 2000), sessionId: String(arg?.sessionId || '') }),
   mwNotices: arg => ({ unreadOnly: Boolean(arg?.unreadOnly), limit: Math.min(100, Math.max(1, Number(arg?.limit) || 50)) }),
   mwNoticeRead: arg => ({ ...(Array.isArray(arg?.ids) ? { ids: arg.ids.slice(0, 200).map(String) } : {}), ...(arg?.id ? { id: String(arg.id) } : {}), all: Boolean(arg?.all) }),
+
+  mwAutomationList: () => ({}),
+  mwAutomationCodexToggle: arg => ({ id: String(arg?.id || '').slice(0, 64), enabled: Boolean(arg?.enabled) }),
+  mwAutomationHubCreate: arg => hubPayloadSanitizer(arg, true),
+  mwAutomationHubUpdate: arg => ({ ...hubPayloadSanitizer(arg, false), id: String(arg?.id || '').slice(0, 64) }),
+  mwAutomationHubToggle: arg => ({ id: String(arg?.id || '').slice(0, 64), enabled: Boolean(arg?.enabled) }),
+  mwAutomationHubDelete: arg => ({ id: String(arg?.id || '').slice(0, 64) }),
+  mwAutomationHubRunNow: arg => ({ id: String(arg?.id || '').slice(0, 64) }),
+  mwAutomationTargetSessions: arg => ({ query: String(arg?.query || '').slice(0, 100) }),
 };
 
 /**
