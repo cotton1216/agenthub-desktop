@@ -68,7 +68,12 @@ PY"
 
 echo "[deploy] 部署完成，验证线上状态："
 for path in "/portal/" "/portal/agenthub" "/portal/agenthub/guide" "/portal/agenthub/releases" "/portal/styles.css" "/portal/projects/agenthub.js"; do
-  code=$(curl -s -o /dev/null -w "%{http_code}" -A "Mozilla/5.0" "https://ah-relay.kfxh.work${path}")
+  code="000"
+  for i in 1 2 3 4 5; do
+    code=$(curl -s -o /dev/null -w "%{http_code}" -A "Mozilla/5.0" "https://ah-relay.kfxh.work${path}")
+    [ "$code" = "200" ] && break
+    sleep 1
+  done
   echo "  https://ah-relay.kfxh.work${path} -> HTTP ${code}"
   [ "$code" = "200" ] || { echo "验证失败：${path}"; exit 1; }
 done
