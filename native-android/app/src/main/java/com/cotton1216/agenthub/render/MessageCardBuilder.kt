@@ -199,7 +199,7 @@ object MessageCardBuilder {
         val onlyPlaceholderText = nonEmptyLines.isNotEmpty() && nonEmptyLines.all { it.startsWith("[图片] ") || it.startsWith("[文件] ") }
         val effectiveBody = if (onlyPlaceholderText) "" else msg.body
         if (effectiveBody.isNotBlank()) {
-            renderBlocks(ctx, sessionId, bodyCol, effectiveBody, msg.images, onChanged)
+            renderBlocks(ctx, sessionId, bodyCol, effectiveBody, msg.images, onChanged, onLongPressBlock = { anchor -> MessageActionHelper.showMenu(ctx, anchor, cleanCopyText(msg)) })
         } else {
             for (src in msg.images) {
                 bodyCol.addView(buildImageView(ctx, sessionId, src), wrapWrap(top = ctx.dp(2)))
@@ -212,16 +212,31 @@ object MessageCardBuilder {
             card.addView(buildFileCard(ctx, f), wrapWrap(top = ctx.dp(6), bottom = ctx.dp(2)))
         }
 
+        val msgText = cleanCopyText(msg)
+        val onMsgLongPress: (View) -> Unit = { anchor -> MessageActionHelper.showMenu(ctx, anchor, msgText) }
+        card.setOnLongClickListener { onMsgLongPress(it); true }
+
         val metaName = if (isUser) "我" else agentLabel(agentTypeCache[sessionId] ?: "codex")
         val metaTime = if (msg.at > 0) timeFmt.format(Date(msg.at)) else ""
         val row = wrapInAvatarRow(ctx, card, isUser, sessionId, metaName, metaTime)
         row.setPadding(0, ctx.dp(3), 0, ctx.dp(3))
+        row.setOnLongClickListener { onMsgLongPress(it); true }
         return row
     }
 
     private val agentTypeCache = ConcurrentHashMap<String, String>()
     fun setAgentType(sessionId: String, type: String) { agentTypeCache[sessionId] = type }
 
+
+    /** 复制/分享/朗读用正文：自动化消息取解析后的正文而非 <heartbeat> 原始 XML */
+    private fun cleanCopyText(msg: MessageItem): String {
+        val raw = msg.body.ifBlank { msg.currentText }
+        if (raw.contains("<heartbeat") || raw.contains("<automation")) {
+            val parsed = AutomationParser.parse(msg.body)
+            if (parsed != null && parsed.body.isNotBlank()) return parsed.body
+        }
+        return raw
+    }
 
     private fun buildProgressComposite(ctx: android.content.Context, sessionId: String, msg: MessageItem, onChanged: () -> Unit): View {
         val outer = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
@@ -306,11 +321,14 @@ object MessageCardBuilder {
                 setPadding(ctx.dp(11), ctx.dp(9), ctx.dp(11), ctx.dp(9))
                 background = bubbleDrawable(ctx, ctx.colorRes(R.color.ah_surface), false)
             }
-            renderBlocks(ctx, sessionId, bodyCard, replyText, msg.images, onChanged)
+            renderBlocks(ctx, sessionId, bodyCard, replyText, msg.images, onChanged, onLongPressBlock = { anchor -> MessageActionHelper.showMenu(ctx, anchor, replyText.ifBlank { msg.body }) })
             outer.addView(bodyCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 setMargins(ctx.dp(44), ctx.dp(3), ctx.dp(24), ctx.dp(5))
             })
         }
+        val progText = replyText.ifBlank { msg.body }.ifBlank { statusText }
+        outer.setOnLongClickListener { MessageActionHelper.showMenu(ctx, it, progText); true }
+        card.setOnLongClickListener { MessageActionHelper.showMenu(ctx, it, progText); true }
         return outer
     }
 
@@ -326,7 +344,7 @@ object MessageCardBuilder {
         return kept.joinToString("\n").trim()
     }
 
-    fun renderBlocks(ctx: android.content.Context, sessionId: String, parent: LinearLayout, body: String, extraImages: List<String> = emptyList(), onChanged: () -> Unit = {}) {
+    fun renderBlocks(ctx: android.content.Context, sessionId: String, parent: LinearLayout, body: String, extraImages: List<String> = emptyList(), onChanged: () -> Unit = {}, onLongPressBlock: ((View) -> Unit)? = null) {
         val blocks = MarkdownParser.parse(body)
         for (b in blocks) {
             when (b) {
@@ -337,6 +355,7 @@ object MessageCardBuilder {
                         setTypeface(typeface, Typeface.BOLD)
                         setTextColor(ctx.colorRes(R.color.ah_text))
                         setPadding(0, ctx.dp(4), 0, ctx.dp(4))
+                        if (onLongPressBlock != null) setOnLongClickListener { onLongPressBlock.invoke(it); true }
                     }, vmatchWrap(bottom = ctx.dp(2)))
                 }
                 is MdBlock.Paragraph -> {
@@ -349,8 +368,11 @@ object MessageCardBuilder {
                         isFocusable = false
                         isFocusableInTouchMode = false
                         RichText.setupLinkClickable(this)
-                        val copyText = b.text
-                        setOnLongClickListener { copyToClipboard(ctx, "文本", copyText); true }
+                        setOnLongClickListener {
+                            if (onLongPressBlock != null) onLongPressBlock.invoke(this)
+                            else copyToClipboard(ctx, "文本", b.text)
+                            true
+                        }
                     }
                     parent.addView(tv, wrapWrap(top = ctx.dp(1), bottom = ctx.dp(1)))
                 }
@@ -372,6 +394,7 @@ object MessageCardBuilder {
                             textSize = 13.5f
                             setLineSpacing(0f, 1.15f)
                             setTextColor(ctx.colorRes(R.color.ah_text))
+                            if (onLongPressBlock != null) setOnLongClickListener { onLongPressBlock.invoke(it); true }
                         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                         listBox.addView(itemRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                             topMargin = ctx.dp(3)
@@ -390,13 +413,14 @@ object MessageCardBuilder {
                         textSize = 13.5f
                         setTextColor(ctx.colorRes(R.color.ah_muted))
                         setPadding(ctx.dp(8), ctx.dp(2), 0, ctx.dp(2))
+                        if (onLongPressBlock != null) setOnLongClickListener { onLongPressBlock.invoke(it); true }
                     }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                     parent.addView(row, vmatchWrap(top = ctx.dp(4), bottom = ctx.dp(4)))
                 }
-                is MdBlock.Code -> parent.addView(codeCard(ctx, b.lang.ifEmpty { "code" }, RichText.codeHighlight(b.code)), vmatchWrap(top = ctx.dp(5), bottom = ctx.dp(5)))
-                is MdBlock.XmlBlock -> parent.addView(codeCard(ctx, "XML", RichText.highlightXml(b.xml)), vmatchWrap(top = ctx.dp(5), bottom = ctx.dp(5)))
+                is MdBlock.Code -> parent.addView(codeCard(ctx, b.lang.ifEmpty { "code" }, RichText.codeHighlight(b.code), onLongPressBlock), vmatchWrap(top = ctx.dp(5), bottom = ctx.dp(5)))
+                is MdBlock.XmlBlock -> parent.addView(codeCard(ctx, "XML", RichText.highlightXml(b.xml), onLongPressBlock), vmatchWrap(top = ctx.dp(5), bottom = ctx.dp(5)))
                 is MdBlock.Image -> parent.addView(buildImageView(ctx, sessionId, b.src), vmatchWrap(top = ctx.dp(6), bottom = ctx.dp(6)))
-                is MdBlock.Automation -> parent.addView(buildAutomationCard(ctx, sessionId, b.info), vmatchWrap(top = ctx.dp(4), bottom = ctx.dp(4)))
+                is MdBlock.Automation -> parent.addView(buildAutomationCard(ctx, sessionId, b.info, onLongPressBlock), vmatchWrap(top = ctx.dp(4), bottom = ctx.dp(4)))
                 is MdBlock.Space -> parent.addView(View(ctx), LinearLayout.LayoutParams(1, ctx.dp(b.dp)))
             }
         }
@@ -420,7 +444,7 @@ object MessageCardBuilder {
         Toast.makeText(ctx, "已复制", Toast.LENGTH_SHORT).show()
     }
 
-    private fun codeCard(ctx: android.content.Context, langLabel: String, styled: CharSequence): View {
+    private fun codeCard(ctx: android.content.Context, langLabel: String, styled: CharSequence, onLongPress: ((View) -> Unit)? = null): View {
         val rawText = styled.toString()
         val box = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
@@ -449,14 +473,16 @@ object MessageCardBuilder {
             textSize = 12f
             setTextColor(ctx.codeTextColor())
             setPadding(0, ctx.dp(6), 0, 0)
-            setTextIsSelectable(true)
+            setTextIsSelectable(false)
+            if (onLongPress != null) setOnLongClickListener { onLongPress.invoke(it); true }
         }
+        if (onLongPress != null) box.setOnLongClickListener { onLongPress.invoke(it); true }
         hsv.addView(codeTv)
         box.addView(hsv)
         return box
     }
 
-    private fun buildAutomationCard(ctx: android.content.Context, sessionId: String, info: AutomationInfo): View {
+    private fun buildAutomationCard(ctx: android.content.Context, sessionId: String, info: AutomationInfo, onLongPressBlock: ((View) -> Unit)? = null): View {
         val accent = if (info.isInstruction) Color.parseColor("#8B5CF6") else ctx.colorRes(R.color.ah_accent)
         val card = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
@@ -477,7 +503,8 @@ object MessageCardBuilder {
         var expanded = expandedCards.contains(autoKey)
         val bodyHolder = android.widget.FrameLayout(ctx)
         val innerCol = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        renderBlocks(ctx, sessionId, innerCol, info.body, emptyList())
+        renderBlocks(ctx, sessionId, innerCol, info.body, emptyList(), onLongPressBlock = onLongPressBlock)
+        if (onLongPressBlock != null) card.setOnLongClickListener { onLongPressBlock.invoke(it); true }
         bodyHolder.addView(innerCol, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         card.addView(bodyHolder, layoutParams().apply { topMargin = ctx.dp(4) })
         val toggleTv = TextView(ctx).apply {
@@ -739,6 +766,10 @@ object MessageCardBuilder {
             setTextColor(ctx.colorRes(R.color.ah_text))
         }
         card.addView(bodyTv)
+        val instrFullText = msg.body.ifBlank { info.body.ifBlank { msg.currentText } }
+        val onInstrLp: (View) -> Unit = { anchor -> MessageActionHelper.showMenu(ctx, anchor, instrFullText) }
+        bodyTv.setOnLongClickListener { onInstrLp(it); true }
+        card.setOnLongClickListener { onInstrLp(it); true }
 
         val applyExpand = { exp: Boolean ->
             bodyTv.maxLines = if (exp) 1000 else 2
@@ -763,7 +794,9 @@ object MessageCardBuilder {
             applyExpand(expanded)
             toggleTv.text = if (expanded) "收起" else "展开"
         }
-        return wrapInAvatarRow(ctx, card, false, sessionId, "定时统筹指令", if (msg.at > 0) timeFmt.format(Date(msg.at)) else "", toggleTv)
+        val instrRow = wrapInAvatarRow(ctx, card, false, sessionId, "定时统筹指令", if (msg.at > 0) timeFmt.format(Date(msg.at)) else "", toggleTv)
+        instrRow.setOnLongClickListener { onInstrLp(it); true }
+        return instrRow
     }
 
 }

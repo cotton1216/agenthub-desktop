@@ -743,6 +743,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
 
     override fun onDestroy() {
         voicePanel?.cancelAndDismiss()
+        com.cotton1216.agenthub.render.MessageSpeaker.stop()
         handler.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
