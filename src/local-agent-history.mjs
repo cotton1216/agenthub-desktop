@@ -311,25 +311,29 @@ function parseRuyiV4Text(text) {
   return { header, title, messages: kept, latestAt };
 }
 
-function isRuyiImportArchive({ externalId, cwd, dirName, env }) {
-  if (env?.AGENTHUB_RUYI_INCLUDE_IMPORTED === '1') return false;
-  if (String(externalId || '').startsWith('import-')) return true;
-  if (String(dirName || '').startsWith('import-')) return true;
-  if (String(cwd || '').includes('dsh-chat-import-workspace')) return true;
+function isRuyiNonChatSession({ externalId, cwd, dirName, env }) {
+  const id = String(externalId || '');
+  const dir = String(dirName || '');
+  // 记忆摘要消化器（digest-*）与导入暂存（import-*）都是后台转储会话，不属于如意桌面真实聊天会话
+  if (id.startsWith('digest-') || dir.startsWith('digest-')) return true;
+  if (env?.AGENTHUB_RUYI_INCLUDE_IMPORTED !== '1') {
+    if (id.startsWith('import-') || dir.startsWith('import-')) return true;
+    if (String(cwd || '').includes('dsh-chat-import-workspace')) return true;
+  }
   return false;
 }
 
 export function scanRuyiSessions({ env = process.env, homeDir = homedir(), limit = MAX_LOCAL_SESSIONS } = {}) {
   const dirs = ruyiSessionDirs(env, homeDir).filter(d => existsSync(d));
   if (!dirs.length) {
-    return { available: false, items: [], totalFiles: 0, skippedImportIds: [] };
+    return { available: false, items: [], totalFiles: 0, excludedIds: [] };
   }
   // 先扫描全部文件的元数据（按 mtime+size 缓存），过滤导入暂存与空会话后再截断 limit，
   // 避免 chat-import 导入的数百条「当前时间」转储会话把真实桌面交互会话挤出前 500。
   const allFiles = listRuyiSessionFiles(dirs);
   const alive = new Set();
   const candidates = [];
-  const skippedImportIds = [];
+  const excludedIds = [];
   for (const f of allFiles) {
     alive.add(f.path);
     const cached = ruyiMetaCache.get(f.path);
@@ -347,7 +351,7 @@ export function scanRuyiSessions({ env = process.env, homeDir = homedir(), limit
           updatedAt: Math.max(Number(parsed.latestAt || 0), f.mtimeMs) || Date.now(),
           startedAt: parsed.header?.createdAt || null,
           messageCount: parsed.messages.length,
-          isImport: isRuyiImportArchive({ externalId, cwd: parsed.header?.cwd, dirName: subDir, env }),
+          isNonChat: isRuyiNonChatSession({ externalId, cwd: parsed.header?.cwd, dirName: subDir, env }),
           signature: `ruyi:${f.mtimeMs}:${f.size}`,
         };
         ruyiMetaCache.set(f.path, { mtimeMs: f.mtimeMs, size: f.size, meta });
@@ -356,11 +360,10 @@ export function scanRuyiSessions({ env = process.env, homeDir = homedir(), limit
       }
     }
     if (!meta.externalId) continue;
-    if (meta.isImport) {
-      skippedImportIds.push(meta.externalId);
+    if (meta.isNonChat || meta.messageCount === 0) {
+      excludedIds.push(meta.externalId); // 非真实聊天会话或空壳会话，一并清理库中旧残留
       continue;
     }
-    if (meta.messageCount === 0) continue; // 无任何有效对话内容的空壳会话不收录
     ruyiPathIndex.set(meta.externalId, { path: f.path, mtimeMs: f.mtimeMs, size: f.size });
     candidates.push({ ...meta, sourcePath: f.path, sourceMtime: f.mtimeMs, sourceSize: f.size });
   }
@@ -369,7 +372,7 @@ export function scanRuyiSessions({ env = process.env, homeDir = homedir(), limit
   for (const key of ruyiMetaCache.keys()) {
     if (!alive.has(key)) ruyiMetaCache.delete(key);
   }
-  return { available: true, items, totalFiles: allFiles.length, skippedImportIds };
+  return { available: true, items, totalFiles: allFiles.length, excludedIds };
 }
 
 export function readRuyiSessionById(externalId, { env = process.env, homeDir = homedir() } = {}) {
@@ -380,7 +383,7 @@ export function readRuyiSessionById(externalId, { env = process.env, homeDir = h
   }
   if (!entry || !existsSync(entry.path)) return null;
   const parsed = parseRuyiV4Text(decompressZstdFrames(readFileSync(entry.path)));
-  if (isRuyiImportArchive({ externalId: parsed.header?.id || externalId, cwd: parsed.header?.cwd, dirName: entry.path.split('/').slice(-2, -1)[0], env })) return null;
+  if (isRuyiNonChatSession({ externalId: parsed.header?.id || externalId, cwd: parsed.header?.cwd, dirName: entry.path.split('/').slice(-2, -1)[0], env })) return null;
   const meta = entry && ruyiMetaCache.get(entry.path)?.meta;
   const st = statSync(entry.path);
   return {

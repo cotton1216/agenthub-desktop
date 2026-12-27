@@ -223,8 +223,8 @@ export function createAgentSessionChat({
         try {
           const ruyi = scanRuyiSessions({ env });
           if (ruyi.available) {
-            if (ruyi.skippedImportIds?.length) {
-              try { mw.removeExternalSessions('ruyi', ruyi.skippedImportIds); } catch {}
+            if (ruyi.excludedIds?.length) {
+              try { mw.removeExternalSessions('ruyi', ruyi.excludedIds); } catch {}
             }
             for (const item of ruyi.items) {
               try {

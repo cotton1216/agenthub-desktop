@@ -255,10 +255,17 @@ test('如意 chat-import 导入转储会话默认排除，且 syncAll 自动清�
     { type: 'user/message', seq: 1, time: 1798331001000, data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '当前时间：2026-12-27T01:00:00Z [session session-x #1] 转储' }] } },
   ]));
 
+  const digestDir = join(sessionsDir, 'encoded-import', 'digest-abc-001');
+  mkdirSync(digestDir, { recursive: true });
+  writeFileSync(join(digestDir, 'session.v4.jsonl.zstd'), zstdFramesOf([
+    { type: 'session', version: 4, id: 'digest-abc-001', createdAt: 1798331000000, cwd: '/tmp/x' },
+    { type: 'session/title', seq: 1, time: 1798331000500, data: { title: '分支同步与规范查询' } },
+    { type: 'user/message', seq: 2, time: 1798331001000, data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '转储内容' }] } },
+  ]));
   const env = { AGENTHUB_RUYI_SESSIONS_DIR: sessionsDir };
   const scan = scanRuyiSessions({ env });
   assert.deepEqual(scan.items.map(x => x.externalId), ['ry-uuid-1'], 'import 暂存会话被排除，只保留真实桌面交互会话');
-  assert.deepEqual(scan.skippedImportIds, ['import-imp-0001']);
+  assert.ok(scan.excludedIds.includes('import-imp-0001') && scan.excludedIds.includes('digest-abc-001'));
   assert.equal(readRuyiSessionById('import-imp-0001', { env }), null, '手动按 import id 读取同样拒绝');
 
   const db = openMw(join(root, 'mw.sqlite'), { agentSessions: { codexSessionsDir: codex.codexDir, codexHome: codex.codexHome } });
