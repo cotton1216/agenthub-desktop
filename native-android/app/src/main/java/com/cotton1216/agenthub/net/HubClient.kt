@@ -105,6 +105,13 @@ class HubClient private constructor(private val appContext: Context) {
         connectSaved()
     }
 
+    /** 确保存在可用连接意图：详情页独立冷启动/恢复时若未在连接则主动发起连接 */
+    fun ensureConnected() {
+        if (isOnline) return
+        if (!hasSession()) { setState(ConnState.NEED_PAIR); return }
+        if (!wantConnected || state == ConnState.DISCONNECTED) connectSaved()
+    }
+
     private fun connectTo(target: PairTarget, isPair: Boolean) {
         synchronized(lock) {
             manualClose = false
@@ -112,8 +119,9 @@ class HubClient private constructor(private val appContext: Context) {
             // 注意：不在这里重置 reconnectAttempt，否则每次自动重试失败都会退化为固定 1s 重连；成功后由 paired/hello-ok 重置
             mainHandler.removeCallbacks(reconnectRunnable)
             mainHandler.removeCallbacks(pingRunnable)
-            try { ws?.close(1000, "switch target") } catch (_: Exception) {}
+            val oldSocket = ws
             ws = null
+            try { oldSocket?.cancel() } catch (_: Exception) {}
             failAllPending("连接已重置")
 
             setState(if (isPair) ConnState.PAIRING else ConnState.CONNECTING, target.wsUrl)
@@ -296,7 +304,14 @@ class HubClient private constructor(private val appContext: Context) {
         val req = JSONObject().put("type", "rpc").put("id", id.toLong()).put("method", method).put("params", params)
         val timeoutRunnable = Runnable {
             pending.remove(id)?.let { p ->
-                p.cb(Result.failure(RpcException("请求超时，请检查网络")))
+                val silentFor = System.currentTimeMillis() - lastRxAt
+                if (HubReconnectLogic.shouldCancelSocketOnRpcTimeout(silentFor) && wantConnected && !manualClose) {
+                    // 半开黑洞连接：主动 cancel 触发 onFailure 走重连，不等 35s 心跳超时
+                    try { ws?.cancel() } catch (_: Exception) {}
+                    p.cb(Result.failure(RpcException("连接超时，正在重连…")))
+                } else {
+                    p.cb(Result.failure(RpcException("请求超时，请检查网络")))
+                }
             }
         }
         pending[id] = PendingRpc(cb, timeoutRunnable)

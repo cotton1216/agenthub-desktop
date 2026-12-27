@@ -1,7 +1,6 @@
 package com.cotton1216.agenthub.ui
 
 import android.content.Context
-import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.ViewConfiguration
@@ -9,8 +8,9 @@ import android.widget.FrameLayout
 
 /**
  * 横向滑动切换 tab 容器：
- * - 兼容原有离散 `onSwipeTab` 回调；
- * - 开启 `useSmoothDrag` 并设置 `dragListener` 后，拖动全程回调跟手位移与速度，由外部渲染平滑跟手平移/指示器与切页回弹。
+ * - 开启 `useSmoothDrag` 并设置 `dragListener` 后，拖动全程回调跟手位移与真实速度；
+ * - 位移从触发横向锁定的锚点起算（扣除 touchSlop 距离，拦截瞬间不跳变）；
+ * - VelocityTracker 只在 onInterceptTouchEvent 统一喂点（覆盖每次 MOVE），不再丢失拖动中后段轨迹。
  */
 class TabSwipeFrameLayout(ctx: Context) : FrameLayout(ctx) {
     interface DragListener {
@@ -26,94 +26,102 @@ class TabSwipeFrameLayout(ctx: Context) : FrameLayout(ctx) {
     private val touchSlop = ViewConfiguration.get(ctx).scaledTouchSlop
     private var downX = 0f
     private var downY = 0f
+    private var anchorX = 0f
     private var lastDx = 0f
     private var handlingSwipe = false
-    private var switchedThisGesture = false
     private var velocityTracker: VelocityTracker? = null
 
-    private val detector = GestureDetector(ctx, object : GestureDetector.SimpleOnGestureListener() {
-        override fun onDown(e: MotionEvent): Boolean = true
-
-        override fun onFling(e1: MotionEvent?, e2: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
-            if (!useSmoothDrag) triggerByDx(e2.x - downX, e2.y - downY)
-            return true
+    private fun track(ev: MotionEvent) {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            velocityTracker?.recycle()
+            velocityTracker = VelocityTracker.obtain()
         }
-    })
+        velocityTracker?.addMovement(ev)
+    }
 
-    private fun triggerByDx(dx: Float, dy: Float) {
-        if (switchedThisGesture) return
-        val minPx = context.dp(56).toFloat()
-        if (kotlin.math.abs(dx) < minPx || kotlin.math.abs(dx) <= kotlin.math.abs(dy) * 1.2f) return
-        switchedThisGesture = true
-        onSwipeTab?.invoke(if (dx < 0) 1 else -1)
+    private fun recycleTracker() {
+        velocityTracker?.recycle()
+        velocityTracker = null
     }
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        track(ev)
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downX = ev.x
                 downY = ev.y
+                anchorX = ev.x
                 lastDx = 0f
                 handlingSwipe = false
-                switchedThisGesture = false
-                detector.onTouchEvent(ev)
             }
             MotionEvent.ACTION_MOVE -> {
                 val dx = ev.x - downX
                 val dy = ev.y - downY
                 if (!handlingSwipe && kotlin.math.abs(dx) > touchSlop && kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.5f) {
                     handlingSwipe = true
-                    lastDx = dx
+                    anchorX = ev.x
+                    lastDx = 0f
                     parent?.requestDisallowInterceptTouchEvent(true)
                     if (useSmoothDrag) dragListener?.onSwipeDragStart()
                     return true
                 }
             }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                // 拖动中落下第二根手指容易瞬时跳变，直接按取消收尾
+                if (handlingSwipe && useSmoothDrag) {
+                    dragListener?.onSwipeDragEnd(lastDx, 0f, true)
+                }
+                handlingSwipe = false
+                parent?.requestDisallowInterceptTouchEvent(false)
+            }
         }
-        if (handlingSwipe) return true
-        return super.onInterceptTouchEvent(ev)
+        return handlingSwipe || super.onInterceptTouchEvent(ev)
     }
 
     override fun onTouchEvent(ev: MotionEvent): Boolean {
         if (handlingSwipe) {
-            if (!useSmoothDrag) detector.onTouchEvent(ev)
             when (ev.actionMasked) {
                 MotionEvent.ACTION_MOVE -> {
-                    lastDx = ev.x - downX
+                    lastDx = ev.x - anchorX
                     if (useSmoothDrag) dragListener?.onSwipeDrag(lastDx)
                 }
                 MotionEvent.ACTION_UP -> {
-                    val vt = velocityTracker ?: VelocityTracker.obtain()
-                    vt.addMovement(ev)
-                    vt.computeCurrentVelocity(1000)
-                    val vx = vt.xVelocity
-                    vt.recycle()
-                    velocityTracker = null
+                    val vt = velocityTracker
+                    var vx = 0f
+                    if (vt != null) {
+                        vt.computeCurrentVelocity(1000, 6000f)
+                        vx = vt.xVelocity
+                    }
+                    recycleTracker()
+                    handlingSwipe = false
                     if (useSmoothDrag) {
                         dragListener?.onSwipeDragEnd(lastDx, vx, false)
                     } else {
-                        triggerByDx(ev.x - downX, ev.y - downY)
+                        val dx = ev.x - downX
+                        val dy = ev.y - downY
+                        if (kotlin.math.abs(dx) >= context.dp(56).toFloat() && kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.2f) {
+                            onSwipeTab?.invoke(if (dx < 0) 1 else -1)
+                        }
                     }
-                    handlingSwipe = false
                     parent?.requestDisallowInterceptTouchEvent(false)
                 }
                 MotionEvent.ACTION_CANCEL -> {
-                    if (useSmoothDrag) dragListener?.onSwipeDragEnd(lastDx, 0f, true)
-                    velocityTracker?.recycle()
-                    velocityTracker = null
+                    recycleTracker()
+                    val wasSmooth = useSmoothDrag
+                    val dx = lastDx
                     handlingSwipe = false
+                    if (wasSmooth) dragListener?.onSwipeDragEnd(dx, 0f, true)
                     parent?.requestDisallowInterceptTouchEvent(false)
                 }
             }
             return true
         }
-        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
-            velocityTracker?.recycle()
-            velocityTracker = VelocityTracker.obtain()
-            velocityTracker?.addMovement(ev)
-        } else {
-            velocityTracker?.addMovement(ev)
-        }
         return super.onTouchEvent(ev)
+    }
+
+    override fun onDetachedFromWindow() {
+        recycleTracker()
+        handlingSwipe = false
+        super.onDetachedFromWindow()
     }
 }

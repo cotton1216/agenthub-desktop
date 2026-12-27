@@ -35,5 +35,19 @@ class HubReconnectLogicTest {
         assertTrue(HubReconnectLogic.shouldKickReconnectOnResume(ConnState.HOST_OFFLINE, true))
         assertFalse(HubReconnectLogic.shouldKickReconnectOnResume(ConnState.ONLINE, true))
         assertFalse(HubReconnectLogic.shouldKickReconnectOnResume(ConnState.HOST_OFFLINE, false))
+        assertTrue(HubReconnectLogic.shouldKickReconnectOnResume(ConnState.DISCONNECTED, true))
+        assertFalse(HubReconnectLogic.shouldKickReconnectOnResume(ConnState.DISCONNECTED, false))
+        assertFalse(HubReconnectLogic.shouldKickReconnectOnResume(ConnState.CONNECTING, true))
+    }
+
+    @Test
+    fun rpcTimeoutCancelsStaleSocketAndRetryBackoffIsBounded() {
+        assertEquals(35_000L, HubReconnectLogic.PONG_TIMEOUT_MS)
+        assertFalse(HubReconnectLogic.shouldCancelSocketOnRpcTimeout(19_999L))
+        assertTrue(HubReconnectLogic.shouldCancelSocketOnRpcTimeout(20_000L))
+        assertEquals(1_500L, HubReconnectLogic.detailRetryDelayMs(1))
+        assertEquals(3_000L, HubReconnectLogic.detailRetryDelayMs(2))
+        assertEquals(6_000L, HubReconnectLogic.detailRetryDelayMs(3))
+        assertEquals(10_000L, HubReconnectLogic.detailRetryDelayMs(10))
     }
 }

@@ -58,6 +58,9 @@ class SessionsFragment : Fragment(), HubClient.Listener {
     private val activeFetchKeys = HashSet<String>()
     private var appliedListKey: String? = null
     private var lastFreshKey: String? = null
+    private var lastListSignature: String? = null
+    private var hideEmptyTv: TextView? = null
+    private var switchAnimGen = 0
     private var listReqSeq = 0L
     private var latestAppliedReqSeq = 0L
     private val timeFmt = SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
@@ -104,8 +107,8 @@ class SessionsFragment : Fragment(), HubClient.Listener {
         }
         root.addView(searchWrap)
 
-        // 类型筛选胶囊 + 未读筛选
-        val hsv = HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false }
+        // 类型筛选胶囊（固定宽度子项，选中加粗不挤动相邻标签，指示器位移不抖动）
+        val hsv = HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER }
         filterHsv = hsv
         filterBar = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -113,29 +116,50 @@ class SessionsFragment : Fragment(), HubClient.Listener {
             setPadding(dp(12), dp(2), dp(12), 0)
         }
         hsv.addView(filterBar)
-        val tabSwipeBar = TabSwipeFrameLayout(ctx).apply {
+        // 标签条本身只负责点击与横向滚动，切 Tab 手势统一交给下方列表区，避免横滚标签和切页手势双重响应
+        val tabBarWrap = FrameLayout(ctx).apply {
             addView(hsv)
             val ind = View(ctx).apply {
                 setBackgroundColor(colorRes(R.color.ah_accent))
                 visibility = View.INVISIBLE
             }
             indicatorView = ind
-            addView(ind, android.widget.FrameLayout.LayoutParams(0, dp(2), Gravity.BOTTOM))
-            onSwipeTab = { delta -> stepFilterTab(delta) }
+            addView(ind, FrameLayout.LayoutParams(0, dp(2), Gravity.BOTTOM))
         }
         hsv.setOnScrollChangeListener { _, _, _, _, _ ->
             positionIndicatorAt(currentIndicatorPos)
         }
-        root.addView(tabSwipeBar)
+        root.addView(tabBarWrap)
         root.addView(View(ctx).apply { setBackgroundColor(colorRes(R.color.ah_line)) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxOf(1, (ctx.resources.displayMetrics.density).toInt())))
-        renderFilterPills()
+        ensureFilterPillsBuilt()
 
+        val summaryRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(14), dp(1), dp(12), dp(5))
+        }
         summaryTv = TextView(ctx).apply {
             textSize = 11.5f
             setTextColor(colorRes(R.color.ah_muted))
-            setPadding(dp(14), dp(2), dp(14), dp(6))
         }
-        root.addView(summaryTv)
+        summaryRow.addView(summaryTv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginEnd = dp(8)
+        })
+        hideEmptyTv = TextView(ctx).apply {
+            textSize = 11f
+            setPadding(dp(9), dp(3), dp(9), dp(3))
+            setOnClickListener {
+                val c = context ?: return@setOnClickListener
+                hideEmpty = !hideEmpty
+                c.getSharedPreferences("agenthub_ui", android.content.Context.MODE_PRIVATE).edit().putBoolean("hideEmptySessions", hideEmpty).apply()
+                updateHideEmptyToggle()
+                lastListSignature = null
+                loadSessions(quiet = false)
+            }
+        }
+        summaryRow.addView(hideEmptyTv)
+        updateHideEmptyToggle()
+        root.addView(summaryRow)
 
         val rv = RecyclerView(ctx).apply {
             layoutManager = LinearLayoutManager(ctx)
@@ -156,6 +180,7 @@ class SessionsFragment : Fragment(), HubClient.Listener {
                 override fun onSwipeDragStart() {
                     tabDragging = true
                     switchingAnimRunning = false
+                    switchAnimGen++
                     indicatorAnimator?.cancel()
                     srl.animate().cancel()
                 }
@@ -164,7 +189,7 @@ class SessionsFragment : Fragment(), HubClient.Listener {
                     val cur = TabSwipeLogic.selectedIndex(filterType, unreadOnly)
                     val damped = TabSwipeLogic.rubberBandDx(deltaX, w, atStart = cur == 0, atEnd = cur == TabSwipeLogic.KEYS.lastIndex)
                     srl.translationX = damped
-                    srl.alpha = 1f - 0.16f * (kotlin.math.abs(damped) / w).coerceIn(0f, 1f)
+                    srl.alpha = 1f
                     positionIndicatorAt(TabSwipeLogic.indicatorProgress(cur, TabSwipeLogic.KEYS.size, deltaX, w))
                 }
                 override fun onSwipeDragEnd(deltaX: Float, velocityX: Float, isCancel: Boolean) {
@@ -176,13 +201,12 @@ class SessionsFragment : Fragment(), HubClient.Listener {
                     if (target != cur) {
                         commitTabSwitch(target, if (target > cur) 1 else -1, startOffset)
                     } else {
-                        srl.animate().translationX(0f).alpha(1f).setDuration(210)
-                            .setInterpolator(android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)).start()
+                        srl.animate().translationX(0f).alpha(1f).setDuration(200)
+                            .setInterpolator(android.view.animation.PathInterpolator(0.22f, 0f, 0f, 1f)).start()
                         animateIndicatorTo(cur)
                     }
                 }
             }
-            onSwipeTab = { delta -> stepFilterTab(delta) }
         }
         root.addView(listSwipeWrap, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         return root
@@ -190,13 +214,26 @@ class SessionsFragment : Fragment(), HubClient.Listener {
 
     private val searchDelay = Runnable { loadSessions(quiet = true) }
 
-    private fun renderFilterPills(animateTo: Int? = null) {
+    private fun ensureFilterPillsBuilt() {
         val ctx = context ?: return
         val bar = filterBar ?: return
+        if (bar.childCount == TabSwipeLogic.LABELS.size) {
+            updateFilterPillStyles()
+            return
+        }
         bar.removeAllViews()
-        val activeIdx = TabSwipeLogic.selectedIndex(filterType, unreadOnly)
+        // 用正常与粗体两种字宽的最大值固定槽位宽度，切换选中态只改颜色/字重不改宽度，标签永不横跳
+        val density = ctx.resources.displayMetrics.density
         TabSwipeLogic.LABELS.forEachIndexed { idx, label ->
-            val selected = idx == activeIdx
+            val probe = TextView(ctx).apply {
+                textSize = 12.5f
+                setPadding(dp(10), dp(7), dp(10), dp(9))
+            }
+            probe.paint.isFakeBoldText = false
+            val normalW = probe.paint.measureText(label)
+            probe.paint.isFakeBoldText = true
+            val boldW = probe.paint.measureText(label)
+            val itemW = maxOf(normalW, boldW).toInt() + dp(22)
             val item = LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
@@ -205,38 +242,45 @@ class SessionsFragment : Fragment(), HubClient.Listener {
             val tv = TextView(ctx).apply {
                 text = label
                 textSize = 12.5f
-                if (selected) setTypeface(typeface, Typeface.BOLD) else setTypeface(typeface, Typeface.NORMAL)
-                setTextColor(if (selected) colorRes(R.color.ah_accent) else colorRes(R.color.ah_muted))
-                setPadding(dp(10), dp(7), dp(10), dp(9))
+                gravity = Gravity.CENTER
+                setPadding(dp(6), dp(7), dp(6), dp(9))
             }
             item.addView(tv)
-            bar.addView(item, layoutParams().apply { rightMargin = dp(4) })
+            bar.addView(item, LinearLayout.LayoutParams(itemW, ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(4) })
         }
-        // 隐藏空会话开关（独立胶囊放在末尾，不进入 TabSwipeLogic 横滑索引，避免影响切 Tab 顺序）
-        bar.addView(TextView(ctx).apply {
-            text = if (hideEmpty) "隐藏空会话 ✓" else "含空会话"
-            textSize = 12f
-            setTextColor(if (hideEmpty) colorRes(R.color.ah_accent) else colorRes(R.color.ah_muted))
-            background = roundBg(colorRes(R.color.ah_surface_2), dp(13).toFloat())
-            setPadding(dp(11), dp(5), dp(11), dp(5))
-            setOnClickListener {
-                hideEmpty = !hideEmpty
-                ctx.getSharedPreferences("agenthub_ui", android.content.Context.MODE_PRIVATE).edit().putBoolean("hideEmptySessions", hideEmpty).apply()
-                renderFilterPills()
-                loadSessions(quiet = false)
-            }
-        }, layoutParams().apply { rightMargin = dp(8) })
-        val hsv = filterHsv
-        bar.post {
-            if (bar.getChildAt(activeIdx) == null || hsv == null) return@post
-            if (animateTo != null) animateIndicatorTo(animateTo)
-            else positionIndicatorAt(TabSwipeLogic.selectedIndex(filterType, unreadOnly).toFloat())
-            if (!tabDragging) {
-                val child = bar.getChildAt(TabSwipeLogic.selectedIndex(filterType, unreadOnly)) ?: return@post
+        updateFilterPillStyles(resetIndicator = true)
+    }
+
+    private fun updateFilterPillStyles(resetIndicator: Boolean = false) {
+        val ctx = context ?: return
+        val bar = filterBar ?: return
+        if (bar.childCount < TabSwipeLogic.LABELS.size) return
+        val activeIdx = TabSwipeLogic.selectedIndex(filterType, unreadOnly)
+        TabSwipeLogic.LABELS.indices.forEach { idx ->
+            val selected = idx == activeIdx
+            val item = bar.getChildAt(idx) as? LinearLayout ?: return@forEach
+            val tv = item.getChildAt(0) as? TextView ?: return@forEach
+            tv.setTypeface(tv.typeface, if (selected) Typeface.BOLD else Typeface.NORMAL)
+            tv.setTextColor(if (selected) colorRes(R.color.ah_accent) else colorRes(R.color.ah_muted))
+        }
+        if (!tabDragging) {
+            if (resetIndicator) positionIndicatorAt(activeIdx.toFloat())
+            val hsv = filterHsv ?: return
+            val child = bar.getChildAt(activeIdx) ?: return
+            bar.post {
+                if (tabDragging) return@post
                 val targetX = (child.left + child.width / 2 - hsv.width / 2).coerceAtLeast(0)
                 hsv.smoothScrollTo(targetX, 0)
             }
         }
+    }
+
+    private fun updateHideEmptyToggle() {
+        val ctx = context ?: return
+        val tv = hideEmptyTv ?: return
+        tv.text = if (hideEmpty) "隐藏空会话 ✓" else "含空会话"
+        tv.setTextColor(if (hideEmpty) colorRes(R.color.ah_accent) else colorRes(R.color.ah_muted))
+        tv.background = roundBg(colorRes(R.color.ah_surface_2), dp(11).toFloat())
     }
 
     private fun positionIndicatorAt(progress: Float) {
@@ -285,9 +329,16 @@ class SessionsFragment : Fragment(), HubClient.Listener {
         }
         // 客户端按当前 Tab 类型兜底过滤，防止缓存/旧响应里混入其它类型会话
         val list = SessionListAndChatLogic.filterByType(parsed, filterType)
-        sessions.clear()
-        sessions.addAll(list)
-        adapter?.notifyDataSetChanged()
+        val sig = buildString {
+            append(currentListKey()).append('#').append(list.size)
+            for (s in list) append(s.id).append(':').append(s.title).append(':').append(s.unread).append(':').append(s.pinned).append(':').append(s.snippet.hashCode()).append(':').append(s.updatedAt).append(';')
+        }
+        if (sig != lastListSignature) {
+            lastListSignature = sig
+            sessions.clear()
+            sessions.addAll(list)
+            adapter?.notifyDataSetChanged()
+        }
         val unreadSummary = data.optJSONObject("unreadSummary")
         val unreadMsg = SessionListAndChatLogic.unreadMessagesFor(unreadSummary, filterType, list)
         bodyIndexEnabled = data.optJSONObject("bodyIndex")?.optBoolean("enabled", false) == true
@@ -326,42 +377,46 @@ class SessionsFragment : Fragment(), HubClient.Listener {
     }
 
     private fun commitTabSwitch(targetIndex: Int, direction: Int, fromOffset: Float) {
+        val current = TabSwipeLogic.selectedIndex(filterType, unreadOnly)
+        if (targetIndex == current) return
         val state = TabSwipeLogic.stateForIndex(targetIndex)
         filterType = state.first
         unreadOnly = state.second
-        renderFilterPills(animateTo = targetIndex)
-        // 切 Tab 先立即清空旧类型列表与旧汇总，避免缓存/网络未返回前在「如意」下展示「全部」列表
-        sessions.clear()
-        adapter?.notifyDataSetChanged()
         appliedListKey = null
-        summaryTv?.text = "正在加载…"
+        lastListSignature = null
+        updateFilterPillStyles()
+        animateIndicatorTo(targetIndex)
 
-        val srl = swipeRefresh ?: run {
-            tryApplyCachedList(currentListKey(), force = true)
+        val srl = swipeRefresh
+        if (srl != null) {
+            srl.animate().cancel()
+            // 列表只在此处切换一次内容：有目标缓存立即展示缓存，无缓存再显示加载占位；
+            // 松手后列表从当前手指偏移处平滑滑回 0，不再往目标方向拉走再反向瞬移。
+            val cachedApplied = tryApplyCachedList(currentListKey(), force = false)
+            if (!cachedApplied && appliedListKey != currentListKey()) {
+                sessions.clear()
+                adapter?.notifyDataSetChanged()
+                summaryTv?.text = "正在加载…"
+            }
             loadSessions(quiet = true)
-            return
-        }
-        switchingAnimRunning = true
-        // 先展示目标 tab 的缓存（内存或本地磁盘），同时发起后台网络增量/列表刷新，不打断当前动画
-        tryApplyCachedList(currentListKey(), force = true)
-        loadSessions(quiet = true)
-
-        val w = srl.width.coerceAtLeast(1).toFloat()
-        val outTarget = -direction * w * 0.24f
-        val animator = srl.animate().translationX(outTarget).alpha(0.25f).setDuration(130)
-            .setInterpolator(android.view.animation.PathInterpolator(0.4f, 0f, 1f, 1f))
-        animator.withEndAction {
-            tryApplyCachedList(currentListKey(), force = true)
-            srl.translationX = direction * w * 0.24f
-            srl.alpha = 0.35f
-            srl.animate().translationX(0f).alpha(1f).setDuration(220)
-                .setInterpolator(android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f))
+            switchingAnimRunning = true
+            val gen = ++switchAnimGen
+            val startX = fromOffset.coerceIn(-srl.width.toFloat(), srl.width.toFloat())
+            srl.translationX = startX
+            srl.alpha = 1f
+            srl.animate().translationX(0f).alpha(1f).setDuration(210)
+                .setInterpolator(android.view.animation.PathInterpolator(0.22f, 0f, 0f, 1f))
                 .withEndAction {
-                    srl.translationX = 0f
-                    srl.alpha = 1f
-                    switchingAnimRunning = false
+                    if (gen == switchAnimGen) {
+                        srl.translationX = 0f
+                        srl.alpha = 1f
+                        switchingAnimRunning = false
+                    }
                 }.start()
-        }.start()
+        } else {
+            tryApplyCachedList(currentListKey(), force = false)
+            loadSessions(quiet = true)
+        }
     }
 
     private fun stepFilterTab(delta: Int) {

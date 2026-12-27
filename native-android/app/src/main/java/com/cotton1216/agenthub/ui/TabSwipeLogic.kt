@@ -1,5 +1,7 @@
 package com.cotton1216.agenthub.ui
 
+import kotlin.math.abs
+
 /** 会话列表顶部筛选 tab 顺序与左右滑动映射（纯 Kotlin，便于 JVM 单测） */
 object TabSwipeLogic {
     val KEYS = listOf("", "codex", "doubao", "workbuddy", "ruyi", "__unread__")
@@ -20,32 +22,33 @@ object TabSwipeLogic {
     /** 手指向左滑 dx<0 切下一个 tab，向右滑 dx>0 切上一个 tab；首尾不循环 */
     fun targetIndex(current: Int, dxPx: Float, minSwipePx: Float): Int {
         val safe = current.coerceIn(0, KEYS.lastIndex)
-        if (kotlin.math.abs(dxPx) < minSwipePx) return safe
+        if (abs(dxPx) < minSwipePx) return safe
         val next = if (dxPx < 0) safe + 1 else safe - 1
         return next.coerceIn(0, KEYS.lastIndex)
     }
-/** 首尾边界橡皮筋阻尼：中间区域 0.88 跟手，越界后按 0.22 阻尼衰减（纯 Kotlin，便于单测） */
+
+    /** 中间区域 1:1 跟手避免松手回跳感；首尾越界 0.25 橡皮筋阻尼（纯 Kotlin，便于单测） */
     fun rubberBandDx(dxPx: Float, widthPx: Int, atStart: Boolean, atEnd: Boolean): Float {
         val w = widthPx.coerceAtLeast(1)
         val limited = dxPx.coerceIn(-w * 1.2f, w * 1.2f)
         val outOfBounds = (limited > 0f && atStart) || (limited < 0f && atEnd)
-        return if (outOfBounds) limited * 0.22f else limited * 0.88f
+        return if (outOfBounds) limited * 0.25f else limited
     }
 
     /**
-     * 松手结算目标 tab：位移达到页宽 16%（且不小于 64px 等效）或横向甩动速度 ≥ 1100px/s 即切页。
+     * 松手结算目标 tab：位移达到页宽 15%（且不小于 64px）或方向一致的横向甩动（≥1200px/s 且位移同向）即切页。
      * 首尾越界不切页，回弹到当前页。
      */
     fun targetIndexForDrag(current: Int, count: Int, dxPx: Float, velocityX: Float, widthPx: Int): Int {
-        if (count <= 1) return current.coerceIn(0, (count - 1).coerceAtLeast(0))
+        if (count <= 1) return 0
         val safe = current.coerceIn(0, count - 1)
         val w = widthPx.coerceAtLeast(1).toFloat()
-        val threshold = (w * 0.16f).coerceAtLeast(56f)
-        val forward = dxPx <= -threshold || velocityX <= -1100f
-        val backward = dxPx >= threshold || velocityX >= 1100f
+        val threshold = (w * 0.15f).coerceAtLeast(64f)
+        val flingForward = velocityX <= -1200f && dxPx < -8f
+        val flingBackward = velocityX >= 1200f && dxPx > 8f
         val next = when {
-            forward && dxPx < -threshold * 0.35f || (velocityX <= -1100f && dxPx < 0f) -> safe + 1
-            backward && dxPx > threshold * 0.35f || (velocityX >= 1100f && dxPx > 0f) -> safe - 1
+            dxPx <= -threshold || flingForward -> safe + 1
+            dxPx >= threshold || flingBackward -> safe - 1
             else -> safe
         }
         return next.coerceIn(0, count - 1)

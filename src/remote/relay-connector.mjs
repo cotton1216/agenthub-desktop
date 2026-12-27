@@ -80,7 +80,15 @@ export function createRelayConnector({
       heartbeatTimer = setInterval(() => {
         if (ws !== socket || socket.readyState !== WebSocket.OPEN) return;
         if (Date.now() - lastInboundAt > idleTimeoutMs) {
+          // 半开死链路上 socket.close() 的 close 事件可能迟迟不触发，不能只 close 干等：
+          // 先清理定时器、状态与隧道并主动排定重连，旧 socket 后续回调因 ws !== socket 自动失效。
+          clearTimers();
+          connected = false;
+          lastError = '中继心跳超时';
+          if (ws === socket) ws = null;
+          try { router.closeAll(); } catch {}
           try { socket.close(4000, '心跳超时'); } catch {}
+          scheduleReconnect();
           return;
         }
         try { socket.send(JSON.stringify({ type: 'ping', t: Date.now() })); } catch {}
@@ -169,8 +177,8 @@ export function createRelayConnector({
       return {
         url: relayUrl,
         running: !stopped && isEnabled(),
-        connected,
-        state,
+        connected: connected && Boolean(ws && ws.readyState === WebSocket.OPEN),
+        state: ws && ws.readyState === WebSocket.CLOSING && connected ? 'reconnecting' : state,
         lastError,
         lastConnectedAt,
         activeTunnels: router.activeCount(),

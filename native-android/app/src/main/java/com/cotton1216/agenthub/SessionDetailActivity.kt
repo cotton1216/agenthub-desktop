@@ -37,6 +37,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.widget.NestedScrollView
 import com.cotton1216.agenthub.model.MessageItem
 import com.cotton1216.agenthub.net.HubClient
+import com.cotton1216.agenthub.net.HubReconnectLogic
 import com.cotton1216.agenthub.cache.SessionCacheMerger
 import com.cotton1216.agenthub.cache.SessionLocalCache
 import com.cotton1216.agenthub.ui.ModelSelectorDialog
@@ -104,6 +105,12 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
     private var pendingDetailReload: Pair<Boolean, Boolean>? = null
     private var forceFullNext = false
     private var restoredCache = false
+    private var detailFailCount = 0
+    private val detailRetryRunnable = Runnable {
+        val hub = HubClient.get(this)
+        hub.ensureConnected()
+        loadDetail(scrollBottom = false, quiet = cachedRawMessages.isNotEmpty())
+    }
     private var freshNetworkArrived = false
     private var newBelowCount = 0
     private var lastMaxSeqSeen = 0L
@@ -227,6 +234,16 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             setTextColor(colorRes(R.color.ah_muted))
             setPadding(dp(14), 0, dp(14), 0)
             text = "正在加载会话…"
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                val hub = HubClient.get(this@SessionDetailActivity)
+                handler.removeCallbacks(detailRetryRunnable)
+                detailFailCount = 0
+                if (!hub.isOnline) hub.reconnect()
+                forceFullNext = cachedRawMessages.isEmpty()
+                loadDetail(scrollBottom = true, quiet = false)
+            }
         }
         root.addView(stateBarTv)
 
@@ -635,7 +652,9 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
     override fun onResume() {
         super.onResume()
         applyInputGestureExclusion(true)
-        HubClient.get(this).addListener(this)
+        val hub = HubClient.get(this)
+        hub.addListener(this)
+        hub.ensureConnected()
         restoreFromCache()
         loadDetail(scrollBottom = true, quiet = false)
         scheduleNextPoll()
@@ -715,6 +734,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         HubClient.get(this).removeListener(this)
         handler.removeCallbacks(pollRunnable)
         handler.removeCallbacks(eventReload)
+        handler.removeCallbacks(detailRetryRunnable)
         voicePanel?.cancelAndDismiss()
         applyInputGestureExclusion(false)
         super.onPause()
@@ -839,9 +859,11 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
     private fun loadDetail(scrollBottom: Boolean, quiet: Boolean) {
         val hub = HubClient.get(this)
         if (!hub.isOnline) {
+            hub.ensureConnected()
             if (!voiceHolding && !sending) {
-                stateBarTv.text = if (cachedRawMessages.isNotEmpty()) "离线中 · 显示本地缓存" else "连接未就绪，等待重连…"
+                stateBarTv.text = if (cachedRawMessages.isNotEmpty()) "离线中 · 显示本地缓存（点击重连）" else "连接未就绪，正在重连…（点击立即重连）"
             }
+            if (cachedRawMessages.isEmpty()) scheduleDetailRetry()
             return
         }
         if (detailRpcInFlight) {
@@ -861,10 +883,20 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             val pending = pendingDetailReload
             pendingDetailReload = null
             val data = res.getOrNull() ?: run {
-                if (!quiet) stateBarTv.text = res.exceptionOrNull()?.message ?: "加载失败"
-                if (pending != null) handler.post { loadDetail(pending.first, pending.second) }
+                val errText = res.exceptionOrNull()?.message ?: "加载失败"
+                detailFailCount++
+                // 空数据界面任何拉取失败都必须给出明确反馈并自动退避重试，不再因 quiet 静默卡在「正在加载会话…」
+                if (cachedRawMessages.isEmpty()) {
+                    stateBarTv.text = "$errText · 自动重试中（点击立即重试）"
+                } else if (!quiet || !hub.isOnline) {
+                    stateBarTv.text = "同步失败（显示本地缓存）· 点击重试"
+                }
+                if (pending != null) handler.postDelayed({ loadDetail(pending.first, pending.second || cachedRawMessages.isEmpty()) }, 350L)
+                else scheduleDetailRetry()
                 return@rpc
             }
+            detailFailCount = 0
+            handler.removeCallbacks(detailRetryRunnable)
             freshNetworkArrived = true
             serverBusy = if (data.has("busy")) data.optBoolean("busy") else null
             val session = data.optJSONObject("session")
@@ -933,6 +965,13 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             } else if (pending != null) {
                 handler.post { loadDetail(pending.first, pending.second) }
             }
+        }
+    }
+
+    private fun scheduleDetailRetry() {
+        handler.removeCallbacks(detailRetryRunnable)
+        if (!isFinishing && !isDestroyed) {
+            handler.postDelayed(detailRetryRunnable, HubReconnectLogic.detailRetryDelayMs(detailFailCount.coerceAtLeast(1)))
         }
     }
 
@@ -1274,8 +1313,18 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
     }
 
     override fun onStateChanged(state: com.cotton1216.agenthub.net.ConnState, detail: String) {
-        if (state == com.cotton1216.agenthub.net.ConnState.ONLINE) loadDetail(scrollBottom = true, quiet = true)
-        else if (cachedRawMessages.isNotEmpty() && !sending) stateBarTv.text = "离线中 · 显示本地缓存"
+        if (state == com.cotton1216.agenthub.net.ConnState.ONLINE) {
+            handler.removeCallbacks(detailRetryRunnable)
+            loadDetail(scrollBottom = true, quiet = cachedRawMessages.isNotEmpty())
+        } else if (!sending && !voiceHolding) {
+            stateBarTv.text = when (state) {
+                com.cotton1216.agenthub.net.ConnState.HOST_OFFLINE -> if (cachedRawMessages.isNotEmpty()) "桌面端离线 · 显示本地缓存（自动重连中）" else "桌面端离线，正在自动重连…"
+                com.cotton1216.agenthub.net.ConnState.CONNECTING, com.cotton1216.agenthub.net.ConnState.PAIRING -> if (cachedRawMessages.isNotEmpty()) "正在重连桌面端…" else "正在连接桌面端…"
+                com.cotton1216.agenthub.net.ConnState.NEED_PAIR -> "设备未配对或授权已失效，请回首页重新配对"
+                else -> if (cachedRawMessages.isNotEmpty()) "连接已断开 · 显示本地缓存" else "连接已断开，正在重连…"
+            }
+            if (state != com.cotton1216.agenthub.net.ConnState.NEED_PAIR && cachedRawMessages.isEmpty()) scheduleDetailRetry()
+        }
     }
 
     override fun onDataChanged(reason: String) {
