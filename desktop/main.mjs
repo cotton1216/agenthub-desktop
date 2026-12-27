@@ -170,7 +170,7 @@ else {
         if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame ||
             event.senderFrame.url !== entry) return {error:'请求来源无效'};
         try { return {data:await call(arg)}; }
-        catch (error) { if (!(error instanceof Fault)) console.error(error); return {error:error instanceof Fault ? error.message : '本机操作失败'}; }
+        catch (error) { if (!(error instanceof Fault)) console.error(error); const out = {error:error instanceof Fault ? error.message : '本机操作失败'}; if (error?.code) out.code = error.code; if (error?.status) out.status = error.status; return out; }
       });
     }
     if (process.env.AGENTHUB_SMOKE === '1') {

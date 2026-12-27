@@ -1,4 +1,5 @@
 import { required } from '../store.mjs';
+import { wpActionCheck } from '../task-state.mjs';
 
 export function createWork(ctx) {
   const { one, write, tx, space, snapshot, deny, selectWp, requirementWp, sameAgent } = ctx;
@@ -21,7 +22,7 @@ export function createWork(ctx) {
       };
       switch (data.action) {
         case 'assign':
-          if (!canManage || state !== 'planned') throw deny();
+          if (!wpActionCheck(task, 'assign', { actorId: actor.id, canManage }).ok) throw deny();
           owner = recipient();
           manager = actor.id;
           if (data.manager !== undefined && data.manager !== null && data.manager !== actor.id) {
@@ -33,7 +34,7 @@ export function createWork(ctx) {
           eventTarget = owner;
           break;
         case 'offer':
-          if (owner !== actor.id || state !== 'active') throw deny();
+          if (!wpActionCheck(task, 'offer', { actorId: actor.id }).ok) throw deny();
           target = recipient();
           if (target === owner) throw deny();
           note = required(data.note, '进展、接续点与下一步', 3000);
@@ -42,7 +43,7 @@ export function createWork(ctx) {
           break;
         case 'accept':
         case 'return':
-          if (state !== 'handoff' || target !== actor.id) throw deny();
+          if (!wpActionCheck(task, data.action, { actorId: actor.id }).ok) throw deny();
           eventTarget = owner;
           if (data.action === 'accept') owner = target;
           else note = required(data.note, '退回原因', 2000);
@@ -50,13 +51,13 @@ export function createWork(ctx) {
           state = 'active';
           break;
         case 'submit':
-          if (state !== 'active' || owner !== actor.id) throw deny();
+          if (!wpActionCheck(task, 'submit', { actorId: actor.id }).ok) throw deny();
           note = required(data.note, '交付说明及证据', 3000);
           state = 'review';
           break;
         case 'approve':
         case 'rework':
-          if (state !== 'review' || !canManage || task.manager !== actor.id) throw deny();
+          if (!wpActionCheck(task, data.action, { actorId: actor.id, canManage }).ok) throw deny();
           note = required(data.note, '验收结论', 2000);
           state = data.action === 'approve' ? 'done' : 'active';
           break;

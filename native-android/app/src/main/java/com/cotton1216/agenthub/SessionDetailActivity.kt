@@ -813,12 +813,18 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
                     renderPendingBar()
                     stateBarTv.text = "消息发送中，回复实时同步…"
                     val clientMsgId = UUID.randomUUID().toString()
-                    val params = JSONObject().put("id", sessionId).put("body", body).put("clientMsgId", clientMsgId)
+                    val params = JSONObject().put("id", sessionId).put("body", body).put("clientMsgId", clientMsgId).put("queue", true)
                     if (uploadedArr.length() > 0) params.put("attachments", uploadedArr)
                     hub.rpc("mwAgentSessionSend", params, timeoutMs = 15 * 60_000) { res ->
                         sending = false
                         updateButtons(false)
                         scheduleNextPoll()
+                        val queuedObj = res.getOrNull()
+                        if (queuedObj?.optBoolean("queued") == true) {
+                            val pos = queuedObj.optInt("position", 1)
+                            stateBarTv.text = "已加入排队（第 $pos 位），当前任务完成后自动执行"
+                            Toast.makeText(this, "已加入排队（第 $pos 位），完成后自动发送", Toast.LENGTH_SHORT).show()
+                        }
                         res.onFailure {
                             Toast.makeText(this, "发送失败：${it.message ?: "未知错误"}", Toast.LENGTH_LONG).show()
                         }
@@ -933,10 +939,17 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             .put("id", sessionId)
             .put("body", clean)
             .put("clientMsgId", UUID.randomUUID().toString())
+            .put("queue", true)
         hub.rpc("mwAgentSessionSend", params, timeoutMs = 15 * 60_000) { res ->
             sending = false
             updateButtons(false)
             scheduleNextPoll()
+            val queuedObj = res.getOrNull()
+            if (queuedObj?.optBoolean("queued") == true) {
+                val pos = queuedObj.optInt("position", 1)
+                stateBarTv.text = "语音消息已加入排队（第 $pos 位），完成后自动执行"
+                Toast.makeText(this, "已加入排队（第 $pos 位）", Toast.LENGTH_SHORT).show()
+            }
             res.onFailure {
                 Toast.makeText(this, "发送失败：${it.message ?: "未知错误"}", Toast.LENGTH_LONG).show()
             }

@@ -9,6 +9,7 @@ import { createMessages } from './mw/messages.mjs';
 import { createAgentSessions } from './mw/agent-sessions.mjs';
 import { createNotices } from './mw/notices.mjs';
 import { createHandoffs } from './mw/handoffs.mjs';
+import { createSendQueue } from './mw/send-queue.mjs';
 import { createA2aStore } from './mw/a2a.mjs';
 import { createCliBindings } from './mw/cli-bindings.mjs';
 import { createLocalAgents } from './mw/local-agents.mjs';
@@ -32,6 +33,7 @@ export function openMw(filename, options = {}) {
     ...createAgentSessions(ctx, options.agentSessions),
     ...createNotices(ctx),
     ...createHandoffs(ctx),
+    ...createSendQueue(ctx),
     ...createA2aStore(ctx),
   };
   return {

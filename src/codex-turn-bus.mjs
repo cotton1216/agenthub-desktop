@@ -32,10 +32,13 @@ export function createCodexTurnBus({ env = process.env, runnerFactory = null } =
     if (!info) return null;
     const shortId = String(cliSession).slice(0, 8);
     const seconds = elapsedSeconds(info);
+    const code = 'chat-busy';
     if (info.source === 'bridge') {
-      return new Fault(409, 'Codex 会话 ' + shortId + ' 正在由「Agent 团队」CLI 桥接执行任务（已运行 ' + seconds + ' 秒）。为避免抢占写锁，本次未启动；请等桥接完成后再发送。');
+      const err = new Fault(409, 'Codex 会话 ' + shortId + ' 正在由「Agent 团队」CLI 桥接执行任务（已运行 ' + seconds + ' 秒）。为避免抢占写锁，本次未启动；请等桥接完成后再发送。');
+      err.code = code; return err;
     }
-    return new Fault(409, 'Codex 会话 ' + shortId + ' 正在执行另一条直聊消息（已运行 ' + seconds + ' 秒）。请等其完成或在对应会话点击「打断」后再发送。');
+    const err = new Fault(409, 'Codex 会话 ' + shortId + ' 正在执行另一条直聊消息（已运行 ' + seconds + ' 秒）。请等其完成或在对应会话点击「打断」后再发送。');
+    err.code = code; return err;
   }
 
   function acquireThread(cliSession, { source = 'chat', label = '' } = {}) {

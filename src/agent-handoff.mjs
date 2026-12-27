@@ -1,5 +1,7 @@
 import { mkdirSync, statSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
+import { existsSync } from 'node:fs';
+import { createTaskWorktree, inspectWorktreeDiff, removeWorktreeIfSafe, worktreeSafetyCheck, findRepoRoot, committedHead } from './worktree.mjs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { Fault } from './store.mjs';
 import { AGENT_TYPE_LABELS } from './agent-session-chat.mjs';
@@ -106,6 +108,7 @@ export function createAgentHandoff({
   a2aClient,
   dataDir,
   onChanged,
+  worktreesRootDir,
 } = {}) {
   const controllers = new Map();
   const handoffDir = join(dataDir, 'handoffs');
@@ -160,11 +163,51 @@ export function createAgentHandoff({
     return { sessions: sessionTargets, newOptions, a2aAgents };
   }
 
+  function worktreeNote(handoffId) {
+    try {
+      const info = mw.getHandoffWorktreeInfo?.(handoffId);
+      if (!info) return '';
+      const lines = [`\n\n---\n🌿 **独立工作树**：\`${info.path}\``, `分支：\`${info.branch}\`（起点 ${String(info.baseCommit || '').slice(0, 10)}）`];
+      if (info.summary) lines.push(`代码变更：${info.summary.fileCount} 个文件（+${info.summary.additions || 0} / -${info.summary.deletions || 0}）`);
+      return lines.join('\n');
+    } catch { return ''; }
+  }
+
   function receiptCardBody(handoff, reply, error, status) {
     if (status === 'completed') {
-      return `📥 **来自「${handoff.target_label}」的交接回执**（已完成）\n\n${reply}`;
+      return `📥 **来自「${handoff.target_label}」的交接回执**（已完成）\n\n${reply}` + worktreeNote(handoff.id);
     }
-    return `📥 **来自「${handoff.target_label}」的交接回执**（${status === 'canceled' ? '已取消' : '未完成'}）\n\n> ⚠️ ${error || '对方未返回结果'}`;
+    return `📥 **来自「${handoff.target_label}」的交接回执**（${status === 'canceled' ? '已取消' : '未完成'}）\n\n> ⚠️ ${error || '对方未返回结果'}` + worktreeNote(handoff.id);
+  }
+
+  function recordWorktreeSummary(handoffId) {
+    try {
+      const info = mw.getHandoffWorktreeInfo?.(handoffId);
+      if (!info || !info.path) return;
+      const d = inspectWorktreeDiff({ path: info.path, baseCommit: info.baseCommit, maxPatchChars: 2000 });
+      mw.setHandoffWorktreeInfo(handoffId, {
+        ...info,
+        summary: { fileCount: d.fileCount || 0, additions: d.additions || 0, deletions: d.deletions || 0, files: (d.files || []).slice(0, 30), checkedAt: Date.now() },
+      });
+    } catch {}
+  }
+
+  function worktreeDetail({ id } = {}) {
+    const info = mw.getHandoffWorktreeInfo?.(String(id || ''));
+    if (!info) return { info: null };
+    const diff = inspectWorktreeDiff({ path: info.path, baseCommit: info.baseCommit, maxPatchChars: 80000 });
+    const safety = existsSync(info.path) ? worktreeSafetyCheck({ repoRoot: info.repoRoot, path: info.path }) : { safe: false, reasons: ['目录已不存在'] };
+    return { info: { ...info, removed: Boolean(info.removed) || !existsSync(info.path) }, diff, safety };
+  }
+
+  function cleanupWorktree({ id } = {}) {
+    const key = String(id || '');
+    const info = mw.getHandoffWorktreeInfo?.(key);
+    if (!info) { const e = new Fault(404, '该交接没有关联的独立工作树'); e.code = 'worktree-not-found'; throw e; }
+    const res = removeWorktreeIfSafe({ repoRoot: info.repoRoot, path: info.path });
+    mw.setHandoffWorktreeInfo(key, { ...info, removed: Boolean(res.removed), lastCleanup: { ...res, at: Date.now() } });
+    emit({ reason: 'handoff-worktree-cleanup', handoffId: key });
+    return res;
   }
 
   async function deliverReceipt(handoff, { status, reply = '', error = '' }) {
@@ -239,11 +282,13 @@ export function createAgentHandoff({
         throw new Fault(400, '不支持的交接目标类型');
       }
 
+      recordWorktreeSummary(handoff.id);
       mw.updateHandoffRecord(handoff.id, { status: 'completed', reply, targetSessionId });
       if (handoff.need_receipt) {
         await deliverReceipt(mw.getHandoff(handoff.id), { status: 'completed', reply });
       }
     } catch (error) {
+      recordWorktreeSummary(handoff.id);
       const status = controller.signal.aborted || error?.status === 499 ? 'canceled' : 'failed';
       const message = status === 'canceled' ? '已取消交接，本轮执行已中止' : (error?.message || '交接执行失败');
       mw.updateHandoffRecord(handoff.id, { status, error: message });
@@ -274,7 +319,18 @@ export function createAgentHandoff({
     let sourceDetail;
     try { sourceDetail = mw.agentSession({ id: sourceSessionId }); } catch { throw new Fault(404, '来源会话不存在'); }
     const sourceSession = sourceDetail.session;
-    const workdir = resolveWorkdir(sourceSession, options.workdir);
+    const baseWorkdir = resolveWorkdir(sourceSession, options.workdir);
+    const isolateWorktree = Boolean(options.isolateWorktree);
+    let isolateRepoRoot = null;
+    if (isolateWorktree) {
+      isolateRepoRoot = findRepoRoot(baseWorkdir);
+      if (!isolateRepoRoot) {
+        const e = new Fault(400, `启用独立工作树失败：当前交接工作目录不在 Git 仓库内（${baseWorkdir}）`); e.code = 'not-git-repo'; throw e;
+      }
+      // 在任何交接记录落库前先做 caller 干净校验（untracked 也算脏），脏则直接拒绝不留半截记录
+      committedHead(isolateRepoRoot);
+    }
+    const workdir = baseWorkdir;
     const docPaths = (Array.isArray(options.docPaths) ? options.docPaths : [])
       .map(s => String(s || '').trim()).filter(Boolean).slice(0, 20).map(s => s.length > 500 ? s.slice(0, 500) : s);
     const includeContext = options.includeContext !== false;
@@ -307,11 +363,23 @@ export function createAgentHandoff({
         targetAgentType = 'a2a';
       }
 
-      const handoff = mw.createHandoffRecord({
+      let handoff = mw.createHandoffRecord({
         fromSessionId: sourceSession.id, fromLabel: sourceSession.title,
         targetKind, targetRef, targetLabel, targetAgentType, targetSessionId,
-        body: text, workdir, docPaths, includeContext, needReceipt, injectCli,
+        body: text, workdir: baseWorkdir, docPaths, includeContext, needReceipt, injectCli,
       });
+      let wtInfo = null;
+      if (isolateWorktree && targetKind !== 'a2a') {
+        try {
+          wtInfo = createTaskWorktree({ repoPath: isolateRepoRoot, feature: compact(text, 14) || '交接任务', tag: handoff.id, rootDir: worktreesRootDir });
+          mw.updateHandoffRecord(handoff.id, { workdir: wtInfo.path });
+          mw.setHandoffWorktreeInfo(handoff.id, wtInfo);
+          handoff = mw.getHandoff(handoff.id);
+        } catch (err) {
+          mw.updateHandoffRecord(handoff.id, { status: 'failed', error: `创建独立工作树失败：${err?.message || err}` });
+          throw err;
+        }
+      }
       const docMarkdown = buildDocMarkdown({ handoff, sourceSession, compressed: includeContext ? compressed : '', docPaths, excerpts });
       const docPath = join(ensureDir(), `${handoff.id}.md`);
       writeFileSync(docPath, docMarkdown, { mode: 0o600 });
@@ -319,7 +387,8 @@ export function createAgentHandoff({
 
       const docRefBlock = [
         `交接文档绝对路径（完整背景与文档摘录已写入此文件，可自行读取）：${docPath}`,
-        `源会话工作目录：${workdir}`,
+        `本次任务执行工作目录：${handoff.workdir || workdir}`,
+        ...(wtInfo ? [`（已启用独立工作树隔离，请只在此目录内修改代码，不要改动原工作目录）`, `工作树分支：${wtInfo.branch}（基于提交 ${wtInfo.baseCommit.slice(0, 12)}）`] : [`源会话工作目录：${workdir}`]),
       ].join('\n');
       const inlineParts = [text, docRefBlock];
       if (includeContext && compressed) inlineParts.push('来源会话背景摘要：\n' + compressed.slice(0, 4200));
@@ -334,7 +403,7 @@ export function createAgentHandoff({
       mw.appendSessionMessages(sourceSession.id, [{
         role: 'user', body: text, kind: 'handoff',
         externalId: `local:handoff-card-${handoff.id}`,
-        meta: { handoffId: handoff.id, targetKind, targetRef, targetLabel, targetAgentType, workdir, docPaths, needReceipt, status: 'running' },
+        meta: { handoffId: handoff.id, targetKind, targetRef, targetLabel, targetAgentType, workdir: handoff.workdir || workdir, ...(wtInfo ? { worktree: wtInfo } : {}), docPaths, needReceipt, status: 'running' },
       }]);
       createdRows.push(mw.getHandoff(handoff.id));
       jobs.push(executeOne(mw.getHandoff(handoff.id), { prompt: boundedPrompt, docMarkdown }));
@@ -380,6 +449,7 @@ export function createAgentHandoff({
       includeContext: handoff.include_context !== false,
       needReceipt: handoff.need_receipt !== false,
       injectCli: Boolean(handoff.inject_cli),
+      isolateWorktree: Boolean(mw.getHandoffWorktreeInfo?.(handoff.id)),
     });
   }
 
@@ -403,6 +473,6 @@ export function createAgentHandoff({
 
   return {
     targets, start, cancel, retry, list: ({ sessionId, limit } = {}) => mw.listHandoffs({ sessionId, limit }),
-    executeInboundTask, compressHistory,
+    executeInboundTask, compressHistory, worktreeDetail, cleanupWorktree,
   };
 }

@@ -5,6 +5,7 @@ const cleanDocPaths = list => (Array.isArray(list) ? list : []).filter(x => type
 
 export function createHandoffs(ctx) {
   const { all, one, write } = ctx;
+  const wtKey = id => `handoff_worktree:${id}`;
   const rowToObj = row => row && ({
     ...row,
     doc_paths: (() => { try { return JSON.parse(row.doc_paths || '[]'); } catch { return []; } })(),
@@ -31,6 +32,7 @@ export function createHandoffs(ctx) {
       const args = [];
       const set = (col, val) => { fields.push(col + '=?'); args.push(val); };
       if (patch.status !== undefined) set('status', patch.status);
+      if (patch.workdir !== undefined) set('workdir', patch.workdir);
       if (patch.docPath !== undefined) set('doc_path', patch.docPath);
       if (patch.targetSessionId !== undefined) set('target_session', patch.targetSessionId);
       if (patch.reply !== undefined) set('reply', patch.reply);
@@ -38,6 +40,15 @@ export function createHandoffs(ctx) {
       if (patch.status && patch.status !== 'running') set('finished_at', Date.now());
       if (fields.length) write(`UPDATE mw_handoff SET ${fields.join(',')} WHERE id=?`, ...args, id);
       return rowToObj(one(`SELECT ${COLS} FROM mw_handoff WHERE id=?`, id));
+    },
+    setHandoffWorktreeInfo(id, info) {
+      write('INSERT INTO mw_setting(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', wtKey(String(id)), JSON.stringify(info || null));
+      return info || null;
+    },
+    getHandoffWorktreeInfo(id) {
+      const raw = one('SELECT value FROM mw_setting WHERE key=?', wtKey(String(id)))?.value;
+      if (!raw) return null;
+      try { return JSON.parse(raw); } catch { return null; }
     },
     getHandoff(id) {
       return rowToObj(one(`SELECT ${COLS} FROM mw_handoff WHERE id=?`, id));

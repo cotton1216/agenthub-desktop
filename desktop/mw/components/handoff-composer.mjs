@@ -13,7 +13,7 @@ export function createHandoffController({ onDone, onError } = {}) {
     if (!drafts.has(sessionId)) {
       drafts.set(sessionId, {
         targets: [], workdir: '', docPathsText: '',
-        includeContext: true, needReceipt: true, injectCli: false,
+        includeContext: true, needReceipt: true, injectCli: false, isolateWorktree: false,
         pickerOpen: false, query: '', a2aUrl: '', a2aBusy: false, _activeIndex: 0,
       });
     }
@@ -379,6 +379,7 @@ export function createHandoffController({ onDone, onError } = {}) {
       addCheck('携带压缩历史与交接文档', draft.includeContext, v => { draft.includeContext = v; });
       addCheck('需要回执（写回当前会话）', draft.needReceipt, v => { draft.needReceipt = v; });
       addCheck('唤醒原会话模型继续处理（额外消耗一轮 token）', draft.injectCli, v => { draft.injectCli = v; }, '勾选后回执会作为消息发送给当前会话的 CLI 让模型继续执行；不勾选则只在本会话展示回执卡片。');
+      addCheck('独立工作树隔离执行（Git worktree，防并行互踩，脏仓库拒绝）', Boolean(draft.isolateWorktree), v => { draft.isolateWorktree = v; });
       opts.append(checks);
       wrap.append(opts);
     }
@@ -405,6 +406,7 @@ export function createHandoffController({ onDone, onError } = {}) {
         includeContext: draft.includeContext,
         needReceipt: draft.needReceipt,
         injectCli: draft.injectCli,
+        isolateWorktree: Boolean(draft.isolateWorktree),
       });
       draft.targets = [];
       draft.pickerOpen = false;
