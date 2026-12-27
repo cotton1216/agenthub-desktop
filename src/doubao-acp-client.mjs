@@ -41,7 +41,10 @@ export function createDoubaoAcpClient({
   args = ['acp', 'serve'],
   handshakeTimeoutMs = DEFAULT_HANDSHAKE_TIMEOUT_MS,
   spawnImpl = spawn,
+  label = '豆包',
+  closedEvent = '__doubaoAcpClosed',
 }) {
+  const tag = `${label} ACP`;
   let child = null;
   let readyPromise = null;
   let closed = false;
@@ -78,17 +81,17 @@ export function createDoubaoAcpClient({
 
   const writeMessage = payload => {
     if (!child || child.stdin.destroyed || !child.stdin.writable) {
-      throw new Fault(502, '豆包 ACP 连接已断开');
+      throw new Fault(502, `${tag} 连接已断开`);
     }
     try {
       child.stdin.write(JSON.stringify(payload) + '\n');
     } catch (error) {
-      throw new Fault(502, '豆包 ACP 写入失败：' + (error.message || '连接已关闭'));
+      throw new Fault(502, `${tag} 写入失败：` + (error.message || '连接已关闭'));
     }
   };
 
   const rawRequest = (method, params, timeoutMs, signal) => new Promise((resolve, reject) => {
-    if (closed) { reject(new Fault(502, '豆包 ACP 客户端已关闭')); return; }
+    if (closed) { reject(new Fault(502, `${tag} 客户端已关闭`)); return; }
     let id;
     try {
       id = nextId++;
@@ -105,7 +108,7 @@ export function createDoubaoAcpClient({
       if (!pending.has(id)) return;
       pending.delete(id);
       signal?.removeEventListener('abort', onAbort);
-      reject(new Fault(504, '豆包 ACP 请求超时（' + method + '）'));
+      reject(new Fault(504, `${tag} 请求超时（` + method + '）'));
     }, Math.max(1000, timeoutMs || DEFAULT_HANDSHAKE_TIMEOUT_MS));
     timer.unref?.();
     const onAbort = () => {
@@ -200,7 +203,7 @@ export function createDoubaoAcpClient({
       if (child !== proc) return;
       stdoutBuffer += chunk.toString('utf8');
       if (stdoutBuffer.length > MAX_STDOUT_BUFFER) {
-        failAndClose(new Fault(502, '豆包 ACP 输出缓冲超限，连接已重置'));
+        failAndClose(new Fault(502, `${tag} 输出缓冲超限，连接已重置`));
         return;
       }
       let idx;
@@ -216,16 +219,16 @@ export function createDoubaoAcpClient({
     });
     proc.on('error', error => {
       if (child !== proc) return;
-      failAndClose(new Fault(502, '豆包 ACP 进程启动失败：' + (error.message || '未知错误')));
+      failAndClose(new Fault(502, `${tag} 进程启动失败：` + (error.message || '未知错误')));
     });
     proc.on('exit', code => {
       if (child !== proc) return;
       child = null;
       closed = true;
       const tail = stripAnsi(stderrTail).slice(0, 240);
-      const detail = '豆包 ACP 进程已退出（code=' + (code ?? 'null') + '）' + (tail ? '：' + tail : '');
+      const detail = `${tag} 进程已退出（code=` + (code ?? 'null') + '）' + (tail ? '：' + tail : '');
       rejectAllPending(new Fault(502, detail));
-      emitLocal({ method: '__doubaoAcpClosed', params: { message: detail } });
+      emitLocal({ method: closedEvent, params: { message: detail } });
     });
   };
 
@@ -236,11 +239,11 @@ export function createDoubaoAcpClient({
     const target = child;
     child = null;
     killProcess(target);
-    emitLocal({ method: '__doubaoAcpClosed', params: { message: error.message } });
+    emitLocal({ method: closedEvent, params: { message: error.message } });
   };
 
   const ensureReady = () => {
-    if (closed) return Promise.reject(new Fault(502, '豆包 ACP 客户端已关闭'));
+    if (closed) return Promise.reject(new Fault(502, `${tag} 客户端已关闭`));
     if (readyPromise) return readyPromise;
     readyPromise = (async () => {
       spawnChild();
@@ -257,7 +260,7 @@ export function createDoubaoAcpClient({
         child = null;
         killProcess(target);
         readyPromise = null;
-        throw new Fault(502, '豆包 ACP 初始化握手失败：' + (error.message || String(error)));
+        throw new Fault(502, `${tag} 初始化握手失败：` + (error.message || String(error)));
       }
     })();
     return readyPromise;
@@ -274,7 +277,7 @@ export function createDoubaoAcpClient({
   const close = () => {
     if (closed) return;
     closed = true;
-    rejectAllPending(new Fault(499, '豆包 ACP 连接已关闭'));
+    rejectAllPending(new Fault(499, `${tag} 连接已关闭`));
     const target = child;
     child = null;
     killProcess(target);

@@ -19,7 +19,7 @@ import {
 
 const MAX_EXPORT_BYTES = 8 * 1024 * 1024;
 const EXPORT_TIMEOUT_MS = 30_000;
-const SUPPORTED_CHAT_TYPES = new Set(['codex', 'doubao']);
+const SUPPORTED_CHAT_TYPES = new Set(['codex', 'doubao', 'ruyi']);
 const LOCAL_HISTORY_TYPES = new Set(['workbuddy', 'ruyi']);
 
 export const AGENT_TYPE_LABELS = { codex: 'Codex', doubao: '豆包', workbuddy: 'WorkBuddy', ruyi: '如意' };
@@ -156,6 +156,7 @@ export function createAgentSessionChat({
   runTurn = runCliTurn,
   codexBus = null,
   doubaoBus = null,
+  ruyiBus = null,
   resolve = resolveCli,
   listDoubao = listDoubaoCliSessions,
   runExport = exportDoubaoHistory,
@@ -176,6 +177,7 @@ export function createAgentSessionChat({
   const runningTurns = new Map();
   const useCodexBus = adapter => adapter === 'codex' && Boolean(codexBus) && env.AGENTHUB_CODEX_TRANSPORT !== 'exec';
   const useDoubaoAcp = adapter => adapter === 'doubao' && Boolean(doubaoBus) && !['exec', 'cli'].includes(String(env.AGENTHUB_DOUBAO_TRANSPORT || '').toLowerCase());
+  const useRuyiAcp = adapter => adapter === 'ruyi' && Boolean(ruyiBus) && !['off', 'disabled', 'none'].includes(String(env.AGENTHUB_RUYI_TRANSPORT || '').toLowerCase());
   const emitChanged = payload => { try { onChanged?.(payload); } catch {} };
   const record = data => { try { mw.addNotice?.(data); } catch {} };
 
@@ -503,11 +505,15 @@ export function createAgentSessionChat({
     const session = detail.session;
     const adapter = session.agent_type;
     if (!SUPPORTED_CHAT_TYPES.has(adapter)) {
-      throw new Fault(400, `${AGENT_TYPE_LABELS[adapter] || adapter} 类型会话暂不支持直接 CLI 通信（当前支持 Codex 与豆包）`);
+      throw new Fault(400, `${AGENT_TYPE_LABELS[adapter] || adapter} 类型会话暂不支持直接 CLI 通信（当前支持 Codex、豆包与如意）`);
+    }
+    if (adapter === 'ruyi' && !useRuyiAcp('ruyi')) {
+      throw new Fault(503, '如意 ACP 通道未启用或不可用，请重启 AgentHub 桌面端后重试');
     }
     if (inFlight.has(session.id)) { const e = chatBusy('该会话上一条消息还在处理中，请稍候'); e.fromQueueGate = true; throw e; }
     const viaCodexBus = useCodexBus(adapter);
     const viaDoubaoAcp = useDoubaoAcp(adapter);
+    const viaRuyiAcp = useRuyiAcp(adapter);
     const targetCliSession = cliSessionOverride || session.external_id;
     if (viaCodexBus) {
       const busy = codexBus.isThreadBusy(targetCliSession);
@@ -516,10 +522,13 @@ export function createAgentSessionChat({
     if (viaDoubaoAcp && targetCliSession && targetCliSession !== 'auto' && doubaoBus.isSessionBusy?.(targetCliSession)) {
       throw chatBusy('豆包会话 ' + String(targetCliSession).slice(0, 8) + ' 正在处理上一条消息，请稍候再发送');
     }
+    if (viaRuyiAcp && targetCliSession && targetCliSession !== 'auto' && ruyiBus.isSessionBusy?.(targetCliSession)) {
+      throw chatBusy('如意会话正在处理上一条消息，请稍候再发送');
+    }
     const targetDir = validWorkdir([workdir, session.cwd, fallbackWorkdir, homedir()]);
     if (!targetDir) throw new Fault(400, '找不到可用的工作目录来续接该 CLI 会话');
     const label = AGENT_TYPE_LABELS[adapter];
-    const bin = resolve(adapter, env);
+    const bin = adapter === 'ruyi' ? '' : resolve(adapter, env);
     const turnId = randomUUID();
     const liveExternalId = `local:turn-live-${turnId}`;
     const controller = new AbortController();
@@ -549,7 +558,7 @@ export function createAgentSessionChat({
     mw.appendSessionMessages(session.id, [
       { role: 'user', body: displayBody, at: Date.now(), externalId: `local:turn-user-${turnId}`, ...(effectiveUserKind ? { kind: effectiveUserKind, meta: mergedUserMeta } : {}) },
       {
-        role: 'assistant', body: viaDoubaoAcp ? '豆包 ACP 常驻通道正在思考与回复…（实时同步执行过程，可随时打断）' : '正在通过本机 CLI 思考与回复…（下方将实时同步执行过程）', kind: 'progress',
+        role: 'assistant', body: viaDoubaoAcp ? '豆包 ACP 常驻通道正在思考与回复…（实时同步执行过程，可随时打断）' : viaRuyiAcp ? '如意 ACP 通道正在思考与回复…（实时同步执行过程，可随时打断）' : '正在通过本机 CLI 思考与回复…（下方将实时同步执行过程）', kind: 'progress',
         externalId: liveExternalId,
         at: Date.now() + 1,
         meta: { turnId, status: 'running', steps: [], startedAt: Date.now() },
@@ -560,7 +569,7 @@ export function createAgentSessionChat({
     const startedAt = Date.now();
     let usedDoubaoCliFallback = false;
     const tracker = createLiveTurnTracker({
-      adapter: viaDoubaoAcp ? 'doubao-acp' : adapter,
+      adapter: (viaDoubaoAcp || viaRuyiAcp) ? 'doubao-acp' : adapter,
       intervalMs: liveIntervalMs,
       onUpdate: ({ body: liveBody, meta }) => mw.updateLocalMessage(liveExternalId, { body: liveBody, kind: meta.status === 'running' ? 'progress' : 'chat', meta }),
     });
@@ -570,17 +579,19 @@ export function createAgentSessionChat({
         ? args => codexBus.runTurn({ ...args, source: 'chat', label: session.title })
         : viaDoubaoAcp
           ? args => doubaoBus.runTurn({ ...args, label: session.title })
-          : runTurn;
+          : viaRuyiAcp
+            ? args => ruyiBus.runTurn({ ...args, label: session.title })
+            : runTurn;
       const turnArgs = {
         adapter,
         bin,
         cliSession: cliSessionOverride || session.external_id,
-        workdir: targetDir,
+        workdir: viaRuyiAcp ? (session.cwd || targetDir) : targetDir,
         prompt: cliPrompt,
         env,
         timeoutMs,
         idleTimeoutMs,
-        ...(adapter === 'codex' ? { model: session.model || '', effort: session.effort || '' } : {}),
+        ...(adapter === 'codex' || viaRuyiAcp ? { model: session.model || '', effort: session.effort || '' } : {}),
         permissionMode: adapter === 'doubao' ? doubaoPermissionMode : undefined,
         outputFormat: adapter === 'doubao' ? 'stream-json' : undefined,
         signal: controller.signal,
@@ -615,6 +626,21 @@ export function createAgentSessionChat({
           ? { forked: true, forkThreadId: String(result.forkThreadId || '') }
           : {}),
       });
+      if (viaRuyiAcp && !controller.signal.aborted) {
+        // 写句柄已由 ruyiBus 释放、会话日志已落盘：立即回读原始文件同步正文与工具块（与 local: 消息按 role+body 去重）
+        try {
+          const found = readRuyiSessionById(session.external_id, { env });
+          if (found?.messages?.length) {
+            mw.syncExternalSessionHistory({
+              agentType: 'ruyi', externalId: session.external_id,
+              title: found.title || session.title, cwd: found.cwd || session.cwd,
+              startedAt: found.startedAt, updatedAt: found.updatedAt,
+              sourcePath: found.sourcePath, sourceMtime: found.sourceMtime, sourceSize: found.sourceSize,
+              signature: found.signature, messages: found.messages, toolEvents: found.toolEvents || [],
+            }, { force: true });
+          }
+        } catch {}
+      }
       const updated = mw.agentSession({ id: session.id });
       emitChanged({ reason: 'chat', sessionId: session.id });
       return { ...updated, reply, turnId };
@@ -626,7 +652,7 @@ export function createAgentSessionChat({
       let note = aborted
         ? '已被手动打断，本轮已停止'
         : timedOut
-          ? `${label} ${useCodexBus(adapter) ? 'app-server' : usedDoubaoCliFallback ? 'CLI' : viaDoubaoAcp ? 'ACP' : 'CLI'} 超时已自动停止，可检查后重试或继续发送`
+          ? `${label} ${useCodexBus(adapter) ? 'app-server' : usedDoubaoCliFallback ? 'CLI' : (viaDoubaoAcp || viaRuyiAcp) ? 'ACP' : 'CLI'} 超时已自动停止，可检查后重试或继续发送`
           : rawMsg;
       if (!aborted && !timedOut && error?.status === 409 && /正在 Codex 桌面|active writer|占用写锁/.test(rawMsg)) {
         const shortId = String(session.external_id || '').slice(0, 8);
@@ -777,6 +803,7 @@ export function createAgentSessionChat({
     const adapter = session.agent_type;
     if (useCodexBus(adapter) && targetCliSession && codexBus.isThreadBusy(targetCliSession)) return true;
     if (useDoubaoAcp(adapter) && targetCliSession && targetCliSession !== 'auto' && doubaoBus.isSessionBusy?.(targetCliSession)) return true;
+    if (useRuyiAcp(adapter) && targetCliSession && targetCliSession !== 'auto' && ruyiBus.isSessionBusy?.(targetCliSession)) return true;
     return false;
   }
 
@@ -844,7 +871,10 @@ export function createAgentSessionChat({
     try { detail = mw.agentSession({ id: String(id || '') }); } catch { throw chatNotRunning('会话不存在或尚未建立（chat-not-running），请先新建会话'); }
     const session = detail.session;
     if (!SUPPORTED_CHAT_TYPES.has(session.agent_type)) {
-      throw new Fault(400, `${AGENT_TYPE_LABELS[session.agent_type] || session.agent_type} 类型会话暂不支持直接 CLI 通信（当前支持 Codex 与豆包）`);
+      throw new Fault(400, `${AGENT_TYPE_LABELS[session.agent_type] || session.agent_type} 类型会话暂不支持直接 CLI 通信（当前支持 Codex、豆包与如意）`);
+    }
+    if (session.agent_type === 'ruyi' && !useRuyiAcp('ruyi')) {
+      throw new Fault(503, '如意 ACP 通道未启用或不可用，请重启 AgentHub 桌面端后重试');
     }
     const targetCliSession = options.cliSessionOverride || session.external_id;
     if (!targetCliSession) throw chatNotRunning('会话尚未绑定上游 CLI 会话 ID（chat-not-running），请先新建或续接会话后再发送');

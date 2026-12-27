@@ -17,7 +17,7 @@ const BASE_TYPES = [
   ['workbuddy', 'WorkBuddy'],
   ['ruyi', '如意'],
 ];
-const CHATABLE_TYPES = new Set(['codex', 'doubao']);
+const CHATABLE_TYPES = new Set(['codex', 'doubao', 'ruyi']);
 
 
 const fmtTime = at => at ? new Date(at).toLocaleString('zh-CN', { hour12: false }) : '—';
@@ -725,8 +725,10 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     head.append(
       make('strong', targetsCount ? `交接给 ${targetsCount} 个智能体目标` : (chatable ? '与该会话通信' : '智能体交接')),
       make('span', chatable
-        ? `通过本机 ${typeLabel(session.agent_type)} CLI 续接（ID：${session.external_id.slice(0, 10)}…），执行过程实时同步`
-        : `当前支持 Codex 与豆包直接对话；${typeLabel(session.agent_type)} 可通过 @ 交接给其他智能体`, 'muted'),
+        ? session.agent_type === 'ruyi'
+          ? `通过如意 ACP 通道续接（ID：${session.external_id.slice(0, 10)}…），执行过程实时同步`
+          : `通过本机 ${typeLabel(session.agent_type)} CLI 续接（ID：${session.external_id.slice(0, 10)}…），执行过程实时同步`
+        : `当前支持 Codex、豆包与如意直接对话；${typeLabel(session.agent_type)} 可通过 @ 交接给其他智能体`, 'muted'),
     );
     box.append(head);
 
