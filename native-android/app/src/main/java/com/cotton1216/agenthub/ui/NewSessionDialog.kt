@@ -85,7 +85,7 @@ object NewSessionDialog {
             setPadding(ctx.dp(12), ctx.dp(8), ctx.dp(12), ctx.dp(8))
             setTextColor(ctx.colorRes(R.color.ah_text))
             setHintTextColor(ctx.colorRes(R.color.ah_muted))
-            background = roundBg(ctx.colorRes(R.color.ah_surface), ctx.dp(10).toFloat(), ctx.colorRes(R.color.ah_line))
+            background = roundBg(ctx.colorRes(R.color.ah_surface_2), ctx.dp(10).toFloat(), ctx.colorRes(R.color.ah_line), ctx.dp(1))
         }
         container.addView(titleInput, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             bottomMargin = ctx.dp(10)
@@ -99,7 +99,7 @@ object NewSessionDialog {
             setPadding(ctx.dp(12), ctx.dp(8), ctx.dp(12), ctx.dp(8))
             setTextColor(ctx.colorRes(R.color.ah_text))
             setHintTextColor(ctx.colorRes(R.color.ah_muted))
-            background = roundBg(ctx.colorRes(R.color.ah_surface), ctx.dp(10).toFloat(), ctx.colorRes(R.color.ah_line))
+            background = roundBg(ctx.colorRes(R.color.ah_surface_2), ctx.dp(10).toFloat(), ctx.colorRes(R.color.ah_line), ctx.dp(1))
         }
         container.addView(workdirInput, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             bottomMargin = ctx.dp(8)
