@@ -741,3 +741,126 @@ button[type="submit"]:hover {
   background: var(--blue-solid-hover);
   border-color: var(--blue-solid-hover);
 }
+
+
+/* ==========================================================================
+ * 2026-12-27 Skill 精修层：Linear 骨架（状态点/半透边框）+ Supabase 终端块 + Notion 阅读
+ * 只覆盖视觉令牌、颜色、边框、字距与阴影；不改 DOM 与既有尺寸契约。
+ * ========================================================================== */
+:root[data-theme="dark"] {
+  --bg: #0f1012;
+  --surface: #17171b;
+  --surface-2: #1e1e23;
+  --sidebar-bg: #131316;
+  --line: rgba(255, 255, 255, 0.075);
+  --line-soft: rgba(255, 255, 255, 0.05);
+  --line-strong: rgba(255, 255, 255, 0.13);
+  --pre-bg: #0d1117;
+  --pre-border: rgba(255, 255, 255, 0.08);
+  --pre-text: #e6edf3;
+}
+
+h1, h2, .mw-agent-session-topbar-title {
+  letter-spacing: -0.012em;
+}
+
+/* Linear 式状态指示：小圆点 + 文字，弱化大面积色块徽章 */
+.mw-agent-status-badge {
+  background: transparent;
+  border-color: transparent;
+  padding: 1px 4px;
+  gap: 5px;
+  font-weight: 500;
+}
+.mw-agent-status-badge::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+.mw-agent-status-badge.is-running {
+  color: #b45309;
+  background: rgba(245, 158, 11, 0.08);
+}
+.mw-agent-status-badge.is-running::before {
+  background: #f59e0b;
+  animation: mw-status-dot-pulse 1.8s ease-in-out infinite;
+}
+.mw-agent-status-badge.is-completed {
+  color: #15803d;
+}
+.mw-agent-status-badge.is-completed::before { background: #22c55e; }
+.mw-agent-status-badge.is-failed {
+  color: #dc2626;
+}
+.mw-agent-status-badge.is-failed::before { background: #ef4444; }
+.mw-agent-status-badge.is-canceled,
+.mw-agent-status-badge.is-interrupted {
+  color: var(--muted);
+}
+.mw-agent-status-badge.is-canceled::before,
+.mw-agent-status-badge.is-interrupted::before { background: #9ca3af; }
+
+:root[data-theme="dark"] .mw-agent-status-badge.is-running { color: #fbbf24; }
+:root[data-theme="dark"] .mw-agent-status-badge.is-completed { color: #4ade80; }
+:root[data-theme="dark"] .mw-agent-status-badge.is-failed { color: #f87171; }
+
+@keyframes mw-status-dot-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.35); }
+  50% { box-shadow: 0 0 0 4px rgba(245, 158, 11, 0); }
+}
+
+/* Supabase 终端感：工具块、代码块与标签胶囊 */
+.mw-agent-tool-details {
+  border-radius: 7px;
+  background: var(--surface-2);
+  border-color: var(--line);
+}
+.mw-agent-tool-tag {
+  border-radius: 999px;
+  padding: 1px 7px;
+  font-weight: 600;
+}
+.mw-agent-tool-code {
+  background: #0d1117;
+  color: #e6edf3;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 6px;
+  font-family: "JetBrains Mono", "SF Mono", "Source Code Pro", ui-monospace, Menlo, monospace;
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+.mw-rich-text pre {
+  background: #0d1117;
+  border-color: rgba(255, 255, 255, 0.08);
+  color: #e6edf3;
+  border-radius: 8px;
+  font-family: "JetBrains Mono", "SF Mono", "Source Code Pro", ui-monospace, Menlo, monospace;
+}
+.mw-rich-text pre code {
+  font-family: "JetBrains Mono", "SF Mono", "Source Code Pro", ui-monospace, Menlo, monospace;
+  color: #e6edf3;
+}
+
+/* Notion 阅读感：正文行距与段落节奏 */
+.mw-agent-message.is-assistant .mw-agent-message-body {
+  line-height: 1.7;
+}
+.mw-agent-message.is-assistant .mw-rich-text p {
+  margin: 0 0 8px;
+}
+.mw-agent-message.is-assistant .mw-rich-text p:last-child {
+  margin-bottom: 0;
+}
+
+/* 键盘可达性焦点环（仅键盘导航触发） */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}

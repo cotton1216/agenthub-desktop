@@ -375,3 +375,90 @@ code {
   .lightbox-arrow.left { left: 8px; }
   .lightbox-arrow.right { right: 8px; }
 }
+
+
+/* ==========================================================================
+ * 2026-12-27 Stripe 精致门户精修层（Skill-D）
+ * 收敛圆角至 12px/8px、超轻负字距标题、蓝紫多层阴影、首屏深靛紫品牌氛围。
+ * ========================================================================== */
+:root {
+  --radius: 12px;
+  --radius-sm: 10px;
+  --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.04), 0 6px 20px rgba(91, 79, 232, 0.05);
+  --shadow-md: 0 12px 32px rgba(91, 79, 232, 0.12), 0 2px 6px rgba(16, 24, 40, 0.04);
+  --shadow-lg: 0 30px 70px -18px rgba(12, 8, 46, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.1);
+}
+
+.portal-hero {
+  background:
+    radial-gradient(1000px 500px at 12% 8%, rgba(91, 79, 232, 0.09), transparent 65%),
+    radial-gradient(800px 420px at 90% 18%, rgba(56, 102, 229, 0.08), transparent 60%),
+    linear-gradient(180deg, #ffffff 0%, #f8f7ff 100%);
+  padding: 84px 0 64px;
+}
+.portal-hero h1 {
+  font-size: clamp(32px, 4.2vw, 48px);
+  font-weight: 600;
+  line-height: 1.14;
+  letter-spacing: -0.03em;
+}
+.portal-hero p.lead { color: #525f7a; font-size: 17px; }
+
+.project-hero {
+  background:
+    radial-gradient(920px 520px at 88% 10%, rgba(124, 108, 255, 0.34), transparent 64%),
+    radial-gradient(760px 520px at 4% 88%, rgba(72, 92, 224, 0.26), transparent 65%),
+    linear-gradient(135deg, #110e2c 0%, #221a54 55%, #3c2ba6 100%);
+  padding: 56px 0 62px;
+}
+.hero-title-row h1 {
+  font-size: clamp(30px, 3.6vw, 42px);
+  font-weight: 600;
+  letter-spacing: -0.028em;
+  line-height: 1.14;
+}
+.hero-slogan { font-weight: 400; color: #ddd8ff; font-size: 18.5px; }
+.hero-desc { color: #b9b3e8; }
+.hero-banner {
+  border-radius: 14px;
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: 0 32px 72px -16px rgba(7, 5, 36, 0.62), 0 0 0 1px rgba(255, 255, 255, 0.1);
+}
+.project-hero .badge {
+  backdrop-filter: blur(8px);
+}
+
+.btn { border-radius: 8px; font-weight: 600; letter-spacing: -0.005em; }
+.btn-primary { box-shadow: 0 4px 14px rgba(91, 79, 232, 0.24); }
+.btn-primary:hover {
+  box-shadow: 0 8px 24px rgba(91, 79, 232, 0.32);
+  transform: translateY(-1px);
+}
+
+.project-card,
+.feature-card,
+.shot-card,
+.download-card,
+.docs-sidebar,
+.prose-card {
+  border-color: rgba(16, 24, 40, 0.075);
+}
+.project-card:hover,
+.feature-card:hover,
+.shot-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(91, 79, 232, 0.26);
+  box-shadow: var(--shadow-md);
+}
+.feature-icon { border-radius: 10px; }
+.page-banner {
+  background:
+    radial-gradient(700px 320px at 90% 10%, rgba(124, 108, 255, 0.25), transparent 65%),
+    linear-gradient(135deg, #131029 0%, #2c2268 100%);
+}
+.section-head h2 { letter-spacing: -0.02em; font-weight: 600; }
+
+a:focus-visible, button:focus-visible, .tab-btn:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
