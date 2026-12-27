@@ -85,6 +85,8 @@
 - 全量：`npm test` → **174 tests / 174 pass / 0 fail**（工作树 `node_modules` 为空时软链主仓同 commit 依赖；`automation-format`、`markdown-editor` 两个文件仅因缺 `markdown-it` 报模块找不到，补齐依赖后 11/11 通过，与本次改动无关）。
 - 构建：`npm run build` 通过，`desktop/generated/mw.js`（435.2kb）、`markdown-editor.js`（741.6kb）与手机 H5 / `dist-relay` 均成功产出（`desktop/generated/` 不入库）。
 
+- **合入最新 `origin/main` 复验（2026-12-27）**：功能分支基于 `af820d6`，期间 main 合入 5 个提交（Journal blocks 模型 + 本机正文全文索引、Antumi/Orca 发送排队与状态机治理，HEAD `5fa7f13`）。`git merge origin/main` 仅 `portal/public/projects/agenthub.js` 一处 FAQ 文本冲突（保留 main 的 blocks / 原生 1.3.8 表述，合入如意直聊与 WorkBuddy 限制结论），其余文件自动合并；合并后补两处语义适配：① 外层排队入口 `sendMessage` 的类型拒绝文案同步为「当前支持 Codex、豆包与如意」（否则 WorkBuddy 在排队入口仍弹旧 toast）；② `peekExternalBusy` 增加 `dshBus.isSessionBusy` 门控，使如意与 Codex/豆包一致地进入队列 defer 重试，而非把「外部总线忙」误记为队列项失败。合并后全量 **184 tests / 184 pass / 0 fail**，`npm run build` 通过（`desktop/generated/mw.js` 452.9kb，手机 H5 与 dist-relay 正常产出）。
+
 ### 真实链路烟测（基于实际运行证据，2026-12-27）
 
 - 预检（不发起模型请求）：真实 `~/.xianxingtong/.credentials.yaml` 可读，`sk-` key 长度 67，`expiresAt=2026-12-28T02:10:09.917Z`（北京时间 10:10，烟测时约剩 22h）；`buildDshPatchContent` 提取成功，`provider=aiServer`、`model=deepseek-v4-pro`、含网关 `https://ai.thchengtay.com/aiserver/v1` 与 `apiKeyEnv: AI_SERVER_API_KEY`，并追加 `- id: acp` 覆盖段；`dsh` 二进制在位（`~/.nvm/versions/node/v22.21.1/bin/dsh`）。
