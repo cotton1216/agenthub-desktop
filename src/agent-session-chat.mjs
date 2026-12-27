@@ -645,6 +645,18 @@ export function createAgentSessionChat({
       emitChanged({ reason: 'chat', sessionId: session.id });
       return { ...updated, reply, turnId };
     } catch (error) {
+      if (viaRuyiAcp && error?.orphanSession && session.external_id) {
+        // 原始会话文件已被删除（不可恢复）：连同本地残留消息一并从列表移除，不再往已失效会话写失败气泡以免重建记录
+        try { mw.removeExternalSessions('ruyi', [session.external_id]); } catch {}
+        try {
+          record({
+            kind: 'info', source: 'conversation', title: '如意失效会话已清理',
+            body: `${session.title}：原始会话文件已不存在，已自动从会话列表移除。`,
+          });
+        } catch {}
+        emitChanged({ reason: 'chat', sessionId: session.id });
+        throw new Fault(404, error.message || '这条如意会话的原始文件已不存在，无法继续对话，请新建如意会话');
+      }
       const aborted = controller.signal.aborted || error?.status === 499;
       const timedOut = !aborted && error?.status === 504;
       const rawMsg = error instanceof Fault ? error.message : `${label} CLI 通信异常，请稍后重试`;

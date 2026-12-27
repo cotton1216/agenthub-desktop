@@ -39,6 +39,11 @@ export function friendlyRuyiAcpError(error, sessionId = '', phase = 'prompt') {
   if (/different working directory|cwd mismatch|working directory.*mismatch/i.test(raw)) {
     return new Fault(409, '如意会话记录的工作目录与当前工作目录不一致，无法恢复续接（' + raw.slice(0, 200) + '）');
   }
+  if (code === -32602 && /not resumable/i.test(raw)) {
+    const fault = new Fault(404, '这条如意会话的原始文件已不存在或已被删除，无法继续对话。残留列表记录已自动清理，请新建如意会话后发送');
+    fault.orphanSession = true;
+    return fault;
+  }
   if (code === -32002 || /session not found|session_not_found|unknown session|not found.*session/i.test(raw)) {
     return new Fault(404, `未在本机如意会话索引中找到该会话（${shortId(sessionId)}…，可能已删除），请刷新历史后重试`);
   }

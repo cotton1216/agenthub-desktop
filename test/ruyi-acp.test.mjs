@@ -111,6 +111,10 @@ function handle(msg) {
       send({ id: msg.id, error: { code: -32603, message: 'Internal error', data: { details: 'session not found: ' + p.sessionId } } });
       return;
     }
+    if (p.sessionId === 'session-unresumable') {
+      send({ id: msg.id, error: { code: -32602, message: 'Invalid params: session is not resumable: ' + p.sessionId } });
+      return;
+    }
     opened.add(p.sessionId);
     sessionCfg.set(p.sessionId, defaultConfig());
     send({ id: msg.id, result: { configOptions: cfgFor(p.sessionId) } });
@@ -318,6 +322,20 @@ test('如意会话不存在与手动打断：404 友好提示；打断发送 ses
   await waitFor(() => readLog(logPath).some(e => e.method === 'session/close' && e.params.sessionId === 'session-ruyi-slow'));
   assert.ok(readLog(logPath).some(e => e.type === 'cancel' && e.sessionId === 'session-ruyi-slow'), '手动打断已发 session/cancel');
   assert.equal(chat.isBusy(slow.id), false);
+});
+
+test('如意原始文件已删除（session is not resumable）：友好 404 并自动清理孤儿会话与消息', async t => {
+  const { db, seedSession, makeChat } = setup(t);
+  const orphan = seedSession('session-unresumable', '已删除的测试会话');
+  const chat = makeChat();
+  await assert.rejects(() => chat.sendMessage({ id: orphan.id, body: '上海天气' }), err => {
+    assert.equal(err.status, 404);
+    assert.match(err.message, /原始文件已不存在/);
+    assert.doesNotMatch(err.message, /Invalid params/);
+    return true;
+  });
+  assert.equal(db.agentSessions({ agentType: 'ruyi' }).sessions.some(s => s.id === orphan.id), false, '孤儿会话已从列表移除');
+  assert.throws(() => db.agentSession({ id: orphan.id }), /不存在|已清空/);
 });
 
 test('未支持直接对话的 WorkBuddy 类型报错文案更新且通道可关闭', async t => {
