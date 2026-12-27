@@ -405,6 +405,7 @@ export function createRuyiAcpBus({
     }
 
     let sessionId = externalId || '';
+    let closedSession = false;
     const turnStartedAt = Date.now();
     try {
       const resumed = externalId
@@ -464,12 +465,14 @@ export function createRuyiAcpBus({
         if (result?.stopReason === 'cancelled' || aborted || signal?.aborted) {
           throw new Fault(499, interruptedNote);
         }
+        // 先关闭会话触发刷盘并释放写句柄，再从落盘文件校准本轮最终回复（避免读到上一轮未刷盘的旧正文）
+        await closeSessionQuietly(activeClient, sessionId);
+        closedSession = true;
         let text = [...turn.chunks.values()].map(s => String(s).trim()).filter(Boolean).join('\n\n');
-        // 优先用落盘会话文件里本轮最后一条 assistant 正文，确保与后续历史重导精确去重；ACP 增量分片拼接仅作兜底。
         try {
           const found = persistReader(externalId || sessionId) || persistReader(`session-${externalId || sessionId}`);
           const lastAssistant = [...(found?.messages || [])].reverse().find(m => m?.role === 'assistant' && String(m?.body || '').trim());
-          if (lastAssistant && (Number(lastAssistant.at || 0) >= turnStartedAt - 15_000 || !text)) {
+          if (lastAssistant && (Number(lastAssistant.at || 0) >= turnStartedAt - 5000 || !text)) {
             text = String(lastAssistant.body).trim();
           }
         } catch {}
@@ -496,7 +499,7 @@ export function createRuyiAcpBus({
       throw friendlyRuyiAcpError(error, sessionId, externalId ? 'resume' : 'new');
     } finally {
       // 每轮结束立即释放会话写句柄归还如意桌面；同时确认 prompt 落盘完成。
-      if (!activeClient.isClosed?.()) {
+      if (!closedSession && !activeClient.isClosed?.()) {
         try { await closeSessionQuietly(activeClient, sessionId); } catch {}
       }
       busyKeys.delete(externalId);

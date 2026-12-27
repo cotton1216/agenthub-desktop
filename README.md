@@ -260,7 +260,7 @@ npm start
 - **存储与刷新**：会话存于 `mw_agent_session` / `mw_agent_message`，未读按 `last_read_seq` 计算。进入页面、切标签、搜索与刷新只查本地 SQLite；后台 `src/agent-session-syncer.mjs` 按周期（顶部「自动更新」可选 1 分钟/5 分钟/暂停）增量更新，Codex 目录另有 `codex-session-watcher.mjs` 实时文件监听（350ms 防抖定向同步）。
 - **豆包历史导出**：首次打开本地为空的豆包会话通过只读 `doubao --export` 拉取并缓存；此后切回、刷新只读缓存，需最新记录时点「刷新历史」显式重导（并发首屏共用单飞任务）。
 - **置顶**：Codex 只读同步 `state_*.sqlite` 的 `is_pinned`；任何类型可手动 📌 置顶（`pin_manual=1`），手动选择不被后台同步覆盖，支持恢复跟随 `followSource`。
-- **直聊执行**：Codex 直聊与桥接共享 `src/codex-turn-bus.mjs` 常驻 app-server（桥接直聊同线程互斥锁），豆包共享 `src/doubao-acp-bus.mjs` 常驻 ACP 子进程（权限请求自动应答允许项，`-32901` 会话忙返回 409 不盲目重跑）。执行过程以 `kind=progress` 卡片按 200ms 节流实时更新，前端通过 `mw-agent-sessions-changed` 事件只读本地表重绘，保留输入框焦点与草稿。
+- **直聊执行**：Codex 直聊与桥接共享 `src/codex-turn-bus.mjs` 常驻 app-server（桥接直聊同线程互斥锁），豆包共享 `src/doubao-acp-bus.mjs` 常驻 ACP 子进程（权限请求自动应答允许项，`-32901` 会话忙返回 409 不盲目重跑）；如意通过 `src/ruyi-acp-bus.mjs` 共享常驻 dsh `--profile acp` 子进程（注入桌面 `llm-pi-ai` 模型目录补丁，支持 `session/resume` 续接、模型/推理强度切换与实时进度，每轮结束 `session/close` 释放写锁归还桌面；若会话正在如意桌面打开持有写锁则提示关闭该标签页后重发）。执行过程以 `kind=progress` 卡片按 200ms 节流实时更新，前端通过 `mw-agent-sessions-changed` 事件只读本地表重绘，保留输入框焦点与草稿。
 - **超时治理**：豆包 CLI 直聊/交接使用 `stream-json` 实时输出流与 `--permission-mode always_allow`（`AGENTHUB_DOUBAO_PERMISSION_MODE` 可覆盖），默认总超时 30 分钟（`AGENTHUB_CHAT_TIMEOUT_MS`）、5 分钟无输出空闲超时（`AGENTHUB_CHAT_IDLE_TIMEOUT_MS`）。
 - **多段 rollout 合并**：同一 Codex 线程压缩/跨天续接产生的多个分段文件按线程 ID 归组、起始时间升序合并并按消息去重写回，单段路径变化也会扩展整组重算，保证旧段不覆盖新段。
 - **图片安全预览**：Codex `input_image` 附件、正文 Markdown 图片、路径文本图片自动提取缩略图；所有图片经主进程 `mwAgentSessionImage` 校验魔数转 `data:` URL（SVG 先清洗脚本与外链），页面 CSP 严格限制 `img-src data:`。详见 `docs/修复记录/20261225-会话图片同步保留与预览显示.md`。
