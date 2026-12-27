@@ -641,7 +641,16 @@ function openNewSessionDialog() {
     el('option', { value: 'ruyi', text: '如意' }),
   ]);
   const titleInput = el('input', { type: 'text', placeholder: '会话名称（可选）', style: 'width:100%;box-sizing:border-box;padding:9px 10px;border-radius:8px;border:1px solid #cbd5e1;margin-bottom:10px;font-size:14px' });
-  const cwdInput = el('input', { type: 'text', placeholder: '工作目录（可选，默认电脑桌面项目目录）', style: 'width:100%;box-sizing:border-box;padding:9px 10px;border-radius:8px;border:1px solid #cbd5e1;margin-bottom:12px;font-size:14px' });
+  const cwdInput = el('input', { type: 'text', placeholder: '工作目录（电脑上的目录路径）', style: 'width:100%;box-sizing:border-box;padding:9px 10px;border-radius:8px;border:1px solid #cbd5e1;margin-bottom:8px;font-size:14px' });
+  const cwdRecentSel = el('select', { style: 'width:100%;padding:7px 9px;border-radius:8px;border:1px solid #cbd5e1;margin-bottom:12px;font-size:12.5px;display:none' }, [el('option', { value: '', text: '点选最近使用的电脑目录…' })]);
+  cwdRecentSel.onchange = () => { if (cwdRecentSel.value) cwdInput.value = cwdRecentSel.value; };
+  transport.call('mwAgentBrowseWorkdir', {}).then(info => {
+    if (info?.defaultDir && !cwdInput.value) cwdInput.value = info.defaultDir;
+    for (const dir of (info?.recents || [])) {
+      cwdRecentSel.appendChild(el('option', { value: dir, text: '常用：' + dir }));
+    }
+    if ((info?.recents || []).length) cwdRecentSel.style.display = 'block';
+  }).catch(() => {});
   const createBtn = el('button', { class: 'm-btn-primary', type: 'button', text: '创建并进入' });
   const cancelBtn = el('button', { class: 'm-btn-small', type: 'button', text: '取消', onClick: () => overlay.remove() });
   createBtn.onclick = async () => {
@@ -663,7 +672,7 @@ function openNewSessionDialog() {
   };
   overlay.appendChild(el('div', { style: 'background:#fff;color:#0f172a;border-radius:14px;padding:18px;width:100%;max-width:360px' }, [
     el('h3', { text: '新建智能体会话', style: 'margin:0 0 14px;font-size:16px' }),
-    typeSel, titleInput, cwdInput,
+    typeSel, titleInput, cwdInput, cwdRecentSel,
     el('p', { text: 'WorkBuddy 暂不支持新建直聊，仅支持同步查看历史。', style: 'font-size:12px;color:#64748b;margin:0 0 12px' }),
     el('div', { style: 'display:flex;justify-content:flex-end;gap:10px' }, [cancelBtn, createBtn]),
   ]));
