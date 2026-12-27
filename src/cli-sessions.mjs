@@ -54,15 +54,23 @@ export function listCodexCliSessions(env = process.env) {
   return result.sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
-export function parseDoubaoSessionList(stdout) {
-  const lines = String(stdout ?? '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-  for (let i = lines.length - 1; i >= 0; i--) {
-    if (!lines[i].startsWith('{')) continue;
+export function parseDoubaoSessionListPage(stdout) {
+  const text = String(stdout ?? '');
+  // 优先整段（或首个 { 到最后一个 }）解析，兼容 pretty-print 多行 JSON 与末尾带日志前缀/后缀
+  const candidates = [];
+  for (const line of text.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith('{')) candidates.push(trimmed);
+  }
+  const firstBrace = text.indexOf('{');
+  const lastBrace = text.lastIndexOf('}');
+  if (firstBrace >= 0 && lastBrace > firstBrace) candidates.push(text.slice(firstBrace, lastBrace + 1));
+  for (const candidate of candidates) {
     try {
-      const parsed = JSON.parse(lines[i]);
+      const parsed = JSON.parse(candidate);
       const list = parsed?.result?.sessions;
       if (parsed?.type !== 'result' || !Array.isArray(list)) continue;
-      return list
+      const items = list
         .filter(item => item && SESSION_ID_RE.test(String(item.session_id ?? '')))
         .map(item => ({
           adapter: 'doubao',
@@ -71,15 +79,24 @@ export function parseDoubaoSessionList(stdout) {
           workdir: '',
           updatedAt: Date.parse(item.updated_at || '') || 0,
         }));
+      const nextCursor = typeof parsed.result.next_cursor === 'string' ? parsed.result.next_cursor.trim() : '';
+      const hasMore = Boolean(parsed.result.has_more) && Boolean(nextCursor);
+      return { items, nextCursor, hasMore };
     } catch {}
   }
   throw new Error('豆包会话列表未返回有效 JSON');
 }
 
-export function listDoubaoCliSessions({ env = process.env, resolve = resolveCli, timeoutMs = LIST_TIMEOUT_MS } = {}) {
-  const bin = resolve('doubao', env);
+export function parseDoubaoSessionList(stdout) {
+  return parseDoubaoSessionListPage(stdout).items;
+}
+
+function listDoubaoPage(bin, { cursor = '', pageSize = 100, env, timeoutMs }) {
+  const args = ['--list', '--limit', String(pageSize)];
+  if (cursor) args.push('--cursor', cursor);
+  args.push('--json');
   return new Promise((resolvePromise, rejectPromise) => {
-    const child = spawn(bin, ['--list', '--limit', '100', '--json'], {
+    const child = spawn(bin, args, {
       env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
     });
     let bytes = 0;
@@ -93,7 +110,7 @@ export function listDoubaoCliSessions({ env = process.env, resolve = resolveCli,
     child.stdout.on('data', chunk => {
       bytes += chunk.length;
       if (bytes > MAX_LIST_BYTES) {
-        failure = new Error('豆包会话列表输出超限');
+        failure = new Error('豆包会话列表单页输出超限');
         child.kill('SIGTERM');
       } else {
         chunks.push(chunk);
@@ -109,12 +126,43 @@ export function listDoubaoCliSessions({ env = process.env, resolve = resolveCli,
       if (failure) return rejectPromise(failure);
       if (code !== 0) return rejectPromise(new Error('豆包会话列表读取失败（退出码 ' + code + '），请确认豆包 CLI 已登录'));
       try {
-        resolvePromise(parseDoubaoSessionList(Buffer.concat(chunks).toString('utf8')));
+        resolvePromise(parseDoubaoSessionListPage(Buffer.concat(chunks).toString('utf8')));
       } catch (error) {
         rejectPromise(error);
       }
     });
   });
+}
+
+/** 游标分页拉取豆包未归档会话：默认最多 3 页（300 条），打破单页 100 条硬上限 */
+export async function listDoubaoCliSessions({
+  env = process.env,
+  resolve = resolveCli,
+  timeoutMs = LIST_TIMEOUT_MS,
+  pageSize = 100,
+  maxPages,
+} = {}) {
+  const bin = resolve('doubao', env);
+  const pages = Math.max(1, Math.min(20, Number(maxPages || env.AGENTHUB_DOUBAO_LIST_PAGES || 3)));
+  const size = Math.max(10, Math.min(200, Number(pageSize) || 100));
+  const merged = new Map();
+  let cursor = '';
+  for (let page = 0; page < pages; page++) {
+    let result;
+    try {
+      result = await listDoubaoPage(bin, { cursor, pageSize: size, env, timeoutMs });
+    } catch (error) {
+      // 第一页失败直接报错；后续页失败保留已拉到的列表，不让单页超时清空本轮同步
+      if (page === 0) throw error;
+      break;
+    }
+    for (const item of result.items) {
+      if (!merged.has(item.cliSession)) merged.set(item.cliSession, item);
+    }
+    if (!result.hasMore || result.nextCursor === cursor) break;
+    cursor = result.nextCursor;
+  }
+  return [...merged.values()].sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
 export async function listCliSessions({ adapter, env = process.env } = {}) {
