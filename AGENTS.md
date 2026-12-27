@@ -110,6 +110,7 @@ npm run build:relay      # 生成手机静态页 desktop/generated/mobile-app �
 - `native-android/`：纯 Kotlin 原生 View 独立 Gradle 工程（不在根 Node 工程内跑 npm），默认用 JDK 17/21 与 `../android/app/agenthub-dev.keystore` 签名；修改后需跑 `./gradlew testDebugUnitTest assembleRelease`。App 内更新依赖公网静态清单 `https://ah-relay.kfxh.work/dl/native-android-version.json`（每次发新版必须递增 `versionCode` 并同步更新清单 SHA-256）。
 - `native-ios/`：纯 SwiftUI 原生工程，协议层与后端 `host-bridge.mjs` 对齐（注意配对/认证失败帧为 `auth-error`）；会话内验证编译用 `CODE_SIGNING_ALLOWED=NO` 模拟器构建，不手搓真机签名 IPA。
 - 两端消息展示规则（规划 XML 卡片、分支代执行胶囊、类型胶囊在前且无消息数）需与 `desktop/components/automation-format.mjs` 及 H5/桌面保持一致。
+- `native-android` UI 约定：列表头像有官方 Logo 时只放 `ImageView` 不垫彩色圆底；置顶/手机分支放第二行胶囊；筛选 tab（全部/Codex/豆包/WorkBuddy/只看未读）互斥并支持横向滑动（`TabSwipeFrameLayout` 拦截横向位移防误触行点击）；气泡内子块统一 `WRAP_CONTENT` 靠 `MaxWidthLinearLayout` 上限撑满，禁止在 `WRAP_CONTENT` 父容器里叠多层 `MATCH_PARENT` 文本块；语音为按住说话（`VoiceHoldPanel`），底部左右角需在 `onResume` 预置 `systemGestureExclusionRects` 防系统返回手势抢手势。
 
 ## 测试与验收
 
