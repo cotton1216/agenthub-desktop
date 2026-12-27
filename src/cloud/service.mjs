@@ -47,7 +47,7 @@ export function normalizeCloudSessionRow(row) {
 export function createCloudSyncService({
   mw,
   agentChat,
-  homeDir = process.env.AGENTHUB_HOME || homedir(),
+  homeDir = process.env.AGENTHUB_HOME || join(homedir(), '.agenthub'),
   log = (...args) => console.log('[cloud-sync]', ...args),
 } = {}) {
   const cfgFile = join(homeDir, 'cloud-sync.json');
