@@ -14,8 +14,8 @@ android {
         applicationId 'com.cotton1216.agenthub'
         minSdk 26
         targetSdk 35
-versionCode 236
-        versionName "1.3.30"
+versionCode 237
+        versionName "1.3.31"
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
 

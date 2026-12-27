@@ -5,21 +5,74 @@ import { Fault } from '../store.mjs';
 import { createBodySearchIndex } from './body-search-index.mjs';
 
 const LOCAL_EXTERNAL_PREFIX = 'local:';
-function localRemainder(existingLocal, incoming) {
+const LOCAL_TURN_GHOST_MS = 30 * 60 * 1000;
+
+function localRemainder(existingLocal, incoming, { now = Date.now() } = {}) {
   const bodyOf = m => String(m.body ?? m.text ?? '').trim();
+  const norm = s => String(s || '').replace(/\s+/g, '');
   const counts = new Map();
   for (const m of incoming) {
     const key = m.role + '\u0000' + bodyOf(m);
     counts.set(key, (counts.get(key) || 0) + 1);
   }
-  const kept = [];
+  let rest = [];
   for (const m of existingLocal) {
     const key = m.role + '\u0000' + bodyOf(m);
     const count = counts.get(key) || 0;
     if (count > 0) counts.set(key, count - 1);
-    else kept.push(m);
+    else rest.push(m);
   }
-  return kept;
+
+  // 二遍：Hub 实时流式正文与最终导出正文常因过程行/截断略有差异导致精确匹配漏配，
+  // 对本轮本地实时回复（local:turn-live-*）按非空白前 24 字前缀做一对一去重，避免旧回复重影残留。
+  const used = new Uint8Array(incoming.length);
+  const nextRest = [];
+  for (const m of rest) {
+    const ext = String(m.external_id || '');
+    const isTurnLive = m.kind === 'chat' && ext.startsWith('local:turn-live-');
+    const nLocal = norm(m.body);
+    const prefix = nLocal.slice(0, 24);
+    let matched = false;
+    if (isTurnLive && prefix.length >= 8) {
+      for (let j = 0; j < incoming.length; j++) {
+        if (used[j] || incoming[j].role !== m.role) continue;
+        const nIn = norm(incoming[j].body ?? incoming[j].text);
+        if (nIn.startsWith(prefix) || (nIn.length >= 8 && nLocal.startsWith(nIn.slice(0, 24)))) {
+          used[j] = 1;
+          matched = true;
+          break;
+        }
+      }
+    }
+    if (!matched) nextRest.push(m);
+  }
+
+  // 三遍：超过 30 分钟的本地直聊轮次占位仍未被上游吸收，说明上游已有其它呈现或本轮已终结，
+  // 不再永久挂在会话末尾污染预览；handoff/receipt/progress 卡片仍完整保留。
+  return nextRest.filter(m => {
+    const ext = String(m.external_id || '');
+    const kind = m.kind || 'chat';
+    const isTurnLocal = ext.startsWith('local:turn-live-') || ext.startsWith('local:turn-user-');
+    if (kind === 'chat' && isTurnLocal && Number(m.at) > 0 && now - Number(m.at) > LOCAL_TURN_GHOST_MS) return false;
+    return true;
+  });
+}
+
+/** 将保留的本地行（交接/回执/尚未入上游的新消息）按真实 at 归位插入远端序列，绝不改变远端消息自身相对顺序 */
+function mergeLocalInTime(remoteRows, localItems) {
+  const out = [...remoteRows];
+  const sortedLocals = [...localItems].sort((a, b) => (Number(a.at) || 0) - (Number(b.at) || 0));
+  for (const local of sortedLocals) {
+    const la = Number(local.at) || 0;
+    let insertAt = out.length;
+    // 从尾部向前找第一个时间晚于本地行的位置；远端即使个别时间戳乱序也保持其原相对顺序
+    for (let i = out.length - 1; i >= 0; i--) {
+      if ((Number(out[i].at) || 0) > la) insertAt = i;
+      else break;
+    }
+    out.splice(insertAt, 0, local);
+  }
+  return out;
 }
 import {
   codexThreadIdFromPath,
@@ -523,10 +576,14 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFil
         const localRows = all(`SELECT role,body,at,external_id,kind,meta FROM mw_agent_message WHERE session=? AND external_id LIKE ? ORDER BY seq`, id, LOCAL_EXTERNAL_PREFIX + '%');
         const title = codexTitle || parsed.title;
         const sourcePinned = codexPins.get(parsed.externalId) ? 1 : 0;
-        const keptLocal = localRemainder(localRows, parsed.messages);
+        const keptLocal = localRemainder(localRows, parsed.messages, { now });
         const totalSeq = parsed.messages.length + keptLocal.length;
         const isNewRow = !one('SELECT id FROM mw_agent_session WHERE id=?', id);
-        const lastMsg = parsed.messages.at(-1) || keptLocal.at(-1);
+        const mergedRows = mergeLocalInTime(
+          parsed.messages.map(message => ({ role: message.role, body: message.text, at: Number(message.at) || now, externalId: message.externalId || null, kind: 'chat', meta: message.meta ? JSON.stringify(message.meta) : null, fromLocal: false })),
+          keptLocal.map(message => ({ role: message.role, body: message.body, at: Number(message.at) || now, externalId: message.external_id || (LOCAL_EXTERNAL_PREFIX + randomUUID()), kind: message.kind || 'chat', meta: message.meta || null, fromLocal: true })),
+        );
+        const lastMsg = mergedRows.at(-1);
         const recentActive = parsed.updatedAt && (now - Number(parsed.updatedAt) <= 10 * 60 * 1000);
         // 首次导入默认以当前末尾为已读基线；最近 10 分钟内刚更新的新会话若末尾是助手回复，保留该条未读角标
         const initialReadSeq = !isNewRow ? null : (recentActive && lastMsg?.role === 'assistant' ? totalSeq - 1 : totalSeq);
@@ -550,22 +607,14 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFil
           );
           write('DELETE FROM mw_agent_message WHERE session=?', id);
           let seq = 0;
-          parsed.messages.forEach(message => {
+          mergedRows.forEach(message => {
             seq += 1;
             write(
               'INSERT INTO mw_agent_message(session,seq,role,body,at,external_id,kind,meta) VALUES (?,?,?,?,?,?,?,?)',
-              id, seq, message.role, message.text, message.at, message.externalId, 'chat', message.meta ? JSON.stringify(message.meta) : null,
+              id, seq, message.role, message.body, message.at, message.externalId, message.kind, message.meta,
             );
           });
           writeToolBlocks(id, parsed.toolEvents);
-          keptLocal.forEach(message => {
-            seq += 1;
-            write(
-              'INSERT INTO mw_agent_message(session,seq,role,body,at,external_id,kind,meta) VALUES (?,?,?,?,?,?,?,?)',
-              id, seq, message.role, message.body, message.at || now, message.external_id || (LOCAL_EXTERNAL_PREFIX + randomUUID()),
-              message.kind || 'chat', message.meta || null,
-            );
-          });
           write('UPDATE mw_agent_session SET message_count=?,updated_at=MAX(COALESCE(updated_at,0),?) WHERE id=?', seq, parsed.updatedAt || now, id);
         });
         result.synced++;
@@ -775,9 +824,13 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFil
         cleanMessages.push({ role: m.role, body, at: Number(m.at) || updatedAt, externalId: m.externalId ? String(m.externalId).slice(0, 300) : null, meta: m.meta ? JSON.stringify(m.meta) : null });
       }
       const localRows = existing ? all('SELECT role, body, at, external_id, kind, meta FROM mw_agent_message WHERE session=? AND external_id LIKE ? ORDER BY seq', id, `${LOCAL_EXTERNAL_PREFIX}%`) : [];
-      const keptLocal = localRemainder(localRows, cleanMessages.map(m => ({ role: m.role, body: m.body })));
+      const keptLocal = localRemainder(localRows, cleanMessages.map(m => ({ role: m.role, body: m.body })), { now });
       const totalSeq = cleanMessages.length + keptLocal.length;
-      const lastMsg = cleanMessages.at(-1) || keptLocal.at(-1);
+      const mergedRows = mergeLocalInTime(
+        cleanMessages.map((message, idx) => ({ role: message.role, body: message.body, at: Number(message.at) || updatedAt, externalId: message.externalId || `sync:${idx + 1}`, kind: 'chat', meta: message.meta || null })),
+        keptLocal.map(message => ({ role: message.role, body: message.body, at: Number(message.at) || now, externalId: message.external_id || (LOCAL_EXTERNAL_PREFIX + randomUUID()), kind: message.kind || 'chat', meta: message.meta || null })),
+      );
+      const lastMsg = mergedRows.at(-1);
       const recentActive = updatedAt && (now - updatedAt <= 10 * 60 * 1000);
       const initialReadSeq = !existing ? (recentActive && lastMsg?.role === 'assistant' ? Math.max(0, totalSeq - 1) : totalSeq) : 0;
       tx(() => {
@@ -798,22 +851,14 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFil
         );
         write('DELETE FROM mw_agent_message WHERE session=?', id);
         let seq = 0;
-        cleanMessages.forEach((message, idx) => {
+        mergedRows.forEach(message => {
           seq += 1;
           write(
             'INSERT INTO mw_agent_message(session,seq,role,body,at,external_id,kind,meta) VALUES (?,?,?,?,?,?,?,?)',
-            id, seq, message.role, message.body, message.at, message.externalId || `sync:${idx + 1}`, 'chat', message.meta,
+            id, seq, message.role, message.body, message.at, message.externalId, message.kind, message.meta,
           );
         });
         writeToolBlocks(id, toolEvents);
-        keptLocal.forEach(message => {
-          seq += 1;
-          write(
-            'INSERT INTO mw_agent_message(session,seq,role,body,at,external_id,kind,meta) VALUES (?,?,?,?,?,?,?,?)',
-            id, seq, message.role, message.body, message.at || now, message.external_id || (LOCAL_EXTERNAL_PREFIX + randomUUID()),
-            message.kind || 'chat', message.meta || null,
-          );
-        });
         write('UPDATE mw_agent_session SET message_count=?,updated_at=MAX(COALESCE(updated_at,0),?) WHERE id=?', totalSeq, updatedAt, id);
       });
       return { id, changed: true, titleChanged: !existing || existing.title !== safeTitle, messageCount: totalSeq };
@@ -838,23 +883,20 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFil
       const now = Date.now();
       const localRows = all(`SELECT role,body,at,external_id,kind,meta FROM mw_agent_message WHERE session=? AND external_id LIKE ? ORDER BY seq`, id, LOCAL_EXTERNAL_PREFIX + '%');
       const clean = (Array.isArray(messages) ? messages : []).filter(m => m && (m.role === 'user' || m.role === 'assistant') && (String(m.body ?? '').trim() || m.meta?.images?.length));
-      const keptLocal = localRemainder(localRows, clean);
+      const keptLocal = localRemainder(localRows, clean, { now });
+      const mergedRows = mergeLocalInTime(
+        clean.map(m => ({ role: m.role, body: String(m.body), at: m.at ? Number(m.at) : now, externalId: m.externalId ? String(m.externalId) : null, kind: 'chat', meta: m.meta ? JSON.stringify(m.meta) : null })),
+        keptLocal.map(m => ({ role: m.role, body: m.body, at: Number(m.at) || now, externalId: m.external_id || (LOCAL_EXTERNAL_PREFIX + randomUUID()), kind: m.kind || 'chat', meta: m.meta || null })),
+      );
       tx(() => {
         write('DELETE FROM mw_agent_message WHERE session=?', id);
         write('DELETE FROM mw_agent_tool_block WHERE session=?', id);
         let seq = 0;
-        for (const m of clean) {
+        for (const m of mergedRows) {
           seq += 1;
           write(
             'INSERT INTO mw_agent_message(session,seq,role,body,at,external_id,kind,meta) VALUES (?,?,?,?,?,?,?,?)',
-            id, seq, m.role, String(m.body), m.at ? Number(m.at) : now, m.externalId ? String(m.externalId) : `export:${seq}`, 'chat', m.meta ? JSON.stringify(m.meta) : null,
-          );
-        }
-        for (const m of keptLocal) {
-          seq += 1;
-          write(
-            'INSERT INTO mw_agent_message(session,seq,role,body,at,external_id,kind,meta) VALUES (?,?,?,?,?,?,?,?)',
-            id, seq, m.role, m.body, m.at || now, m.external_id || (LOCAL_EXTERNAL_PREFIX + randomUUID()), m.kind || 'chat', m.meta || null,
+            id, seq, m.role, m.body, m.at, m.externalId || `export:${seq}`, m.kind, m.meta,
           );
         }
         write('UPDATE mw_agent_session SET message_count=?,synced_at=?,last_read_seq=MIN(last_read_seq,?),updated_at=CASE WHEN ? THEN ? ELSE updated_at END WHERE id=?', seq, now, seq, touchUpdated ? 1 : 0, now, id);

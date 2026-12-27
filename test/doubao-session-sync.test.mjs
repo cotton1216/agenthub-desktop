@@ -35,6 +35,9 @@ function setup(t, overrides = {}) {
       return [{ role: 'user', body: '问题-' + cliSession }, { role: 'assistant', body: '回答-' + cliSession }];
     }),
     doubaoBodyBatch: overrides.doubaoBodyBatch ?? 24,
+    doubaoBodyStaleMs: overrides.doubaoBodyStaleMs ?? 90_000,
+    doubaoOpenStaleMs: overrides.doubaoOpenStaleMs ?? 30_000,
+    doubaoHotStaleMs: overrides.doubaoHotStaleMs ?? 30_000,
   });
   return { db, chat, state };
 }
@@ -113,7 +116,7 @@ test('parseDoubaoUpdatedAt 区分本地 cwd 会话与云端混杂墙上时间且
       ],
       has_more: false,
     },
-  }));
+  }), { now });
   assert.equal(page.items[0].workdir, '/Users/binny/work');
   assert(page.items.every(i => i.updatedAt <= now), '解析出的 updatedAt 均不在未来');
 });
@@ -303,4 +306,84 @@ test('豆包导出落库合并本地直聊：真实时间保留且匹配后不�
   assert.equal(a.meta?.timeApprox, false);
   const byAt = [...detail.messages].sort((x, y) => x.at - y.at);
   assert.deepEqual(byAt.map(m => m.body), ['历史第一条', '历史回答一', '刚刚在手机上发的真实问题', '真实回答'], '按 at 排序不乱序');
+});
+
+test('列表 updatedAt 停滞但云端正文新增时：syncHot TTL 到期自动重导并更新 preview 与列表时间', async t => {
+  const frozenUpdatedAt = 1760000100000;
+  let extraReply = '';
+  const { db, chat, state } = setup(t, {
+    doubaoHotStaleMs: 40,
+    listDoubao: async () => [{ adapter: 'doubao', cliSession: 'stuck1', title: '停滞豆包会话', updatedAt: frozenUpdatedAt }],
+    runExport: async () => {
+      state.exportCalls.push('stuck1');
+      const arr = [{ role: 'user', body: '旧问题' }, { role: 'assistant', body: '旧答复内容' }];
+      if (extraReply) arr.push({ role: 'user', body: '刚刚在豆包 App 发的新问题' }, { role: 'assistant', body: extraReply });
+      return arr;
+    },
+  });
+  db.setAgentSync({ enabled: true });
+  await chat.syncAll({ notifySummary: false });
+  const row1 = db.agentSessions().sessions.find(s => s.external_id === 'stuck1');
+  assert(row1.preview.startsWith('旧答复内容'));
+  const oldAt = row1.updated_at;
+
+  // 云端已新增回复，但列表 updated_at 未变：TTL 内不重复打 CLI
+  extraReply = '刚刚生成的最新答复，应该成为新摘要';
+  state.exportCalls.length = 0;
+  await chat.syncHot();
+  assert.equal(state.exportCalls.length, 0, 'TTL 未过期不重导');
+
+  await new Promise(r => setTimeout(r, 60));
+  const hotRes = await chat.syncHot();
+  assert.equal(hotRes.doubaoExported, 1, '列表 updatedAt 停滞也能按 TTL 重导出新正文');
+  const row2 = db.agentSessions().sessions.find(s => s.external_id === 'stuck1');
+  assert(row2.preview.startsWith('刚刚生成的最新答复'), 'preview 更新为最新回复: ' + row2.preview);
+  assert(row2.updated_at > oldAt, '会话 updated_at 随新正文推进');
+  assert(row2.updated_at > frozenUpdatedAt);
+});
+
+test('local 本地消息重影前缀去重、超期清理与按 at 归位，不污染队尾与列表摘要', async t => {
+  const { db } = setup(t);
+  const row = db.upsertExternalSession({ agentType: 'doubao', externalId: 'ghost1', title: 'ach电脑端模拟', updatedAt: 1760000100000 });
+  const now = Date.now();
+  db.appendSessionMessages(row.id, [
+    { role: 'user', body: '历史问题A', at: now - 3600_000, externalId: 'local:turn-user-old' },
+    { role: 'assistant', body: '先核实一下当前环境里的仓库、测试提交与真机状态，再给你结论。\n\n本地流式版', at: now - 3600_000 + 5000, externalId: 'local:turn-live-dup' },
+    { role: 'assistant', body: '两小时内未匹配的幽灵回复残留', at: now - 2 * 3600_000, externalId: 'local:turn-live-ghost' },
+    { role: 'assistant', kind: 'handoff', body: '@交接卡片正文', at: now - 30 * 60_000, externalId: 'local:handoff-card-1' },
+    { role: 'assistant', body: '刚刚本地正在流式回复的最新内容', at: now, externalId: 'local:turn-live-new' },
+  ]);
+  const detail = db.replaceSessionMessages(row.id, [
+    { role: 'user', body: '历史问题A', at: now - 3600_000 },
+    { role: 'assistant', body: '先核实一下当前环境里的仓库、测试提交与真机状态，再给你结论。\n\n导出最终完整版（带额外过程行）', at: now - 3600_000 + 8000 },
+    { role: 'user', body: '最新远端问题B', at: now - 60_000 },
+    { role: 'assistant', body: '最新远端回答B', at: now - 30_000 },
+  ]);
+  const extIds = detail.messages.map(m => m.external_id);
+  assert(!extIds.includes('local:turn-live-dup'), '前缀匹配的重影 local 回复已被吸收，不重复残留');
+  assert(!extIds.includes('local:turn-live-ghost'), '超 30 分钟未吸收的本地轮次幽灵被清理');
+  assert(extIds.includes('local:handoff-card-1'), '交接卡完整保留');
+  const ats = detail.messages.map(m => Number(m.at));
+  for (let i = 1; i < ats.length; i++) assert(ats[i] >= ats[i - 1], 'seq 顺序与 at 单调一致');
+  assert.equal(detail.messages.at(-1).body, '刚刚本地正在流式回复的最新内容', '最新的本地未导出回复按时间排在队尾');
+  const preview = db.agentSessions().sessions.find(s => s.id === row.id).preview;
+  assert(preview.startsWith('刚刚本地正在流式回复'), '列表 preview 取真正的最新消息而非旧 local 残留: ' + preview);
+});
+
+test('openSession 非强刷在 TTL 过期后可补导上游新消息，TTL 内直接命中缓存', async t => {
+  let version = 1;
+  const { db, chat, state } = setup(t, {
+    doubaoOpenStaleMs: 40,
+    runExport: async () => [{ role: 'user', body: 'Q' }, { role: 'assistant', body: 'A-v' + version }],
+  });
+  db.setAgentSync({ enabled: true });
+  const row = db.upsertExternalSession({ agentType: 'doubao', externalId: 'open1', title: '打开测试', updatedAt: 1760000100000 });
+  const d1 = await chat.openSession({ id: row.id });
+  assert.equal(d1.messages.at(-1).body, 'A-v1');
+  version = 2;
+  const d2 = await chat.openSession({ id: row.id });
+  assert.equal(d2.messages.at(-1).body, 'A-v1', 'TTL 内直接读缓存秒开');
+  await new Promise(r => setTimeout(r, 60));
+  const d3 = await chat.openSession({ id: row.id });
+  assert.equal(d3.messages.at(-1).body, 'A-v2', 'TTL 过期后非强刷 openSession 自动补到新版正文');
 });

@@ -696,7 +696,7 @@ class SessionsFragment : Fragment(), HubClient.Listener {
         }
         val sig = buildString {
             append(pageListKey(ps)).append('#').append(list.size).append('#').append(visible.size)
-            for (s in visible) append(s.id).append(':').append(s.title).append(':').append(s.unread).append(':').append(s.pinned).append(':').append(s.snippet.hashCode()).append(':').append(s.updatedAt).append(';')
+            for (s in visible) append(s.id).append(':').append(s.title).append(':').append(s.unread).append(':').append(s.pinned).append(':').append(s.snippet.hashCode()).append(':').append(s.preview.hashCode()).append(':').append(s.updatedAt).append(';')
         }
         if (sig != ps.lastSig) {
             ps.lastSig = sig

@@ -19,8 +19,8 @@ export function createDesktopActions({
   discoverLocalAgents, notifySessionsChanged, extraActions = {}, wecomChannel, automationService,
 }) {
   const sessionDetailRefreshThrottler = createSessionRefreshThrottler({
-    // 后台节流刷新默认走按需检查（refresh:false：豆包仅在源 updatedAt 推进时导出，本地文件类读缓存）；仅手机端手动强刷传 forceRefresh 才真正强制重读源
-    runRefresh: (sessionId, opts) => agentChat?.openSession?.({ id: sessionId, refresh: Boolean(opts?.forceRefresh), includeTools: Boolean(opts?.includeTools) }) || Promise.resolve(),
+    // 手机端 refresh:true（打开详情/手动刷新）必须透传给 openSession 触发真实源重读；节流器已做单飞与最小间隔防抖
+    runRefresh: (sessionId, opts) => agentChat?.openSession?.({ id: sessionId, refresh: Boolean(opts?.refresh || opts?.forceRefresh), includeTools: Boolean(opts?.includeTools) }) || Promise.resolve(),
     minIntervalMs: 4000,
   });
   const modelCatalog = createCodexModelCatalog({ cacheDir: resolveDataHome({ env: process.env }) });
@@ -182,9 +182,9 @@ export function createDesktopActions({
         if(detail&&detail.session){
           const sid=detail.session.id;
           detail.busy=Boolean(agentChat?.isBusy?.(sid)||(agentChat?.runningTurns?.()||[]).some(t=>t.sessionId===sid));
-          // 手机端请求 refresh:true 时后台非阻塞按需重读该会话源数据（节流防并发），立即返回当前库内容，完成后由下一轮轮询取回
+          // 手机端请求 refresh:true 时后台非阻塞重读该会话源数据（节流防并发），立即返回当前库内容，完成后由下一轮轮询取回
           if(data?.refresh&&agentChat?.openSession){
-            detail.refreshing=sessionDetailRefreshThrottler.kick(sid,{includeTools:Boolean(data?.includeTools),forceRefresh:Boolean(data?.forceRefresh)});
+            detail.refreshing=sessionDetailRefreshThrottler.kick(sid,{refresh:Boolean(data?.refresh),includeTools:Boolean(data?.includeTools),forceRefresh:Boolean(data?.forceRefresh)});
           }
         }
         return detail;

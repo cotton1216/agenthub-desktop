@@ -78,7 +78,7 @@ export function parseDoubaoUpdatedAt(value, { isLocal = false, now = Date.now() 
   return Number.isFinite(localMs) ? Math.min(localMs, now) : 0;
 }
 
-export function parseDoubaoSessionListPage(stdout) {
+export function parseDoubaoSessionListPage(stdout, { now } = {}) {
   const text = String(stdout ?? '');
   // 优先整段（或首个 { 到最后一个 }）解析，兼容 pretty-print 多行 JSON 与末尾带日志前缀/后缀
   const candidates = [];
@@ -101,7 +101,7 @@ export function parseDoubaoSessionListPage(stdout) {
           cliSession: String(item.session_id),
           title: String(item.title || '豆包会话 ' + String(item.session_id).slice(0, 8)),
           workdir: typeof item.cwd === 'string' && item.cwd.trim() ? item.cwd.trim() : '',
-          updatedAt: parseDoubaoUpdatedAt(item.updated_at, { isLocal: Boolean(typeof item.cwd === 'string' && item.cwd.trim()) }),
+          updatedAt: parseDoubaoUpdatedAt(item.updated_at, { isLocal: Boolean(typeof item.cwd === 'string' && item.cwd.trim()), ...(now ? { now } : {}) }),
         }));
       const nextCursor = typeof parsed.result.next_cursor === 'string' ? parsed.result.next_cursor.trim() : '';
       const hasMore = Boolean(parsed.result.has_more) && Boolean(nextCursor);

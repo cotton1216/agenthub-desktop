@@ -224,6 +224,9 @@ export function createAgentSessionChat({
   doubaoPermissionMode = env.AGENTHUB_DOUBAO_PERMISSION_MODE || 'always_allow',
   doubaoBodyBatch = Number(env.AGENTHUB_DOUBAO_SYNC_EXPORT_BATCH) > 0 ? Number(env.AGENTHUB_DOUBAO_SYNC_EXPORT_BATCH) : 24,
   doubaoBodyConcurrency = 3,
+  doubaoBodyStaleMs = 90_000,
+  doubaoOpenStaleMs = 30_000,
+  doubaoHotStaleMs = 30_000,
   liveIntervalMs = 200,
   fallbackWorkdir,
   onChanged,
@@ -387,8 +390,13 @@ export function createAgentSessionChat({
     try { mw.setAgentSetting(DOUBAO_META_PREFIX + externalId, JSON.stringify(meta)); } catch {}
   }
 
-  /** 判断一个豆包会话是否缺正文或源会话有新消息需要重导（已导出且 updatedAt 未变时不重复导出） */
-  function shouldExportDoubao({ cliSession, updatedAt }, sessionRow, now = Date.now()) {
+  /**
+   * 判断一个豆包会话是否缺正文或需要重导：
+   * 除了源 updatedAt 推进外，还必须支持「内容过期 TTL 重检」——实测豆包云端会话 `--list` 的 updated_at
+   * 会长时间停在旧时刻（而 --export 早已有新对话），只看 updatedAt 会导致永不重导、列表摘要停在旧消息。
+   * 重导前仍先比对正文 sourceHash，内容未变则不重写消息表，成本只有一次只读导出。
+   */
+  function shouldExportDoubao({ cliSession, updatedAt }, sessionRow, now = Date.now(), { maxAgeMs = doubaoBodyStaleMs } = {}) {
     const meta = readDoubaoMeta(cliSession);
     const localCount = sessionRow ? Number(sessionRow.message_count || 0) : 0;
     if (!meta) return true;
@@ -398,11 +406,12 @@ export function createAgentSessionChat({
       if (lastCount > 0) return true;
       return now - Number(meta.exportedAt || 0) >= DOUBAO_EMPTY_REPROBE_MS;
     }
-    return false;
+    const lastCheck = Number(meta.checkedAt || meta.exportedAt || 0);
+    return maxAgeMs > 0 && now - lastCheck >= maxAgeMs;
   }
 
-  /** 豆包单会话导出落库（单飞去重）：补单调时间戳、写导出签名元数据，空导出不清空已有非空缓存 */
-  function exportDoubaoIntoCache(sessionRow) {
+  /** 豆包单会话导出落库（单飞去重）：补单调时间戳、写导出签名元数据，空导出不清空已有非空缓存；sourceUpdatedAt 只记列表源时间，不取被 touchUpdated 刷新过的本地行时间 */
+  function exportDoubaoIntoCache(sessionRow, listUpdatedAt = null) {
     const running = exportInFlight.get(sessionRow.id);
     if (running) return running;
     const task = (async () => {
@@ -413,20 +422,27 @@ export function createAgentSessionChat({
       const before = mw.agentSession({ id: sessionRow.id });
       const meta = readDoubaoMeta(sessionRow.external_id);
       const sourceHash = createHash('sha256').update(cleaned.map(m => `${m.role}\0${String(m.body)}`).join('\0')).digest('hex');
-      const sourceUpdatedAt = Number(sessionRow.updated_at) || 0;
+      const sourceUpdatedAt = listUpdatedAt != null
+        ? (Number(listUpdatedAt) || 0)
+        : (meta?.sourceUpdatedAt != null ? Number(meta.sourceUpdatedAt) : (Number(sessionRow.updated_at) || 0));
+      const checkNow = Date.now();
       if (meta?.sourceHash === sourceHash && Number(meta?.sourceUpdatedAt || 0) === sourceUpdatedAt && before.messages.length > 0 && before.messages.length >= Number(meta.count || 0)) {
-        writeDoubaoMeta(sessionRow.external_id, { ...meta, exportedAt: Date.now(), sourceHash, sourceUpdatedAt });
+        writeDoubaoMeta(sessionRow.external_id, { ...meta, checkedAt: checkNow, exportedAt: checkNow, sourceHash, sourceUpdatedAt });
         return { detail: before, wrote: false };
       }
-      const messages = withMonotonicTimes(cleaned, sourceUpdatedAt, before.messages);
+      // 无逐条时间戳的插值终点用当前时间而非停滞的列表 updatedAt，避免新消息时间被锚回数小时前
+      const messages = withMonotonicTimes(cleaned, Math.max(sourceUpdatedAt, checkNow), before.messages);
       if (!messages.length && before.messages.length) {
+        writeDoubaoMeta(sessionRow.external_id, { ...(meta || {}), checkedAt: checkNow, sourceHash });
         return { detail: before, wrote: false };
       }
-      const updated = mw.replaceSessionMessages(sessionRow.id, messages);
+      // 首次导入保持列表源 updatedAt（避免把老会话全部刷成当前时间打乱排序）；后续重导确认正文新增时才推进会话时间
+      const updated = mw.replaceSessionMessages(sessionRow.id, messages, { touchUpdated: Boolean(meta && messages.length > 0) });
       writeDoubaoMeta(sessionRow.external_id, {
         sourceUpdatedAt,
         sourceHash,
-        exportedAt: Date.now(),
+        exportedAt: checkNow,
+        checkedAt: checkNow,
         count: messages.length,
       });
       return { detail: updated, wrote: messages.length > 0 };
@@ -435,6 +451,11 @@ export function createAgentSessionChat({
     });
     exportInFlight.set(sessionRow.id, task);
     return task;
+  }
+
+  function doubaoCheckedAt(row) {
+    const meta = readDoubaoMeta(row.external_id);
+    return Number(meta?.checkedAt || meta?.exportedAt || 0);
   }
 
   /** 后台增量补齐豆包正文：按 updatedAt 降序优先补最近活跃会话，小并发池执行避免打满本机进程 */
@@ -453,15 +474,16 @@ export function createAgentSessionChat({
     const candidates = [];
     for (const item of list) {
       const row = rowsById.get(item.cliSession);
-      if (row && shouldExportDoubao(item, row, now)) candidates.push(row);
+      if (row && shouldExportDoubao({ cliSession: item.cliSession, updatedAt: item.updatedAt }, row, now)) candidates.push({ row, listUpdatedAt: item.updatedAt });
     }
+    candidates.sort((a, b) => doubaoCheckedAt(a.row) - doubaoCheckedAt(b.row));
     const batch = candidates.slice(0, limit);
     let index = 0;
     const worker = async () => {
       while (index < batch.length) {
-        const row = batch[index++];
+        const { row, listUpdatedAt } = batch[index++];
         try {
-          const { wrote } = await exportDoubaoIntoCache(row);
+          const { wrote } = await exportDoubaoIntoCache(row, listUpdatedAt);
           if (wrote) result.exported++;
         } catch {
           result.failed++;
@@ -536,8 +558,8 @@ export function createAgentSessionChat({
       return { ...detail, warning: '' };
     }
     if (!refresh) {
-      // 有缓存且源 updatedAt 未推进时直接返回缓存；源有新消息或本地无正文才自动导出
-      if (!shouldExportDoubao({ cliSession: detail.session.external_id, updatedAt: detail.session.updated_at }, detail.session)) {
+      // 有缓存时先秒回缓存；超过 30 秒未重检（或无导出元数据）才重导一次。列表 updatedAt 由 syncHot/syncAll 比对，这里不拿本地行 updated_at 去比
+      if (!shouldExportDoubao({ cliSession: detail.session.external_id, updatedAt: 0 }, detail.session, Date.now(), { maxAgeMs: doubaoOpenStaleMs })) {
         return { ...detail, warning: '' };
       }
       // 空会话刚确认过无正文（10 分钟内）不反复打 CLI
@@ -972,9 +994,13 @@ export function createAgentSessionChat({
         for (const s of mw.agentSessions().sessions) {
           if (s.agent_type === 'doubao') rowsById.set(s.external_id, s);
         }
-        const candidates = firstPage.map(i => rowsById.get(i.cliSession)).filter(row => row && shouldExportDoubao({ cliSession: row.external_id, updatedAt: row.updated_at }, row, now)).slice(0, Math.max(1, maxDoubao));
-        for (const row of candidates) {
-          try { const { wrote } = await exportDoubaoIntoCache(row); if (wrote) stats.doubaoExported++; } catch {}
+        const candidates = firstPage
+          .map(i => ({ row: rowsById.get(i.cliSession), listUpdatedAt: i.updatedAt }))
+          .filter(c => c.row && shouldExportDoubao({ cliSession: c.row.external_id, updatedAt: c.listUpdatedAt }, c.row, now, { maxAgeMs: doubaoHotStaleMs }))
+          .sort((a, b) => doubaoCheckedAt(a.row) - doubaoCheckedAt(b.row))
+          .slice(0, Math.max(1, maxDoubao));
+        for (const { row, listUpdatedAt } of candidates) {
+          try { const { wrote } = await exportDoubaoIntoCache(row, listUpdatedAt); if (wrote) stats.doubaoExported++; } catch {}
           await new Promise(resolve => setImmediate(resolve));
         }
       } catch {}
