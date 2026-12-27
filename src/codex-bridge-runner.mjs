@@ -10,6 +10,7 @@ import {
   KNOWN_FORK_IDS_KEY,
   normalizeKnownForkIds,
   readForkMapData,
+  shouldArchiveForkOnReturn,
   shouldAutoArchiveFork,
   writeForkMapData,
 } from './codex-fork-map.mjs';
@@ -287,7 +288,24 @@ export function createCodexBridgeRunner({ env = process.env, clientFactory = nul
    * - 'queue'：最长等待 60 秒退避重试写锁释放；
    * - 'error'：保持旧行为直接报 409（供改绑 auto 兜底链路使用）。
    */
-  async function runCodexTurn({
+  const threadQueues = new Map();
+
+  /**
+   * 同一真实 threadId 串行执行入口：跨桥接/直聊或外部并发调用进入同一 runner 时依次排队，
+   * 防止同时 resume 冲突后各自 fork 出多个同名「· 手机分支」。auto 新线程互不阻塞。
+   */
+  function runCodexTurn(options = {}) {
+    const key = options?.cliSession && options.cliSession !== AUTO_CLI_SESSION ? String(options.cliSession) : '';
+    if (!key) return runCodexTurnInner(options);
+    const prev = threadQueues.get(key) || Promise.resolve();
+    const task = prev.then(() => runCodexTurnInner(options), () => runCodexTurnInner(options));
+    const tracked = task.catch(() => {});
+    threadQueues.set(key, tracked);
+    tracked.then(() => { if (threadQueues.get(key) === tracked) threadQueues.delete(key); });
+    return task;
+  }
+
+  async function runCodexTurnInner({
     bin, cliSession, workdir, prompt, threadTitle, timeoutMs = DEFAULT_TIMEOUT_MS,
     idleTimeoutMs = 0, timeoutStatus = 502, onEvent = null, signal, contextFallback = '', lockStrategy,
     model = '', effort = '',
@@ -328,6 +346,17 @@ export function createCodexBridgeRunner({ env = process.env, clientFactory = nul
 
     try {
       await resumeThread(activeClient, threadId, workdir, { signal, lockStrategy: strategy === 'queue' ? 'queue' : 'default', model });
+      // 原线程恢复直连成功：顺手归档此前代跑遗留的闲置持久分支，让桌面侧边栏回到干净状态
+      if (shouldArchiveForkOnReturn(env)) {
+        const entry = readForkMap()[threadId];
+        const staleForkId = entry && !entry.archived ? String(entry.forkId || '') : '';
+        if (staleForkId) {
+          try {
+            await activeClient.call('thread/archive', { threadId: staleForkId }, { timeoutMs: 15_000 });
+            markForkBranchArchived(staleForkId);
+          } catch {}
+        }
+      }
     } catch (error) {
       if (signal?.aborted || error?.status === 499) throw new Fault(499, String(signal?.reason || '执行已中止'));
       if (isActiveWriterError(error) && strategy === 'fork') {

@@ -409,6 +409,10 @@ export function createAgentSessionChat({
 
   async function openSession({ id, refresh = false, includeTools = false } = {}) {
     let detail = mw.agentSession({ id, includeTools });
+    // 新建未发首条消息的占位会话（external_id 以 auto: 开头）：直接返回本地空会话，不去上游读不存在的文件
+    if (String(detail.session?.external_id || '').startsWith('auto:')) {
+      return { ...detail, warning: '' };
+    }
     if (LOCAL_HISTORY_TYPES.has(detail.session.agent_type)) {
       if (!refresh && detail.messages.length) return { ...detail, warning: '' };
       const running = exportInFlight.get(detail.session.id);
@@ -514,7 +518,9 @@ export function createAgentSessionChat({
     const viaCodexBus = useCodexBus(adapter);
     const viaDoubaoAcp = useDoubaoAcp(adapter);
     const viaRuyiAcp = useRuyiAcp(adapter);
-    const targetCliSession = cliSessionOverride || session.external_id;
+    const rawTargetSession = cliSessionOverride || session.external_id;
+    const isPendingPlaceholder = String(rawTargetSession || '').startsWith('auto:');
+    const targetCliSession = isPendingPlaceholder ? 'auto' : rawTargetSession;
     if (viaCodexBus) {
       const busy = codexBus.isThreadBusy(targetCliSession);
       if (busy) { const e = codexBus.busyError(targetCliSession, busy); if (e && !e.code) e.code = 'chat-busy'; throw e; }
@@ -585,7 +591,7 @@ export function createAgentSessionChat({
       const turnArgs = {
         adapter,
         bin,
-        cliSession: cliSessionOverride || session.external_id,
+        cliSession: targetCliSession,
         workdir: viaRuyiAcp ? (session.cwd || targetDir) : targetDir,
         prompt: cliPrompt,
         env,
@@ -597,7 +603,7 @@ export function createAgentSessionChat({
         signal: controller.signal,
         onEvent: tracker.onLine,
         // 仅供写锁自动 fork 临时分支时补充最近 Hub 轮次上下文（平时直连原线程不消费）。
-        contextFallback: viaCodexBus ? buildHubContextFallback(detail.messages, `local:turn-user-${turnId}`) : '',
+        contextFallback: (viaCodexBus || viaRuyiAcp) ? buildHubContextFallback(detail.messages, `local:turn-user-${turnId}`) : '',
       };
       let result;
       try {
@@ -619,6 +625,16 @@ export function createAgentSessionChat({
       const reply = String(typeof result === 'string' ? result : result?.text ?? '').trim();
       if (!reply) throw new Fault(502, `${label} CLI 没有返回文本回复，未写入会话记录`);
       const durationMs = Date.now() - startedAt;
+      let currentSessionId = session.id;
+      let boundExternalId = session.external_id;
+      if (String(session.external_id || '').startsWith('auto:')) {
+        const upstreamId = String(result?.sessionId || result?.cliSession || tracker.state?.sessionId || '').trim();
+        if (upstreamId && upstreamId !== 'auto' && !upstreamId.startsWith('auto:')) {
+          const bound = mw.bindPendingSessionExternalId({ id: session.id, externalId: upstreamId });
+          if (bound?.id) currentSessionId = bound.id;
+          boundExternalId = upstreamId;
+        }
+      }
       await tracker.finish(reply, {
         status: 'completed',
         durationMs,
@@ -629,10 +645,10 @@ export function createAgentSessionChat({
       if (viaRuyiAcp && !controller.signal.aborted) {
         // 写句柄已由 ruyiBus 释放、会话日志已落盘：立即回读原始文件同步正文与工具块（与 local: 消息按 role+body 去重）
         try {
-          const found = readRuyiSessionById(session.external_id, { env });
+          const found = readRuyiSessionById(boundExternalId, { env });
           if (found?.messages?.length) {
             mw.syncExternalSessionHistory({
-              agentType: 'ruyi', externalId: session.external_id,
+              agentType: 'ruyi', externalId: boundExternalId,
               title: found.title || session.title, cwd: found.cwd || session.cwd,
               startedAt: found.startedAt, updatedAt: found.updatedAt,
               sourcePath: found.sourcePath, sourceMtime: found.sourceMtime, sourceSize: found.sourceSize,
@@ -641,8 +657,8 @@ export function createAgentSessionChat({
           }
         } catch {}
       }
-      const updated = mw.agentSession({ id: session.id });
-      emitChanged({ reason: 'chat', sessionId: session.id });
+      const updated = mw.agentSession({ id: currentSessionId });
+      emitChanged({ reason: 'chat', sessionId: currentSessionId });
       return { ...updated, reply, turnId };
     } catch (error) {
       if (viaRuyiAcp && error?.orphanSession && session.external_id) {
@@ -686,6 +702,21 @@ export function createAgentSessionChat({
       emitChanged({ reason: 'chat-done', sessionId: session.id });
       queueMicrotask(() => { void drainSendQueue(session.id); });
     }
+  }
+
+  async function createSession({ agentType = 'codex', title = '', workdir = '' } = {}) {
+    const adapter = String(agentType || '').trim();
+    if (!SUPPORTED_CHAT_TYPES.has(adapter)) {
+      throw new Fault(400, `${AGENT_TYPE_LABELS[adapter] || adapter || '该'} 类型暂不支持新建直聊会话（当前支持 Codex、豆包与如意；WorkBuddy 仅同步只读）`);
+    }
+    const targetDir = validWorkdir([workdir, fallbackWorkdir, homedir()]) || homedir();
+    const row = mw.createPendingSession({
+      agentType: adapter,
+      title: String(title || '').trim().slice(0, 80),
+      cwd: targetDir,
+    });
+    emitChanged({ reason: 'session-created', sessionId: row.id });
+    return mw.agentSession({ id: row.id });
   }
 
   async function sendNewSessionTurn({ agentType = 'codex', title, body, workdir, signal } = {}) {
@@ -951,7 +982,7 @@ export function createAgentSessionChat({
     }
   } catch {}
 
-  return { syncAll, syncHot, toggleSync, openSession, continueConversation, sendMessage, sendNewSessionTurn, interrupt, listSendQueue: args => mw.listAgentSendQueue(args || {}), cancelQueuedSend: args => mw.cancelAgentSendQueue(String(args?.queueId || '')), isBusy: id => inFlight.has(id), reconcileOrphanProgress, runningTurns: () => [...runningTurns.entries()].map(([id, v]) => ({ sessionId: id, turnId: v.turnId })) };
+  return { syncAll, syncHot, toggleSync, openSession, createSession, continueConversation, sendMessage, sendNewSessionTurn, interrupt, listSendQueue: args => mw.listAgentSendQueue(args || {}), cancelQueuedSend: args => mw.cancelAgentSendQueue(String(args?.queueId || '')), isBusy: id => inFlight.has(id), reconcileOrphanProgress, runningTurns: () => [...runningTurns.entries()].map(([id, v]) => ({ sessionId: id, turnId: v.turnId })) };
 }
 
 

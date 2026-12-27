@@ -130,6 +130,16 @@ export const ALLOWED_SESSION_EFFORTS = new Set(['', 'none', 'minimal', 'low', 'm
 
 export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFile, forkMapFile } = {}) {
   const { all, one, write, tx, dbFile } = ctx;
+  const sessionIdAliases = new Map();
+  const resolveAlias = rawId => {
+    let id = String(rawId || '');
+    for (let i = 0; i < 4; i++) {
+      const next = sessionIdAliases.get(id);
+      if (!next || next === id) break;
+      id = next;
+    }
+    return id;
+  };
   const directory = () => codexSessionsDir || defaultCodexSessionsDir();
   const homeDir = () => codexHome || defaultCodexHome();
   const setting = key => one('SELECT value FROM mw_setting WHERE key=?', key)?.value;
@@ -312,10 +322,11 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFil
     agentSession(data) {
       const id = typeof data === 'string' ? data : data?.id;
       if (typeof id !== 'string' || !id || id.length > 200) throw new Fault(400, '无效的会话 ID');
+      const resolvedId = resolveAlias(id);
       const rawFrom = typeof data === 'object' && data !== null ? Number(data.fromSeq) : NaN;
       const fromSeq = Number.isInteger(rawFrom) && rawFrom > 0 && rawFrom <= 2_000_000_000 ? rawFrom : undefined;
       const includeTools = Boolean(data && typeof data === 'object' && data.includeTools);
-      return detailOf(id, { fromSeq, includeTools });
+      return detailOf(resolvedId, { fromSeq, includeTools });
     },
 
     agentSessionSetModel(data) {
@@ -600,6 +611,77 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFil
       if (ids.length === 0) write('DELETE FROM mw_setting WHERE key=?', key);
       else setSetting(key, JSON.stringify(ids));
       return { ok: true, scope, count: ids.length, updatedAt: Date.now() };
+    },
+
+    /**
+     * 新建一个尚未绑定上游 CLI 会话的占位会话行：external_id 以 'auto:' 开头保证 UNIQUE(provider,external_id) 不冲突；
+     * 首条消息发出后由 bindPendingSessionExternalId 原子迁移主键 id、external_id 及消息外键到真实上游 ID。
+     */
+    createPendingSession({ agentType, title, cwd }) {
+      if (!['codex', 'doubao', 'ruyi'].includes(agentType)) throw new Fault(400, '该智能体类型不支持新建直聊会话（当前支持 Codex、豆包与如意）');
+      const token = randomUUID();
+      const externalId = `auto:${token}`;
+      const id = `${agentType}:${externalId}`;
+      const now = Date.now();
+      const safeTitle = String(title || '').trim().slice(0, 80) || `${agentType === 'codex' ? 'Codex' : agentType === 'doubao' ? '豆包' : '如意'} 新会话`;
+      const safeCwd = typeof cwd === 'string' && cwd.trim() ? cwd.trim() : null;
+      write(
+        `INSERT INTO mw_agent_session(
+          id,agent_type,provider,external_id,title,cwd,model_provider,originator,cli_version,source_path,
+          source_mtime,source_size,started_at,updated_at,message_count,synced_at
+        ) VALUES (?,?,?,?,?,?,NULL,NULL,NULL,?,?,0,?,?,0,?)`,
+        id, agentType, agentType, externalId, safeTitle, safeCwd, `local:pending:${token}`, now, now, now, now,
+      );
+      return one(`SELECT ${SESSION_COLUMNS} FROM mw_agent_session WHERE id=?`, id);
+    },
+
+    /** 占位会话首发拿到上游真实 sessionId 后：按 INSERT 新父行→迁移子表→DELETE 旧父行 顺序迁移（满足即时 FK 约束与 seq 唯一约束）。 */
+    bindPendingSessionExternalId({ id, externalId }) {
+      const oldRow = one('SELECT * FROM mw_agent_session WHERE id=?', String(id || ''));
+      const cleanExternalId = String(externalId || '').trim();
+      if (!oldRow || !cleanExternalId || cleanExternalId.startsWith('auto:')) return { id: String(id || ''), bound: false };
+      const newId = `${oldRow.agent_type}:${cleanExternalId}`;
+      if (oldRow.external_id === cleanExternalId && oldRow.id === newId) return { id: newId, bound: true };
+      tx(() => {
+        const existingTarget = one('SELECT id FROM mw_agent_session WHERE id=?', newId);
+        if (!existingTarget) {
+          write(
+            `INSERT INTO mw_agent_session(
+              id,agent_type,provider,external_id,title,cwd,model_provider,originator,cli_version,source_path,
+              source_mtime,source_size,started_at,updated_at,message_count,synced_at,pinned,pin_manual,source_pinned,source_signature,last_read_seq
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+            newId, oldRow.agent_type, oldRow.provider, cleanExternalId, oldRow.title, oldRow.cwd,
+            oldRow.model_provider, oldRow.originator, oldRow.cli_version, oldRow.source_path,
+            oldRow.source_mtime, oldRow.source_size, oldRow.started_at, oldRow.updated_at,
+            oldRow.message_count, oldRow.synced_at, oldRow.pinned, oldRow.pin_manual,
+            oldRow.source_pinned, oldRow.source_signature, oldRow.last_read_seq,
+          );
+          write('UPDATE mw_agent_message SET session=? WHERE session=?', newId, oldRow.id);
+          write('UPDATE mw_agent_tool_block SET session=? WHERE session=?', newId, oldRow.id);
+        } else if (existingTarget.id !== oldRow.id) {
+          // 同步器已抢先按真实 external_id 建过行：逐条迁移目标中不存在的消息，再清理旧行残留
+          const msgs = all('SELECT * FROM mw_agent_message WHERE session=? ORDER BY seq ASC', oldRow.id) || [];
+          for (const m of msgs) {
+            const dup = m.external_id
+              ? one('SELECT id FROM mw_agent_message WHERE session=? AND external_id=? LIMIT 1', newId, m.external_id)
+              : one('SELECT id FROM mw_agent_message WHERE session=? AND seq=? LIMIT 1', newId, m.seq);
+            if (!dup) {
+              const nextSeq = Number(one('SELECT COALESCE(MAX(seq),0) AS maxSeq FROM mw_agent_message WHERE session=?', newId)?.maxSeq || 0) + 1;
+              write('INSERT INTO mw_agent_message(session,seq,role,body,at,external_id,kind,meta) VALUES (?,?,?,?,?,?,?,?)',
+                newId, nextSeq, m.role, m.body, m.at, m.external_id, m.kind, m.meta);
+            }
+          }
+          write('DELETE FROM mw_agent_message WHERE session=?', oldRow.id);
+          write('DELETE FROM mw_agent_tool_block WHERE session=?', oldRow.id);
+        }
+        write('UPDATE mw_agent_send_queue SET session_id=? WHERE session_id=?', newId, oldRow.id);
+        write('DELETE FROM mw_agent_session WHERE id=?', oldRow.id);
+      });
+      if (oldRow.id !== newId) {
+        sessionIdAliases.set(oldRow.id, newId);
+        while (sessionIdAliases.size > 500) sessionIdAliases.delete(sessionIdAliases.keys().next().value);
+      }
+      return { id: newId, bound: true };
     },
 
     upsertExternalSession({ agentType, externalId, title, cwd, updatedAt }) {

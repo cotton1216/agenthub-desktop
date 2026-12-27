@@ -632,10 +632,54 @@ function draw() {
   drawSessions();
 }
 
+
+function openNewSessionDialog() {
+  const overlay = el('div', { class: 'm-modal-mask', style: 'position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:9999;display:flex;align-items:center;justify-content:center;padding:20px' });
+  const typeSel = el('select', { style: 'width:100%;padding:9px 10px;border-radius:8px;border:1px solid #cbd5e1;margin-bottom:10px;font-size:14px' }, [
+    el('option', { value: 'codex', text: 'Codex' }),
+    el('option', { value: 'doubao', text: '豆包' }),
+    el('option', { value: 'ruyi', text: '如意' }),
+  ]);
+  const titleInput = el('input', { type: 'text', placeholder: '会话名称（可选）', style: 'width:100%;box-sizing:border-box;padding:9px 10px;border-radius:8px;border:1px solid #cbd5e1;margin-bottom:10px;font-size:14px' });
+  const cwdInput = el('input', { type: 'text', placeholder: '工作目录（可选，默认电脑桌面项目目录）', style: 'width:100%;box-sizing:border-box;padding:9px 10px;border-radius:8px;border:1px solid #cbd5e1;margin-bottom:12px;font-size:14px' });
+  const createBtn = el('button', { class: 'm-btn-primary', type: 'button', text: '创建并进入' });
+  const cancelBtn = el('button', { class: 'm-btn-small', type: 'button', text: '取消', onClick: () => overlay.remove() });
+  createBtn.onclick = async () => {
+    createBtn.disabled = true;
+    createBtn.textContent = '创建中…';
+    try {
+      const res = await transport.call('mwAgentSessionCreate', { agentType: typeSel.value, title: titleInput.value.trim(), workdir: cwdInput.value.trim() });
+      const sess = res?.session;
+      if (!sess?.id) throw new Error('创建失败：未返回会话');
+      overlay.remove();
+      await refreshList().catch(() => {});
+      await openDetail(sess.id);
+      toast('会话已创建，发送第一条消息开始对话');
+    } catch (err) {
+      createBtn.disabled = false;
+      createBtn.textContent = '创建并进入';
+      toast(err?.message || '创建失败');
+    }
+  };
+  overlay.appendChild(el('div', { style: 'background:#fff;color:#0f172a;border-radius:14px;padding:18px;width:100%;max-width:360px' }, [
+    el('h3', { text: '新建智能体会话', style: 'margin:0 0 14px;font-size:16px' }),
+    typeSel, titleInput, cwdInput,
+    el('p', { text: 'WorkBuddy 暂不支持新建直聊，仅支持同步查看历史。', style: 'font-size:12px;color:#64748b;margin:0 0 12px' }),
+    el('div', { style: 'display:flex;justify-content:flex-end;gap:10px' }, [cancelBtn, createBtn]),
+  ]));
+  document.body.appendChild(overlay);
+}
+
 function drawSessions() {
   const s = state.list || { sessions: [], unreadSummary: {}, enabled: false };
   const types = ['all', 'codex', 'doubao', 'workbuddy', 'ruyi', ...[...state.seenTypes].filter(t => !['codex', 'doubao', 'workbuddy', 'ruyi'].includes(t))];
   const syncActions = [
+    el('button', {
+      class: 'm-btn-small',
+      type: 'button',
+      text: '＋ 新建',
+      onClick: openNewSessionDialog,
+    }),
     el('button', {
       class: 'm-btn-small',
       type: 'button',

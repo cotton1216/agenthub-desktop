@@ -53,8 +53,19 @@ export function loadKnownCodexForkIds(mapFile = defaultForkMapFile()) {
   return ids;
 }
 
-/** 默认开启：代跑回合结束后自动归档 fork 分支线程，避免 Codex 桌面侧边栏越攒越多。 */
+/**
+ * 每次代跑结束后是否立即归档 fork 分支：默认关闭（跨轮复用同一个未归档分支）。
+ * 原因：新版 ChatGPT/Codex 桌面侧边栏读 local_thread_catalog 目录缓存，已归档分支在目录中清理滞后数十分钟；
+ * 「跑完立即归档 + 下轮重新 fork」会让新旧已归档分支并排堆出一串同名「· 手机分支」。固定复用 1 个未归档分支则侧边栏最多 1 条。
+ * 如需旧行为可显式设 AGENTHUB_CODEX_FORK_AUTO_ARCHIVE=1。
+ */
 export function shouldAutoArchiveFork(env = process.env) {
   const raw = String(env.AGENTHUB_CODEX_FORK_AUTO_ARCHIVE ?? '').trim().toLowerCase();
+  return raw === '1' || raw === 'true' || raw === 'on';
+}
+
+/** 原会话写锁释放、恢复直连原会话时，自动归档闲置 fork 分支（默认开启）。 */
+export function shouldArchiveForkOnReturn(env = process.env) {
+  const raw = String(env.AGENTHUB_CODEX_FORK_RETURN_ARCHIVE ?? '').trim().toLowerCase();
   return raw !== '0' && raw !== 'false' && raw !== 'off';
 }

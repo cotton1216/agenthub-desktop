@@ -6,6 +6,15 @@ import { Fault } from './store.mjs';
 import { AUTO_CLI_SESSION, candidateBinDirs, findCliBinary } from './cli-adapters.mjs';
 import { createDoubaoAcpClient } from './doubao-acp-client.mjs';
 import { readRuyiSessionById } from './local-agent-history.mjs';
+import { forkRuyiSession } from './ruyi-session-fork.mjs';
+import {
+  defaultRuyiForkMapFile,
+  normalizeRuyiForkIds,
+  readRuyiForkMap,
+  RUYI_KNOWN_FORK_IDS_KEY,
+  shouldUseRuyiFork,
+  writeRuyiForkMap,
+} from './ruyi-fork-map.mjs';
 
 const DEFAULT_TIMEOUT_MS = 30 * 60_000;
 const HANDSHAKE_TIMEOUT_MS = 30_000;
@@ -243,12 +252,16 @@ export function createRuyiAcpBus({
   lockRetryDelaysMs = DEFAULT_LOCK_RETRY_DELAYS_MS,
   yamlParse,
   readPersisted,
+  forkSessionImpl = null,
+  forkMapFile: forkMapFileOpt = '',
 } = {}) {
   let client = null;
   let offClient = null;
   let patchFile = '';
   const activeTurns = new Map();
   const busyKeys = new Set();
+
+  const forkMapFile = forkMapFileOpt || defaultRuyiForkMapFile(env);
 
   const persistReader = readPersisted || ((externalId) => {
     try { return readRuyiSessionById(externalId, { env }); } catch { return null; }
@@ -327,7 +340,9 @@ export function createRuyiAcpBus({
             await sleepAbortable(delay, signal);
             continue;
           }
-          throw friendlyRuyiAcpError(error, externalId, 'resume');
+          const lockFault = friendlyRuyiAcpError(error, externalId, 'resume');
+          lockFault.ruyiResumeLockHeld = true;
+          throw lockFault;
         }
         const raw = String(error?.message || '');
         // cwd 不一致时从 session/list 取该会话自身记录的 cwd 重试一次
@@ -382,21 +397,54 @@ export function createRuyiAcpBus({
     } catch {}
   }
 
-  async function runTurn({
-    cliSession, workdir, prompt, model = '', effort = '',
-    timeoutMs = DEFAULT_TIMEOUT_MS, idleTimeoutMs = 0, onEvent = null, signal,
-  } = {}) {
+  function buildFallbackPrompt(prompt, contextFallback) {
+    const ctx = String(contextFallback || '').trim();
+    if (!ctx) return String(prompt ?? '');
+    return `<hub_recent_turns>\n以下是你上一轮在原会话之外（代跑副本）与用户完成的对话摘要，仅作背景参考：\n${ctx}\n</hub_recent_turns>\n\n${String(prompt ?? '')}`;
+  }
+
+  function clearActiveForkEntry(originExternalId) {
+    if (!originExternalId) return;
+    try {
+      const map = readRuyiForkMap(forkMapFile);
+      if (!map[originExternalId]) return;
+      delete map[originExternalId]; // 仅清理活跃映射；__knownForkIds 黑名单永久保留用于过滤历史分身文件
+      writeRuyiForkMap(forkMapFile, map);
+    } catch {}
+  }
+
+  function recordForkEntry(originExternalId, forkId, cwd, previousForkId = '') {
+    try {
+      const map = readRuyiForkMap(forkMapFile);
+      const prevKnown = Array.isArray(map[RUYI_KNOWN_FORK_IDS_KEY]) ? map[RUYI_KNOWN_FORK_IDS_KEY] : [];
+      const extra = previousForkId ? [previousForkId] : [];
+      map[RUYI_KNOWN_FORK_IDS_KEY] = normalizeRuyiForkIds([...prevKnown, forkId, ...extra]);
+      map[originExternalId] = { forkId, cwd: String(cwd || ''), updatedAt: Date.now() };
+      writeRuyiForkMap(forkMapFile, map);
+    } catch {}
+  }
+
+  /**
+   * 在指定会话（原会话或影子 fork 会话）上执行一轮 prompt。
+   * targetId 为实际 ACP 会话 ID；originExternalId 为对外归属的原会话 ID（用于 busy 状态展示）。
+   * 仅在 resume 阶段失败时标记 ruyiResumeFailedBeforePrompt=true，确保上层只在尚未发出 prompt 时安全切换 fork。
+   */
+  async function runSessionTurn({
+    targetId = '', originExternalId = '', isNewSession = false,
+    workdir, prompt, contextFallback = '', useFallbackPrompt = false,
+    model = '', effort = '', timeoutMs = DEFAULT_TIMEOUT_MS, idleTimeoutMs = 0, onEvent = null, signal,
+  }) {
     if (signal?.aborted) throw new Fault(499, '已被手动打断');
-    const externalId = cliSession && cliSession !== AUTO_CLI_SESSION ? String(cliSession) : '';
     const budgetMs = Math.max(1000, Number(timeoutMs) || DEFAULT_TIMEOUT_MS);
     const idleMs = Math.max(0, Number(idleTimeoutMs) || 0);
-    const busyKey = externalId || '__pending__';
-    if (externalId && busyKeys.has(externalId)) {
+    const busyTag = originExternalId || targetId || '__pending__';
+    const busyKey = busyTag || '__pending__';
+    if (busyTag && busyKeys.has(busyTag)) {
       throw new Fault(409, '如意会话正在处理上一条消息，请稍候再发送');
     }
 
     const runtime = resolveRuyiRuntime({ env, homeDir: homedirImpl() });
-    if (externalId) busyKeys.add(externalId);
+    if (busyTag) busyKeys.add(busyTag);
     busyKeys.add(busyKey);
 
     const activeClient = getClient(runtime);
@@ -404,19 +452,25 @@ export function createRuyiAcpBus({
       await activeClient.ensureReady();
     } catch (error) {
       cleanupClient();
-      busyKeys.delete(externalId);
+      busyKeys.delete(busyTag);
       busyKeys.delete(busyKey);
       throw error instanceof Fault ? error : new Fault(502, '如意 ACP 进程启动失败：' + (error.message || String(error)));
     }
 
-    let sessionId = externalId || '';
+    let sessionId = targetId || '';
     let closedSession = false;
     const turnStartedAt = Date.now();
     try {
-      const resumed = externalId
-        ? await resumeExistingSession(activeClient, externalId, workdir, signal)
-        : await activeClient.call('session/new', { cwd: workdir || homedirImpl(), mcpServers: [] }, { timeoutMs: RESUME_TIMEOUT_MS, signal });
-      sessionId = String(externalId || resumed?.sessionId || '');
+      let resumed = null;
+      try {
+        resumed = isNewSession
+          ? await activeClient.call('session/new', { cwd: workdir || homedirImpl(), mcpServers: [] }, { timeoutMs: RESUME_TIMEOUT_MS, signal })
+          : await resumeExistingSession(activeClient, targetId, workdir, signal);
+      } catch (resumeErr) {
+        resumeErr.ruyiResumeFailedBeforePrompt = true;
+        throw resumeErr;
+      }
+      sessionId = String(isNewSession ? (resumed?.sessionId || '') : (targetId || resumed?.sessionId || ''));
       if (!sessionId) throw new Fault(502, '如意 ACP session/new 未返回会话 ID');
       busyKeys.add(sessionId);
       if (signal?.aborted) throw new Fault(499, '已被手动打断');
@@ -463,9 +517,10 @@ export function createRuyiAcpBus({
       idleTimer?.unref?.();
 
       try {
+        const finalPrompt = useFallbackPrompt ? buildFallbackPrompt(prompt, contextFallback) : String(prompt ?? '');
         const result = await activeClient.call('session/prompt', {
           sessionId,
-          prompt: [{ type: 'text', text: String(prompt ?? '') }],
+          prompt: [{ type: 'text', text: finalPrompt }],
         }, { timeoutMs: budgetMs });
         if (result?.stopReason === 'cancelled' || aborted || signal?.aborted) {
           throw new Fault(499, interruptedNote);
@@ -475,13 +530,13 @@ export function createRuyiAcpBus({
         closedSession = true;
         let text = [...turn.chunks.values()].map(s => String(s).trim()).filter(Boolean).join('\n\n');
         try {
-          const found = persistReader(externalId || sessionId) || persistReader(`session-${externalId || sessionId}`);
+          const found = persistReader(sessionId) || persistReader(`session-${sessionId}`);
           const lastAssistant = [...(found?.messages || [])].reverse().find(m => m?.role === 'assistant' && String(m?.body || '').trim());
           if (lastAssistant && (Number(lastAssistant.at || 0) >= turnStartedAt - 5000 || !text)) {
             text = String(lastAssistant.body).trim();
           }
         } catch {}
-        return { text, cliSession: externalId || sessionId };
+        return { text, cliSession: sessionId, sessionId };
       } catch (error) {
         if (error?.status === 504 && !timedOut && !aborted) {
           cleanupClient();
@@ -501,16 +556,79 @@ export function createRuyiAcpBus({
       }
     } catch (error) {
       if (error instanceof Fault && [400, 404, 409, 499, 504].includes(error.status)) throw error;
-      throw friendlyRuyiAcpError(error, sessionId, externalId ? 'resume' : 'new');
+      throw friendlyRuyiAcpError(error, sessionId, isNewSession ? 'new' : 'resume');
     } finally {
       // 每轮结束立即释放会话写句柄归还如意桌面；同时确认 prompt 落盘完成。
       if (!closedSession && !activeClient.isClosed?.()) {
         try { await closeSessionQuietly(activeClient, sessionId); } catch {}
       }
-      busyKeys.delete(externalId);
+      if (busyTag) busyKeys.delete(busyTag);
       busyKeys.delete(busyKey);
       if (sessionId) busyKeys.delete(sessionId);
     }
+  }
+
+  async function runTurn({
+    cliSession, workdir, prompt, model = '', effort = '',
+    timeoutMs = DEFAULT_TIMEOUT_MS, idleTimeoutMs = 0, onEvent = null, signal, contextFallback = '',
+  } = {}) {
+    if (signal?.aborted) throw new Fault(499, '已被手动打断');
+    const externalId = cliSession && cliSession !== AUTO_CLI_SESSION ? String(cliSession) : '';
+    const common = { workdir, prompt, model, effort, timeoutMs, idleTimeoutMs, onEvent, signal };
+
+    if (!externalId) {
+      // auto：新建独立如意会话，并返回新建后的真实 sessionId 供调用方绑定
+      const created = await runSessionTurn({ ...common, isNewSession: true, targetId: '' });
+      return { ...created, cliSession: created.sessionId };
+    }
+
+    // 1) 优先直连原会话（若存在 fork 代跑期间的上下文缺口，由 contextFallback 补一次背景摘要）
+    try {
+      const hasPriorFork = Boolean(readRuyiForkMap(forkMapFile)[externalId]);
+      const direct = await runSessionTurn({
+        ...common, targetId: externalId, originExternalId: externalId,
+        contextFallback, useFallbackPrompt: hasPriorFork && Boolean(String(contextFallback || '').trim()),
+      });
+      clearActiveForkEntry(externalId);
+      return direct;
+    } catch (directErr) {
+      // 仅在「原会话 resume 因写锁失败且尚未发出 prompt」时进入 fork 代跑；其余错误（超时/打断/已发 prompt 报错）原样抛出绝不重发
+      if (signal?.aborted || directErr?.status === 499 || !directErr?.ruyiResumeLockHeld || !shouldUseRuyiFork(env)) {
+        throw directErr;
+      }
+    }
+
+    // 2) 原会话被如意桌面持写锁：优先复用该原会话尚未失效的影子 fork 保持连续上下文
+    const existing = readRuyiForkMap(forkMapFile)[externalId];
+    const existingForkId = existing && typeof existing === 'object' ? String(existing.forkId || '') : '';
+    if (existingForkId) {
+      try {
+        const reused = await runSessionTurn({
+          ...common, targetId: existingForkId, originExternalId: externalId,
+          workdir: (existing?.cwd || workdir), contextFallback: '', useFallbackPrompt: false,
+        });
+        recordForkEntry(externalId, existingForkId, existing?.cwd || workdir);
+        return { ...reused, cliSession: externalId, viaFork: true, forkThreadId: existingForkId, forkSessionId: existingForkId };
+      } catch (reuseErr) {
+        // 复用 fork 恢复失败（如文件被删/损坏）且尚未发 prompt 时才新建新 fork；若 fork 内部正在执行或已发 prompt 则直接抛错
+        if (signal?.aborted || reuseErr?.status === 499 || !reuseErr?.ruyiResumeFailedBeforePrompt) throw reuseErr;
+      }
+    }
+
+    // 3) 创建新的影子 fork 副本（内核官方 create + buildForkSeed，只读原会话事件，不抢桌面写锁）
+    const createFork = forkSessionImpl || (opts => forkRuyiSession({ ...opts, env, homeDir: homedirImpl() }));
+    const forked = await createFork({ originId: externalId, cwd: workdir });
+    const forkId = String(forked?.forkId || '').trim();
+    if (!forkId) throw new Fault(502, '如意代跑副本未返回会话 ID');
+    const forkCwd = forked.cwd || workdir || homedirImpl();
+    recordForkEntry(externalId, forkId, forkCwd, existingForkId);
+
+    const result = await runSessionTurn({
+      ...common, targetId: forkId, originExternalId: externalId,
+      workdir: forkCwd, contextFallback, useFallbackPrompt: Boolean(String(contextFallback || '').trim()),
+    });
+    // 对外仍归属原 cliSession，保证 Hub 消息与手机展示都落在原会话内
+    return { ...result, cliSession: externalId, viaFork: true, forkThreadId: forkId, forkSessionId: forkId };
   }
 
   return {
