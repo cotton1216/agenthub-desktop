@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import * as nodeZlib from 'node:zlib';
 import { isCodexNoiseText, redactSecrets } from './codex-sessions.mjs';
+import { toolValueToText, withChatBlocks } from './mw/journal-blocks.mjs';
 
 export const MAX_LOCAL_SESSIONS = 500;
 export const MAX_LOCAL_MESSAGES = 400;
@@ -39,7 +40,7 @@ function cleanTitleText(raw, maxChars = 200) {
   return text.length > maxChars ? text.slice(0, maxChars) + '…' : text;
 }
 
-function pushMessage(list, role, text, at, externalId = null) {
+function pushMessage(list, role, text, at, externalId = null, reasoning = '') {
   const stripped = role === 'user'
     ? String(text || '').replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, ' ')
     : String(text || '');
@@ -47,7 +48,12 @@ function pushMessage(list, role, text, at, externalId = null) {
   if (!clean) return;
   if (role === 'user' && isCodexNoiseText(clean)) return;
   const body = clean.length > MAX_LOCAL_BODY_CHARS ? clean.slice(0, MAX_LOCAL_BODY_CHARS) + '\n…（内容过长，已截断）' : clean;
-  list.push({ role, body, at: at || null, externalId: externalId ? String(externalId) : null });
+  const meta = withChatBlocks(null, { text: body, reasoning });
+  list.push({ role, body, at: at || null, externalId: externalId ? String(externalId) : null, ...(meta ? { meta } : {}) });
+}
+
+function finishToolEvents(list) {
+  return list.length > 400 ? list.slice(-400) : list;
 }
 
 function finishMessages(list) {
@@ -180,24 +186,42 @@ export function findWorkBuddySessionFile(externalId, { env = process.env, homeDi
 export function readWorkBuddySessionMessages(sourcePath) {
   const raw = readFileTextWindow(sourcePath);
   const messages = [];
+  const toolEvents = [];
+  let pendingReasoning = '';
   let latestAt = null;
   for (const line of raw.split(/\r?\n/)) {
     if (!line.trim()) continue;
     let row;
     try { row = JSON.parse(line); } catch { continue; }
-    if (row?.type !== 'message' || (row.role !== 'user' && row.role !== 'assistant')) continue;
     const at = toEpochMs(row.timestamp);
     if (at) latestAt = Math.max(latestAt || 0, at);
+    if (row?.type === 'reasoning') {
+      const rText = toolValueToText(row.content || row.rawContent, 12000);
+      if (rText) pendingReasoning = pendingReasoning ? pendingReasoning + '\n' + rText : rText;
+      continue;
+    }
+    if (row?.type === 'function_call') {
+      toolEvents.push({ at, type: 'tool-call', name: String(row.name || 'tool').slice(0, 120), input: toolValueToText(row.arguments, 2000), callId: row.callId ? String(row.callId) : null });
+      continue;
+    }
+    if (row?.type === 'function_call_result') {
+      const status = String(row.status || '').toLowerCase();
+      toolEvents.push({ at, type: 'tool-result', name: row.name ? String(row.name).slice(0, 120) : null, output: toolValueToText(row.output ?? row.result, 4000), isError: ['error', 'failed', 'failure'].includes(status), callId: row.callId ? String(row.callId) : null });
+      continue;
+    }
+    if (row?.type !== 'message' || (row.role !== 'user' && row.role !== 'assistant')) continue;
     const content = Array.isArray(row.content) ? row.content : [];
     const wanted = row.role === 'user' ? ['input_text', 'text'] : ['output_text', 'text'];
     const text = content
       .filter(b => b && typeof b === 'object' && wanted.includes(b.type) && typeof b.text === 'string')
       .map(b => b.text)
       .join('\n');
-    pushMessage(messages, row.role, text, at, row.id);
+    const reasoning = row.role === 'assistant' ? pendingReasoning : '';
+    if (row.role === 'assistant') pendingReasoning = '';
+    pushMessage(messages, row.role, text, at, row.id, reasoning);
   }
   const kept = finishMessages(messages);
-  return { messages: kept, title: fallbackTitle(kept, ''), updatedAt: latestAt };
+  return { messages: kept, toolEvents: finishToolEvents(toolEvents), title: fallbackTitle(kept, ''), updatedAt: latestAt };
 }
 
 /* ------------------------------ 如意（xianxingtong / dsh） ------------------------------ */
@@ -270,6 +294,7 @@ function listRuyiSessionFiles(dirs) {
 
 function parseRuyiV4Text(text) {
   const messages = [];
+  const toolEvents = [];
   let header = null;
   let title = '';
   let latestAt = null;
@@ -299,16 +324,27 @@ function parseRuyiV4Text(text) {
       pushMessage(messages, 'user', text, at, d.id);
       continue;
     }
+    if (row.type === 'tool/call') {
+      const d = row.data || {};
+      toolEvents.push({ at, type: 'tool-call', name: String(d.name || 'tool').slice(0, 120), input: toolValueToText(d.arguments ?? d.args, 2000), callId: d.callId ? String(d.callId) : null });
+      continue;
+    }
+    if (row.type === 'tool/result') {
+      const d = row.data || {};
+      toolEvents.push({ at, type: 'tool-result', name: d.name ? String(d.name).slice(0, 120) : null, output: toolValueToText(d.output ?? d.content ?? d.result ?? d.text ?? '', 4000), isError: Boolean(d.isError ?? d.is_error ?? (d.status === 'error')), callId: d.callId ? String(d.callId) : null });
+      continue;
+    }
     if (row.type === 'assistant/message') {
       const m = row.data?.message;
       if (!m || m.role !== 'assistant') continue;
       const blocks = Array.isArray(m.content) ? m.content : [];
       const text = blocks.filter(b => b && b.type === 'text' && typeof b.text === 'string').map(b => b.text).join('\n');
-      pushMessage(messages, 'assistant', text, at, m.id || row.data?.id);
+      const reasoning = blocks.filter(b => b && (b.type === 'thinking' || b.type === 'reasoning')).map(b => String(b.text || b.thinking || '')).filter(Boolean).join('\n');
+      pushMessage(messages, 'assistant', text, at, m.id || row.data?.id, reasoning);
     }
   }
   const kept = finishMessages(messages);
-  return { header, title, messages: kept, latestAt };
+  return { header, title, messages: kept, toolEvents: finishToolEvents(toolEvents), latestAt };
 }
 
 function isRuyiNonChatSession({ externalId, cwd, dirName, env }) {
@@ -393,6 +429,7 @@ export function readRuyiSessionById(externalId, { env = process.env, homeDir = h
     updatedAt: Math.max(Number(parsed.latestAt || 0), st.mtimeMs) || Date.now(),
     startedAt: parsed.header?.createdAt || null,
     messages: parsed.messages,
+    toolEvents: parsed.toolEvents || [],
     signature: `ruyi:${Math.floor(st.mtimeMs)}:${st.size}`,
     sourcePath: entry.path,
     sourceMtime: Math.floor(st.mtimeMs),
@@ -425,6 +462,7 @@ export function readWorkBuddySessionById(externalId, { env = process.env, homeDi
     startedAt: null,
     updatedAt: parsed.updatedAt || Math.floor(st.mtimeMs),
     messages: parsed.messages,
+    toolEvents: parsed.toolEvents || [],
     signature: `wb:${Math.floor(st.mtimeMs)}:${st.size}:${title || ''}`,
     sourcePath,
     sourceMtime: Math.floor(st.mtimeMs),

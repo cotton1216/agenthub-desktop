@@ -531,7 +531,11 @@ async function runAgentSessionsPage(ctx) {
     return text.split('\n').filter(line => line.includes('"externalCall":"' + kind + '"')).length;
   };
   const listCallsBeforeSearch = await countExternalCalls('list');
+  // 正文索引默认关闭（opt-in 授权）：未开启时正文关键词不命中；桌面本地开启授权后才命中正文并出摘要
   await run(`(() => { const s=document.querySelector('.mw-agent-session-search'); s.focus(); s.value='核对虚构记录'; s.dispatchEvent(new Event('input', {bubbles:true})); })()`);
+  await wait(() => run("document.querySelectorAll('.mw-agent-session-row').length === 0"), true);
+  await run("window.agentHub.mwAgentSessionsIndex({ enabled: true })");
+  await run(`(() => { const s=document.querySelector('.mw-agent-session-search'); s.dispatchEvent(new Event('input', {bubbles:true})); })()`);
   await wait(() => run("document.querySelectorAll('.mw-agent-session-row').length === 1"), true);
   assert.equal(await run("document.activeElement === document.querySelector('.mw-agent-session-search')"), true, '搜索结果重绘后输入框保持焦点');
   assert.match(await run("document.querySelector('.mw-agent-session-row .mw-agent-session-snippet')?.textContent || ''"), /核对虚构记录/, '正文命中显示匹配摘要');
@@ -571,6 +575,7 @@ async function runAgentSessionsPage(ctx) {
     await run(`(() => { const s=document.querySelector('.mw-agent-session-search'); s.value=''; s.dispatchEvent(new Event('input', {bubbles:true})); })()`);
     await wait(() => run("document.querySelectorAll('.mw-agent-session-row').length === 3"), true);
   }
+  await run("window.agentHub.mwAgentSessionsIndex({ enabled: false })");
 
   // 智能体 Logo、@ 交接回执、A2A 自连接与实时进度打断
   await run("document.querySelector('.mw-agent-type-tab[data-agent-type=codex]').click()");

@@ -110,7 +110,7 @@
       actions = `<a class="btn btn-ghost" href="${routeUrl('guide', activeSlug)}" data-link>使用说明</a>`;
       if (activeSlug === 'agenthub') {
         actions = `<a class="btn btn-ghost" href="${routeUrl('', activeSlug + '/releases')}" data-link>更新记录</a>
-          <a class="btn btn-primary" href="https://ah-relay.kfxh.work/dl/AgentHub-Native-1.3.6.apk" target="_blank" rel="noopener">下载 App</a>`;
+          <a class="btn btn-primary" href="https://ah-relay.kfxh.work/dl/AgentHub-Native-1.3.8.apk" target="_blank" rel="noopener">下载 App</a>`;
       }
     } else {
       actions = `<a class="btn btn-primary" href="${BASE}" data-link>浏览全部项目</a>`;

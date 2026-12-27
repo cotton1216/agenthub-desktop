@@ -2,6 +2,7 @@ import { make, btn } from '../dom.mjs';
 import { call, run, notify } from '../api.mjs';
 import { app, session, managers, sameTeam, pickManager } from '../app-state.mjs';
 import { fields } from '../dialog.mjs';
+import { wpUiActionPlan } from '../../../src/task-state.mjs';
 import { update, move, openProjectThread, refreshButton } from '../space-actions.mjs';
 import { render } from '../router.mjs';
 import { messageRow } from '../chat.mjs';
@@ -19,13 +20,24 @@ function taskDetail(workPackage) {
     make('p', '验收标准：' + workPackage.criteria, 'content'),
   );
 
+  const options = app.current.sessions.map(member => [member.id, member.name + ' · ' + member.agent]);
+  const receivers = options.filter(([id]) => id !== workPackage.owner);
+  const managerSession = app.current.sessions.find(x => x.kind === 'master' || x.kind === 'dispatcher');
+  const uiActions = wpUiActionPlan(workPackage, {
+    managerId: lead?.id || workPackage.manager,
+    managerCanManage: Boolean(lead && (lead.kind === 'master' || lead.kind === 'dispatcher')),
+    ownerId: from?.id,
+    targetId: to?.id || workPackage.target,
+    firstOfferTargetId: receivers[0]?.[0],
+    hasManager: managers().length > 0,
+    hasOtherSession: receivers.length > 0,
+  });
   const actions = make('div', '', 'actions');
   actions.append(btn('打开 WP 会话', () => run(() => openProjectThread('wp', workPackage.id))));
-  const options = app.current.sessions.map(member => [member.id, member.name + ' · ' + member.agent]);
   if (workPackage.state === 'planned' && !managers().length) {
     box.append(make('p', '已可整理 WP；派发前请在拓扑中登记总调度或管理会话。', 'muted'));
   }
-  if (workPackage.state === 'planned' && managers().length) {
+  if (uiActions.includes('assign')) {
     actions.append(btn('派发 WP', () => fields('由总调度 / 管理会话派发 WP', [
       ['manager', '派发 / 验收负责人', pickManager(managers())],
       ['target', '执行会话（可选管理会话自己）', options],
@@ -44,26 +56,25 @@ function taskDetail(workPackage) {
         notify('上报已保存：对应管理会话可读取。');
       })));
     }
-    const receivers = options.filter(([id]) => id !== workPackage.owner);
-    if (receivers.length) {
+    if (uiActions.includes('offer')) {
       actions.append(btn('交给其他会话', () => fields(from.name + ' 发起交接', [
         ['target', '接手会话', receivers],
         ['note', '已完成 / 待完成 / 风险 / 分支和 SHA 或证据', 'long'],
       ], data => move(workPackage, workPackage.owner, 'offer', data.target, data.note))));
     }
-    actions.append(btn('登记提交验收', () => fields(from.name + ' 提交验收', [
+    if (uiActions.includes('submit')) actions.append(btn('登记提交验收', () => fields(from.name + ' 提交验收', [
       ['note', '交付说明及可核对的证据', 'long'],
     ], data => move(workPackage, workPackage.owner, 'submit', null, data.note))));
   }
-  if (workPackage.state === 'handoff') {
-    actions.append(
-      btn('登记接手', () => run(() => move(workPackage, workPackage.target, 'accept'))),
-      btn('登记退回', () => fields(to.name + ' 退回交接', [['note', '退回原因', 'long']], data => move(workPackage, workPackage.target, 'return', null, data.note))),
-    );
+  if (uiActions.includes('accept')) {
+    actions.append(btn('登记接手', () => run(() => move(workPackage, workPackage.target, 'accept'))));
   }
-  if (workPackage.state === 'review' && lead) {
+  if (uiActions.includes('return')) {
+    actions.append(btn('登记退回', () => fields((to?.name || '目标会话') + ' 退回交接', [['note', '退回原因', 'long']], data => move(workPackage, workPackage.target, 'return', null, data.note))));
+  }
+  if (uiActions.includes('approve') || uiActions.includes('rework')) {
     for (const [action, label] of [['approve', '登记验收通过'], ['rework', '登记退回整改']]) {
-      actions.append(btn(label, () => fields('记录验收结论 · ' + lead.name, [['note', '核对结论与依据', 'long']], data => move(workPackage, lead.id, action, null, data.note))));
+      if (uiActions.includes(action)) actions.append(btn(label, () => fields('记录验收结论 · ' + (lead?.name || '负责人'), [['note', '核对结论与依据', 'long']], data => move(workPackage, workPackage.manager || lead?.id, action, null, data.note))));
     }
   }
   if (['active', 'handoff'].includes(workPackage.state)) {

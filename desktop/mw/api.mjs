@@ -5,7 +5,7 @@ const bridge = window.agentHub;
 
 export async function call(name, arg) {
   const result = await bridge[name](arg);
-  if (result.error) throw Error(result.error);
+  if (result.error) { const err = Error(result.error); if (result.code) err.code = result.code; if (result.status) err.status = result.status; throw err; }
   return result.data;
 }
 

@@ -144,7 +144,7 @@ export function createRemoteHostBridge({
         .then(data => session.send({ type: 'rpc-res', id: reqId, data }))
         .catch(error => {
           const status = Number(error?.status) || 500;
-          session.send({ type: 'rpc-res', id: reqId, error: error?.message || '本机操作失败', status });
+          session.send({ type: 'rpc-res', id: reqId, error: error?.message || '本机操作失败', status, ...(error?.code ? { code: error.code } : {}) });
         });
       return;
     }

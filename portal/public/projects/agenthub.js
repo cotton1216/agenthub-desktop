@@ -10,13 +10,13 @@ window.PORTAL_PROJECTS.agenthub = {
     desc: '把散在不同客户端里的 AI 智能体收拢到同一个工作台：只读同步真实会话、文件变更实时上屏、随时直聊或跨智能体 @ 交接。数据保存在你的电脑本地，扫码就能把整套工作台装进口袋。',
     badges: [
       { text: '桌面端 v0.1.2', type: 'blue' },
-      { text: 'Android v1.3.6 (212)', type: 'green' },
+      { text: 'Android v1.3.9 (215)', type: 'green' },
       { text: 'Node.js ≥ 22.13', type: '' },
       { text: '支持 macOS / Windows / Android / iOS', type: 'purple' },
     ],
     banner: 'assets/hero-portal.png',
     ctas: [
-      { text: '下载 Android 安装包', href: 'https://ah-relay.kfxh.work/dl/AgentHub-Native-1.3.6.apk', style: 'light', external: true },
+      { text: '下载 Android 安装包', href: 'https://ah-relay.kfxh.work/dl/AgentHub-Native-1.3.9.apk', style: 'light', external: true },
       { text: '查看使用说明', to: 'guide', style: 'outline-light' },
       { text: 'GitHub 仓库', href: 'https://github.com/cotton1216/agenthub-desktop', style: 'outline-light', external: true },
     ],
@@ -24,7 +24,7 @@ window.PORTAL_PROJECTS.agenthub = {
   features: [
     {
       icon: 'assets/logo-codex.png', title: '多智能体统一会话视图',
-      desc: 'Codex、豆包、WorkBuddy、如意的本地历史会话统一汇入 Hub 会话库，展示各智能体官方真实 Logo。支持标题/目录/正文搜索、类型筛选、只看置顶与未读红点角标。',
+      desc: 'Codex、豆包、WorkBuddy、如意的本地历史会话统一汇入 Hub 会话库，展示各智能体官方真实 Logo。默认搜标题/目录、电脑端开启正文索引后可全文搜聊天正文，支持类型筛选、只看置顶与未读红点角标。',
     },
     {
       icon: 'assets/logo-doubao.png', title: '原生气泡与流式语音输入',
@@ -58,18 +58,18 @@ window.PORTAL_PROJECTS.agenthub = {
     {
       id: 'mobile', label: '原生 Android 移动端',
       items: [
-        { title: '会话列表（v1.3.6 实拍）', sub: '官方 Logo 头像、线性置顶标、下划线 Tab 与左右滑动切换', src: 'assets/mobile-sessions.png' },
-        { title: '聊天详情（v1.3.6 实拍）', sub: '官方 Logo 消息头 + 柔和靛蓝用户气泡 + 底部语音输入栏', src: 'assets/mobile-detail.png' },
+        { title: '会话列表（v1.3.9 实拍）', sub: '下划线 Tab 跟手滑动切换、单指示器联动、本地缓存秒显与官方 Logo', src: 'assets/mobile-sessions.png' },
+        { title: '聊天详情（v1.3.9 实拍）', sub: 'Codex 模型/推理强度切换、长规划折叠与悬浮回到底部', src: 'assets/mobile-detail.png' },
       ],
     },
   ],
   downloads: [
     {
-      platform: 'Android（原生 Kotlin）', featured: true, badge: '推荐 · v1.3.6',
+      platform: 'Android（原生 Kotlin）', featured: true, badge: '推荐 · v1.3.9',
       desc: 'Android 8.0 及以上可用。全新 Linear 下划线筛选与品牌图标，支持左右滑切会话类型、App 内检查更新并保留配对信息。',
-      link: 'https://ah-relay.kfxh.work/dl/AgentHub-Native-1.3.6.apk',
-      linkLabel: '下载 AgentHub-Native-1.3.6.apk',
-      sha256: 'b953c92f5870e9c8bbb29c3f53b1e2e44597f0241bd4cab845b6ecf3b1515ef2',
+      link: 'https://ah-relay.kfxh.work/dl/AgentHub-Native-1.3.9.apk',
+      linkLabel: '下载 AgentHub-Native-1.3.9.apk',
+      sha256: 'e541a6190fb1bffbfbbb5ecc09948631a73033f177325eeb99bc93c951526e85',
     },
     {
       platform: '桌面端（macOS / Windows）', featured: false, badge: 'v0.1.2',
@@ -89,7 +89,7 @@ window.PORTAL_PROJECTS.agenthub = {
     },
     {
       q: '不同智能体的历史会话同步逻辑一样吗？',
-      a: '目前支持四家：① Codex 走本地 rollout 文件增量解析（文件监听 + 定时同步，多段合并，超 20MB 读尾部，保留最近 400 条），可在 Hub 直接对话；② 豆包列表通过 doubao --list --limit 100 --cursor 游标分页拉取最近 300 条（可用 AGENTHUB_DOUBAO_LIST_PAGES 调整），正文在每次同步时自动对「无正文或源 updatedAt 有新进展」的会话小并发执行 doubao --export 增量补齐，打开会话也会按新鲜度自动刷新（无需手动点刷新历史），消息时间按会话最后活跃时间向前单调排列；③ WorkBuddy 读 ~/.workbuddy/workbuddy.db 未删且有本地 jsonl 正文的会话，跳过工具调用与推理块；④ 如意读 ~/.xianxingtong/sessions 下多帧 zstd 压缩的 session.v4.jsonl.zstd，只保留真人输入与助手文本（排除时间上下文/技能目录注入，且默认过滤 chat-import 导入暂存会话）。同步侧采用双节奏：桌面每 20 秒执行「热会话增量同步」（优先刷新最近 10 分钟活跃会话与豆包最新更新的少量会话），后台周期同步（默认 1 分钟）继续分批补齐历史正文。这四家列表、搜索、正文查看、Logo 筛选、最新正文摘要预览与「隐藏空会话」开关在桌面与手机（原生 1.3.6+）同步可见；WorkBuddy 与如意暂不支持直接直聊，可通过「@ 智能体交接」交给 Codex 或豆包执行。注意：这里同步的是豆包 CLI（跨目录未归档任务会话）与各家桌面工作会话，不是豆包手机/网页普通聊天 App 的云端闲聊历史。',
+      a: '目前支持四家：① Codex 走本地 rollout 文件增量解析（文件监听 + 定时同步，多段合并，超 20MB 读尾部，保留最近 400 条），可在 Hub 直接对话；② 豆包列表通过 doubao --list --limit 100 --cursor 游标分页拉取最近 300 条（可用 AGENTHUB_DOUBAO_LIST_PAGES 调整），正文在每次同步时自动对「无正文或源 updatedAt 有新进展」的会话小并发执行 doubao --export 增量补齐，打开会话也会按新鲜度自动刷新（无需手动点刷新历史），消息时间按会话最后活跃时间向前单调排列；③ WorkBuddy 读 ~/.workbuddy/workbuddy.db 未删且有本地 jsonl 正文的会话，推理摘要随消息 blocks 存储（详情可折叠展开），工具调用/结果独立入工具块旁表（详情「工具块」开关按需查看，不混入聊天正文）；④ 如意读 ~/.xianxingtong/sessions 下多帧 zstd 压缩的 session.v4.jsonl.zstd，聊天流只保留真人输入与助手文本（排除时间上下文/技能目录注入，且默认过滤 chat-import 导入暂存会话），工具调用与推理块同样按 blocks 模型旁路存储可展开查看。同步侧采用双节奏：桌面每 20 秒执行「热会话增量同步」（优先刷新最近 10 分钟活跃会话与豆包最新更新的少量会话），后台周期同步（默认 1 分钟）继续分批补齐历史正文。这四家列表、搜索、正文查看、Logo 筛选、最新正文摘要预览与「隐藏空会话」开关在桌面与手机（原生 1.3.8+）同步可见；WorkBuddy 与如意暂不支持直接直聊，可通过「@ 智能体交接」交给 Codex 或豆包执行。注意：这里同步的是豆包 CLI（跨目录未归档任务会话）与各家桌面工作会话，不是豆包手机/网页普通聊天 App 的云端闲聊历史。',
     },
     {
       q: '为什么我在 Codex 桌面打开的标签页发消息不回复？',
@@ -107,8 +107,8 @@ window.PORTAL_PROJECTS.agenthub = {
         { type: 'p', text: 'AgentHub 由「桌面端 Hub（Electron）」和「手机原生 App」组成。所有会话与凭据默认保存在电脑用户目录下的 ~/.agenthub（Windows 为 C:\\Users\\<用户>\\.agenthub）。' },
         { type: 'h3', text: '1. 安装 Android 手机端' },
         { type: 'p', text: '直接下载公网安装包并安装到手机（支持 Android 8.0+）：' },
-        { type: 'linkbox', text: '下载 AgentHub-Native-1.3.6.apk（公网直链）', href: 'https://ah-relay.kfxh.work/dl/AgentHub-Native-1.3.6.apk' },
-        { type: 'callout', tone: 'success', title: '覆盖安装保留配对', text: '已装过旧版原生 App 的设备可直接覆盖安装 1.3.6（或在 App 内「我的 → 检查更新」直接升级），已配对的信息会保留，无需重新扫码。' },
+        { type: 'linkbox', text: '下载 AgentHub-Native-1.3.9.apk（公网直链）', href: 'https://ah-relay.kfxh.work/dl/AgentHub-Native-1.3.9.apk' },
+        { type: 'callout', tone: 'success', title: '覆盖安装保留配对', text: '已装过旧版原生 App 的设备可直接覆盖安装 1.3.9（或在 App 内「我的 → 检查更新」直接升级），已配对的信息会保留，无需重新扫码。' },
         { type: 'h3', text: '2. 安装或运行桌面端' },
         { type: 'steps', items: [
           { title: '下载安装包（macOS / Windows）', desc: '在仓库 GitHub Actions 页手动运行「桌面安装包构建」工作流，运行完成后在页面底部 Artifacts 下载（保留 30 天）。或推送 v* 标签自动打包并创建 Release。' },
@@ -145,7 +145,7 @@ window.PORTAL_PROJECTS.agenthub = {
           'Codex：基于本地 rollout .jsonl 文件只读增量同步，配合 350ms 防抖文件监听与后台周期同步（默认 1 分钟，可选 5 分钟或暂停）；多段文件合并去重，超 20MB 大文件自动读头部元数据 + 尾部 8MB 内容，单会话最多保留最近 400 条并做密钥脱敏。',
           '豆包：列表通过只读 doubao --list 游标分页同步最近 300 个未归档会话元数据；正文在每次同步时对「本地无正文或源 updatedAt 有推进」的会话以并发 3、单轮最多 24 个自动 doubao --export 补齐（空会话 24 小时内不重复探测）。打开会话时若发现源会话有新消息也会自动刷新正文，无需手动点「刷新历史」。受 --export 格式限制无逐条时间戳，消息时间按会话最后活跃时间向前单调排列保证顺序稳定。',
           '直聊执行通道：Codex 统一走常驻 codex app-server（用完每轮释放写锁，同线程串行互斥）；豆包优先常驻 doubao acp serve（ACP 协议），云端会话不在本机 ACP 索引时自动回退 CLI --resume。',
-          'WorkBuddy：只读 ~/.workbuddy/workbuddy.db 与本地 projects/*.jsonl 增量同步，跳过云端未落盘与已删会话，过滤工具调用与推理块并脱敏。',
+          'WorkBuddy / Codex / 如意：工具调用与结果按统一 blocks 模型解析后存独立工具块旁表（详情「工具块」开关可展开时间线卡片），推理摘要挂在消息 meta.blocks 中折叠展示；工具参数/输出脱敏截断，且永不进入正文全文搜索索引。',
           '如意（如意AI.app / xianxingtong）：只读 ~/.xianxingtong/sessions 下 session.v4.jsonl.zstd 多帧压缩流，过滤 runtime-context / skill-catalog 等注入噪音，仅保留真人输入与助手正文。',
           'WorkBuddy / 如意的会话在手机（原生 1.3.4+）与桌面同步只读展示，支持筛选、搜索、刷新历史与 @ 交接给其他智能体执行，不支持直接输入直聊。',
         ] },
@@ -173,7 +173,39 @@ window.PORTAL_PROJECTS.agenthub = {
   ],
   releases: [
     {
-      version: 'v1.3.6 (212)', date: '2026-12-27', tag: '当前最新', type: 'green',
+      version: 'v1.3.9 (215)', date: '2026-12-27', tag: '当前最新', type: 'green',
+      title: '移动端五大体验升级：模型/推理强度切换、丝滑滑切、回到底部、本地缓存增量与模型探测集成',
+      items: [
+        'Codex 会话手机端切换模型与推理强度（原生 Android / H5 / iOS 全支持）：后端通过 Codex app-server model/list 拉取模型目录与各模型真实 efforts 档位动态展示（如部分模型仅 low/high 两档），切换后从下一轮对话生效；非 Codex 会话不显示模型条，豆包 ACP 不支持 set_model。',
+        '会话列表顶部 Tab 左右滑动切换全面丝滑化：手指拖动列表容器跟手位移（首尾 0.22 阻尼、中间 0.88）+ 单个下划线指示器实时插值，松手过阈值平滑滑切、未达阈值回弹；切 Tab 先读本地缓存秒显再后台刷新。',
+        '规划详情回到底部与长规划阅读体验：详情页新增悬浮「↓ 回到底部」胶囊（带新消息提示），点击平滑滚回底部；长自动规划卡正文超 360 字默认折叠为 120dp 预览可一键展开/收起；用户离开底部阅读时后台增量刷新保持原滚动位置不再强行拽到底部。',
+        '移动端会话本地缓存与增量同步（原生 Android / H5 / iOS）：会话列表与详情先秒显本地缓存再拉网络，详情按 fromSeq（overlap 50 条）增量拉取并原地合并更新 progress 卡片，缺口自动补全量；详情后台刷新指纹去重保留输入框光标，同时兼容主干思考摘要与工具块开关。',
+        '集成 ai-model-prober-android 核心能力到原生 Android「我的 → 模型探测与可用性校验」：支持配置 OpenAI 兼容网关拉取模型列表、真实推理 SSE 首包校验、并发批量校验/取消/单条重试（401/403 自动中止整批，404 判不可用，非只看模型列表）；API Key 仅用 Android Keystore AES-256-GCM 加密存本机私有 SQLite 不上传不经 RPC；实测可用模型自动回填到会话模型选择器。',
+        '发版说明：本版融合 origin/main 已上线的 1.3.8 执行治理与 blocks 模型（避免版本回退，versionCode 升至 215 / versionName 1.3.9），已合并并解决详情渲染与 RPC 白名单冲突；模型探测页按范围取舍内置在原生 Android，iOS 本轮含模型切换/滑切/缓存/回到底部四项能力。',
+      ],
+    },
+    {
+      version: 'v1.3.8 (214)', date: '2026-12-27', tag: '上一版', type: 'blue',
+      title: '融合 Antumi 与 Orca 执行治理：发送排队续跑、独立 worktree 隔离与状态机收口',
+      items: [
+        '借鉴 Antumi「先起后发 + 状态机收口」（全部自研，不复制 AGPL 代码）：新增幂等 continueConversation 与结构化错误码 chat-busy / chat-not-running（IPC 与远程 RPC 全链路透传 code/status）；mw_wp 状态规则收口到纯函数 src/task-state.mjs，后端门禁与计划页按钮共用同一真源。',
+        '忙时持久发送队列（mw_agent_send_queue）：会话上一条还在跑时新消息可排队（桌面与 Android 默认开启 queue），入队时不伪造已发消息；当前回合结束后按 FIFO 自动续跑，外部总线忙时 5 秒退避重试，App 重启后自动恢复未执行队列；桌面输入框上方展示排队横条并可一键取消。',
+        '@ 智能体交接支持「独立工作树隔离执行」（Git worktree）：发起前校验仓库干净（untracked 也算脏，脏仓库报 repo-dirty 拒绝且不留半截交接记录）；每个交接目标在 ~/worktrees/wt-<仓库>-<功能>-<id> 下独立分支执行，回执卡附变更统计，卡片提供「🌿 工作树与变更」弹窗查看文件清单与 diff，并按安全判据清理（永不 --force、分支保留、未合并提交拒绝删目录；清理仅桌面本地开放）。',
+        '原生 Android 1.3.8 (214)：文字与语音发送默认开启排队续跑，入队后状态栏与 Toast 明确提示排队位置。',
+      ],
+    },
+    {
+      version: 'v1.3.7 (213)', date: '2026-12-27', tag: '历史版本', type: 'blue',
+      title: '借鉴 Orca：统一 Journal blocks 模型与本机正文全文索引授权开关',
+      items: [
+        '统一 blocks 内容块模型：Codex、WorkBuddy、如意的推理摘要写入消息 meta.blocks（详情默认折叠「思考摘要」，桌面与 Android 均可点开）；工具调用与工具结果单独存工具块旁表，不污染聊天流与 message_count。',
+        '桌面与原生 Android 1.3.8 详情头部新增「工具块」开关：开启后按时间序把工具调用/结果渲染为可折叠卡片（默认只显摘要，点击展开全文，错误标红），后台轮询刷新不丢失展开状态。',
+        '本机正文全文搜索索引授权开关（默认关闭，借鉴 Orca AI Vault Search opt-in）：未授权时只搜标题/目录/ID 且不建任何正文索引；桌面搜索行点「正文索引」开启后才创建独立 SQLite FTS5 索引文件（trigram 分词支持中文），只索引用户与助手聊天文本、绝不索引工具输出；关闭授权立即删除索引文件。',
+        '隐私边界：正文索引开关只在电脑桌面本地暴露，远程/手机 RPC 白名单不含该方法（远程调用直接拒绝）；手机端搜索自动跟随电脑端授权状态并给出提示。',
+      ],
+    },
+    {
+      version: 'v1.3.6 (212)', date: '2026-12-27', tag: '功能更新', type: 'blue',
       title: '借鉴 Orca：隐藏空会话、正文摘要预览与 20 秒热会话同步',
       items: [
         '借鉴 Orca「Hide empty sessions」：桌面与原生 App 均新增「隐藏空会话」开关（默认开启，记忆本机偏好），过滤正文为 0 条的占位会话，勾选状态可一键切换查看全部。',

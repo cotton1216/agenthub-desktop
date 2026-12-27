@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
-import { basename, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { Fault } from '../store.mjs';
+import { createBodySearchIndex } from './body-search-index.mjs';
 
 const LOCAL_EXTERNAL_PREFIX = 'local:';
 function localRemainder(existingLocal, incoming) {
@@ -40,7 +41,7 @@ const PROVIDER = 'codex';
 const ENABLED_KEY = 'agent_sync:codex:enabled';
 const LAST_SYNC_KEY = 'agent_sync:codex:last_sync';
 const PARSER_VERSION_KEY = 'agent_sync:codex:parser_version';
-const PARSER_VERSION = '4';
+const PARSER_VERSION = '5';
 
 function threadGroupKey(file) {
   const uuid = codexThreadIdFromPath(file.path);
@@ -83,6 +84,16 @@ function mergeSegmentParses(segments) {
   const startedAt = startedValues.length ? Math.min(...startedValues) : latestFile.mtime;
   const updatedAt = updatedValues.length ? Math.max(...updatedValues) : latestFile.mtime;
   const messages = merged.length > MAX_CODEX_MESSAGES ? merged.slice(-MAX_CODEX_MESSAGES) : merged;
+  const toolSeen = new Set();
+  const toolEvents = [];
+  for (const item of ordered) {
+    for (const ev of (Array.isArray(item.parsed.toolEvents) ? item.parsed.toolEvents : [])) {
+      const key = `${ev.type}\u0000${ev.callId || ev.externalId || ''}\u0000${ev.at || ''}`;
+      if (toolSeen.has(key)) continue;
+      toolSeen.add(key);
+      toolEvents.push(ev);
+    }
+  }
   return {
     externalId: ordered.map(item => item.parsed.externalId).filter(Boolean).at(-1) || '',
     title: codexTitleFromMessages(merged, basename(latestFile.path, '.jsonl')),
@@ -93,6 +104,7 @@ function mergeSegmentParses(segments) {
     startedAt,
     updatedAt,
     messages,
+    toolEvents,
   };
 }
 
@@ -115,8 +127,8 @@ const MODEL_KEY_PREFIX = 'agent_session_model:';
 const EFFORT_KEY_PREFIX = 'agent_session_effort:';
 export const ALLOWED_SESSION_EFFORTS = new Set(['', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
 
-export function createAgentSessions(ctx, { codexSessionsDir, codexHome } = {}) {
-  const { all, one, write, tx } = ctx;
+export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFile } = {}) {
+  const { all, one, write, tx, dbFile } = ctx;
   const directory = () => codexSessionsDir || defaultCodexSessionsDir();
   const homeDir = () => codexHome || defaultCodexHome();
   const setting = key => one('SELECT value FROM mw_setting WHERE key=?', key)?.value;
@@ -124,6 +136,31 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome } = {}) {
     'INSERT INTO mw_setting(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
     key, String(value),
   );
+  const resolvedIndexFile = indexFile || process.env.AGENTHUB_BODY_INDEX_FILE
+    || (dbFile && dbFile !== ':memory:' ? join(dirname(dbFile), 'session-body-index.sqlite') : ':memory:');
+  const bodyIndex = createBodySearchIndex({ indexFile: resolvedIndexFile, one, all, write, setting, setSetting });
+
+  function writeToolBlocks(sessionId, toolEvents) {
+    write('DELETE FROM mw_agent_tool_block WHERE session=?', sessionId);
+    if (!Array.isArray(toolEvents) || !toolEvents.length) return;
+    for (const ev of toolEvents.slice(-400)) {
+      if (!ev || (ev.type !== 'tool-call' && ev.type !== 'tool-result')) continue;
+      const content = String(ev.type === 'tool-call' ? (ev.input || '') : (ev.output || '')).slice(0, 5000);
+      write(
+        'INSERT INTO mw_agent_tool_block(session,seq,block_type,call_id,name,content,is_error,at) VALUES (?,?,?,?,?,?,?,?)',
+        sessionId, Number(one('SELECT COALESCE(MAX(seq),0)+1 AS n FROM mw_agent_tool_block WHERE session=?', sessionId)?.n || 1),
+        ev.type, ev.callId || null, ev.name ? String(ev.name).slice(0, 120) : null, content, ev.isError ? 1 : 0, Number(ev.at) || null,
+      );
+    }
+  }
+
+  function toolBlocksOf(sessionId) {
+    return all('SELECT seq,block_type,call_id,name,content,is_error,at FROM mw_agent_tool_block WHERE session=? ORDER BY seq', sessionId)
+      .map(r => ({
+        seq: Number(r.seq), blockType: r.block_type, callId: r.call_id || null, name: r.name || null,
+        content: r.content || '', isError: Boolean(r.is_error), at: r.at || null,
+      }));
+  }
   const enabled = () => setting(ENABLED_KEY) === '1';
   const directoryExists = () => {
     try { return statSync(directory()).isDirectory(); } catch { return false; }
@@ -136,7 +173,7 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome } = {}) {
     return session;
   }
 
-  function detailOf(id, { fromSeq } = {}) {
+  function detailOf(id, { fromSeq, includeTools = false } = {}) {
     const session = attachSessionModel(one(`SELECT ${SESSION_COLUMNS} FROM mw_agent_session WHERE id=?`, id));
     if (!session) throw new Fault(404, 'Agent 会话不存在或已清空');
     session.unread = Number(one(`SELECT COUNT(*) AS n FROM mw_agent_message WHERE session=? AND role='assistant' AND seq>?`, id, session.last_read_seq)?.n || 0);
@@ -145,7 +182,13 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome } = {}) {
       ? all('SELECT seq,role,body,at,external_id,kind,meta FROM mw_agent_message WHERE session=? AND seq>=? ORDER BY seq', id, fromSeq)
       : all('SELECT seq,role,body,at,external_id,kind,meta FROM mw_agent_message WHERE session=? ORDER BY seq', id)).map(toMessage);
     const stats = one('SELECT COUNT(*) AS total, COALESCE(MAX(seq),0) AS maxSeq, COALESCE(MIN(seq),0) AS minSeq FROM mw_agent_message WHERE session=?', id) || {};
-    return { session, messages, totalMessages: Number(stats.total || 0), maxSeq: Number(stats.maxSeq || 0), minSeq: Number(stats.minSeq || 0), incremental };
+    const toolBlocksCount = Number(one('SELECT COUNT(*) AS c FROM mw_agent_tool_block WHERE session=?', id)?.c || 0);
+    return {
+      session, messages,
+      totalMessages: Number(stats.total || 0), maxSeq: Number(stats.maxSeq || 0), minSeq: Number(stats.minSeq || 0), incremental,
+      toolBlocksCount,
+      ...(includeTools ? { toolBlocks: toolBlocksOf(id) } : {}),
+    };
   }
 
   function unreadSummary() {
@@ -195,10 +238,30 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome } = {}) {
     if (pinnedOnly) where.push('pinned=1');
     if (hideEmpty) where.push('message_count > 0');
     if (unreadOnly) where.push(`EXISTS (SELECT 1 FROM mw_agent_message m WHERE m.session=mw_agent_session.id AND m.role='assistant' AND m.seq>mw_agent_session.last_read_seq)`);
+    const bodyIndexEnabled = bodyIndex.enabled();
     if (q) {
       const pattern = '%' + q.replace(/[\\%_]/g, ch => '\\' + ch) + '%';
-      where.push(`(title LIKE ? ESCAPE '\\' OR COALESCE(cwd,'') LIKE ? ESCAPE '\\' OR external_id LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM mw_agent_message m WHERE m.session=mw_agent_session.id AND m.body LIKE ? ESCAPE '\\'))`);
-      args.push(pattern, pattern, pattern, pattern);
+      const metaLike = `(title LIKE ? ESCAPE '\\' OR COALESCE(cwd,'') LIKE ? ESCAPE '\\' OR external_id LIKE ? ESCAPE '\\')`;
+      if (!bodyIndexEnabled) {
+        // 未获本机正文索引授权：只匹配标题/目录/ID，绝不扫描消息正文
+        where.push(metaLike);
+        args.push(pattern, pattern, pattern);
+      } else {
+        bodyIndex.tick(15);
+        const ids = bodyIndex.searchSessionIds(q);
+        if (ids && ids.size > 0) {
+          const idList = [...ids].slice(0, 2000);
+          where.push(`(${metaLike} OR mw_agent_session.id IN (${idList.map(() => '?').join(',')}))`);
+          args.push(pattern, pattern, pattern, ...idList);
+        } else if (ids && ids.size === 0) {
+          where.push(metaLike);
+          args.push(pattern, pattern, pattern);
+        } else {
+          // 极短查询（<3 字符，trigram 不适用）或回退场景：仅在授权开启时使用主表 LIKE
+          where.push(`(${metaLike} OR EXISTS (SELECT 1 FROM mw_agent_message m WHERE m.session=mw_agent_session.id AND m.kind='chat' AND m.body LIKE ? ESCAPE '\\'))`);
+          args.push(pattern, pattern, pattern, pattern);
+        }
+      }
     }
     const previewSubquery = `(SELECT body FROM mw_agent_message pm WHERE pm.session=mw_agent_session.id ORDER BY pm.seq DESC LIMIT 1)`;
     const sql = `SELECT ${SESSION_COLUMNS}, ${UNREAD_SUBQUERY} AS unread_count, ${previewSubquery} AS preview_body FROM mw_agent_session${where.length ? ' WHERE ' + where.join(' AND ') : ''} ORDER BY pinned DESC, updated_at DESC, id DESC`;
@@ -211,7 +274,7 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome } = {}) {
       row.preview = text.length > 80 ? text.slice(0, 80) + '…' : text;
       return row;
     });
-    if (q) {
+    if (q && bodyIndexEnabled) {
       const lower = q.toLowerCase();
       for (const row of sessions) {
         const hitMeta = String(row.title || '').toLowerCase().includes(lower)
@@ -236,6 +299,7 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome } = {}) {
       pinnedOnly,
       unreadOnly,
       hideEmpty,
+      bodyIndex: bodyIndex.status({ tickSessions: 0 }),
       unreadSummary: unreadSummary(),
       sessions,
     };
@@ -249,7 +313,8 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome } = {}) {
       if (typeof id !== 'string' || !id || id.length > 200) throw new Fault(400, '无效的会话 ID');
       const rawFrom = typeof data === 'object' && data !== null ? Number(data.fromSeq) : NaN;
       const fromSeq = Number.isInteger(rawFrom) && rawFrom > 0 && rawFrom <= 2_000_000_000 ? rawFrom : undefined;
-      return detailOf(id, { fromSeq });
+      const includeTools = Boolean(data && typeof data === 'object' && data.includeTools);
+      return detailOf(id, { fromSeq, includeTools });
     },
 
     agentSessionSetModel(data) {
@@ -267,6 +332,17 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome } = {}) {
       setSetting(EFFORT_KEY_PREFIX + id, effort);
       attachSessionModel(session);
       return { id, model, effort, session };
+    },
+
+    bodySearchIndex(data = {}) {
+      if (data && typeof data === 'object' && data.enabled !== undefined) {
+        return bodyIndex.setEnabled(Boolean(data.enabled));
+      }
+      return bodyIndex.status({ tickSessions: 0 });
+    },
+
+    closeBodySearchIndex() {
+      bodyIndex.close();
     },
 
     setAgentSync(data) {
@@ -428,6 +504,7 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome } = {}) {
               id, seq, message.role, message.text, message.at, message.externalId, 'chat', message.meta ? JSON.stringify(message.meta) : null,
             );
           });
+          writeToolBlocks(id, parsed.toolEvents);
           keptLocal.forEach(message => {
             seq += 1;
             write(
@@ -503,7 +580,8 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome } = {}) {
       const sourceMtime = Number(entry.sourceMtime) || now;
       const sourceSize = Number(entry.sourceSize) || 0;
       const sourcePath = typeof entry.sourcePath === 'string' ? entry.sourcePath : `${agentType}://${cleanId}`;
-      const signature = String(entry.signature || `${sourceMtime}:${sourceSize}:${safeTitle}`);
+      // v5 起解析器会额外产出 meta.blocks 与工具块旁表，前缀升级让旧签名自动平滑重导一次
+      const signature = 'v5:' + String(entry.signature || `${sourceMtime}:${sourceSize}:${safeTitle}`);
       const sourcePinned = entry.sourcePinned ? 1 : 0;
       const existing = one('SELECT id, source_signature, last_read_seq, message_count, pin_manual, pinned, title FROM mw_agent_session WHERE id=?', id);
       if (existing && existing.source_signature === signature && !force) {
@@ -516,14 +594,16 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome } = {}) {
         if (sourcePinned && !existing.pin_manual && !existing.pinned) write('UPDATE mw_agent_session SET pinned=1 WHERE id=?', id);
         return { id, changed: false, titleChanged, messageCount: Number(existing.message_count || 0) };
       }
-      const rawMessages = typeof entry.loadMessages === 'function' ? entry.loadMessages() : entry.messages;
+      const rawLoaded = typeof entry.loadMessages === 'function' ? entry.loadMessages() : entry.messages;
+      const rawMessages = Array.isArray(rawLoaded) ? rawLoaded : rawLoaded?.messages;
+      const toolEvents = entry.toolEvents || (!Array.isArray(rawLoaded) ? rawLoaded?.toolEvents : null) || [];
       const startedAt = Number(entry.startedAt) || null;
       const cleanMessages = [];
       for (const m of (Array.isArray(rawMessages) ? rawMessages : [])) {
         if (!m || (m.role !== 'user' && m.role !== 'assistant')) continue;
         const body = String(m.body ?? '').trim();
         if (!body) continue;
-        cleanMessages.push({ role: m.role, body, at: Number(m.at) || updatedAt, externalId: m.externalId ? String(m.externalId).slice(0, 300) : null });
+        cleanMessages.push({ role: m.role, body, at: Number(m.at) || updatedAt, externalId: m.externalId ? String(m.externalId).slice(0, 300) : null, meta: m.meta ? JSON.stringify(m.meta) : null });
       }
       const localRows = existing ? all('SELECT role, body, at, external_id, kind, meta FROM mw_agent_message WHERE session=? AND external_id LIKE ? ORDER BY seq', id, `${LOCAL_EXTERNAL_PREFIX}%`) : [];
       const keptLocal = localRemainder(localRows, cleanMessages.map(m => ({ role: m.role, body: m.body })));
@@ -552,10 +632,11 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome } = {}) {
         cleanMessages.forEach((message, idx) => {
           seq += 1;
           write(
-            'INSERT INTO mw_agent_message(session,seq,role,body,at,external_id,kind,meta) VALUES (?,?,?,?,?,?,?,NULL)',
-            id, seq, message.role, message.body, message.at, message.externalId || `sync:${idx + 1}`, 'chat',
+            'INSERT INTO mw_agent_message(session,seq,role,body,at,external_id,kind,meta) VALUES (?,?,?,?,?,?,?,?)',
+            id, seq, message.role, message.body, message.at, message.externalId || `sync:${idx + 1}`, 'chat', message.meta,
           );
         });
+        writeToolBlocks(id, toolEvents);
         keptLocal.forEach(message => {
           seq += 1;
           write(
@@ -591,6 +672,7 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome } = {}) {
       const keptLocal = localRemainder(localRows, clean);
       tx(() => {
         write('DELETE FROM mw_agent_message WHERE session=?', id);
+        write('DELETE FROM mw_agent_tool_block WHERE session=?', id);
         let seq = 0;
         for (const m of clean) {
           seq += 1;

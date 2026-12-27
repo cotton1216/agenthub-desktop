@@ -45,6 +45,7 @@ class SessionsFragment : Fragment(), HubClient.Listener {
     private var filterType = ""
     private var unreadOnly = false
     private var hideEmpty = true
+    private var bodyIndexEnabled = false
     private var loading = false
     private var lastLoadAt = 0L
     private var indicatorView: View? = null
@@ -287,7 +288,15 @@ class SessionsFragment : Fragment(), HubClient.Listener {
         adapter?.notifyDataSetChanged()
         val unreadSummary = data.optJSONObject("unreadSummary")
         val unreadMsg = unreadSummary?.optInt("unreadMessages", 0) ?: 0
-        summaryTv?.text = "共 ${list.size} 个会话 · ${unreadMsg} 条未读"
+        bodyIndexEnabled = data.optJSONObject("bodyIndex")?.optBoolean("enabled", false) == true
+        searchInput?.let { et ->
+            val wantHint = if (bodyIndexEnabled) "搜索标题、目录或聊天正文…" else "搜索会话标题、目录（正文索引默认关）…"
+            if (et.hint?.toString() != wantHint) et.hint = wantHint
+        }
+        val qNow = searchInput?.text?.toString()?.trim().orEmpty()
+        summaryTv?.text = if (qNow.isNotEmpty() && !bodyIndexEnabled && list.isEmpty())
+            "未匹配标题/目录 · 聊天正文搜索需先在电脑桌面开启「正文索引」"
+            else "共 ${list.size} 个会话 · ${unreadMsg} 条未读"
         lastLoadAt = System.currentTimeMillis()
     }
 

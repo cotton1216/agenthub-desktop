@@ -48,7 +48,8 @@ test('解析 Codex 会话：只保留用户/助手文本并脱敏', () => {
     assert.doesNotMatch(parsed.messages[0].text, /abcdefghijklmnopqrstuvwxyz|sk-1234567890abcdefghijklmnop/);
     assert.equal(parsed.messages[1].text, '收到，开始处理。');
     assert.equal(parsed.messages[1].at, Date.parse('2026-12-25T10:00:05.000Z'));
-    assert.doesNotMatch(JSON.stringify(parsed), /内部系统指令不应同步|echo secret/);
+    assert.doesNotMatch(JSON.stringify({ title: parsed.title, messages: parsed.messages }), /内部系统指令不应同步|echo secret/, '聊天标题与正文绝不混入工具调用内容');
+    assert.ok(Array.isArray(parsed.toolEvents), '工具块单独收集在 toolEvents 旁路中');
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }

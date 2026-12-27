@@ -51,6 +51,9 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
+private data class ToolBlockUi(val blockType: String, val name: String, val content: String, val isError: Boolean, val at: Long)
+private data class MixedRow(val msg: MessageItem? = null, val tool: ToolBlockUi? = null, val at: Long)
+
 private data class PendingFile(val localFile: File, val name: String, val size: Long, val mime: String)
 
 class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
@@ -63,6 +66,9 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
     private var sending = false
     private var uploading = false
     private var openedTriggered = false
+    private var showTools = false
+    private var toolBlocksCount = 0
+    private lateinit var toolsTv: TextView
 
     private lateinit var titleTv: TextView
     private lateinit var pinTv: TextView
@@ -185,6 +191,20 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             setOnClickListener { togglePin() }
         }
         updatePinText()
+        toolsTv = TextView(this).apply {
+            textSize = 11.5f
+            setPadding(dp(8), dp(5), dp(8), dp(5))
+            visibility = if (agentType == "doubao") View.GONE else View.VISIBLE
+            setOnClickListener {
+                showTools = !showTools
+                updateToolsBtn()
+                lastListFingerprint = ""
+                loadDetail(scrollBottom = false, quiet = false)
+            }
+        }
+        updateToolsBtn()
+        headerView.addView(toolsTv)
+        headerView.addView(View(this).apply { minimumWidth = dp(6) })
         headerView.addView(pinTv)
         root.addView(headerView)
         root.addView(View(this).apply { setBackgroundColor(colorRes(R.color.ah_line)) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxOf(1, (resources.displayMetrics.density * 0.5f).toInt())))
@@ -519,6 +539,78 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         pinTv.text = if (pinned) "已置顶" else "置顶"
     }
 
+    private fun updateToolsBtn() {
+        if (!::toolsTv.isInitialized) return
+        toolsTv.visibility = if (agentType == "doubao") View.GONE else View.VISIBLE
+        toolsTv.text = if (showTools) "工具块 开(${toolBlocksCount})" else "工具块"
+        toolsTv.setTextColor(colorRes(if (showTools) R.color.ah_surface else R.color.ah_accent))
+        toolsTv.background = roundBg(colorRes(if (showTools) R.color.ah_accent else R.color.ah_surface_2), dp(8).toFloat())
+    }
+
+    private fun buildReasoningCard(contentText: String): View {
+        val open = booleanArrayOf(false)
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundBg(colorRes(R.color.ah_surface_2), dp(8).toFloat())
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+        }
+        val title = TextView(this).apply {
+            text = "思考摘要（${contentText.length} 字） · 点击展开"
+            textSize = 11.5f
+            setTextColor(colorRes(R.color.ah_muted))
+        }
+        val body = TextView(this).apply {
+            text = contentText
+            textSize = 12f
+            setTextColor(colorRes(R.color.ah_text))
+            setTextIsSelectable(true)
+            visibility = View.GONE
+            setPadding(0, dp(6), 0, 0)
+        }
+        col.addView(title)
+        col.addView(body)
+        col.setOnClickListener {
+            open[0] = !open[0]
+            body.visibility = if (open[0]) View.VISIBLE else View.GONE
+            title.text = if (open[0]) "思考摘要 · 点击收起" else "思考摘要（${contentText.length} 字） · 点击展开"
+        }
+        return col
+    }
+
+    private fun buildToolBlockCard(t: ToolBlockUi): View {
+        val open = booleanArrayOf(false)
+        val isCall = t.blockType == "tool-call"
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundBg(colorRes(R.color.ah_surface_2), dp(8).toFloat(), colorRes(if (t.isError) android.R.color.holo_red_light else R.color.ah_line), dp(1))
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+        }
+        val peek = t.content.replace(Regex("\\s+"), " ").take(60)
+        val title = TextView(this).apply {
+            text = (if (isCall) "工具调用 · " else "工具结果 · ") + (t.name.ifEmpty { "tool" }) + (if (peek.isNotEmpty()) "  $peek" else "")
+            textSize = 11.5f
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setTextColor(colorRes(if (t.isError) android.R.color.holo_red_light else R.color.ah_accent))
+        }
+        val body = TextView(this).apply {
+            text = t.content
+            textSize = 12f
+            typeface = Typeface.MONOSPACE
+            setTextColor(colorRes(R.color.ah_text))
+            setTextIsSelectable(true)
+            visibility = View.GONE
+            setPadding(0, dp(6), 0, 0)
+        }
+        col.addView(title)
+        col.addView(body)
+        col.setOnClickListener {
+            open[0] = !open[0]
+            body.visibility = if (open[0]) View.VISIBLE else View.GONE
+        }
+        return col
+    }
+
     private fun togglePin() {
         val hub = HubClient.get(this)
         hub.rpc("mwAgentSessionPin", JSONObject().put("id", sessionId).put("pinned", !pinned)) { res ->
@@ -696,7 +788,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         val useFull = forceFullNext
         forceFullNext = false
         val fromSeq = if (!useFull) SessionCacheMerger.nextFromSeq(cachedRawMessages) else 0L
-        val params = org.json.JSONObject().put("id", sessionId)
+        val params = org.json.JSONObject().put("id", sessionId).put("includeTools", showTools)
         if (fromSeq > 0L) params.put("fromSeq", fromSeq)
         val requestedFromSeq = fromSeq
 
@@ -736,6 +828,17 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             }
             lastMaxSeqSeen = curMax
 
+            // 按真实发生时间 at 升序排列（增量补录的历史消息 seq 较大但 at 较早，不能按 seq 直接排）
+            toolBlocksCount = data.optInt("toolBlocksCount", 0)
+            val toolArr = if (showTools) data.optJSONArray("toolBlocks") else null
+            val tools = mutableListOf<ToolBlockUi>()
+            if (toolArr != null) {
+                for (i in 0 until toolArr.length()) {
+                    val o = toolArr.optJSONObject(i) ?: continue
+                    tools.add(ToolBlockUi(o.optString("blockType"), o.optString("name"), o.optString("content"), o.optBoolean("isError", false), o.optLong("at", 0L)))
+                }
+            }
+            updateToolsBtn()
             val running = sortedList.any { it.isRunningProgress } || sending
             if (!voiceHolding) {
                 stateBarTv.text = when {
@@ -747,7 +850,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             }
             updateButtons(running)
 
-            renderMessageItems(sortedList, scrollBottom = scrollBottom, keepScroll = true)
+            renderMessageItems(sortedList, if (showTools) tools else emptyList(), scrollBottom = scrollBottom, keepScroll = true)
             hub.rpc("mwAgentSessionMarkRead", org.json.JSONObject().put("id", sessionId), timeoutMs = 10_000) {}
             if (agentType in listOf("doubao", "workbuddy", "ruyi") && sortedList.isEmpty() && !openedTriggered) {
                 openedTriggered = true
@@ -758,7 +861,6 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
                     }
                 }
             }
-
             if (merged.needsFullReload) {
                 forceFullNext = true
                 handler.post { loadDetail(scrollBottom = false, quiet = true) }
@@ -768,15 +870,16 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         }
     }
 
-    private fun renderMessageItems(list: List<MessageItem>, scrollBottom: Boolean, keepScroll: Boolean) {
+    private fun renderMessageItems(list: List<MessageItem>, tools: List<ToolBlockUi> = emptyList(), scrollBottom: Boolean, keepScroll: Boolean) {
         val fp = buildString {
-            append(titleTv.text).append(';').append(pinned).append(';')
+            append(titleTv.text).append(';').append(pinned).append(';').append(showTools).append(';')
             for (m in list) {
                 append(m.seq).append(':').append(m.at).append(':').append(m.kind).append(':').append(m.status).append(':')
                     .append(m.stepCount).append(':').append(m.forked).append(':')
                     .append(m.body.hashCode()).append(':').append(m.currentText.hashCode()).append(':')
-                    .append(m.images.size).append(':').append(m.files.size).append('|')
+                    .append(m.images.size).append(':').append(m.files.size).append(':').append(m.reasoning.hashCode()).append('|')
             }
+            for (t in tools) append('T').append(t.at).append(':').append(t.content.hashCode()).append('|')
         }
         if (fp == lastListFingerprint && messagesCol.childCount > 0) return
         lastListFingerprint = fp
@@ -785,7 +888,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         val oldScrollY = scrollView.scrollY
         val atBottom = !scrollView.canScrollVertically(1) || scrollBottom
         messagesCol.removeAllViews()
-        if (list.isEmpty()) {
+        if (list.isEmpty() && tools.isEmpty()) {
             messagesCol.addView(TextView(this).apply {
                 text = "暂无消息"
                 textSize = 14f
@@ -794,8 +897,24 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
                 setPadding(0, dp(50), 0, 0)
             })
         } else {
-            for (m in list) {
-                messagesCol.addView(MessageCardBuilder.build(this, sessionId, m) {})
+            val rows = mutableListOf<MixedRow>()
+            for (m in list) rows.add(MixedRow(msg = m, at = if (m.at > 0) m.at else Long.MAX_VALUE))
+            if (showTools) for (t in tools) rows.add(MixedRow(tool = t, at = if (t.at > 0) t.at else Long.MAX_VALUE))
+            rows.sortBy { it.at }
+            for (r in rows) {
+                if (r.msg != null) {
+                    val m = r.msg
+                    if (m.reasoning.isNotBlank()) {
+                        messagesCol.addView(buildReasoningCard(m.reasoning), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                            topMargin = dp(4); bottomMargin = dp(2); marginStart = dp(34); marginEnd = dp(8)
+                        })
+                    }
+                    messagesCol.addView(MessageCardBuilder.build(this, sessionId, m) {})
+                } else if (r.tool != null) {
+                    messagesCol.addView(buildToolBlockCard(r.tool), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = dp(3); bottomMargin = dp(3); marginStart = dp(22); marginEnd = dp(8)
+                    })
+                }
             }
         }
         scrollView.post {
@@ -906,12 +1025,18 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
                     renderPendingBar()
                     stateBarTv.text = "消息发送中，回复实时同步…"
                     val clientMsgId = UUID.randomUUID().toString()
-                    val params = JSONObject().put("id", sessionId).put("body", body).put("clientMsgId", clientMsgId)
+                    val params = JSONObject().put("id", sessionId).put("body", body).put("clientMsgId", clientMsgId).put("queue", true)
                     if (uploadedArr.length() > 0) params.put("attachments", uploadedArr)
                     hub.rpc("mwAgentSessionSend", params, timeoutMs = 15 * 60_000) { res ->
                         sending = false
                         updateButtons(false)
                         scheduleNextPoll()
+                        val queuedObj = res.getOrNull()
+                        if (queuedObj?.optBoolean("queued") == true) {
+                            val pos = queuedObj.optInt("position", 1)
+                            stateBarTv.text = "已加入排队（第 $pos 位），当前任务完成后自动执行"
+                            Toast.makeText(this, "已加入排队（第 $pos 位），完成后自动发送", Toast.LENGTH_SHORT).show()
+                        }
                         res.onFailure {
                             Toast.makeText(this, "发送失败：${it.message ?: "未知错误"}", Toast.LENGTH_LONG).show()
                         }
@@ -1026,10 +1151,17 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             .put("id", sessionId)
             .put("body", clean)
             .put("clientMsgId", UUID.randomUUID().toString())
+            .put("queue", true)
         hub.rpc("mwAgentSessionSend", params, timeoutMs = 15 * 60_000) { res ->
             sending = false
             updateButtons(false)
             scheduleNextPoll()
+            val queuedObj = res.getOrNull()
+            if (queuedObj?.optBoolean("queued") == true) {
+                val pos = queuedObj.optInt("position", 1)
+                stateBarTv.text = "语音消息已加入排队（第 $pos 位），完成后自动执行"
+                Toast.makeText(this, "已加入排队（第 $pos 位）", Toast.LENGTH_SHORT).show()
+            }
             res.onFailure {
                 Toast.makeText(this, "发送失败：${it.message ?: "未知错误"}", Toast.LENGTH_LONG).show()
             }
