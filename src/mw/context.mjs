@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { agentsState, listIndexFiles, projectRoot } from '../project-root.mjs';
 import { Fault, required } from '../store.mjs';
 
-export function createContext(db) {
+export function createContext(db, { filename = '' } = {}) {
   const one = (sql, ...args) => db.prepare(sql).get(...args);
   const all = (sql, ...args) => db.prepare(sql).all(...args);
   const write = (sql, ...args) => db.prepare(sql).run(...args);
@@ -128,6 +128,7 @@ export function createContext(db) {
 
   return {
     db,
+    dbFile: filename,
     one,
     all,
     write,

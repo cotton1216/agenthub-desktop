@@ -11,6 +11,15 @@ function messageContent(message, session) {
   // 仅影响界面显示：去掉 Codex 附件占位空标签 <image ...></image>，数据库 body 与去重/搜索键保持不变
   const text = String(message.body || '').replace(/<image\b[^>]*>\s*<\/image>/g, '').replace(/\n{3,}/g, '\n\n').trim();
   const wrap = make('div', '', 'mw-message-content');
+  if (Array.isArray(meta.blocks)) {
+    const reasoning = meta.blocks.filter(b => b?.type === 'reasoning' && b.text).map(b => b.text).join('\n\n').trim();
+    if (reasoning) {
+      const det = make('details', '', 'mw-agent-reasoning-details');
+      const sum = make('summary', `思考摘要（${reasoning.length} 字）`);
+      det.append(sum, renderRichText(reasoning, 'mw-agent-reasoning-body'));
+      wrap.append(det);
+    }
+  }
   const gallery = renderMessageImages(meta.images);
   if (gallery) wrap.append(gallery);
   if (text) {
@@ -125,6 +134,22 @@ export function renderSessionMessage({ message, session, typeLabel, fmtTime, han
   item.append(metaLine, messageContent(message, session));
   if (Array.isArray(meta.steps) && meta.steps.length) item.append(renderStepsDetails(meta.steps));
   return item;
+}
+
+export function renderToolBlock(tb) {
+  const isCall = tb.blockType === 'tool-call';
+  const li = make('li', '', 'mw-agent-message mw-agent-tool-item' + (tb.isError ? ' is-error' : ''));
+  const det = make('details', '', 'mw-agent-tool-details');
+  const summary = make('summary');
+  summary.append(
+    make('span', isCall ? '工具调用' : '工具结果', 'mw-agent-tool-tag' + (tb.isError ? ' is-error' : '')),
+    make('strong', tb.name || (isCall ? 'tool' : '输出'), 'mw-agent-tool-name'),
+    make('span', String(tb.content || '').replace(/\s+/g, ' ').slice(0, 90), 'mw-agent-tool-peek'),
+  );
+  const pre = make('pre', tb.content || (isCall ? '(无参数)' : '(无输出)'), 'mw-agent-tool-code');
+  det.append(summary, pre);
+  li.append(det);
+  return li;
 }
 
 export function hasRunningTurn(messages, sendingFor, sessionId) {

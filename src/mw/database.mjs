@@ -89,6 +89,12 @@ export function openDatabase(filename) {
       seq INTEGER NOT NULL,role TEXT NOT NULL CHECK(role IN ('user','assistant')),body TEXT NOT NULL,
       at INTEGER,external_id TEXT,kind TEXT NOT NULL DEFAULT 'chat',meta TEXT,UNIQUE(session,seq)
     );
+    CREATE TABLE IF NOT EXISTS mw_agent_tool_block(
+      session TEXT NOT NULL REFERENCES mw_agent_session(id) ON DELETE CASCADE,
+      seq INTEGER NOT NULL,block_type TEXT NOT NULL,call_id TEXT,name TEXT,content TEXT NOT NULL,
+      is_error INTEGER NOT NULL DEFAULT 0,at INTEGER,PRIMARY KEY(session,seq)
+    );
+    CREATE INDEX IF NOT EXISTS mw_agent_tool_block_session ON mw_agent_tool_block(session,at,seq);
     CREATE TABLE IF NOT EXISTS mw_handoff(
       id TEXT PRIMARY KEY,from_session TEXT NOT NULL,from_label TEXT NOT NULL,
       target_kind TEXT NOT NULL,target_ref TEXT NOT NULL,target_label TEXT NOT NULL,

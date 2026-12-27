@@ -1,5 +1,6 @@
 import { closeSync, existsSync, lstatSync, openSync, readSync, realpathSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { parseDataImageUrl } from './image-safety.mjs';
+import { reasoningSummaryText, toolValueToText, withChatBlocks } from './mw/journal-blocks.mjs';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -8,6 +9,7 @@ export const MAX_CODEX_FILES = 500;
 export const MAX_CODEX_FILE_BYTES = 20 * 1024 * 1024;
 export const LARGE_CODEX_TAIL_BYTES = 8 * 1024 * 1024;
 export const MAX_CODEX_MESSAGES = 400;
+export const MAX_CODEX_TOOL_EVENTS = 400;
 export const MAX_CODEX_BODY_CHARS = 20000;
 const MAX_DEPTH = 5;
 const SECRET = '[已隐藏]';
@@ -258,6 +260,8 @@ function parseRolloutText(raw, { fileMtime, initialMeta = null }) {
   let firstMessageAt = null;
   let latestAt = null;
   const messages = [];
+  const toolEvents = [];
+  let pendingReasoning = '';
   for (const line of raw.split(/\r?\n/)) {
     if (!line.trim()) continue;
     let record;
@@ -272,26 +276,47 @@ function parseRolloutText(raw, { fileMtime, initialMeta = null }) {
       if (!hasFixedMeta) meta = record.payload;
       continue;
     }
-    if (record?.type !== 'response_item' || record.payload?.type !== 'message') continue;
-    const role = record.payload.role;
+    if (record?.type !== 'response_item' || !record.payload) continue;
+    const p = record.payload;
+    if (p.type === 'reasoning') {
+      const rs = reasoningSummaryText(p.summary);
+      if (rs) pendingReasoning = pendingReasoning ? pendingReasoning + '\n' + rs : rs;
+      continue;
+    }
+    if (p.type === 'function_call' || p.type === 'custom_tool_call') {
+      const input = toolValueToText(p.arguments ?? p.input, 2000);
+      toolEvents.push({ at, type: 'tool-call', callId: p.call_id ? String(p.call_id) : null, name: String(p.name || 'tool').slice(0, 120), input, externalId: p.call_id ? String(p.call_id) : null });
+      continue;
+    }
+    if (p.type === 'function_call_output' || p.type === 'custom_tool_call_output') {
+      const output = toolValueToText(p.output, 4000);
+      toolEvents.push({ at, type: 'tool-result', callId: p.call_id ? String(p.call_id) : null, output, isError: Boolean(p.is_error), externalId: p.call_id ? `out:${p.call_id}` : null });
+      continue;
+    }
+    if (p.type !== 'message') continue;
+    const role = p.role;
     if (role !== 'user' && role !== 'assistant') continue;
-    const rawText = messageText(record.payload);
-    const images = messageImages(record.payload);
+    const rawText = messageText(p);
+    const images = messageImages(p);
     if (!rawText && !images.length) continue;
     let text = redactSecrets(rawText);
     if (text.length > MAX_CODEX_BODY_CHARS) text = text.slice(0, MAX_CODEX_BODY_CHARS) + '\n…（内容过长，已截断）';
     firstMessageAt ??= at;
+    const reasoning = role === 'assistant' ? pendingReasoning : '';
+    if (role === 'assistant') pendingReasoning = '';
+    const baseMeta = images.length ? { images } : null;
+    const messageMeta = withChatBlocks(baseMeta, { text, reasoning });
     messages.push({
       role, text, at,
-      externalId: typeof record.payload.id === 'string' ? record.payload.id : null,
-      ...(images.length ? { meta: { images } } : {}),
+      externalId: typeof p.id === 'string' ? p.id : null,
+      ...(messageMeta ? { meta: messageMeta } : {}),
     });
   }
-  return { meta, firstMessageAt, latestAt, messages };
+  return { meta, firstMessageAt, latestAt, messages, toolEvents };
 }
 
 function buildParsedResult(parsedState, file, fileMtime) {
-  const { meta, firstMessageAt, latestAt, messages } = parsedState;
+  const { meta, firstMessageAt, latestAt, messages, toolEvents = [] } = parsedState;
   const metaAt = parseTime(meta.timestamp);
   const externalId = String(meta.id || meta.session_id || basename(file, '.jsonl'));
   const title = codexTitleFromMessages(messages, basename(file, '.jsonl'));
@@ -308,6 +333,7 @@ function buildParsedResult(parsedState, file, fileMtime) {
     startedAt,
     updatedAt,
     messages: kept,
+    toolEvents: toolEvents.length > MAX_CODEX_TOOL_EVENTS ? toolEvents.slice(-MAX_CODEX_TOOL_EVENTS) : toolEvents,
     totalMessages: messages.length,
   };
 }

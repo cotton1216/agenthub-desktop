@@ -166,6 +166,7 @@ export function createDesktopActions({
       mwAgentSessions:data=>mw.agentSessions(data),
       mwAgentSessionAutoSync:data=>{const next=mw.setAgentAutoSync(data);agentSyncer.restart();return next;},
       mwAgentSession:data=>mw.agentSession(data),
+      mwAgentSessionsIndex:data=>mw.bodySearchIndex(data||{}),
       mwAgentSessionsToggle:data=>agentChat.toggleSync(data),
       mwAgentSessionsSync:()=>agentChat.syncAll(),
       mwAgentSessionOpen:data=>agentChat.openSession(data),
