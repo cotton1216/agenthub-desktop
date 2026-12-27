@@ -1098,6 +1098,9 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
                 if (m.isUser || m.isProgress || m.images.isNotEmpty() || m.files.isNotEmpty()) continue
                 val txt = m.body
                 if (txt.length < 8 || txt.contains("```")) continue
+                // 含图片语法的内容不做逐字打字机重建：否则每 36ms 销毁重建整批 ImageView 和 Glide 请求，导致图片加载期间持续抖动
+                val lowerTxt = txt.lowercase()
+                if ("![" in lowerTxt || "[image](" in lowerTxt || "[screenshot](" in lowerTxt || "<richmediacard>" in lowerTxt) continue
                 val prevText = prevTexts[c.key]
                 val isContinuation = prevText != null && prevViews[c.key] != null && txt.startsWith(prevText) && txt.length > prevText.length
                 val isBrandNew = prevViews[c.key] == null && !presentKeys.contains(c.key)
@@ -1251,7 +1254,8 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             if (revealRunnable != null) {
                 if (atBottom && !scrollView.isPressed) scrollToBottomNow()
             } else if (atBottom) {
-                scrollToBottomSmooth()
+                // 被动渲染直接瞬时贴底，不用 smoothScroll 动画去追赶仍在布局变化的列表
+                scrollToBottomNow()
             } else if (keepScroll) {
                 scrollView.scrollTo(0, oldScrollY)
             }
