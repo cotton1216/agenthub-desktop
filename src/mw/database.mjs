@@ -150,6 +150,22 @@ export function openDatabase(filename) {
       updated INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS mw_bridge_receipt_session_status ON mw_bridge_receipt(session,status,updated);
+    CREATE TABLE IF NOT EXISTS mw_scheduled_task(
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      session_id TEXT NOT NULL,
+      agent_type TEXT NOT NULL DEFAULT '',
+      body TEXT NOT NULL,
+      rrule TEXT NOT NULL,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      next_run_at INTEGER,
+      last_run_at INTEGER,
+      last_status TEXT NOT NULL DEFAULT '',
+      last_message TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS mw_scheduled_task_due ON mw_scheduled_task(enabled, next_run_at);
   `);
   migrate(db);
   return db;

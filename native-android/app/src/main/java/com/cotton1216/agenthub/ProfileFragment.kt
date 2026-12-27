@@ -77,6 +77,9 @@ class ProfileFragment : Fragment() {
                 }
             }
         }
+        actionItem("定时任务", "开启/关闭 Codex 原生定时任务；自建 Hub 定时任务定时向 Codex / 豆包 / 如意会话发送指令") {
+            startActivity(android.content.Intent(ctx, AutomationsActivity::class.java))
+        }
         actionItem("模型探测与可用性校验", "内置模型探测工具：拉取模型列表、并发实测推理首包、结果本地缓存；可用模型可直接填入会话") {
             startActivity(android.content.Intent(ctx, ModelProbeActivity::class.java))
         }

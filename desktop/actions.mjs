@@ -16,7 +16,7 @@ import { resolveDataHome } from '../src/data-home.mjs';
 export function createDesktopActions({
   mw, store, bridge, agentChat, agentSyncer, agentHandoff, a2aServer, a2aClient, logoCache, imageCache,
   dialog, clipboard, getWin, runRoot, autoOnboardSpaceQuietly, localAgentAutoEffective,
-  discoverLocalAgents, notifySessionsChanged, extraActions = {}, wecomChannel,
+  discoverLocalAgents, notifySessionsChanged, extraActions = {}, wecomChannel, automationService,
 }) {
   const sessionDetailRefreshThrottler = createSessionRefreshThrottler({
     // 后台节流刷新默认走按需检查（refresh:false：豆包仅在源 updatedAt 推进时导出，本地文件类读缓存）；仅手机端手动强刷传 forceRefresh 才真正强制重读源
@@ -193,6 +193,14 @@ export function createDesktopActions({
       mwAgentSessionSetModel:data=>mw.agentSessionSetModel(data),
       mwAgentSessionsIndex:data=>mw.bodySearchIndex(data||{}),
       mwAgentSessionsToggle:data=>agentChat.toggleSync(data),
+      mwAutomationList:()=>{if(!automationService)throw new Fault(503,'定时任务服务未就绪');return automationService.listAll();},
+      mwAutomationCodexToggle:data=>{if(!automationService)throw new Fault(503,'定时任务服务未就绪');return automationService.setCodexEnabled(data||{});},
+      mwAutomationHubCreate:data=>{if(!automationService)throw new Fault(503,'定时任务服务未就绪');return automationService.createHub(data||{});},
+      mwAutomationHubUpdate:data=>{if(!automationService)throw new Fault(503,'定时任务服务未就绪');return automationService.updateHub(data||{});},
+      mwAutomationHubToggle:data=>{if(!automationService)throw new Fault(503,'定时任务服务未就绪');return automationService.toggleHub(data||{});},
+      mwAutomationHubDelete:data=>{if(!automationService)throw new Fault(503,'定时任务服务未就绪');return automationService.deleteHub(data||{});},
+      mwAutomationHubRunNow:data=>{if(!automationService)throw new Fault(503,'定时任务服务未就绪');return automationService.runNowHub(data||{});},
+      mwAutomationTargetSessions:data=>{if(!automationService)throw new Fault(503,'定时任务服务未就绪');return automationService.listTargetSessions(data||{});},
       mwAgentSessionsSync:()=>agentChat.syncAll(),
       mwAgentSessionOpen:data=>agentChat.openSession(data),
       mwAgentSessionCreate:data=>agentChat.createSession(data||{}),mwAgentBrowseWorkdir:data=>agentChat.browseWorkdir(data||{}),mwAgentCreateWorkdir:data=>agentChat.createWorkdir(data||{}),

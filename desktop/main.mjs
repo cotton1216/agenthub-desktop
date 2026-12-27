@@ -24,6 +24,7 @@ import { homedir } from 'node:os';
 import { openManual } from '../src/manual.mjs';
 import { Fault } from '../src/store.mjs';
 import { createDesktopActions } from './actions.mjs';
+import { createAutomationService } from '../src/automation-service.mjs';
 import { createRemoteHostController } from '../src/remote/host-controller.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -51,6 +52,7 @@ let a2aClient;
 let logoCache;
 let imageCache;
 let remoteController;
+let automationService;
 let quitAfterStop = false;
 
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -155,11 +157,14 @@ else {
     }
     const runRoot = join(home,'doubao-runs');
     const mobileStaticDir = join(app.getAppPath(),'desktop','generated','mobile-app');
+    automationService?.stop();
+    automationService = createAutomationService({ mw, agentChat });
+    automationService.start();
     const actions = desktopActions = createDesktopActions({
       mw, store, bridge, agentChat, agentSyncer, agentHandoff, a2aServer, a2aClient, logoCache, imageCache,
       dialog, clipboard, getWin:()=>win, runRoot, autoOnboardSpaceQuietly, localAgentAutoEffective,
       discoverLocalAgents, notifySessionsChanged,
-      extraActions: {}, wecomChannel,
+      extraActions: {}, wecomChannel, automationService,
     });
     remoteController = createRemoteHostController({
       home,
@@ -208,5 +213,5 @@ else {
       bridge.stop().catch(()=>{}).finally(()=>app.quit());
     }
   });
-  app.on('will-quit',()=>{remoteController?.stop().catch(()=>{});codexBus?.close();doubaoBus?.close();ruyiBus?.close();agentSyncer?.stop();if(hotSyncTimer)clearInterval(hotSyncTimer);codexWatcher?.stop();a2aServer?.stop().catch(()=>{});wecomServer?.stop().catch(()=>{});wecomDelivery?.stop().catch(()=>{});wecomChannel?.stop();mw?.close();store?.close();});
+  app.on('will-quit',()=>{automationService?.stop();remoteController?.stop().catch(()=>{});codexBus?.close();doubaoBus?.close();ruyiBus?.close();agentSyncer?.stop();if(hotSyncTimer)clearInterval(hotSyncTimer);codexWatcher?.stop();a2aServer?.stop().catch(()=>{});wecomServer?.stop().catch(()=>{});wecomDelivery?.stop().catch(()=>{});wecomChannel?.stop();mw?.close();store?.close();});
 }

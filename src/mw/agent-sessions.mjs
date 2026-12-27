@@ -329,6 +329,13 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFil
   return {
     agentSessions: params => state(params),
 
+    findAgentSessionByExternal(data) {
+      const ext = String(data?.externalId || '').trim();
+      if (!ext) return null;
+      const row = one('SELECT id,title,agent_type,external_id FROM mw_agent_session WHERE external_id=? ORDER BY updated_at DESC LIMIT 1', ext);
+      return row ? { id: row.id, title: row.title, agentType: row.agent_type, externalId: row.external_id } : null;
+    },
+
     agentSession(data) {
       const id = typeof data === 'string' ? data : data?.id;
       if (typeof id !== 'string' || !id || id.length > 200) throw new Fault(400, '无效的会话 ID');
