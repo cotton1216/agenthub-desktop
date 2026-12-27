@@ -36,6 +36,7 @@ import {
   parseCodexSessionFile,
   parseCodexSessionTail,
 } from '../codex-sessions.mjs';
+import { defaultForkMapFile, loadKnownCodexForkIds } from '../codex-fork-map.mjs';
 
 const PROVIDER = 'codex';
 const ENABLED_KEY = 'agent_sync:codex:enabled';
@@ -127,7 +128,7 @@ const MODEL_KEY_PREFIX = 'agent_session_model:';
 const EFFORT_KEY_PREFIX = 'agent_session_effort:';
 export const ALLOWED_SESSION_EFFORTS = new Set(['', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
 
-export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFile } = {}) {
+export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFile, forkMapFile } = {}) {
   const { all, one, write, tx, dbFile } = ctx;
   const directory = () => codexSessionsDir || defaultCodexSessionsDir();
   const homeDir = () => codexHome || defaultCodexHome();
@@ -408,11 +409,17 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFil
         errors: [],
         syncedIds: [],
       };
+      const knownForkIds = loadKnownCodexForkIds(forkMapFile || defaultForkMapFile(process.env));
       for (const rawGroupFiles of groups.values()) {
         // 超限长会话不再直接丢弃：单文件超上限时读取尾部窗口解析最近消息，保持桌面长会话实时同步到手机
         const groupFiles = rawGroupFiles;
         const key = threadGroupKey(groupFiles[0]);
         const keyUuid = key.startsWith('tid:') ? groupFiles.map(f => codexThreadIdFromPath(f.path)).find(Boolean) || '' : '';
+        if (knownForkIds.size > 0 && groupFiles.some(f => knownForkIds.has(String(codexThreadIdFromPath(f.path) || '').toLowerCase()))) {
+          // 代跑产生的「· 手机分支」fork 副本不作为独立会话同步进 Hub（内容已归属原 threadId 展示），避免重复刷屏
+          result.skipped++;
+          continue;
+        }
         const signature = signatureOfFiles(groupFiles);
         const latestMtime = Math.max(...groupFiles.map(f => f.mtime));
         const totalSize = groupFiles.reduce((sum, f) => sum + f.size, 0);
