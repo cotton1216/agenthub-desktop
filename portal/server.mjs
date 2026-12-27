@@ -45,6 +45,12 @@ export function createPortalServer() {
         return;
       }
 
+      if (path.extname(pathname)) {
+        res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+        res.end('404 Not Found');
+        return;
+      }
+
       // History API SPA fallback：非静态资源路径统一回退入口 HTML（前端自动识别挂载前缀）
       const htmlFile = path.join(publicDir, 'index.html');
       const html = fs.readFileSync(htmlFile, 'utf8');

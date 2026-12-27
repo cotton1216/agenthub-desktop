@@ -48,7 +48,7 @@ portal/
    ```
 2. **新建 `public/projects/my-project.js`**，写入 `window.PORTAL_PROJECTS['my-project'] = { ... }`，结构参照 `agenthub.js`：
    - `hero`：`slogan`、`desc`、`badges`、`banner`、`ctas`（`to` 走站内路由，`href` 跳外链）
-   - `features`：特性卡片列表（`icon` 用 assets 相对路径，或用 `glyph: 'sync' | 'shield'` 内置图标）
+   - `features`：特性卡片列表（`icon` 写 `assets/logo-xxx.png`（裸文件名也会自动补 `assets/` 前缀），或用 `glyph: 'sync' | 'shield'` 内置图标）
    - `galleries`：分组截图画廊（点击可放大）
    - `downloads`：平台下载卡（可带 `sha256` 复制按钮）
    - `faq`：常见问题折叠列表
