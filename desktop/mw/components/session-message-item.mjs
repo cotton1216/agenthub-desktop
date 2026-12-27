@@ -100,6 +100,9 @@ export function renderSessionMessage({ message, session, typeLabel, fmtTime, han
     if (hId && (hStatus === 'failed' || hStatus === 'canceled') && onRetryHandoff) {
       foot.append(actionLink('重试交接', 'mw-agent-retry-handoff-btn', () => onRetryHandoff(hId)));
     }
+    if (meta.worktree && onWorktreeDetail && hId) {
+      foot.append(actionLink('🌿 工作树与变更', 'mw-agent-worktree-btn', () => onWorktreeDetail(hId)));
+    }
     if (foot.children.length) item.append(foot);
     return item;
   }
@@ -113,7 +116,7 @@ export function renderSessionMessage({ message, session, typeLabel, fmtTime, han
     if (meta.worktree && onWorktreeDetail && meta.handoffId) {
       const wtFoot = make('div', '', 'mw-agent-handoff-card-foot');
       wtFoot.append(actionLink('🌿 工作树与变更', 'mw-agent-worktree-btn', () => onWorktreeDetail(meta.handoffId)));
-      el.append(wtFoot);
+      item.append(wtFoot);
     }
     if (meta.handoffId && (meta.status === 'failed' || meta.status === 'canceled') && onRetryHandoff) {
       const foot = make('div', '', 'mw-agent-handoff-card-foot');
