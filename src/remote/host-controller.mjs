@@ -110,6 +110,12 @@ export function createRemoteHostController({
       hostBridge.kickDevice(id, '该手机设备已被桌面端取消授权');
       return desktopMethods.mwMobileAccessStatus();
     },
+    mwMobileAccessTakeOver: () => {
+      // 被 4009 顶掉后用户显式手动接管：复用现有 connector 立即重连，或按当前配置重新建立 connector
+      if (!connector) syncRelay();
+      else connector.takeOver();
+      return desktopMethods.mwMobileAccessStatus();
+    },
   };
 
   return {

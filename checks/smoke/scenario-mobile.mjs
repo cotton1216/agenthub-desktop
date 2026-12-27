@@ -112,7 +112,30 @@ export async function runMobileScenario(ctx) {
     const relayOk = await relayTarget.run(`document.body.innerText.includes('Codex 列表标题样例')`);
     assert.equal(relayOk, true, '中继通道应拉取到桌面会话');
 
-    console.log('[smoke] 移动端局域网直连与中继通道端到端验证通过');
+    // 3) Relay 4009 防互顶：桌面被关闭 4009 后停止自动重连，弹窗出现「改用这台桌面接入」，点击后恢复在线
+    await ctx.run(`document.querySelector('#mwMobileAccessBtn')?.click()`);
+    await ctx.wait(async () => ctx.run(`document.querySelector('#mAccessDialog')?.open`));
+    const hostRecBefore = [...relay.onlineHosts.values()][0];
+    assert.ok(hostRecBefore, '测试中继上应有桌面宿主在线');
+    hostRecBefore.peer.close(4009, 'replaced by newer connection');
+    await ctx.wait(async () => {
+      const st = await bridgeCall('mwMobileAccessStatus', {});
+      return st.relay?.replaced === true && st.relay?.connected === false;
+    });
+    await ctx.wait(async () => ctx.run(`(() => { const b = document.querySelector('#mAccessTakeoverBar'); return b && !b.hidden && document.querySelector('#mAccessStatusRow')?.textContent.includes('已被另一实例接管'); })()`));
+    // 等待超过基础退避时间，确认桌面没有自动重连互顶
+    await new Promise(r => setTimeout(r, 1200));
+    assert.equal([...relay.onlineHosts.values()][0] === hostRecBefore, true, '4009 后桌面不得自动重连互顶');
+    await ctx.screenshot(join(ASSETS, '20261227-relay-replaced-takeover.png'));
+    await ctx.click('#mAccessTakeoverBtn');
+    await ctx.wait(async () => {
+      const st = await bridgeCall('mwMobileAccessStatus', {});
+      return st.relay?.connected === true && st.relay?.replaced === false;
+    });
+    await ctx.wait(async () => ctx.run(`document.querySelector('#mAccessTakeoverBar')?.hidden === true`));
+    await ctx.run(`document.querySelector('#mAccessDialog')?.close()`);
+
+    console.log('[smoke] 移动端局域网直连与中继通道端到端验证通过（含 4009 防互顶与手动接管）');
   } finally {
     await lanTarget?.close();
     await relayTarget?.close();

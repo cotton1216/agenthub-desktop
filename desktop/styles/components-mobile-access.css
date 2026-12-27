@@ -26,6 +26,11 @@
 .m-access-close { border: 0; background: transparent; font-size: 24px; line-height: 1; padding: 0 4px; color: var(--muted, #71717a); }
 
 .m-access-status-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 10px; }
+.m-access-takeover-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 9px 12px; margin: 0 0 12px; border-radius: 9px; border: 1px solid rgba(245, 158, 11, 0.4); background: rgba(245, 158, 11, 0.1); }
+.m-access-takeover-bar[hidden] { display: none; }
+.m-access-takeover-text { flex: 1 1 280px; font-size: 12px; line-height: 1.5; color: var(--text, #18181b); }
+.m-access-takeover-btn { font-size: 12px; font-weight: 600; padding: 5px 12px; border-radius: 7px; border: 1px solid rgba(245, 158, 11, 0.55); background: #d97706; color: #fff; cursor: pointer; white-space: nowrap; }
+.m-access-takeover-btn:disabled { opacity: 0.6; cursor: default; }
 .m-access-chip { font-size: 12px; padding: 3px 10px; border-radius: 999px; background: var(--surface-2, #f4f4f5); border: 1px solid var(--line, #e4e4e7); }
 .m-access-chip.is-ok { color: #15803d; background: rgba(22, 163, 74, 0.14); border-color: rgba(22, 163, 74, 0.32); }
 .m-access-chip.is-warn { color: #b45309; background: rgba(245, 158, 11, 0.12); border-color: rgba(245, 158, 11, 0.3); }

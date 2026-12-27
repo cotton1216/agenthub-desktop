@@ -27,6 +27,10 @@ function ensureDialog() {
       <button type="button" class="m-access-close" id="mAccessClose" aria-label="关闭">×</button>
     </div>
     <div class="m-access-status-row" id="mAccessStatusRow"></div>
+    <div class="m-access-takeover-bar" id="mAccessTakeoverBar" hidden>
+      <span class="m-access-takeover-text" id="mAccessTakeoverText">中继连接已被另一桌面实例接管，为避免互相顶下线已暂停自动重连。</span>
+      <button type="button" class="m-access-takeover-btn" id="mAccessTakeoverBtn">改用这台桌面接入</button>
+    </div>
     <div class="m-access-qr-grid">
       <section class="m-access-qr-card" id="mAccessLanCard">
         <h3>同一 Wi-Fi 扫码 · 直连最快</h3>
@@ -101,6 +105,20 @@ function ensureDialog() {
       renderDialog();
     } catch (err) { feedbackMsg = err.message; renderFeedback(); }
   };
+  $('mAccessTakeoverBtn').onclick = async () => {
+    const btn = $('mAccessTakeoverBtn');
+    btn.disabled = true;
+    try {
+      currentStatus = await call('mwMobileAccessTakeOver');
+      feedbackMsg = currentStatus.relay?.replaced ? '仍被其他实例占用，请关闭另一实例后重试' : '正在由这台桌面重新接管中继…';
+    } catch (err) {
+      feedbackMsg = err.message || '接管失败';
+    } finally {
+      btn.disabled = false;
+      renderStatusOnly();
+      renderFeedback();
+    }
+  };
   dialogEl.querySelectorAll('[data-copy]').forEach(btn => {
     btn.onclick = async () => {
       const text = btn.dataset.copy === 'lan' ? $('mAccessLanLink').value : $('mAccessRelayLink').value;
@@ -129,7 +147,8 @@ function renderStatusOnly() {
   const row = $('mAccessStatusRow');
   if (!s || !row) return;
   const lanOk = s.lan?.running;
-  const relayState = !s.config.relayEnabled ? '未开启' : s.relay?.connected ? '已连接' : '连接中 / 未连上';
+  const isReplaced = Boolean(s.relay?.replaced || s.relay?.state === 'replaced');
+  const relayState = !s.config.relayEnabled ? '未开启' : isReplaced ? '已被另一实例接管（已暂停自动重连）' : s.relay?.connected ? '已连接' : '连接中 / 未连上';
   row.innerHTML = '';
   const chip = (cls, label, detail) => {
     const span = document.createElement('span');
@@ -140,6 +159,8 @@ function renderStatusOnly() {
   chip(lanOk ? 'is-ok' : 'is-off', '局域网直连', lanOk ? `运行中 :${s.lan.port}` : (s.lan?.error || '未运行'));
   chip(s.relay?.connected ? 'is-ok' : (s.config.relayEnabled ? 'is-warn' : 'is-off'), '公网中继', relayState);
   chip(s.activeMobileSessions > 0 ? 'is-ok' : 'is-off', '在线手机', `${s.activeMobileSessions || 0} 台`);
+  const bar = $('mAccessTakeoverBar');
+  if (bar) bar.hidden = !(isReplaced && s.config.relayEnabled);
 }
 
 function renderDevices() {

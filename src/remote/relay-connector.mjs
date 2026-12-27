@@ -17,7 +17,10 @@ export function createRelayConnector({
   let ws = null;
   let stopped = false;
   let connected = false;
-  let state = 'idle'; // idle | connecting | connected | reconnecting | error
+  let replaced = false; // 被另一实例以 4009 顶替：停止自动重连，等待用户手动接管
+  let replacedAt = null;
+  let lastCloseCode = 0;
+  let state = 'idle'; // idle | connecting | connected | reconnecting | error | replaced
   let lastError = '';
   let lastConnectedAt = null;
   let retryMs = reconnectBaseMs;
@@ -40,6 +43,7 @@ export function createRelayConnector({
   }
 
   function scheduleReconnect() {
+    if (replaced) { state = 'replaced'; return; }
     if (stopped || !isEnabled()) { state = isEnabled() ? 'idle' : 'disabled'; return; }
     clearTimeout(reconnectTimer);
     state = 'reconnecting';
@@ -50,6 +54,7 @@ export function createRelayConnector({
   }
 
   function connect() {
+    if (replaced) { state = 'replaced'; return; }
     if (stopped || !isEnabled() || !relayUrl) { state = isEnabled() ? 'idle' : 'disabled'; return; }
     if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
     state = attempts > 0 ? 'reconnecting' : 'connecting';
@@ -104,6 +109,8 @@ export function createRelayConnector({
       if (!msg || typeof msg !== 'object') return;
       if (msg.type === 'host-auth-ok') {
         connected = true;
+        replaced = false;
+        replacedAt = null;
         state = 'connected';
         lastError = '';
         lastConnectedAt = Date.now();
@@ -134,6 +141,17 @@ export function createRelayConnector({
       ws = null;
       clearTimers();
       router.closeAll(); // 清理旧隧道上的虚拟手机会话
+      lastCloseCode = Number(event?.code || 0);
+      // 4009：中继「后来者赢」顶掉同 deviceId 旧宿主。若照样退避重连会与另一实例互相顶替，
+      // 让手机反复收到 host-offline（借鉴 Alma PM-266）：进入 replaced 停止自动重连，交给用户手动接管。
+      if (event.code === 4009) {
+        replaced = true;
+        replacedAt = Date.now();
+        state = 'replaced';
+        lastError = '已被另一桌面实例接管，已暂停自动重连（避免互相顶下线）';
+        log(`中继连接被另一实例顶替 (4009)，停止自动重连${relayUrl ? '' : '（未配置中继地址）'}`);
+        return;
+      }
       if (event.code === 4403 || event.code === 4003) {
         lastError = lastError || '中继拒绝了桌面接入密钥';
         // 鉴权失败降低重试频率，避免死循环刷服务
@@ -146,7 +164,23 @@ export function createRelayConnector({
   return {
     start() {
       stopped = false;
+      replaced = false;
       clearTimers();
+      retryMs = reconnectBaseMs;
+      attempts = 0;
+      connect();
+      return this.info();
+    },
+    takeOver() {
+      // 用户显式点击「改用这台桌面接入」：清除 replaced 状态并立即重连抢回宿主位
+      stopped = false;
+      replaced = false;
+      replacedAt = null;
+      clearTimers();
+      if (ws) { try { ws.close(1000, 'takeover restart'); } catch {} }
+      ws = null;
+      connected = false;
+      router.closeAll();
       retryMs = reconnectBaseMs;
       attempts = 0;
       connect();
@@ -154,6 +188,7 @@ export function createRelayConnector({
     },
     restart({ url, key } = {}) {
       stopped = true;
+      replaced = false;
       clearTimers();
       if (ws) { try { ws.close(1000, 'restart'); } catch {} }
       ws = null;
@@ -179,6 +214,9 @@ export function createRelayConnector({
         running: !stopped && isEnabled(),
         connected: connected && Boolean(ws && ws.readyState === WebSocket.OPEN),
         state: ws && ws.readyState === WebSocket.CLOSING && connected ? 'reconnecting' : state,
+        replaced,
+        replacedAt,
+        lastCloseCode,
         lastError,
         lastConnectedAt,
         activeTunnels: router.activeCount(),
