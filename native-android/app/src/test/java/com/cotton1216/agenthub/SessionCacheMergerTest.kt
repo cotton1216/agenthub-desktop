@@ -50,4 +50,18 @@ class SessionCacheMergerTest {
         assertEquals(401L, r.messages.last().getLong("seq"))
         assertEquals(102L, r.messages.first().getLong("seq"))
     }
+
+    @Test
+    fun `全量旧快照不删除请求在途期间新增的更高seq消息且窗口内以快照为准`() {
+        // 请求发出时缓存到 seq=80，在途期间实时事件已把缓存推进到 seq=85；
+        // 随后返回的全量快照最大只到 seq=82（旧快照），不能把 83..85 抹掉，也不能把窗口内 82 的旧 body 回退。
+        val cached = (1L..85L).map { msg(it, if (it == 82L) "stale-local-82" else "cached-$it") }
+        val incoming = (1L..82L).map { msg(it, if (it == 82L) "snapshot-82" else "snap-$it") }
+        val r = SessionCacheMerger.merge(cached, incoming, isFull = true, totalMessages = 82, minSeq = 1, maxSeq = 82)
+        assertFalse(r.needsFullReload)
+        assertEquals(85, r.messages.size)
+        assertEquals(85L, r.messages.last().getLong("seq"))
+        assertEquals("snapshot-82", r.messages.first { it.getLong("seq") == 82L }.getString("body"))
+        assertEquals("cached-85", r.messages.last().getString("body"))
+    }
 }

@@ -41,6 +41,27 @@ class HubReconnectLogicTest {
     }
 
     @Test
+    fun foregroundProbeOnlyForStaleOnlineAndSwitchReconnectsImmediately() {
+        // 切换提示识别：中继替换帧与英文 close reason 都命中，普通网络断开不误判
+        assertTrue(HubReconnectLogic.isHostSwitchReason("桌面端连接已切换，正在重连"))
+        assertTrue(HubReconnectLogic.isHostSwitchReason("host replaced"))
+        assertFalse(HubReconnectLogic.isHostSwitchReason("桌面端已离线或网络断开"))
+        assertFalse(HubReconnectLogic.isHostSwitchReason("连接失败: timeout"))
+
+        // 仅 ONLINE 且超过 12s 未收帧才在前台发 ping 探活
+        assertFalse(HubReconnectLogic.shouldProbeOnResume(ConnState.ONLINE, 11_999L))
+        assertTrue(HubReconnectLogic.shouldProbeOnResume(ConnState.ONLINE, 12_000L))
+        assertFalse(HubReconnectLogic.shouldProbeOnResume(ConnState.HOST_OFFLINE, 60_000L))
+        assertFalse(HubReconnectLogic.shouldProbeOnResume(ConnState.CONNECTING, 60_000L))
+
+        // 探活发起后收到过帧（含同毫秒）不超时；满 5s 且仍无入站帧才判死链
+        assertFalse(HubReconnectLogic.isProbeExpired(probeStartedAtMs = 10_000L, lastRxAtMs = 10_000L, nowMs = 16_000L))
+        assertFalse(HubReconnectLogic.isProbeExpired(probeStartedAtMs = 10_000L, lastRxAtMs = 10_001L, nowMs = 20_000L))
+        assertFalse(HubReconnectLogic.isProbeExpired(probeStartedAtMs = 10_000L, lastRxAtMs = 9_000L, nowMs = 14_999L))
+        assertTrue(HubReconnectLogic.isProbeExpired(probeStartedAtMs = 10_000L, lastRxAtMs = 9_000L, nowMs = 15_000L))
+    }
+
+    @Test
     fun rpcTimeoutCancelsStaleSocketAndRetryBackoffIsBounded() {
         assertEquals(35_000L, HubReconnectLogic.PONG_TIMEOUT_MS)
         assertFalse(HubReconnectLogic.shouldCancelSocketOnRpcTimeout(19_999L))

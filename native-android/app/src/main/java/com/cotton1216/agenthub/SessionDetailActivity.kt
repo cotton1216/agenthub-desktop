@@ -655,6 +655,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         val hub = HubClient.get(this)
         hub.addListener(this)
         hub.ensureConnected()
+        hub.checkAliveOnForeground()
         restoreFromCache()
         loadDetail(scrollBottom = true, quiet = false)
         scheduleNextPoll()

@@ -119,6 +119,8 @@ class HubClient private constructor(private val appContext: Context) {
             // 注意：不在这里重置 reconnectAttempt，否则每次自动重试失败都会退化为固定 1s 重连；成功后由 paired/hello-ok 重置
             mainHandler.removeCallbacks(reconnectRunnable)
             mainHandler.removeCallbacks(pingRunnable)
+            mainHandler.removeCallbacks(aliveCheckRunnable)
+            aliveProbeStartedAt = 0L
             val oldSocket = ws
             ws = null
             try { oldSocket?.cancel() } catch (_: Exception) {}
@@ -149,6 +151,7 @@ class HubClient private constructor(private val appContext: Context) {
                 override fun onMessage(webSocket: WebSocket, text: String) {
                     if (webSocket !== ws) return
                     lastRxAt = System.currentTimeMillis()
+                    mainHandler.removeCallbacks(aliveCheckRunnable) // 收到任何帧都证明连接活着，撤销前台探活超时
                     handleFrame(text)
                 }
 
@@ -245,18 +248,58 @@ class HubClient private constructor(private val appContext: Context) {
             notifyPairError(reason)
             return
         }
+        if (hasSession() && HubReconnectLogic.isHostSwitchReason(reason)) {
+            // 中继告知宿主已被切换/顶替：新宿主已在位，立即重连免去指数退避离线空窗
+            reconnect()
+            return
+        }
         setState(HubReconnectLogic.stateOnDisconnect(state), reason)
         scheduleReconnect()
     }
 
     private fun handleHostOffline(reason: String) {
         failAllPending(reason)
+        if (HubReconnectLogic.isHostSwitchReason(reason)) {
+            reconnect()
+            return
+        }
         setState(ConnState.HOST_OFFLINE, reason)
         if (manualClose || !wantConnected || !hasSession()) return
         // 收到 host-offline 不能只改状态干等 onClosed（弱网/VPN 下 close 帧可能迟到或丢失），
         // 主动关闭当前隧道并立即排定重连（重连会重新发送 connect-host 建立新隧道）。
         scheduleReconnect()
         try { ws?.close(1000, "host offline reconnect") } catch (_: Exception) {}
+    }
+
+    /** 切回前台活性探测（借鉴 Alma PM-267）：离线态立即重连；ONLINE 但久未收帧时发 ping，5s 无入站帧主动 cancel 重连 */
+    fun checkAliveOnForeground() {
+        synchronized(lock) {
+            if (!hasSession() || manualClose || !wantConnected) return
+            val st = state
+            if (st == ConnState.HOST_OFFLINE || st == ConnState.DISCONNECTED) {
+                reconnect()
+                return
+            }
+            val now = System.currentTimeMillis()
+            if (HubReconnectLogic.shouldProbeOnResume(st, now - lastRxAt)) {
+                mainHandler.removeCallbacks(aliveCheckRunnable)
+                aliveProbeStartedAt = now
+                sendRaw(JSONObject().put("type", "ping").put("t", now))
+                mainHandler.postDelayed(aliveCheckRunnable, HubReconnectLogic.FOREGROUND_PROBE_TIMEOUT_MS)
+            }
+        }
+    }
+
+    private var aliveProbeStartedAt = 0L
+    private val aliveCheckRunnable = Runnable {
+        synchronized(lock) {
+            if (!wantConnected || manualClose || state != ConnState.ONLINE) return@Runnable
+            if (HubReconnectLogic.isProbeExpired(aliveProbeStartedAt, lastRxAt, System.currentTimeMillis())) {
+                aliveProbeStartedAt = 0L
+                // 半开黑洞连接 close 握手也可能无响应，cancel 立即触发 onFailure 走重连
+                try { ws?.cancel() } catch (_: Exception) {}
+            }
+        }
     }
 
     private val reconnectRunnable = Runnable {
@@ -328,6 +371,8 @@ class HubClient private constructor(private val appContext: Context) {
         wantConnected = false
         mainHandler.removeCallbacks(reconnectRunnable)
         mainHandler.removeCallbacks(pingRunnable)
+        mainHandler.removeCallbacks(aliveCheckRunnable)
+        aliveProbeStartedAt = 0L
         try { ws?.close(1000, "user disconnect") } catch (_: Exception) {}
         ws = null
         failAllPending("已断开连接")

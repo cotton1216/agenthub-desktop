@@ -49,6 +49,16 @@ object SessionCacheMerger {
         val bySeq = LinkedHashMap<Long, JSONObject>()
         if (!isFull) {
             for (m in existing) if (m.optLong("seq", 0L) > 0L) bySeq[m.optLong("seq", 0L)] = m
+        } else {
+            // 借鉴 Alma threadStateLedger：全量快照只覆盖其窗口内的序号；
+            // 请求在途期间通过实时事件/并发写入追加到本地、序号高于快照最大 seq 的消息不能被旧快照抹掉。
+            val snapshotMaxSeq = maxSeqOf(incoming)
+            if (snapshotMaxSeq > 0L) {
+                for (m in existing) {
+                    val s = m.optLong("seq", 0L)
+                    if (s > snapshotMaxSeq) bySeq[s] = m
+                }
+            }
         }
         for (m in incoming) if (m.optLong("seq", 0L) > 0L) bySeq[m.optLong("seq", 0L)] = m
 

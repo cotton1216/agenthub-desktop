@@ -97,7 +97,7 @@ class MainActivity : AppCompatActivity(), HubClient.Listener {
         super.onResume()
         val hub = HubClient.get(this)
         if (!hub.hasSession() && !showingPair) showPair("")
-        else if (HubReconnectLogic.shouldKickReconnectOnResume(hub.getState().first, hub.hasSession())) hub.reconnect()
+        else if (hub.hasSession()) hub.checkAliveOnForeground()
     }
 
     private fun showPair(subtitle: String) {
