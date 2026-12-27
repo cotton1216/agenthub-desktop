@@ -66,7 +66,7 @@ export function createDoubaoAcpBus({
   const busyKeys = new Set();
 
   const handleNotification = msg => {
-    if (msg?.method === '__doubaoAcpClosed') {
+    if (msg?.method === '__acpClosed' || msg?.method === '__doubaoAcpClosed') {
       const detail = msg.params?.message || '豆包 ACP 进程已退出';
       cleanupClient();
       for (const turn of activeTurns.values()) turn.lastActivityAt = 0;

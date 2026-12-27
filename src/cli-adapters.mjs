@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { Fault } from './store.mjs';
+import { parseDshHeadlessOutput, friendlyDshError } from './dsh-common.mjs';
 
 export const AUTO_CLI_SESSION = 'auto';
 
@@ -24,6 +25,22 @@ const SPECS = {
     args: ({ cliSession, workdir, permissionMode, outputFormat }) => cliSession === AUTO_CLI_SESSION
       ? ['-C', workdir, '-p', '-', '--permission-mode', permissionMode || 'ask_risky', '--output-format', outputFormat || 'json']
       : ['-C', workdir, '--resume', cliSession, '--permission-mode', permissionMode || 'ask_risky', '-p', '-', '--output-format', outputFormat || 'json'],
+    outputFile: false,
+  },
+  // 如意（xianxingtong，dsh 二开）/ 官方 DeepSeek Harness 的 headless 一次性通道，
+  // 作为常驻 `dsh --profile acp` 不可用时的兜底；--patch 由 dsh-acp-bus 运行时生成。
+  dsh: {
+    name: '如意/dsh',
+    bin: 'dsh',
+    envKey: 'AGENTHUB_DSH_CLI',
+    args: ({ cliSession, patchFile }) => {
+      const args = ['--profile', 'headless'];
+      if (patchFile) args.push('--patch', patchFile);
+      args.push('--json', '--permission-mode', 'workspace-write', '--approval-policy', 'never');
+      if (cliSession && cliSession !== AUTO_CLI_SESSION) args.push('--session-id', cliSession);
+      args.push('-');
+      return args;
+    },
     outputFile: false,
   },
 };
@@ -113,7 +130,7 @@ export function bridgePrompt(task) {
 
 export async function runCliTurn({
   adapter, bin, cliSession, workdir, prompt, env = process.env,
-  timeoutMs = DEFAULT_TIMEOUT_MS, idleTimeoutMs = 0, signal, onEvent, permissionMode, outputFormat,
+  timeoutMs = DEFAULT_TIMEOUT_MS, idleTimeoutMs = 0, signal, onEvent, permissionMode, outputFormat, patchFile,
 }) {
   const spec = SPECS[adapter];
   if (!spec) throw new Fault(400, '不支持的 CLI 类型');
@@ -122,10 +139,23 @@ export async function runCliTurn({
   const outputDir = await mkdtemp(join(tmpdir(), 'agenthub-cli-bridge-'));
   const outFile = spec.outputFile ? join(outputDir, 'last-message.txt') : null;
   try {
-    const args = spec.args({ cliSession, workdir, outFile, permissionMode, outputFormat });
-    const stdout = await spawnTurn({ command: bin, args, cwd: workdir, env, label: spec.name, prompt, outFile, timeoutMs, idleTimeoutMs, signal, onEvent });
-    if (adapter === 'codex') return parseCodexTurnResult(stdout, cliSession);
-    return parseDoubaoTurnResult(stdout, cliSession, spec.name);
+    const args = spec.args({ cliSession, workdir, outFile, permissionMode, outputFormat, patchFile });
+    const result = await spawnTurn({ command: bin, args, cwd: workdir, env, label: spec.name, prompt, outFile, timeoutMs, idleTimeoutMs, signal, onEvent });
+    if (adapter === 'codex') return parseCodexTurnResult(result, cliSession);
+    if (adapter === 'dsh') return parseDshHeadlessOutput(result.stdout, '', 0, cliSession);
+    return parseDoubaoTurnResult(result, cliSession, spec.name);
+  } catch (error) {
+    // dsh headless 非零退出时 stdout 仍可能有 type:error / final.reason.error 结构化事件，
+    // 优先解析为带中文提示与状态码的 Fault（401/404/409/429…），解析不了再用通用错误。
+    if (adapter === 'dsh' && (error?.stdout || error?.stderr)) {
+      try {
+        return parseDshHeadlessOutput(error.stdout || '', error.stderr || '', error.exitCode || 1, cliSession);
+      } catch (normalized) {
+        if (normalized instanceof Fault) throw normalized;
+      }
+      if (error?.stderr) throw friendlyDshError({ message: error.stderr, code: '' }, cliSession, 'headless');
+    }
+    throw error;
   } finally {
     await rm(outputDir, { recursive: true, force: true }).catch(() => {});
   }
@@ -218,8 +248,14 @@ function spawnTurn({ command, args, cwd, env, label, prompt, outFile, timeoutMs,
       if (lineCarry.trim() && !failure) emitLine(lineCarry);
       if (failure) return reject(failure);
       if (code !== 0) {
-        const stderrText = Buffer.concat(errChunks).toString('utf8').replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').trim().split('\n').filter(Boolean).slice(-3).join('；').slice(0, 300);
-        return reject(new Fault(502, label + ' CLI 执行失败（退出码 ' + code + '）' + (stderrText ? '：' + stderrText : '；请检查登录、网络或权限提示')));
+        const stdoutText = Buffer.concat(chunks).toString('utf8');
+        const stderrRaw = Buffer.concat(errChunks).toString('utf8');
+        const stderrText = stderrRaw.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').trim().split('\n').filter(Boolean).slice(-3).join('；').slice(0, 300);
+        const failure = new Fault(502, label + ' CLI 执行失败（退出码 ' + code + '）' + (stderrText ? '：' + stderrText : '；请检查登录、网络或权限提示'));
+        failure.stdout = stdoutText;
+        failure.stderr = stderrRaw;
+        failure.exitCode = code;
+        return reject(failure);
       }
       try {
         let lastMessage = '';

@@ -10,6 +10,7 @@ import { createWecomLocalServer } from '../src/wecom-local-server.mjs';
 import { createWecomDelivery } from '../src/wecom-delivery.mjs';
 import { createCodexTurnBus } from '../src/codex-turn-bus.mjs';
 import { createDoubaoAcpBus } from '../src/doubao-acp-bus.mjs';
+import { createDshAcpBus } from '../src/dsh-acp-bus.mjs';
 import { createAgentSessionChat } from '../src/agent-session-chat.mjs';
 import { createAgentSessionSyncer } from '../src/agent-session-syncer.mjs';
 import { createCodexSessionWatcher } from '../src/codex-session-watcher.mjs';
@@ -39,6 +40,7 @@ let wecomServer;
 let wecomDelivery;
 let codexBus;
 let doubaoBus;
+let dshBus;
 let agentChat;
 let agentSyncer;
 let hotSyncTimer;
@@ -85,6 +87,8 @@ else {
     for(const spaceItem of mw.list()) autoOnboardSpaceQuietly(spaceItem.id);
     codexBus=createCodexTurnBus({env:process.env});
     doubaoBus=createDoubaoAcpBus({env:process.env});
+    const dshPatchDir=join(home,'dsh-acp');
+    dshBus=createDshAcpBus({env:process.env,patchDir:dshPatchDir});
     bridge=createBridge({mw,codexBus});
     const notifySessionsChanged=(reason='update',extra={})=>{try{if(win&&!win.isDestroyed())win.webContents.send('mw-agent-sessions-changed',{at:Date.now(),reason,...extra});}catch{};try{remoteController?.broadcast(reason,extra);}catch{}};
     const startCodexWatcher=()=>{try{const enabled=mw.agentSessions().enabled;if(enabled)codexWatcher?.start(mw.agentSessions().directory);else codexWatcher?.stop();}catch{}};
@@ -95,6 +99,8 @@ else {
       mw,
       codexBus,
       doubaoBus,
+      dshBus,
+      dshPatchDir,
       fallbackWorkdir:()=>{try{return mw.list().find(space=>space.root)?.root||'';}catch{return '';}},
       onChanged:info=>notifySessionsChanged(info?.reason||'chat',info||{}),
       onEnabledChanged:enabled=>{if(!enabled)codexWatcher?.stop();else startCodexWatcher();},
@@ -203,5 +209,5 @@ else {
       bridge.stop().catch(()=>{}).finally(()=>app.quit());
     }
   });
-  app.on('will-quit',()=>{remoteController?.stop().catch(()=>{});codexBus?.close();doubaoBus?.close();agentSyncer?.stop();if(hotSyncTimer)clearInterval(hotSyncTimer);codexWatcher?.stop();a2aServer?.stop().catch(()=>{});wecomServer?.stop().catch(()=>{});wecomDelivery?.stop().catch(()=>{});wecomChannel?.stop();mw?.close();store?.close();});
+  app.on('will-quit',()=>{remoteController?.stop().catch(()=>{});codexBus?.close();doubaoBus?.close();dshBus?.close();agentSyncer?.stop();if(hotSyncTimer)clearInterval(hotSyncTimer);codexWatcher?.stop();a2aServer?.stop().catch(()=>{});wecomServer?.stop().catch(()=>{});wecomDelivery?.stop().catch(()=>{});wecomChannel?.stop();mw?.close();store?.close();});
 }

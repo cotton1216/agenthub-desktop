@@ -95,7 +95,7 @@ export function ingestTurnLine(state, adapter, line) {
     return;
   }
 
-  if (adapter === 'doubao-acp') {
+  if (adapter === 'doubao-acp' || adapter === 'dsh-acp') {
     if (ev.sessionId) state.sessionId = String(ev.sessionId);
     if (ev.acpFallbackNote) {
       upsertStep(state, 'acp-fallback', { kind: 'status', name: '通道', title: compact(String(ev.acpFallbackNote), 200), status: 'done' });
@@ -103,6 +103,31 @@ export function ingestTurnLine(state, adapter, line) {
     }
     const update = ev.update;
     if (!update || typeof update !== 'object') {
+      // dsh headless 兜底通道的 NDJSON 事件：session / status / final / error。
+      if (adapter === 'dsh-acp') {
+        if (ev.type === 'session') return;
+        if (ev.type === 'status' && ev.phase) {
+          upsertStep(state, 'dsh-status', {
+            kind: 'status', name: '状态',
+            title: compact('dsh ' + ev.phase + (ev.turn ? ` #${ev.turn}` : '') + (ev.step ? ` step ${ev.step}` : ''), 160),
+            status: ev.phase === 'turn_end' ? 'done' : 'running',
+          });
+          return;
+        }
+        if (ev.type === 'final') {
+          if (typeof ev.text === 'string' && ev.text) state.textBlocks.set('dsh-final', ev.text);
+          if (ev.reason?.kind === 'error' || ev.reason?.error) {
+            state.isError = true;
+            state.errorMessage = String(ev.reason?.error?.message || ev.reason?.message || 'dsh headless 执行失败');
+          }
+          return;
+        }
+        if (ev.type === 'error') {
+          state.isError = true;
+          state.errorMessage = String(ev.message || 'dsh headless 执行失败');
+          return;
+        }
+      }
       // 非 ACP update 行（含 type 字段）按下方豆包 stream-json 解析，供未入 ACP 索引会话回退 runCliTurn 时使用。
       if (!ev.type) return;
     } else {

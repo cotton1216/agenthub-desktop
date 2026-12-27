@@ -3,8 +3,9 @@ import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { Fault } from './store.mjs';
 import { AGENT_TYPE_LABELS } from './agent-session-chat.mjs';
+import { DSH_CHATABLE_TYPES } from './dsh-common.mjs';
 
-const CHATABLE = new Set(['codex', 'doubao']);
+const CHATABLE = new Set(['codex', 'doubao', ...DSH_CHATABLE_TYPES]);
 
 function isDir(p) {
   try { return Boolean(p) && statSync(p).isDirectory(); } catch { return false; }
@@ -131,7 +132,7 @@ export function createAgentHandoff({
     if (!id) throw new Fault(400, '交接目标缺少会话 ID');
     let session;
     try { session = mw.agentSession({ id: String(id) }).session; } catch { throw new Fault(404, '交接目标会话不存在：' + id); }
-    if (!CHATABLE.has(session.agent_type)) throw new Fault(400, `「${session.title}」为 ${AGENT_TYPE_LABELS[session.agent_type] || session.agent_type} 类型，暂不支持直接交接；请选择 Codex/豆包会话或外部 A2A 智能体`);
+    if (!CHATABLE.has(session.agent_type)) throw new Fault(400, `「${session.title}」为 ${AGENT_TYPE_LABELS[session.agent_type] || session.agent_type} 类型，暂不支持直接交接；请选择 Codex/豆包/如意会话或外部 A2A 智能体`);
     return session;
   }
 

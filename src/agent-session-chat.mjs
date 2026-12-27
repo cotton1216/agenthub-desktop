@@ -5,6 +5,7 @@ import { homedir } from 'node:os';
 import { parse as parsePath, resolve as resolvePath } from 'node:path';
 import { Fault } from './store.mjs';
 import { resolveCli, runCliTurn } from './cli-adapters.mjs';
+import { prepareDshRuntime, DSH_TRANSPORT_ENV } from './dsh-common.mjs';
 import { listDoubaoCliSessions } from './cli-sessions.mjs';
 import { createLiveTurnTracker } from './live-turn-runner.mjs';
 import { streamStateSnapshot } from './cli-stream-events.mjs';
@@ -18,8 +19,10 @@ import {
 
 const MAX_EXPORT_BYTES = 8 * 1024 * 1024;
 const EXPORT_TIMEOUT_MS = 30_000;
-const SUPPORTED_CHAT_TYPES = new Set(['codex', 'doubao']);
+const SUPPORTED_CHAT_TYPES = new Set(['codex', 'doubao', 'ruyi']);
 const LOCAL_HISTORY_TYPES = new Set(['workbuddy', 'ruyi']);
+// Hub 数据类型 ruyi（如意 AI，dsh 二开）对应的 CLI adapter 名称。
+const CLI_ADAPTER_BY_TYPE = { ruyi: 'dsh' };
 
 export const AGENT_TYPE_LABELS = { codex: 'Codex', doubao: '豆包', workbuddy: 'WorkBuddy', ruyi: '如意' };
 
@@ -155,6 +158,8 @@ export function createAgentSessionChat({
   runTurn = runCliTurn,
   codexBus = null,
   doubaoBus = null,
+  dshBus = null,
+  dshPatchDir = '',
   resolve = resolveCli,
   listDoubao = listDoubaoCliSessions,
   runExport = exportDoubaoHistory,
@@ -173,6 +178,8 @@ export function createAgentSessionChat({
   const runningTurns = new Map();
   const useCodexBus = adapter => adapter === 'codex' && Boolean(codexBus) && env.AGENTHUB_CODEX_TRANSPORT !== 'exec';
   const useDoubaoAcp = adapter => adapter === 'doubao' && Boolean(doubaoBus) && !['exec', 'cli'].includes(String(env.AGENTHUB_DOUBAO_TRANSPORT || '').toLowerCase());
+  const useDshAcp = adapter => adapter === 'ruyi' && Boolean(dshBus) && !['exec', 'cli', 'headless'].includes(String(env[DSH_TRANSPORT_ENV] || '').toLowerCase());
+  const cliAdapterFor = adapter => CLI_ADAPTER_BY_TYPE[adapter] || adapter;
   const emitChanged = payload => { try { onChanged?.(payload); } catch {} };
   const record = data => { try { mw.addNotice?.(data); } catch {} };
 
@@ -489,11 +496,13 @@ export function createAgentSessionChat({
     const session = detail.session;
     const adapter = session.agent_type;
     if (!SUPPORTED_CHAT_TYPES.has(adapter)) {
-      throw new Fault(400, `${AGENT_TYPE_LABELS[adapter] || adapter} 类型会话暂不支持直接 CLI 通信（当前支持 Codex 与豆包）`);
+      throw new Fault(400, `${AGENT_TYPE_LABELS[adapter] || adapter} 类型会话暂不支持直接 CLI 通信（当前支持 Codex、豆包与如意）`);
     }
     if (inFlight.has(session.id)) throw new Fault(409, '该会话上一条消息还在处理中，请稍候');
     const viaCodexBus = useCodexBus(adapter);
     const viaDoubaoAcp = useDoubaoAcp(adapter);
+    const viaDshAcp = useDshAcp(adapter);
+    const cliAdapter = cliAdapterFor(adapter);
     const targetCliSession = cliSessionOverride || session.external_id;
     if (viaCodexBus) {
       const busy = codexBus.isThreadBusy(targetCliSession);
@@ -502,10 +511,22 @@ export function createAgentSessionChat({
     if (viaDoubaoAcp && targetCliSession && targetCliSession !== 'auto' && doubaoBus.isSessionBusy?.(targetCliSession)) {
       throw new Fault(409, '豆包会话 ' + String(targetCliSession).slice(0, 8) + ' 正在处理上一条消息，请稍候再发送');
     }
-    const targetDir = validWorkdir([workdir, session.cwd, fallbackWorkdir, homedir()]);
+    if (viaDshAcp && targetCliSession && targetCliSession !== 'auto' && dshBus.isSessionBusy?.(targetCliSession)) {
+      throw new Fault(409, '如意会话 ' + String(targetCliSession).slice(0, 8) + ' 正在处理上一条消息，请稍候再发送');
+    }
+    // dsh resume 强制 cwd 与会话持久化 header.cwd 同目录，因此如意会话优先使用采集到的 session.cwd，
+    // 不能让前端传入的当前项目 workdir 抢先（否则会报 cwd does not match）。
+    const dirCandidates = adapter === 'ruyi'
+      ? [session.cwd, workdir, fallbackWorkdir, homedir()]
+      : [workdir, session.cwd, fallbackWorkdir, homedir()];
+    const targetDir = validWorkdir(dirCandidates);
     if (!targetDir) throw new Fault(400, '找不到可用的工作目录来续接该 CLI 会话');
     const label = AGENT_TYPE_LABELS[adapter];
-    const bin = resolve(adapter, env);
+    const bin = resolve(cliAdapter, env);
+    // 如意：统一组装 DSH_HOME / 网关凭据 / 精简 patch / PATH，ACP 总线与 headless 兜底共用。
+    const dshRuntime = adapter === 'ruyi'
+      ? prepareDshRuntime(env, { patchDir: dshPatchDir || undefined, bin })
+      : null;
     const turnId = randomUUID();
     const liveExternalId = `local:turn-live-${turnId}`;
     const controller = new AbortController();
@@ -535,7 +556,7 @@ export function createAgentSessionChat({
     mw.appendSessionMessages(session.id, [
       { role: 'user', body: displayBody, at: Date.now(), externalId: `local:turn-user-${turnId}`, ...(effectiveUserKind ? { kind: effectiveUserKind, meta: mergedUserMeta } : {}) },
       {
-        role: 'assistant', body: viaDoubaoAcp ? '豆包 ACP 常驻通道正在思考与回复…（实时同步执行过程，可随时打断）' : '正在通过本机 CLI 思考与回复…（下方将实时同步执行过程）', kind: 'progress',
+        role: 'assistant', body: viaDoubaoAcp ? '豆包 ACP 常驻通道正在思考与回复…（实时同步执行过程，可随时打断）' : viaDshAcp ? '如意 / dsh ACP 常驻通道正在思考与回复…（实时同步执行过程，可随时打断）' : '正在通过本机 CLI 思考与回复…（下方将实时同步执行过程）', kind: 'progress',
         externalId: liveExternalId,
         at: Date.now() + 1,
         meta: { turnId, status: 'running', steps: [], startedAt: Date.now() },
@@ -545,8 +566,9 @@ export function createAgentSessionChat({
 
     const startedAt = Date.now();
     let usedDoubaoCliFallback = false;
+    let usedDshCliFallback = false;
     const tracker = createLiveTurnTracker({
-      adapter: viaDoubaoAcp ? 'doubao-acp' : adapter,
+      adapter: viaDoubaoAcp ? 'doubao-acp' : viaDshAcp ? 'dsh-acp' : cliAdapter,
       intervalMs: liveIntervalMs,
       onUpdate: ({ body: liveBody, meta }) => mw.updateLocalMessage(liveExternalId, { body: liveBody, kind: meta.status === 'running' ? 'progress' : 'chat', meta }),
     });
@@ -556,18 +578,21 @@ export function createAgentSessionChat({
         ? args => codexBus.runTurn({ ...args, source: 'chat', label: session.title })
         : viaDoubaoAcp
           ? args => doubaoBus.runTurn({ ...args, label: session.title })
-          : runTurn;
+          : viaDshAcp
+            ? args => dshBus.runTurn({ ...args, label: session.title, sessionCwd: session.cwd || targetDir, runtime: dshRuntime })
+            : runTurn;
       const turnArgs = {
-        adapter,
+        adapter: cliAdapter,
         bin,
         cliSession: cliSessionOverride || session.external_id,
         workdir: targetDir,
         prompt: cliPrompt,
-        env,
+        env: dshRuntime ? dshRuntime.env : env,
         timeoutMs,
         idleTimeoutMs,
         permissionMode: adapter === 'doubao' ? doubaoPermissionMode : undefined,
         outputFormat: adapter === 'doubao' ? 'stream-json' : undefined,
+        patchFile: dshRuntime?.patchFile || undefined,
         signal: controller.signal,
         onEvent: tracker.onLine,
         // 仅供写锁自动 fork 临时分支时补充最近 Hub 轮次上下文（平时直连原线程不消费）。
@@ -586,12 +611,21 @@ export function createAgentSessionChat({
             body: `${session.title}：不在本机 ACP 索引（云端或跨设备会话），已自动使用豆包 CLI --resume 执行。`,
           });
           result = await runTurn(turnArgs);
+        } else if (viaDshAcp && !controller.signal.aborted && turnErr?.dshFallbackSafe === true && turnArgs.cliSession !== 'auto') {
+          // 仅当 ACP 进程在握手/启动阶段失败（尚未 resume/prompt，不会重复执行任务）时回退 headless 一次性通道。
+          usedDshCliFallback = true;
+          tracker.onLine(JSON.stringify({ sessionId: turnArgs.cliSession, acpFallbackNote: '如意 ACP 常驻通道启动失败，已自动改用 dsh headless 一次性通道续接' }));
+          record({
+            kind: 'info', source: 'conversation', title: '如意会话已自动改用 headless 通道',
+            body: `${session.title}：ACP 常驻进程启动失败，已自动使用 dsh --profile headless 续接。`,
+          });
+          result = await runTurn(turnArgs);
         } else {
           throw turnErr;
         }
       }
       const reply = String(typeof result === 'string' ? result : result?.text ?? '').trim();
-      if (!reply) throw new Fault(502, `${label} CLI 没有返回文本回复，未写入会话记录`);
+      if (!reply) throw new Fault(502, `${label} 通道没有返回文本回复，未写入会话记录`);
       const durationMs = Date.now() - startedAt;
       await tracker.finish(reply, {
         status: 'completed',
@@ -606,12 +640,23 @@ export function createAgentSessionChat({
     } catch (error) {
       const aborted = controller.signal.aborted || error?.status === 499;
       const timedOut = !aborted && error?.status === 504;
-      const rawMsg = error instanceof Fault ? error.message : `${label} CLI 通信异常，请稍后重试`;
+      const rawMsg = error instanceof Fault ? error.message : `${label} 通信异常，请稍后重试`;
       const snap = tracker.state ? streamStateSnapshot(tracker.state) : { currentText: '', steps: [] };
+      const channelLabel = useCodexBus(adapter)
+        ? 'app-server'
+        : usedDoubaoCliFallback
+          ? 'CLI'
+          : viaDoubaoAcp
+            ? 'ACP'
+            : usedDshCliFallback
+              ? 'headless CLI'
+              : viaDshAcp
+                ? 'ACP'
+                : 'CLI';
       let note = aborted
         ? '已被手动打断，本轮已停止'
         : timedOut
-          ? `${label} ${useCodexBus(adapter) ? 'app-server' : usedDoubaoCliFallback ? 'CLI' : viaDoubaoAcp ? 'ACP' : 'CLI'} 超时已自动停止，可检查后重试或继续发送`
+          ? `${label} ${channelLabel} 超时已自动停止，可检查后重试或继续发送`
           : rawMsg;
       if (!aborted && !timedOut && error?.status === 409 && /正在 Codex 桌面|active writer|占用写锁/.test(rawMsg)) {
         const shortId = String(session.external_id || '').slice(0, 8);
