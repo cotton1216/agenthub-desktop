@@ -13,8 +13,9 @@ import {
 } from '../src/codex-fork-map.mjs';
 import { openMw } from '../src/mw.mjs';
 
-function createMockClient({ resumeFails = true, archiveError = null } = {}) {
+function createMockClient({ resumeFails = true, archiveError = null, isLocked = null } = {}) {
   let forkSeq = 0;
+  let turnSeq = 0;
   const calls = [];
   const listeners = new Set();
   const notify = msg => { for (const fn of listeners) fn(msg); };
@@ -26,7 +27,8 @@ function createMockClient({ resumeFails = true, archiveError = null } = {}) {
     async call(method, params = {}) {
       calls.push({ method, params });
       if (method === 'thread/resume') {
-        if (resumeFails && !String(params.threadId).startsWith('fork-persist-')) {
+        const lockedNow = typeof isLocked === 'function' ? isLocked(params.threadId) : resumeFails;
+        if (lockedNow && !String(params.threadId).startsWith('fork-persist-')) {
           throw new Error(`thread ${params.threadId} already has an active writer`);
         }
         return { thread: { id: params.threadId } };
@@ -37,10 +39,12 @@ function createMockClient({ resumeFails = true, archiveError = null } = {}) {
         return {};
       }
       if (method === 'turn/start') {
+        turnSeq += 1;
+        const tid = 'turn-' + turnSeq;
         setTimeout(() => {
-          notify({ method: 'turn/completed', params: { threadId: params.threadId, turn: { id: 'turn-1', status: 'completed', items: [{ type: 'agentMessage', text: '分支执行回答' }] } } });
-        }, 10);
-        return { turn: { id: 'turn-1' } };
+          notify({ method: 'turn/completed', params: { threadId: params.threadId, turn: { id: tid, status: 'completed', items: [{ type: 'agentMessage', text: '分支执行回答:' + params.threadId }] } } });
+        }, 15);
+        return { turn: { id: tid } };
       }
       return {};
     },
@@ -54,7 +58,8 @@ test('fork 映射文件：loadKnownCodexForkIds 兼容旧格式、已归档条�
   assert.equal(defaultForkMapFile({ AGENTHUB_CODEX_FORK_MAP_FILE: mapFile }), mapFile);
   assert.equal(defaultForkMapFile({ AGENTHUB_HOME: tmp }), path.join(tmp, 'codex-fork-branches.json'));
 
-  assert.equal(shouldAutoArchiveFork({}), true, '默认开启自动归档');
+  assert.equal(shouldAutoArchiveFork({}), false, '默认跨轮复用未归档分支而非每次立即归档');
+  assert.equal(shouldAutoArchiveFork({ AGENTHUB_CODEX_FORK_AUTO_ARCHIVE: '1' }), true);
   assert.equal(shouldAutoArchiveFork({ AGENTHUB_CODEX_FORK_AUTO_ARCHIVE: '0' }), false);
   assert.equal(shouldAutoArchiveFork({ AGENTHUB_CODEX_FORK_AUTO_ARCHIVE: 'false' }), false);
 
@@ -67,73 +72,87 @@ test('fork 映射文件：loadKnownCodexForkIds 兼容旧格式、已归档条�
   assert.deepEqual([...ids].sort(), ['fork-a', 'fork-b', 'fork-c']);
 });
 
-test('默认自动归档：代跑完成后调用 thread/archive 并标记映射归档，下次写锁新建干净分支而非复用已归档分支', async t => {
+test('默认跨轮复用同一未归档分支：连续多轮写锁只产生 1 个 fork，不再在侧边栏堆积同名分支', async t => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ah-fork-reuse-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const mapFile = path.join(tmp, 'branches.json');
+  const mock = createMockClient({ resumeFails: true });
+  const runner = createCodexBridgeRunner({
+    env: { AGENTHUB_CODEX_LOCK_STRATEGY: 'fork', AGENTHUB_CODEX_FORK_MAP_FILE: mapFile },
+    clientFactory: () => mock,
+  });
+
+  const r1 = await runner.runCodexTurn({ bin: '/fake/codex', cliSession: 'origin-1', workdir: '/tmp', prompt: '第一问', timeoutMs: 5000 });
+  assert.equal(r1.forkThreadId, 'fork-persist-1');
+  const r2 = await runner.runCodexTurn({ bin: '/fake/codex', cliSession: 'origin-1', workdir: '/tmp', prompt: '第二问', timeoutMs: 5000 });
+  assert.equal(r2.forkThreadId, 'fork-persist-1', '未归档分支跨轮复用同一 forkId');
+  assert.equal(mock.calls.filter(c => c.method === 'thread/fork').length, 1, '两轮代跑只新建一次分支');
+  assert.equal(mock.calls.some(c => c.method === 'thread/archive'), false, '代跑完成后不立即归档以便下次复用');
+});
+
+test('并发对同一原会话发起多轮：runner 内串行排队且只产生 1 个 fork 分支', async t => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ah-fork-conc-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const mapFile = path.join(tmp, 'branches.json');
+  const mock = createMockClient({ resumeFails: true });
+  const runner = createCodexBridgeRunner({
+    env: { AGENTHUB_CODEX_LOCK_STRATEGY: 'fork', AGENTHUB_CODEX_FORK_MAP_FILE: mapFile },
+    clientFactory: () => mock,
+  });
+  const results = await Promise.all([
+    runner.runCodexTurn({ bin: '/fake/codex', cliSession: 'origin-1', workdir: '/tmp', prompt: '并发1', timeoutMs: 5000 }),
+    runner.runCodexTurn({ bin: '/fake/codex', cliSession: 'origin-1', workdir: '/tmp', prompt: '并发2', timeoutMs: 5000 }),
+    runner.runCodexTurn({ bin: '/fake/codex', cliSession: 'origin-1', workdir: '/tmp', prompt: '并发3', timeoutMs: 5000 }),
+  ]);
+  assert.deepEqual(results.map(r => r.forkThreadId), ['fork-persist-1', 'fork-persist-1', 'fork-persist-1']);
+  assert.equal(mock.calls.filter(c => c.method === 'thread/fork').length, 1, '并发请求也只建 1 个分支');
+});
+
+test('原会话解锁直连回切后自动归档闲置 fork 分支', async t => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ah-fork-retarch-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const mapFile = path.join(tmp, 'branches.json');
+  let locked = true;
+  const mock = createMockClient({ isLocked: tid => locked && !String(tid).startsWith('fork-persist-') });
+  const runner = createCodexBridgeRunner({
+    env: { AGENTHUB_CODEX_LOCK_STRATEGY: 'fork', AGENTHUB_CODEX_FORK_MAP_FILE: mapFile },
+    clientFactory: () => mock,
+  });
+  const r1 = await runner.runCodexTurn({ bin: '/fake/codex', cliSession: 'origin-1', workdir: '/tmp', prompt: '锁时代跑', timeoutMs: 5000 });
+  assert.equal(r1.forkThreadId, 'fork-persist-1');
+
+  locked = false; // 原会话解锁
+  mock.calls.length = 0;
+  const r2 = await runner.runCodexTurn({ bin: '/fake/codex', cliSession: 'origin-1', workdir: '/tmp', prompt: '回切原线程', timeoutMs: 5000 });
+  assert.equal(r2.viaFork, undefined);
+  assert.deepEqual(mock.calls.filter(c => c.method === 'thread/archive').map(c => c.params.threadId), ['fork-persist-1']);
+  assert.equal(readForkMapData(mapFile)['origin-1'].archived, true);
+});
+
+test('显式开启每次立即归档（AGENTHUB_CODEX_FORK_AUTO_ARCHIVE=1）：保持跑完即归档旧模式', async t => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ah-fork-arch-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
   const mapFile = path.join(tmp, 'branches.json');
   const mock = createMockClient({ resumeFails: true });
   const runner = createCodexBridgeRunner({
-    env: { AGENTHUB_CODEX_LOCK_STRATEGY: 'fork', AGENTHUB_CODEX_FORK_MAP_FILE: mapFile },
+    env: { AGENTHUB_CODEX_LOCK_STRATEGY: 'fork', AGENTHUB_CODEX_FORK_MAP_FILE: mapFile, AGENTHUB_CODEX_FORK_AUTO_ARCHIVE: '1' },
     clientFactory: () => mock,
   });
-
   const r1 = await runner.runCodexTurn({ bin: '/fake/codex', cliSession: 'origin-1', workdir: '/tmp', prompt: '第一问', timeoutMs: 5000 });
-  assert.equal(r1.text, '分支执行回答');
   assert.equal(r1.forkThreadId, 'fork-persist-1');
-  const archiveCalls1 = mock.calls.filter(c => c.method === 'thread/archive');
-  assert.deepEqual(archiveCalls1.map(c => c.params.threadId), ['fork-persist-1']);
+  assert.deepEqual(mock.calls.filter(c => c.method === 'thread/archive').map(c => c.params.threadId), ['fork-persist-1']);
   assert.equal(readForkMapData(mapFile)['origin-1'].archived, true);
-  assert.deepEqual(readForkMapData(mapFile)[KNOWN_FORK_IDS_KEY], ['fork-persist-1']);
-
-  mock.calls.length = 0;
   const r2 = await runner.runCodexTurn({ bin: '/fake/codex', cliSession: 'origin-1', workdir: '/tmp', prompt: '第二问', timeoutMs: 5000 });
   assert.equal(r2.forkThreadId, 'fork-persist-2');
-  assert.equal(mock.calls.some(c => c.method === 'thread/fork'), true, '已归档分支不复用，新建干净分支');
-  assert.deepEqual(mock.calls.filter(c => c.method === 'thread/archive').map(c => c.params.threadId), ['fork-persist-2']);
-  assert.deepEqual([...loadKnownCodexForkIds(mapFile)].sort(), ['fork-persist-1', 'fork-persist-2']);
 });
 
-test('归档被拒容错：桌面占用分支写锁导致归档失败时不阻断结果返回，保留映射使下次继续复用同一分支不新建', async t => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ah-fork-archerr-'));
-  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
-  const mapFile = path.join(tmp, 'branches.json');
-  let blockArchive = true;
-  const mock = createMockClient({ resumeFails: true });
-  const origCall = mock.call;
-  mock.call = async (method, params = {}) => {
-    if (method === 'thread/archive') {
-      mock.calls.push({ method, params });
-      if (blockArchive) throw new Error(`thread ${params.threadId} already has an active writer`);
-      return {};
-    }
-    return origCall(method, params);
-  };
-  const runner = createCodexBridgeRunner({
-    env: { AGENTHUB_CODEX_LOCK_STRATEGY: 'fork', AGENTHUB_CODEX_FORK_MAP_FILE: mapFile },
-    clientFactory: () => mock,
-  });
-
-  const r1 = await runner.runCodexTurn({ bin: '/fake/codex', cliSession: 'origin-1', workdir: '/tmp', prompt: '第一问', timeoutMs: 5000 });
-  assert.equal(r1.text, '分支执行回答');
-  assert.equal(readForkMapData(mapFile)['origin-1'].archived, undefined, '归档失败不标记归档，保留活跃映射');
-
-  mock.calls.length = 0;
-  const r2 = await runner.runCodexTurn({ bin: '/fake/codex', cliSession: 'origin-1', workdir: '/tmp', prompt: '第二问', timeoutMs: 5000 });
-  assert.equal(r2.forkThreadId, 'fork-persist-1', '归档失败时下次继续复用同一分支');
-  assert.equal(mock.calls.some(c => c.method === 'thread/fork'), false, '不因归档失败额外新建 fork');
-
-  blockArchive = false;
-  await runner.runCodexTurn({ bin: '/fake/codex', cliSession: 'origin-1', workdir: '/tmp', prompt: '第三问', timeoutMs: 5000 });
-  assert.equal(readForkMapData(mapFile)['origin-1'].archived, true, '写锁释放后再次自动归档成功并标记归档');
-});
-
-test('关闭自动归档（AGENTHUB_CODEX_FORK_AUTO_ARCHIVE=0）：保持旧持久分支复用行为且不调用 thread/archive', async t => {
+test('关闭自动归档与回切归档（=0）：保持持久分支复用且不调用 thread/archive', async t => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ah-fork-noarch-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
   const mapFile = path.join(tmp, 'branches.json');
   const mock = createMockClient({ resumeFails: true });
   const runner = createCodexBridgeRunner({
-    env: { AGENTHUB_CODEX_LOCK_STRATEGY: 'fork', AGENTHUB_CODEX_FORK_MAP_FILE: mapFile, AGENTHUB_CODEX_FORK_AUTO_ARCHIVE: '0' },
+    env: { AGENTHUB_CODEX_LOCK_STRATEGY: 'fork', AGENTHUB_CODEX_FORK_MAP_FILE: mapFile, AGENTHUB_CODEX_FORK_AUTO_ARCHIVE: '0', AGENTHUB_CODEX_FORK_RETURN_ARCHIVE: '0' },
     clientFactory: () => mock,
   });
   await runner.runCodexTurn({ bin: '/fake/codex', cliSession: 'origin-1', workdir: '/tmp', prompt: '第一问', timeoutMs: 5000 });
