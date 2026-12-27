@@ -159,7 +159,7 @@ export async function listDoubaoCliSessions({
   maxPages,
 } = {}) {
   const bin = resolve('doubao', env);
-  const pages = Math.max(1, Math.min(20, Number(maxPages || env.AGENTHUB_DOUBAO_LIST_PAGES || 3)));
+  const pages = Math.max(1, Math.min(20, Number(maxPages || env.AGENTHUB_DOUBAO_LIST_PAGES || 5)));
   const size = Math.max(10, Math.min(200, Number(pageSize) || 100));
   const merged = new Map();
   let cursor = '';

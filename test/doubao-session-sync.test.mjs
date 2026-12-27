@@ -380,7 +380,7 @@ test('旧口径 timeVersion 缺失迁移时清洗 +8h 污染并回到真实源�
   const row1 = db.agentSessions().sessions.find(s => s.external_id === 'tzfix1');
   assert.equal(row1.updated_at, realSourceAt, '清洗后回到真实 10:27 而非 18:27 或当前检查时刻');
   const meta = JSON.parse(db.getAgentSetting('doubao_export_meta:tzfix1'));
-  assert.equal(meta.timeVersion, 3);
+  assert.equal(meta.timeVersion, 4);
   assert.equal(meta.sourceUpdatedAt, realSourceAt);
   const maxAt = Math.max(...db.agentSession({ id: row1.id }).messages.map(m => Number(m.at)));
   assert(maxAt <= realSourceAt + 5000, '消息插值时间也清洗到真实源时间窗口内');
@@ -462,4 +462,27 @@ test('openSession 非强刷在 TTL 过期后可补导上游新消息，TTL 内�
   await new Promise(r => setTimeout(r, 60));
   const d3 = await chat.openSession({ id: row.id });
   assert.equal(d3.messages.at(-1).body, 'A-v2', 'TTL 过期后非强刷 openSession 自动补到新版正文');
+});
+
+test('超出列表窗口拿不到 sourceUpdatedAt 的老会话迁移时不回退到当前检查时刻', async t => {
+  const { db, chat } = setup(t, {
+    listDoubao: async () => [], // 模拟不在列表窗口内
+    runExport: async () => [
+      { role: 'user', body: '较早的问题' },
+      { role: 'assistant', body: '较早的回答' },
+    ],
+  });
+  db.setAgentSync({ enabled: true });
+  db.upsertExternalSession({ adapter: 'doubao', provider: 'doubao', agentType: 'doubao', externalId: 'beyond300', title: '窗口外老会话', updatedAt: 0 });
+  const row0 = db.agentSessions().sessions.find(s => s.external_id === 'beyond300');
+  const past = Date.now() - 5 * 3600_000;
+  db.replaceSessionMessages(row0.id, [{ role: 'user', body: '较早的问题', at: past, external_id: 'e1' }], { updatedAt: past });
+  await chat.openSession({ id: row0.id, refresh: true }); // 真实导出一次拿到与正文一致的 sourceHash
+  const realMeta = JSON.parse(db.getAgentSetting('doubao_export_meta:beyond300'));
+  const prevMsgAt = Math.max(...db.agentSession({ id: row0.id }).messages.map(m => Number(m.at) || 0));
+  db.setAgentSetting('doubao_export_meta:beyond300', JSON.stringify({ ...realMeta, sourceUpdatedAt: 0, timeVersion: 0 }));
+  db.setSessionUpdatedAt(row0.id, past + 2 * 3600_000);
+  await chat.openSession({ id: row0.id, refresh: true });
+  const row1 = db.agentSessions().sessions.find(s => s.external_id === 'beyond300');
+  assert.equal(row1.updated_at, prevMsgAt, '源时间缺失且内容未变迁移时应保持既有消息尾部时刻，不刷成当前检查时刻');
 });

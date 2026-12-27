@@ -375,8 +375,8 @@ export function createAgentSessionChat({
   const exportInFlight = new Map();
   const DOUBAO_META_PREFIX = 'doubao_export_meta:';
   const DOUBAO_EMPTY_REPROBE_MS = 24 * 3600 * 1000;
-  // 豆包时间口径版本：3 修正了 --list +08:00 被误按 UTC 解析（+8h）的问题，并要求 content 变更时才用真实发现窗口推进活跃时间
-  const DOUBAO_TIME_VERSION = 3;
+  // 豆包时间口径版本：3 修正 --list +08:00 误按 UTC 解析（+8h）并改为内容真实变更才推进；4 修正超出前 300 条窗口会话 sourceUpdatedAt 缺失时回退 checkNow 的问题
+  const DOUBAO_TIME_VERSION = 4;
   // 未合并本地 MAX 的纯上游 --list 时间缓存（DB source_mtime 被 upsertExternalSession 写成 MAX 后的值，可能残留旧污染，不可直接当纯源时间用）
   const doubaoCleanListTimes = new Map();
   let lastCleanListFetch = { at: 0, items: [] };
@@ -471,19 +471,22 @@ export function createAgentSessionChat({
       // 1) 内容确有新增（sourceHash 变化）：新轮次产生在本轮检查窗口内，插值终点取真实发现时刻 checkNow，避免上游 --list 停滞把新消息拉回几小时前；
       // 2) 内容未变但旧口径迁移（timeVersion < 3，含清理旧 +8h 污染）：插值终点仍取真实源时间/本地直聊时间，绝不把老会话刷成当前时间。
       const hashChanged = Boolean(meta?.sourceHash) && meta.sourceHash !== sourceHash;
+      const beforeLastAtInit = before.messages.reduce((mx, m) => (m.kind !== 'progress' && Number(m.at) > mx ? Number(m.at) : mx), 0);
       const interpEnd = hashChanged
         ? Math.max(sourceUpdatedAt || 0, localRealAt, checkNow)
-        : (Math.max(sourceUpdatedAt || 0, localRealAt) || checkNow);
+        : (Math.max(sourceUpdatedAt || 0, localRealAt) || beforeLastAtInit || checkNow);
       const messages = withMonotonicTimes(cleaned, interpEnd, before.messages);
+      const beforeLastAt = before.messages.reduce((mx, m) => (m.kind !== 'progress' && Number(m.at) > mx ? Number(m.at) : mx), 0);
+      const stableAnchor = Math.max(sourceUpdatedAt || 0, localRealAt) || beforeLastAt || checkNow;
       if (!messages.length && before.messages.length) {
-        const fallbackUpdated = Math.max(sourceUpdatedAt || 0, localRealAt) || checkNow;
+        const fallbackUpdated = stableAnchor;
         writeDoubaoMeta(sessionRow.external_id, { ...(meta || {}), timeVersion: DOUBAO_TIME_VERSION, checkedAt: checkNow, sourceUpdatedAt });
         mw.setSessionUpdatedAt(sessionRow.id, fallbackUpdated);
         return { detail: mw.agentSession({ id: sessionRow.id }), wrote: false };
       }
       const authUpdatedAt = hashChanged
         ? Math.max(sourceUpdatedAt || 0, localRealAt, checkNow)
-        : (Math.max(sourceUpdatedAt || 0, localRealAt) || checkNow);
+        : (Math.max(sourceUpdatedAt || 0, localRealAt) || beforeLastAt || checkNow);
       const updated = mw.replaceSessionMessages(sessionRow.id, messages, { updatedAt: authUpdatedAt });
       writeDoubaoMeta(sessionRow.external_id, {
         sourceUpdatedAt,
