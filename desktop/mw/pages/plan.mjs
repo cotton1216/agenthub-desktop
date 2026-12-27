@@ -20,6 +20,7 @@ function taskDetail(workPackage) {
     make('p', '验收标准：' + workPackage.criteria, 'content'),
   );
 
+  const options = app.current.sessions.map(member => [member.id, member.name + ' · ' + member.agent]);
   const receivers = options.filter(([id]) => id !== workPackage.owner);
   const managerSession = app.current.sessions.find(x => x.kind === 'master' || x.kind === 'dispatcher');
   const uiActions = wpUiActionPlan(workPackage, {
@@ -33,7 +34,6 @@ function taskDetail(workPackage) {
   });
   const actions = make('div', '', 'actions');
   actions.append(btn('打开 WP 会话', () => run(() => openProjectThread('wp', workPackage.id))));
-  const options = app.current.sessions.map(member => [member.id, member.name + ' · ' + member.agent]);
   if (workPackage.state === 'planned' && !managers().length) {
     box.append(make('p', '已可整理 WP；派发前请在拓扑中登记总调度或管理会话。', 'muted'));
   }

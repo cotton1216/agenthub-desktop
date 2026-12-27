@@ -77,6 +77,9 @@ class ProfileFragment : Fragment() {
                 }
             }
         }
+        actionItem("模型探测与可用性校验", "内置模型探测工具：拉取模型列表、并发实测推理首包、结果本地缓存；可用模型可直接填入会话") {
+            startActivity(android.content.Intent(ctx, ModelProbeActivity::class.java))
+        }
         actionItem("检查更新", "检查新版本并支持 App 内下载安装") {
             (activity as? MainActivity)?.manualCheckUpdate()
         }

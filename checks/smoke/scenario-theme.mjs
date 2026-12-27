@@ -12,9 +12,9 @@ export async function runThemeScenario(ctx) {
   await wait(() => run("document.documentElement.dataset.theme==='dark'"));
   assert.equal(await run("localStorage.getItem('mw.theme')"), 'dark');
   assert.equal(await run("document.querySelector('#mwThemeSwitch [data-theme-choice=dark]').getAttribute('aria-pressed')"), 'true');
-  assert.equal(await run("getComputedStyle(document.documentElement).backgroundColor"), 'rgb(20, 20, 22)');
+  assert.equal(await run("getComputedStyle(document.documentElement).backgroundColor"), 'rgb(15, 16, 18)');
   assert.equal(await run("getComputedStyle(document.querySelector('.app-header')).backgroundColor"), 'rgb(28, 28, 31)');
-  assert.equal(await run("getComputedStyle(document.querySelector('.app-nav button[aria-pressed=true]')).backgroundColor"), 'rgb(35, 35, 39)');
+  assert.equal(await run("getComputedStyle(document.querySelector('.app-nav button[aria-pressed=true]')).backgroundColor"), 'rgb(30, 30, 35)');
   assert.equal(await run("getComputedStyle(document.body).color"), 'rgb(236, 236, 239)');
 
   await run('location.reload()');

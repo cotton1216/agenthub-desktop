@@ -318,10 +318,10 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     refreshingHistory = id;
     drawBody();
     try {
-      await call('mwAgentSessionOpen', { id, refresh: true, includeTools: showToolBlocks });
+      const openedResult = await call('mwAgentSessionOpen', { id, refresh: true, includeTools: showToolBlocks });
       if (!page.isConnected || selectedId !== id) return;
       detail = await fetchDetailWithTools(id);
-      detailWarning = detail?.warning || '';
+      detailWarning = openedResult?.warning || '';
       state = await call('mwAgentSessions', filterArgs());
       draw();
       await markViewedRead(selectedId);
@@ -368,10 +368,10 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
       loadingDetail = true;
       detailWarning = '';
       try {
-        await call('mwAgentSessionOpen', { id, includeTools: showToolBlocks });
+        const openedResult = await call('mwAgentSessionOpen', { id, includeTools: showToolBlocks });
         if (!page.isConnected || selectedId !== id) return;
         detail = await fetchDetailWithTools(id);
-        detailWarning = detail?.warning || '';
+        detailWarning = openedResult?.warning || '';
         await loadHandoffs(id);
         await markViewedRead(id);
       } catch (error) {

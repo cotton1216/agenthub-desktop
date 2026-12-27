@@ -472,7 +472,32 @@ object MessageCardBuilder {
             head.addView(ctx.makePill(label, ctx.withAlpha(pillC, 36), pillC), layoutParams().apply { marginStart = ctx.dp(6) })
         }
         card.addView(head)
-        renderBlocks(ctx, sessionId, card, info.body, emptyList())
+        val autoKey = sessionId + ":auto:" + info.body.hashCode()
+        val longPlan = info.body.length > 360
+        var expanded = expandedCards.contains(autoKey)
+        val bodyHolder = android.widget.FrameLayout(ctx)
+        val innerCol = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        renderBlocks(ctx, sessionId, innerCol, info.body, emptyList())
+        bodyHolder.addView(innerCol, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        card.addView(bodyHolder, layoutParams().apply { topMargin = ctx.dp(4) })
+        val toggleTv = TextView(ctx).apply {
+            textSize = 11.5f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(ctx.colorRes(R.color.ah_accent))
+            setPadding(0, ctx.dp(6), 0, ctx.dp(2))
+        }
+        fun applyPlanState(exp: Boolean) {
+            expanded = exp
+            if (exp) expandedCards.add(autoKey) else expandedCards.remove(autoKey)
+            bodyHolder.layoutParams.height = if (!longPlan || exp) ViewGroup.LayoutParams.WRAP_CONTENT else ctx.dp(120)
+            bodyHolder.requestLayout()
+            toggleTv.text = if (exp) "收起规划 ↑" else "展开规划全文 ↓"
+        }
+        applyPlanState(expanded)
+        if (longPlan) {
+            toggleTv.setOnClickListener { applyPlanState(!expanded) }
+            card.addView(toggleTv)
+        }
         return card
     }
 

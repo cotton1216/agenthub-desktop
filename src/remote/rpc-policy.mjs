@@ -10,6 +10,8 @@ export const MOBILE_RPC_METHODS = new Set([
   'mwAgentSession',
   'mwAgentSessionOpen',
   'mwAgentSessionSend',
+  'mwAgentSessionModels',
+  'mwAgentSessionSetModel',
   'mwAgentSessionContinue',
   'mwAgentSendQueue',
   'mwAgentSendQueueCancel',
@@ -38,7 +40,18 @@ const ARG_SANITIZERS = {
     unreadOnly: Boolean(arg?.unreadOnly),
     ...(arg?.hideEmpty ? { hideEmpty: true } : {}),
   }),
-  mwAgentSession: arg => ({ id: String(arg?.id || ''), ...(arg?.includeTools ? { includeTools: true } : {}) }),
+  mwAgentSession: arg => ({
+    id: String(arg?.id || ''),
+    ...(Number.isFinite(Number(arg?.fromSeq)) && Number(arg.fromSeq) > 0
+      ? { fromSeq: Math.min(2_000_000_000, Math.floor(Number(arg.fromSeq))) } : {}),
+    ...(arg?.includeTools ? { includeTools: true } : {}),
+  }),
+  mwAgentSessionModels: arg => ({ refresh: Boolean(arg?.refresh) }),
+  mwAgentSessionSetModel: arg => ({
+    id: String(arg?.id || '').slice(0, 200),
+    model: String(arg?.model || '').trim().slice(0, 80),
+    effort: String(arg?.effort || '').trim().slice(0, 20),
+  }),
   mwAgentSessionContinue: arg => ({ id: String(arg?.id || '') }),
   mwAgentSendQueue: arg => ({ ...(arg?.sessionId || arg?.id ? { sessionId: String(arg?.sessionId || arg?.id) } : {}) }),
   mwAgentSendQueueCancel: arg => ({ queueId: String(arg?.queueId || '') }),

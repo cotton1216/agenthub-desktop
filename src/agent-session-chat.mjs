@@ -580,6 +580,7 @@ export function createAgentSessionChat({
         env,
         timeoutMs,
         idleTimeoutMs,
+        ...(adapter === 'codex' ? { model: session.model || '', effort: session.effort || '' } : {}),
         permissionMode: adapter === 'doubao' ? doubaoPermissionMode : undefined,
         outputFormat: adapter === 'doubao' ? 'stream-json' : undefined,
         signal: controller.signal,

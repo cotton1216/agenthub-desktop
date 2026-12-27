@@ -1,0 +1,53 @@
+package com.cotton1216.agenthub
+
+import com.cotton1216.agenthub.cache.SessionCacheMerger
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class SessionCacheMergerTest {
+    private fun msg(seq: Long, body: String, at: Long = seq) = JSONObject().put("seq", seq).put("body", body).put("at", at)
+
+    @Test
+    fun `nextFromSeq 空缓存全量 非空按 maxSeq 减 overlap`() {
+        assertEquals(0L, SessionCacheMerger.nextFromSeq(emptyList()))
+        val list = listOf(msg(10, "a"), msg(42, "b"))
+        assertEquals(1L, SessionCacheMerger.nextFromSeq(list, overlap = 50))
+        assertEquals(3L, SessionCacheMerger.nextFromSeq(list, overlap = 40))
+    }
+
+    @Test
+    fun `增量合并不重不漏且覆盖原地更新的 progress body`() {
+        val cached = (1L..80L).map { msg(it, "old-$it") }
+        val inc = (71L..85L).map { if (it == 75L) msg(it, "progress-updated") else msg(it, "new-$it") }
+        val r = SessionCacheMerger.merge(cached, inc, isFull = false, totalMessages = 85, minSeq = 1, maxSeq = 85)
+        assertFalse(r.needsFullReload)
+        assertEquals(85, r.messages.size)
+        assertEquals("progress-updated", r.messages.first { it.getLong("seq") == 75L }.getString("body"))
+        assertEquals(1L, r.messages.first().getLong("seq"))
+        assertEquals(85L, r.messages.last().getLong("seq"))
+    }
+
+    @Test
+    fun `当增量窗口错过中段补录导致 seq 不完整时要求全量兜底`() {
+        val cached = (1L..50L).map { msg(it, "old-$it") }
+        // 服务端在 seq 2 位置补录了消息，导致总数 103 而 overlap 只覆盖到 61..105，老缓存缺中段补录
+        val inc = (61L..105L).map { msg(it, "inc-$it") }
+        val r = SessionCacheMerger.merge(cached, inc, isFull = false, totalMessages = 105, minSeq = 1, maxSeq = 105)
+        assertTrue(r.needsFullReload)
+        // 全量拉取后重新合并应恢复完整
+        val full = SessionCacheMerger.merge(emptyList(), (1L..105L).map { msg(it, "full-$it") }, isFull = true, totalMessages = 105, minSeq = 1, maxSeq = 105)
+        assertFalse(full.needsFullReload)
+        assertEquals(105, full.messages.size)
+    }
+
+    @Test
+    fun `超过缓存上限时只保留最新 N 条且不因总数超过上限触发全量`() {
+        val cached = (1L..400L).map { msg(it, "m-$it") }
+        val r = SessionCacheMerger.merge(cached, listOf(msg(401, "new")), isFull = false, totalMessages = 401, minSeq = 1, maxSeq = 401, maxCacheItems = 300)
+        assertFalse(r.needsFullReload)
+        assertEquals(300, r.messages.size)
+        assertEquals(401L, r.messages.last().getLong("seq"))
+        assertEquals(102L, r.messages.first().getLong("seq"))
+    }
+}
