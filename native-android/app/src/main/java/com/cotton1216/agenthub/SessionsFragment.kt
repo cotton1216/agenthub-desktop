@@ -47,6 +47,18 @@ class SessionsFragment : Fragment(), HubClient.Listener {
     private var hideEmpty = true
     private var loading = false
     private var lastLoadAt = 0L
+    private var indicatorView: View? = null
+    private var indicatorAnimator: android.animation.ValueAnimator? = null
+    private var currentIndicatorPos = 0f
+    private var tabDragging = false
+    private var switchingAnimRunning = false
+    private var localCache: com.cotton1216.agenthub.cache.SessionLocalCache? = null
+    private val memoryListCache = LinkedHashMap<String, JSONObject>()
+    private val activeFetchKeys = HashSet<String>()
+    private var appliedListKey: String? = null
+    private var lastFreshKey: String? = null
+    private var listReqSeq = 0L
+    private var latestAppliedReqSeq = 0L
     private val timeFmt = SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
 
     private val pollRunnable = object : Runnable {
@@ -60,6 +72,7 @@ class SessionsFragment : Fragment(), HubClient.Listener {
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         val ctx = requireContext()
+        localCache = com.cotton1216.agenthub.cache.SessionLocalCache(ctx)
         hideEmpty = ctx.getSharedPreferences("agenthub_ui", android.content.Context.MODE_PRIVATE).getBoolean("hideEmptySessions", true)
         val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
@@ -101,7 +114,16 @@ class SessionsFragment : Fragment(), HubClient.Listener {
         hsv.addView(filterBar)
         val tabSwipeBar = TabSwipeFrameLayout(ctx).apply {
             addView(hsv)
+            val ind = View(ctx).apply {
+                setBackgroundColor(colorRes(R.color.ah_accent))
+                visibility = View.INVISIBLE
+            }
+            indicatorView = ind
+            addView(ind, android.widget.FrameLayout.LayoutParams(0, dp(2), Gravity.BOTTOM))
             onSwipeTab = { delta -> stepFilterTab(delta) }
+        }
+        hsv.setOnScrollChangeListener { _, _, _, _, _ ->
+            positionIndicatorAt(currentIndicatorPos)
         }
         root.addView(tabSwipeBar)
         root.addView(View(ctx).apply { setBackgroundColor(colorRes(R.color.ah_line)) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxOf(1, (ctx.resources.displayMetrics.density).toInt())))
@@ -128,6 +150,37 @@ class SessionsFragment : Fragment(), HubClient.Listener {
         swipeRefresh = srl
         val listSwipeWrap = TabSwipeFrameLayout(ctx).apply {
             addView(srl)
+            useSmoothDrag = true
+            dragListener = object : TabSwipeFrameLayout.DragListener {
+                override fun onSwipeDragStart() {
+                    tabDragging = true
+                    switchingAnimRunning = false
+                    indicatorAnimator?.cancel()
+                    srl.animate().cancel()
+                }
+                override fun onSwipeDrag(deltaX: Float) {
+                    val w = srl.width.coerceAtLeast(1)
+                    val cur = TabSwipeLogic.selectedIndex(filterType, unreadOnly)
+                    val damped = TabSwipeLogic.rubberBandDx(deltaX, w, atStart = cur == 0, atEnd = cur == TabSwipeLogic.KEYS.lastIndex)
+                    srl.translationX = damped
+                    srl.alpha = 1f - 0.16f * (kotlin.math.abs(damped) / w).coerceIn(0f, 1f)
+                    positionIndicatorAt(TabSwipeLogic.indicatorProgress(cur, TabSwipeLogic.KEYS.size, deltaX, w))
+                }
+                override fun onSwipeDragEnd(deltaX: Float, velocityX: Float, isCancel: Boolean) {
+                    tabDragging = false
+                    val w = srl.width.coerceAtLeast(1)
+                    val cur = TabSwipeLogic.selectedIndex(filterType, unreadOnly)
+                    val target = if (isCancel) cur else TabSwipeLogic.targetIndexForDrag(cur, TabSwipeLogic.KEYS.size, deltaX, velocityX, w)
+                    val startOffset = srl.translationX
+                    if (target != cur) {
+                        commitTabSwitch(target, if (target > cur) 1 else -1, startOffset)
+                    } else {
+                        srl.animate().translationX(0f).alpha(1f).setDuration(210)
+                            .setInterpolator(android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)).start()
+                        animateIndicatorTo(cur)
+                    }
+                }
+            }
             onSwipeTab = { delta -> stepFilterTab(delta) }
         }
         root.addView(listSwipeWrap, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -136,7 +189,7 @@ class SessionsFragment : Fragment(), HubClient.Listener {
 
     private val searchDelay = Runnable { loadSessions(quiet = true) }
 
-    private fun renderFilterPills() {
+    private fun renderFilterPills(animateTo: Int? = null) {
         val ctx = context ?: return
         val bar = filterBar ?: return
         bar.removeAllViews()
@@ -153,12 +206,9 @@ class SessionsFragment : Fragment(), HubClient.Listener {
                 textSize = 12.5f
                 if (selected) setTypeface(typeface, Typeface.BOLD) else setTypeface(typeface, Typeface.NORMAL)
                 setTextColor(if (selected) colorRes(R.color.ah_accent) else colorRes(R.color.ah_muted))
-                setPadding(dp(10), dp(7), dp(10), dp(7))
+                setPadding(dp(10), dp(7), dp(10), dp(9))
             }
             item.addView(tv)
-            item.addView(View(ctx).apply {
-                setBackgroundColor(if (selected) colorRes(R.color.ah_accent) else Color.TRANSPARENT)
-            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(2)))
             bar.addView(item, layoutParams().apply { rightMargin = dp(4) })
         }
         // 隐藏空会话开关（独立胶囊放在末尾，不进入 TabSwipeLogic 横滑索引，避免影响切 Tab 顺序）
@@ -177,29 +227,125 @@ class SessionsFragment : Fragment(), HubClient.Listener {
         }, layoutParams().apply { rightMargin = dp(8) })
         val hsv = filterHsv
         bar.post {
-            val child = bar.getChildAt(activeIdx) ?: return@post
-            if (hsv == null) return@post
-            val targetX = (child.left + child.width / 2 - hsv.width / 2).coerceAtLeast(0)
-            hsv.smoothScrollTo(targetX, 0)
+            if (bar.getChildAt(activeIdx) == null || hsv == null) return@post
+            if (animateTo != null) animateIndicatorTo(animateTo)
+            else positionIndicatorAt(TabSwipeLogic.selectedIndex(filterType, unreadOnly).toFloat())
+            if (!tabDragging) {
+                val child = bar.getChildAt(TabSwipeLogic.selectedIndex(filterType, unreadOnly)) ?: return@post
+                val targetX = (child.left + child.width / 2 - hsv.width / 2).coerceAtLeast(0)
+                hsv.smoothScrollTo(targetX, 0)
+            }
         }
+    }
+
+    private fun positionIndicatorAt(progress: Float) {
+        val bar = filterBar ?: return
+        val ind = indicatorView ?: return
+        val hsv = filterHsv ?: return
+        val lastTab = TabSwipeLogic.KEYS.lastIndex
+        if (bar.childCount <= lastTab) return
+        val p = progress.coerceIn(0f, lastTab.toFloat())
+        val i0 = kotlin.math.floor(p).toInt().coerceIn(0, lastTab)
+        val i1 = kotlin.math.ceil(p).toInt().coerceIn(0, lastTab)
+        val frac = (p - i0).coerceIn(0f, 1f)
+        val c0 = bar.getChildAt(i0)
+        val c1 = bar.getChildAt(i1)
+        val left = c0.left * (1f - frac) + c1.left * frac
+        val width = c0.width * (1f - frac) + c1.width * frac
+        currentIndicatorPos = p
+        val lp = ind.layoutParams as android.widget.FrameLayout.LayoutParams
+        val newW = width.toInt().coerceAtLeast(dp(8))
+        if (lp.width != newW) { lp.width = newW; ind.layoutParams = lp }
+        ind.translationX = left - hsv.scrollX.toFloat()
+        ind.visibility = View.VISIBLE
+    }
+
+    private fun animateIndicatorTo(targetIdx: Int) {
+        indicatorAnimator?.cancel()
+        val start = currentIndicatorPos
+        indicatorAnimator = android.animation.ValueAnimator.ofFloat(start, targetIdx.toFloat()).apply {
+            duration = 230
+            interpolator = android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)
+            addUpdateListener { positionIndicatorAt(it.animatedValue as Float) }
+            start()
+        }
+    }
+
+    private fun currentListKey(): String {
+        val q = searchInput?.text?.toString()?.trim().orEmpty()
+        return "$q|$filterType|$unreadOnly|$hideEmpty"
+    }
+
+    private fun applyListData(data: JSONObject) {
+        val arr = data.optJSONArray("sessions") ?: return
+        val list = mutableListOf<SessionItem>()
+        for (i in 0 until arr.length()) {
+            arr.optJSONObject(i)?.let { list.add(SessionItem.fromJson(it)) }
+        }
+        sessions.clear()
+        sessions.addAll(list)
+        adapter?.notifyDataSetChanged()
+        val unreadSummary = data.optJSONObject("unreadSummary")
+        val unreadMsg = unreadSummary?.optInt("unreadMessages", 0) ?: 0
+        summaryTv?.text = "共 ${list.size} 个会话 · ${unreadMsg} 条未读"
+        lastLoadAt = System.currentTimeMillis()
+    }
+
+    private fun tryApplyCachedList(key: String, force: Boolean): Boolean {
+        memoryListCache[key]?.let { cached ->
+            applyListData(cached)
+            appliedListKey = key
+            return true
+        }
+        val cache = localCache ?: return false
+        cache.loadList(key) { cached ->
+            if (cached != null && currentListKey() == key && (force || appliedListKey != key) && lastFreshKey != key) {
+                applyListData(cached)
+                appliedListKey = key
+            }
+        }
+        return false
     }
 
     private fun selectTabIndex(index: Int, direction: Int) {
         val current = TabSwipeLogic.selectedIndex(filterType, unreadOnly)
-        if (index == current && direction != 0) return
-        val state = TabSwipeLogic.stateForIndex(index)
+        val dir = if (direction != 0) direction else if (index > current) 1 else -1
+        if (index == current) return
+        commitTabSwitch(index.coerceIn(0, TabSwipeLogic.KEYS.lastIndex), dir, 0f)
+    }
+
+    private fun commitTabSwitch(targetIndex: Int, direction: Int, fromOffset: Float) {
+        val state = TabSwipeLogic.stateForIndex(targetIndex)
         filterType = state.first
         unreadOnly = state.second
-        renderFilterPills()
-        loadSessions(quiet = false)
-        if (direction != 0) {
-            sessionRv?.let { rv ->
-                rv.animate().cancel()
-                rv.translationX = (-direction * dp(26)).toFloat()
-                rv.alpha = 0.4f
-                rv.animate().translationX(0f).alpha(1f).setDuration(180).start()
-            }
+        renderFilterPills(animateTo = targetIndex)
+
+        val srl = swipeRefresh ?: run {
+            tryApplyCachedList(currentListKey(), force = true)
+            loadSessions(quiet = true)
+            return
         }
+        switchingAnimRunning = true
+        // 先展示目标 tab 的缓存（内存或本地磁盘），同时发起后台网络增量/列表刷新，不打断当前动画
+        tryApplyCachedList(currentListKey(), force = true)
+        loadSessions(quiet = true)
+
+        val w = srl.width.coerceAtLeast(1).toFloat()
+        val outTarget = -direction * w * 0.24f
+        val animator = srl.animate().translationX(outTarget).alpha(0.25f).setDuration(130)
+            .setInterpolator(android.view.animation.PathInterpolator(0.4f, 0f, 1f, 1f))
+        animator.withEndAction {
+            tryApplyCachedList(currentListKey(), force = true)
+            srl.translationX = direction * w * 0.24f
+            srl.alpha = 0.35f
+            srl.animate().translationX(0f).alpha(1f).setDuration(220)
+                .setInterpolator(android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f))
+                .withEndAction {
+                    srl.translationX = 0f
+                    srl.alpha = 1f
+                    switchingAnimRunning = false
+                }.start()
+        }.start()
     }
 
     private fun stepFilterTab(delta: Int) {
@@ -234,12 +380,20 @@ class SessionsFragment : Fragment(), HubClient.Listener {
 
     private fun loadSessions(quiet: Boolean) {
         val hub = HubClient.get(requireContext())
+        val key = currentListKey()
         if (!hub.isOnline) {
+            if (sessions.isNotEmpty() || appliedListKey == key) summaryTv?.text = "离线中 · 显示本地缓存会话"
+            else tryApplyCachedList(key, force = true)
             if (!quiet) swipeRefresh?.isRefreshing = false
             return
         }
-        if (loading && quiet) return
-        loading = true
+        if (key in activeFetchKeys) {
+            if (!quiet) swipeRefresh?.isRefreshing = false
+            return
+        }
+        if (appliedListKey != key) tryApplyCachedList(key, force = false)
+        activeFetchKeys.add(key)
+        val reqId = ++listReqSeq
         val params = JSONObject()
         val q = searchInput?.text?.toString()?.trim().orEmpty()
         if (q.isNotEmpty()) params.put("query", q)
@@ -248,19 +402,19 @@ class SessionsFragment : Fragment(), HubClient.Listener {
         params.put("hideEmpty", hideEmpty)
 
         hub.rpc("mwAgentSessions", params, timeoutMs = 25_000) { res ->
-            loading = false
+            activeFetchKeys.remove(key)
             swipeRefresh?.isRefreshing = false
             val data = res.getOrNull() ?: return@rpc
-            val arr = data.optJSONArray("sessions") ?: return@rpc
-            val list = mutableListOf<SessionItem>()
-            for (i in 0 until arr.length()) list.add(SessionItem.fromJson(arr.optJSONObject(i)))
-            sessions.clear()
-            sessions.addAll(list)
-            adapter?.notifyDataSetChanged()
-            val unreadSummary = data.optJSONObject("unreadSummary")
-            val unreadMsg = unreadSummary?.optInt("unreadMessages", 0) ?: 0
-            summaryTv?.text = "共 ${list.size} 个会话 · ${unreadMsg} 条未读"
-            lastLoadAt = System.currentTimeMillis()
+            lastFreshKey = key
+            localCache?.saveList(key, data)
+            if (memoryListCache.size > 24) memoryListCache.clear()
+            memoryListCache[key] = data
+            // 若网络返回期间用户又切到了别的 tab，只更新缓存不覆盖当前列表；旧序号响应也不覆盖新响应
+            if (currentListKey() != key) return@rpc
+            if (reqId < latestAppliedReqSeq) return@rpc
+            latestAppliedReqSeq = reqId
+            applyListData(data)
+            appliedListKey = key
         }
     }
 

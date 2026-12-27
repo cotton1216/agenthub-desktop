@@ -37,6 +37,9 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.widget.NestedScrollView
 import com.cotton1216.agenthub.model.MessageItem
 import com.cotton1216.agenthub.net.HubClient
+import com.cotton1216.agenthub.cache.SessionCacheMerger
+import com.cotton1216.agenthub.cache.SessionLocalCache
+import com.cotton1216.agenthub.ui.ModelSelectorDialog
 import com.cotton1216.agenthub.render.MessageCardBuilder
 import com.cotton1216.agenthub.ui.*
 import org.json.JSONArray
@@ -75,6 +78,21 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
     private lateinit var composerWrap: LinearLayout
     private lateinit var micBtn: ImageView
     private var lastListFingerprint: String = ""
+    private var sessionModel: String = ""
+    private var sessionEffort: String = ""
+    private lateinit var modelBar: LinearLayout
+    private lateinit var modelChipTv: TextView
+    private lateinit var effortChipTv: TextView
+    private var backBottomBtn: TextView? = null
+    private val localCache by lazy { SessionLocalCache(applicationContext) }
+    private var cachedRawMessages: List<org.json.JSONObject> = emptyList()
+    private var detailRpcInFlight = false
+    private var pendingDetailReload: Pair<Boolean, Boolean>? = null
+    private var forceFullNext = false
+    private var restoredCache = false
+    private var freshNetworkArrived = false
+    private var newBelowCount = 0
+    private var lastMaxSeqSeen = 0L
 
     // 按住说话（微信式悬浮层：松手发送、左下取消、右下编辑）
     private var voicePanel: VoiceHoldPanel? = null
@@ -182,6 +200,40 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         }
         root.addView(stateBarTv)
 
+        // 会话模型与推理强度切换条（Codex 会话）
+        modelBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(4), dp(12), dp(4))
+            visibility = if (agentType == "codex") View.VISIBLE else View.GONE
+        }
+        modelChipTv = TextView(this).apply {
+            textSize = 12f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(colorRes(R.color.ah_accent))
+            background = roundBg(colorRes(R.color.ah_surface_2), dp(13).toFloat())
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            maxLines = 1
+            setOnClickListener { openModelSelector() }
+        }
+        effortChipTv = TextView(this).apply {
+            textSize = 12f
+            setTextColor(colorRes(R.color.ah_text))
+            background = roundBg(colorRes(R.color.ah_surface_2), dp(13).toFloat())
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            setOnClickListener { openModelSelector() }
+        }
+        modelBar.addView(modelChipTv)
+        modelBar.addView(effortChipTv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) })
+        modelBar.addView(TextView(this).apply {
+            text = "模型/强度"
+            textSize = 10.5f
+            setTextColor(colorRes(R.color.ah_muted))
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { gravity = Gravity.END or Gravity.CENTER_VERTICAL })
+        root.addView(modelBar)
+        updateModelBar()
+        root.addView(View(this).apply { setBackgroundColor(colorRes(R.color.ah_line)) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxOf(1, (resources.displayMetrics.density * 0.5f).toInt())))
+
         // 消息滚动区
         scrollView = NestedScrollView(this)
         messagesCol = LinearLayout(this).apply {
@@ -189,7 +241,26 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             setPadding(dp(10), dp(4), dp(10), dp(14))
         }
         scrollView.addView(messagesCol)
-        root.addView(scrollView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        val scrollFrame = android.widget.FrameLayout(this)
+        scrollFrame.addView(scrollView, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        backBottomBtn = TextView(this).apply {
+            text = "↓ 回到底部"
+            textSize = 12f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(colorRes(R.color.ah_accent))
+            background = roundBg(colorRes(R.color.ah_surface), dp(18).toFloat(), colorRes(R.color.ah_line), dp(1))
+            elevation = dp(4).toFloat()
+            alpha = 0f
+            visibility = View.GONE
+            setPadding(dp(13), dp(7), dp(13), dp(7))
+            setOnClickListener { scrollToBottomSmooth() }
+        }
+        scrollFrame.addView(backBottomBtn, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply {
+            bottomMargin = dp(12); marginEnd = dp(14)
+        })
+        root.addView(scrollFrame, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        scrollView.setOnScrollChangeListener { _, _, _, _, _ -> updateBackBottomBtn() }
+        messagesCol.viewTreeObserver.addOnGlobalLayoutListener { updateBackBottomBtn() }
 
         // 底部：待发送附件预览条 + 微信式输入栏（左语音麦克风、中圆角白底输入框、右发送与「＋」）
         composerWrap = LinearLayout(this).apply {
@@ -458,6 +529,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         super.onResume()
         applyInputGestureExclusion(true)
         HubClient.get(this).addListener(this)
+        restoreFromCache()
         loadDetail(scrollBottom = true, quiet = false)
         scheduleNextPoll()
     }
@@ -508,45 +580,164 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         handler.postDelayed(pollRunnable, if (sending) 1200 else 4000)
     }
 
+    private fun restoreFromCache() {
+        if (restoredCache || sessionId.isEmpty()) return
+        restoredCache = true
+        localCache.loadDetail(sessionId) { cached ->
+            if (isFinishing || cached == null || cached.messages.isEmpty()) return@loadDetail
+            if (cachedRawMessages.isNotEmpty()) return@loadDetail // 网络已抢先返回并渲染
+            cachedRawMessages = cached.messages
+            cached.session?.let { applySessionMeta(it) }
+            val items = cached.messages.map { MessageItem.fromJson(it) }
+                .sortedBy { if (it.at > 0) it.at else Long.MAX_VALUE }
+            renderMessageItems(items, scrollBottom = true, keepScroll = false)
+            lastMaxSeqSeen = SessionCacheMerger.maxSeqOf(cachedRawMessages)
+            if (HubClient.get(this).isOnline && !freshNetworkArrived) {
+                stateBarTv.text = "已显示本地缓存，同步最新中…"
+            } else if (!HubClient.get(this).isOnline) {
+                stateBarTv.text = "离线中 · 显示本地缓存"
+            }
+            updateBackBottomBtn()
+        }
+    }
+
+    private fun applySessionMeta(session: org.json.JSONObject) {
+        titleTv.text = session.optString("title").ifEmpty { titleText }
+        val newType = session.optString("agent_type", agentType)
+        if (newType != agentType) {
+            agentType = newType
+            MessageCardBuilder.setAgentType(sessionId, agentType)
+        }
+        pinned = session.optInt("pinned", 0) == 1 || session.optBoolean("pinned", false)
+        sessionModel = session.optString("model", sessionModel)
+        sessionEffort = session.optString("effort", sessionEffort)
+        modelBar.visibility = if (agentType == "codex") View.VISIBLE else View.GONE
+        updateModelBar()
+        updatePinText()
+    }
+
+    private fun effortLabel(eff: String): String = when (eff) {
+        "" -> "默认强度"
+        "none" -> "无"
+        "minimal" -> "最低"
+        "low" -> "低"
+        "medium" -> "中"
+        "high" -> "高"
+        "xhigh" -> "极高"
+        "max" -> "最高"
+        else -> eff
+    }
+
+    private fun updateModelBar() {
+        if (!::modelChipTv.isInitialized) return
+        modelChipTv.text = if (sessionModel.isEmpty()) "默认模型 ⌄" else "$sessionModel ⌄"
+        effortChipTv.text = "推理：${effortLabel(sessionEffort)}"
+    }
+
+    private fun openModelSelector() {
+        ModelSelectorDialog.show(this, sessionId, sessionModel, sessionEffort) { m, e ->
+            sessionModel = m
+            sessionEffort = e
+            updateModelBar()
+            localCache.updateSessionMeta(sessionId, org.json.JSONObject().put("id", sessionId).put("agent_type", agentType).put("model", m).put("effort", e))
+        }
+    }
+
+    private fun distanceToBottomPx(): Int {
+        val child = scrollView.getChildAt(0) ?: return 0
+        val range = maxOf(0, child.height - scrollView.height + scrollView.paddingBottom)
+        return (range - scrollView.scrollY).coerceAtLeast(0)
+    }
+
+    private fun updateBackBottomBtn() {
+        val btn = backBottomBtn ?: return
+        val far = distanceToBottomPx() > dp(360)
+        val show = far || (newBelowCount > 0 && distanceToBottomPx() > dp(110))
+        val targetAlpha = if (show) 1f else 0f
+        if ((btn.visibility == View.VISIBLE) == show) {
+            btn.text = if (newBelowCount > 0) "↓ $newBelowCount 条新消息" else "↓ 回到底部"
+            if (btn.alpha != targetAlpha) btn.animate().alpha(targetAlpha).setDuration(120).start()
+            return
+        }
+        if (show) {
+            btn.text = if (newBelowCount > 0) "↓ $newBelowCount 条新消息" else "↓ 回到底部"
+            btn.visibility = View.VISIBLE
+            btn.alpha = 0f
+            btn.translationY = dp(6).toFloat()
+            btn.animate().alpha(1f).translationY(0f).setDuration(160).start()
+        } else {
+            btn.animate().alpha(0f).translationY(dp(6).toFloat()).setDuration(120).withEndAction {
+                if (distanceToBottomPx() <= dp(360)) btn.visibility = View.GONE
+            }.start()
+        }
+    }
+
+    private fun scrollToBottomSmooth() {
+        newBelowCount = 0
+        try {
+            val child = scrollView.getChildAt(0) ?: return
+            val target = maxOf(0, child.height - scrollView.height + scrollView.paddingBottom)
+            scrollView.smoothScrollTo(0, target)
+            handler.postDelayed({ updateBackBottomBtn() }, 320)
+        } catch (_: Exception) {}
+    }
+
     private fun loadDetail(scrollBottom: Boolean, quiet: Boolean) {
         val hub = HubClient.get(this)
         if (!hub.isOnline) {
-            stateBarTv.text = "连接未就绪，等待重连…"
+            if (!voiceHolding && !sending) {
+                stateBarTv.text = if (cachedRawMessages.isNotEmpty()) "离线中 · 显示本地缓存" else "连接未就绪，等待重连…"
+            }
             return
         }
-        hub.rpc("mwAgentSession", JSONObject().put("id", sessionId), timeoutMs = 25_000) { res ->
+        if (detailRpcInFlight) {
+            pendingDetailReload = Pair(scrollBottom || (pendingDetailReload?.first == true), quiet && (pendingDetailReload?.second ?: true))
+            return
+        }
+        detailRpcInFlight = true
+        val useFull = forceFullNext
+        forceFullNext = false
+        val fromSeq = if (!useFull) SessionCacheMerger.nextFromSeq(cachedRawMessages) else 0L
+        val params = org.json.JSONObject().put("id", sessionId)
+        if (fromSeq > 0L) params.put("fromSeq", fromSeq)
+        val requestedFromSeq = fromSeq
+
+        hub.rpc("mwAgentSession", params, timeoutMs = 25_000) { res ->
+            detailRpcInFlight = false
+            val pending = pendingDetailReload
+            pendingDetailReload = null
             val data = res.getOrNull() ?: run {
                 if (!quiet) stateBarTv.text = res.exceptionOrNull()?.message ?: "加载失败"
+                if (pending != null) handler.post { loadDetail(pending.first, pending.second) }
                 return@rpc
             }
+            freshNetworkArrived = true
             val session = data.optJSONObject("session")
-            if (session != null) {
-                titleTv.text = session.optString("title").ifEmpty { titleText }
-                val newType = session.optString("agent_type", agentType)
-                if (newType != agentType) {
-                    agentType = newType
-                    MessageCardBuilder.setAgentType(sessionId, agentType)
-                }
-                pinned = session.optInt("pinned", 0) == 1 || session.optBoolean("pinned", false)
-                updatePinText()
-            }
+            if (session != null) applySessionMeta(session)
 
             val arr = data.optJSONArray("messages")
-            val list = mutableListOf<MessageItem>()
-            if (arr != null) {
-                for (i in 0 until arr.length()) list.add(MessageItem.fromJson(arr.optJSONObject(i)))
-            }
+            val incoming = mutableListOf<org.json.JSONObject>()
+            if (arr != null) for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { incoming.add(it) }
 
-            if (agentType in listOf("doubao", "workbuddy", "ruyi") && !openedTriggered) {
-                // 每次进入详情页静默触发一次后端新鲜度同步（豆包按源 updatedAt 判断是否需要重导；有缓存先展示缓存不闪屏）
-                openedTriggered = true
-                hub.rpc("mwAgentSessionOpen", JSONObject().put("id", sessionId), timeoutMs = 120_000) {
-                    loadDetail(scrollBottom = list.isEmpty() || scrollBottom, quiet = true)
-                }
-            }
+            val merged = SessionCacheMerger.merge(
+                existing = cachedRawMessages,
+                incoming = incoming,
+                isFull = requestedFromSeq <= 0L,
+                totalMessages = if (data.has("totalMessages")) data.optLong("totalMessages") else (if (requestedFromSeq <= 0L) incoming.size.toLong() else 0L),
+                minSeq = data.optLong("minSeq", 0L),
+                maxSeq = data.optLong("maxSeq", 0L),
+            )
+            cachedRawMessages = merged.messages
+            session?.let { localCache.saveDetail(sessionId, it, merged.messages) }
 
-            // 按真实发生时间 at 升序排列（增量补录的历史消息 seq 较大但 at 较早，不能按 seq 直接排）
-            val sortedList = list.sortedBy { if (it.at > 0) it.at else Long.MAX_VALUE }
+            val sortedList = merged.messages.map { MessageItem.fromJson(it) }
+                .sortedBy { if (it.at > 0) it.at else Long.MAX_VALUE }
+            val curMax = SessionCacheMerger.maxSeqOf(merged.messages)
+            if (lastMaxSeqSeen > 0L && curMax > lastMaxSeqSeen && distanceToBottomPx() > dp(360)) {
+                newBelowCount += (curMax - lastMaxSeqSeen).toInt().coerceAtMost(99)
+            }
+            lastMaxSeqSeen = curMax
+
             val running = sortedList.any { it.isRunningProgress } || sending
             if (!voiceHolding) {
                 stateBarTv.text = when {
@@ -558,40 +749,54 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             }
             updateButtons(running)
 
-            // 指纹去重：内容未变化的后台轮询不重建消息列表，彻底避免输入框焦点/光标被反复打断
-            val fp = buildString {
-                append(titleTv.text).append(';').append(pinned).append(';')
-                for (m in sortedList) {
-                    append(m.seq).append(':').append(m.at).append(':').append(m.kind).append(':').append(m.status).append(':')
-                        .append(m.stepCount).append(':').append(m.forked).append(':')
-                        .append(m.body.hashCode()).append(':').append(m.currentText.hashCode()).append(':')
-                        .append(m.images.size).append(':').append(m.files.size).append('|')
-                }
-            }
-            if (fp == lastListFingerprint && messagesCol.childCount > 0) return@rpc
-            lastListFingerprint = fp
+            renderMessageItems(sortedList, scrollBottom = scrollBottom, keepScroll = true)
+            hub.rpc("mwAgentSessionMarkRead", org.json.JSONObject().put("id", sessionId), timeoutMs = 10_000) {}
 
-            val hadInputFocus = inputEt.hasFocus()
-            val atBottom = !scrollView.canScrollVertically(1) || scrollBottom
-            messagesCol.removeAllViews()
-            if (list.isEmpty()) {
-                messagesCol.addView(TextView(this).apply {
-                    text = "暂无消息"
-                    textSize = 14f
-                    gravity = Gravity.CENTER
-                    setTextColor(colorRes(R.color.ah_muted))
-                    setPadding(0, dp(50), 0, 0)
-                })
-            } else {
-                for (m in sortedList) {
-                    messagesCol.addView(MessageCardBuilder.build(this, sessionId, m) {})
-                }
+            if (merged.needsFullReload) {
+                forceFullNext = true
+                handler.post { loadDetail(scrollBottom = false, quiet = true) }
+            } else if (pending != null) {
+                handler.post { loadDetail(pending.first, pending.second) }
             }
-            if (atBottom) scrollView.post { scrollToBottomNow() }
-            if (hadInputFocus && !inputEt.hasFocus()) inputEt.requestFocus()
-
-            hub.rpc("mwAgentSessionMarkRead", JSONObject().put("id", sessionId), timeoutMs = 10_000) {}
         }
+    }
+
+    private fun renderMessageItems(list: List<MessageItem>, scrollBottom: Boolean, keepScroll: Boolean) {
+        val fp = buildString {
+            append(titleTv.text).append(';').append(pinned).append(';')
+            for (m in list) {
+                append(m.seq).append(':').append(m.at).append(':').append(m.kind).append(':').append(m.status).append(':')
+                    .append(m.stepCount).append(':').append(m.forked).append(':')
+                    .append(m.body.hashCode()).append(':').append(m.currentText.hashCode()).append(':')
+                    .append(m.images.size).append(':').append(m.files.size).append('|')
+            }
+        }
+        if (fp == lastListFingerprint && messagesCol.childCount > 0) return
+        lastListFingerprint = fp
+
+        val hadInputFocus = inputEt.hasFocus()
+        val oldScrollY = scrollView.scrollY
+        val atBottom = !scrollView.canScrollVertically(1) || scrollBottom
+        messagesCol.removeAllViews()
+        if (list.isEmpty()) {
+            messagesCol.addView(TextView(this).apply {
+                text = "暂无消息"
+                textSize = 14f
+                gravity = Gravity.CENTER
+                setTextColor(colorRes(R.color.ah_muted))
+                setPadding(0, dp(50), 0, 0)
+            })
+        } else {
+            for (m in list) {
+                messagesCol.addView(MessageCardBuilder.build(this, sessionId, m) {})
+            }
+        }
+        scrollView.post {
+            if (atBottom) scrollToBottomNow()
+            else if (keepScroll) scrollView.scrollTo(0, oldScrollY)
+            updateBackBottomBtn()
+        }
+        if (hadInputFocus && !inputEt.hasFocus()) inputEt.requestFocus()
     }
 
     private fun updateButtons(running: Boolean) {
@@ -851,6 +1056,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
 
     override fun onStateChanged(state: com.cotton1216.agenthub.net.ConnState, detail: String) {
         if (state == com.cotton1216.agenthub.net.ConnState.ONLINE) loadDetail(scrollBottom = true, quiet = true)
+        else if (cachedRawMessages.isNotEmpty() && !sending) stateBarTv.text = "离线中 · 显示本地缓存"
     }
 
     override fun onDataChanged(reason: String) {
