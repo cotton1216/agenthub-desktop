@@ -639,7 +639,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             sessionModel = m
             sessionEffort = e
             updateModelBar()
-            localCache.updateSessionMeta(sessionId, org.json.JSONObject().put("id", sessionId).put("agent_type", agentType).put("model", m).put("effort", e))
+            localCache.updateSessionMeta(sessionId, org.json.JSONObject().put("id", sessionId).put("agent_type", agentType).put("title", titleTv.text.toString()).put("pinned", if (pinned) 1 else 0).put("model", m).put("effort", e))
         }
     }
 
@@ -751,6 +751,15 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
 
             renderMessageItems(sortedList, scrollBottom = scrollBottom, keepScroll = true)
             hub.rpc("mwAgentSessionMarkRead", org.json.JSONObject().put("id", sessionId), timeoutMs = 10_000) {}
+            if (agentType in listOf("doubao", "workbuddy", "ruyi") && sortedList.isEmpty() && !openedTriggered) {
+                openedTriggered = true
+                hub.rpc("mwAgentSessionOpen", org.json.JSONObject().put("id", sessionId), timeoutMs = 120_000) { _ ->
+                    handler.post {
+                        forceFullNext = true
+                        loadDetail(scrollBottom = true, quiet = true)
+                    }
+                }
+            }
 
             if (merged.needsFullReload) {
                 forceFullNext = true
