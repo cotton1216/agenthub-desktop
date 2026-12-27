@@ -410,3 +410,41 @@ test('超过 20MB 的 Codex 长会话不再被丢弃：尾部增量解析最近�
   assert.equal(d3.messages.filter(m => m.body === '追加的新回复B').length, 1, '追加回复已实时入库');
   assert.equal(d3.session.external_id, id, '会话归属到正确的 meta.session_id');
 });
+
+test('upsertExternalSession 自愈豆包被污染的未来 updated_at 与 +8h 偏移且保留正常 MAX 语义', () => {
+  const root = mkdtempSync(join(tmpdir(), 'hub-upsert-fix-'));
+  const file = join(root, 'test.sqlite');
+  const db = openMw(file);
+  try {
+    const now = Date.now();
+    const ext = 'fix-doubao-updated-at-1';
+    const t12 = now - 6 * 3600_000; // 今天中午 12:01 左右的合理时间
+    db.upsertExternalSession({ agentType: 'doubao', externalId: ext, title: '同步配置', updatedAt: t12 });
+    // 用原生 SQLite 模拟 1.3.25 已写入库里的真实污染值（未来 83 分钟）
+    const rawDb = new DatabaseSync(file);
+    rawDb.prepare('UPDATE mw_agent_session SET updated_at=? WHERE id=?').run(now + 83 * 60_000, `doubao:${ext}`);
+    rawDb.close();
+    // 新逻辑写入上游当前正确值，应能从污染的未来值回落且绝不写未来时间
+    db.upsertExternalSession({ agentType: 'doubao', externalId: ext, title: '同步配置', updatedAt: t12 });
+    let row = db.agentSession({ id: `doubao:${ext}` }).session;
+    assert.equal(row.updated_at, t12, '存量未来时间污染在下次列表同步时回落');
+
+    // 模拟已过去但未自愈的 +8h 偏移污染（如本地 18:49 被算成次日 02:49）
+    const localTrue = now - 10 * 3600_000;
+    const rawDb2 = new DatabaseSync(file);
+    rawDb2.prepare('UPDATE mw_agent_session SET updated_at=? WHERE id=?').run(localTrue + 8 * 3600_000, `doubao:${ext}`);
+    rawDb2.close();
+    db.upsertExternalSession({ agentType: 'doubao', externalId: ext, title: '本地会话', updatedAt: localTrue });
+    row = db.agentSession({ id: `doubao:${ext}` }).session;
+    assert.equal(row.updated_at, localTrue, '+8h 偏移污染可回落到真实本地时间');
+
+    // 正常轻微偏后（如真实新消息晚 2 分钟）不被误伤，仍按 MAX 推进
+    const newer = localTrue + 2 * 60_000;
+    db.upsertExternalSession({ agentType: 'doubao', externalId: ext, title: '本地会话', updatedAt: newer });
+    row = db.agentSession({ id: `doubao:${ext}` }).session;
+    assert.equal(row.updated_at, newer);
+  } finally {
+    try { db.close(); } catch {}
+    rmSync(root, { recursive: true, force: true });
+  }
+});
