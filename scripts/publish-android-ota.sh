@@ -8,6 +8,7 @@ VCODE="${2:?缺少 versionCode 整数}"
 VNAME="${3:?缺少 versionName}"
 NOTES="${4:-体验优化与问题修复}"
 HOST_ALIAS="${5:-as}"
+[[ -f "$APK" ]] || { echo "APK 文件不存在: $APK" >&2; exit 1; }
 REMOTE_DIR="/www/wwwroot/ah-dl/dl"
 PUBLIC_BASE="https://ah-relay.kfxh.work/dl"
 REMOTE_APK="AgentHub-Native-${VNAME}.apk"
