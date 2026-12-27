@@ -65,6 +65,8 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
     private var pinned = false
     private var sending = false
     private var uploading = false
+    /** 服务端权威 busy（详情接口返回 busy 字段时以其为准，避免历史僵尸 progress 卡片误判执行中） */
+    private var serverBusy: Boolean? = null
     private var openedTriggered = false
     private var showTools = false
     private var toolBlocksCount = 0
@@ -310,6 +312,8 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         val composer = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.BOTTOM
+            // LinearLayout 默认按首行文字基线对齐：多行输入时 TextView 按钮会被拉到输入框顶部，必须关掉基线对齐
+            isBaselineAligned = false
             setPadding(dp(10), dp(8), dp(10), dp(10))
         }
 
@@ -332,7 +336,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
                 }
             }
         }
-        composer.addView(micBtn, LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(8) })
+        composer.addView(micBtn, LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(8); gravity = Gravity.BOTTOM })
 
         inputEt = EditText(this).apply {
             hint = "发消息…"
@@ -353,7 +357,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             }
             setOnClickListener { ensureInputFocused() }
         }
-        composer.addView(inputEt, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
+        composer.addView(inputEt, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8); gravity = Gravity.BOTTOM })
 
         interruptBtn = TextView(this).apply {
             text = "打断"
@@ -365,7 +369,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             visibility = View.GONE
             setOnClickListener { interruptTurn() }
         }
-        composer.addView(interruptBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)).apply { marginEnd = dp(6) })
+        composer.addView(interruptBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)).apply { marginEnd = dp(6); gravity = Gravity.BOTTOM })
 
         sendBtn = TextView(this).apply {
             text = "发送"
@@ -377,7 +381,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             setPadding(dp(14), dp(11), dp(14), dp(11))
             setOnClickListener { sendMessage() }
         }
-        composer.addView(sendBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)).apply { marginEnd = dp(8) })
+        composer.addView(sendBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)).apply { marginEnd = dp(8); gravity = Gravity.BOTTOM })
 
         composer.addView(TextView(this).apply {
             text = "＋"
@@ -386,7 +390,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             setTextColor(colorRes(R.color.ah_text))
             background = roundBg(colorRes(R.color.ah_surface), dp(20).toFloat(), colorRes(R.color.ah_line), dp(1))
             setOnClickListener { showAttachMenu() }
-        }, LinearLayout.LayoutParams(dp(40), dp(40)))
+        }, LinearLayout.LayoutParams(dp(40), dp(40)).apply { gravity = Gravity.BOTTOM })
 
         composerWrap.addView(composer)
         root.addView(composerWrap)
@@ -858,6 +862,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
                 return@rpc
             }
             freshNetworkArrived = true
+            serverBusy = if (data.has("busy")) data.optBoolean("busy") else null
             val session = data.optJSONObject("session")
             if (session != null) applySessionMeta(session)
 
@@ -895,7 +900,8 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
                 }
             }
             updateToolsBtn()
-            val running = sortedList.any { it.isRunningProgress } || sending
+            val runningProgressAts = sortedList.filter { it.isRunningProgress }.map { it.at }
+            val running = SessionListAndChatLogic.computeDetailRunning(serverBusy, runningProgressAts, sending, System.currentTimeMillis())
             if (!voiceHolding) {
                 stateBarTv.text = when {
                     uploading -> stateBarTv.text
@@ -982,8 +988,9 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
     }
 
     private fun updateButtons(running: Boolean) {
-        sendBtn.isEnabled = !running
-        sendBtn.alpha = if (running) 0.55f else 1f
+        // 执行中不锁死发送按钮：后端支持 queue=true 排队发送，仅上传附件时禁用以避免重复提交
+        sendBtn.isEnabled = SessionListAndChatLogic.canSendNow(uploading)
+        sendBtn.alpha = if (sendBtn.isEnabled) 1f else 0.55f
         interruptBtn.visibility = if (running && !uploading) View.VISIBLE else View.GONE
     }
 
@@ -1054,7 +1061,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
     private fun sendMessage() {
         val body = inputEt.text.toString().trim()
         if (body.isEmpty() && pendingFiles.isEmpty()) return
-        if (sending || uploading) return
+        if (uploading) return
         val hub = HubClient.get(this)
         if (!hub.isOnline) {
             Toast.makeText(this, "连接未就绪，请稍候重试", Toast.LENGTH_SHORT).show()

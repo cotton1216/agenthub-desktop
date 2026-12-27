@@ -918,6 +918,30 @@ export function createAgentSessionChat({
     return { running: true, continued: !inFlight.has(session.id), session, queuedCount: typeof mw.countQueuedAgentSends === 'function' ? mw.countQueuedAgentSends(session.id) : 0 };
   }
 
+  // 进程重启/异常退出后残留的 progress running 卡片不会再被 tracker.finish 收尾，
+  // 凡不在当前进程 inFlight/runningTurns 中的 running 卡片统一收敛为 interrupted 终态。
+  function reconcileOrphanProgress({ sessionId = null } = {}) {
+    if (typeof mw.listRunningProgressMessages !== 'function') return 0;
+    const note = '本轮执行已中断（桌面端或后台进程退出，执行状态未收尾），可重新发送或继续对话';
+    let cleaned = 0;
+    for (const row of mw.listRunningProgressMessages(sessionId)) {
+      if (inFlight.has(row.sessionId) || runningTurns.has(row.sessionId)) continue;
+      if (sessionId && row.sessionId !== sessionId) continue;
+      let meta = {};
+      try { meta = row.meta ? JSON.parse(row.meta) : {}; } catch {}
+      const partial = String(meta.currentText || '').trim();
+      const body = partial ? `${partial}\n\n> ⚠️ ${note}` : `> ⚠️ ${note}`;
+      mw.updateLocalMessage(row.externalId, {
+        body,
+        kind: 'chat',
+        meta: { ...meta, status: 'interrupted', error: meta.error || note, partial: Boolean(partial) },
+      });
+      cleaned += 1;
+    }
+    if (cleaned > 0) emitChanged({ reason: 'progress-reconciled', cleaned });
+    return cleaned;
+  }
+
   // 启动恢复：上次进程退出时处于 running 的队列项重置为 queued 并自动续跑
   try {
     const recoverIds = mw.recoverInterruptedSendQueue?.() || [];
@@ -927,7 +951,7 @@ export function createAgentSessionChat({
     }
   } catch {}
 
-  return { syncAll, syncHot, toggleSync, openSession, continueConversation, sendMessage, sendNewSessionTurn, interrupt, listSendQueue: args => mw.listAgentSendQueue(args || {}), cancelQueuedSend: args => mw.cancelAgentSendQueue(String(args?.queueId || '')), isBusy: id => inFlight.has(id), runningTurns: () => [...runningTurns.entries()].map(([id, v]) => ({ sessionId: id, turnId: v.turnId })) };
+  return { syncAll, syncHot, toggleSync, openSession, continueConversation, sendMessage, sendNewSessionTurn, interrupt, listSendQueue: args => mw.listAgentSendQueue(args || {}), cancelQueuedSend: args => mw.cancelAgentSendQueue(String(args?.queueId || '')), isBusy: id => inFlight.has(id), reconcileOrphanProgress, runningTurns: () => [...runningTurns.entries()].map(([id, v]) => ({ sessionId: id, turnId: v.turnId })) };
 }
 
 

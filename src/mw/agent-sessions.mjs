@@ -721,6 +721,15 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFil
       return row.session;
     },
 
+    listRunningProgressMessages(sessionId = null) {
+      const cols = 'session, external_id, body, at, meta';
+      const cond = "kind='progress' AND json_extract(meta, '$.status')='running'";
+      const rows = sessionId
+        ? all(`SELECT ${cols} FROM mw_agent_message WHERE session=? AND ${cond}`, sessionId)
+        : all(`SELECT ${cols} FROM mw_agent_message WHERE ${cond}`);
+      return rows.map(r => ({ sessionId: r.session, externalId: r.external_id, body: r.body, at: r.at, meta: r.meta }));
+    },
+
     agentSessionUnread() {
       return unreadSummary();
     },

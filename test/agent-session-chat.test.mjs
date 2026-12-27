@@ -165,6 +165,52 @@ test('会话内直接通信：真实 CLI resume、消息落库、并发拒绝、
   assert.equal(syncedAgain.sessions.find(x => x.id === codex.id).message_count, 8);
 });
 
+test('孤儿执行中进度卡收敛为 interrupted，不碰当前进程活跃轮次且幂等', async t => {
+  const { db, chat, state, workdir } = setup(t);
+  db.setAgentSync({ enabled: true });
+  db.syncAgentSessions();
+  const codex = db.agentSessions().sessions.find(s => s.agent_type === 'codex');
+  const orphan = db.upsertExternalSession({ agentType: 'doubao', externalId: '10000000000000088', title: '重启前遗留任务', updatedAt: Date.now() - 3600_000 });
+  db.appendSessionMessages(orphan.id, [
+    { role: 'user', body: '上次的问题', at: Date.now() - 3600_000 },
+    {
+      role: 'assistant', body: '正在通过本机 CLI 思考与回复…', kind: 'progress', at: Date.now() - 3599_000,
+      externalId: 'local:turn-live-orphan-restart-1',
+      meta: { turnId: 'orphan-restart-1', status: 'running', steps: [{ type: 'command', text: 'ls' }], startedAt: Date.now() - 3600_000 },
+    },
+  ]);
+  assert.equal(db.listRunningProgressMessages().length, 1);
+
+  let release;
+  state.turnImpl = () => new Promise(resolve => { release = resolve; });
+  const sending = chat.sendMessage({ id: codex.id, body: '当前正在跑的任务', workdir });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(chat.isBusy(codex.id), true);
+  assert.equal(db.listRunningProgressMessages().length, 2);
+
+  // 会话级清理只清目标会话时不会碰其它会话（含活跃轮次）
+  assert.equal(chat.reconcileOrphanProgress({ sessionId: codex.id }), 0);
+  // 全量清理只清孤儿会话，活跃轮次保留
+  assert.equal(chat.reconcileOrphanProgress(), 1);
+  assert.equal(chat.reconcileOrphanProgress(), 0);
+
+  const orphanMsgs = db.agentSession({ id: orphan.id }).messages;
+  const cleanedRow = orphanMsgs.find(m => m.meta?.status === 'interrupted');
+  assert.ok(cleanedRow, '孤儿 progress 应被改写为普通消息');
+  assert.equal(cleanedRow.kind, 'chat');
+  assert.match(cleanedRow.body, /本轮执行已中断/);
+  assert.equal(cleanedRow.meta.steps.length, 1);
+
+  const liveDetail = db.agentSession({ id: codex.id });
+  assert.equal(liveDetail.messages.filter(m => m.kind === 'progress').length, 1);
+
+  release({ text: '当前任务完成', cliSession: codex.external_id });
+  await sending;
+  const afterFinish = db.agentSession({ id: codex.id }).messages;
+  assert.equal(afterFinish.some(m => m.kind === 'progress'), false);
+  assert.equal(chat.reconcileOrphanProgress(), 0);
+});
+
 test('豆包会话可直接续接通信，workbuddy 类型明确拒绝且不伪造通信', async t => {
   const { db, chat, workdir } = setup(t);
   const row = db.upsertExternalSession({ agentType: 'doubao', externalId: '10000000000000009', title: '豆包通信会话', updatedAt: Date.now() });

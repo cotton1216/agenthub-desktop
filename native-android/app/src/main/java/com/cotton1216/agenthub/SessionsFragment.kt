@@ -279,15 +279,17 @@ class SessionsFragment : Fragment(), HubClient.Listener {
 
     private fun applyListData(data: JSONObject) {
         val arr = data.optJSONArray("sessions") ?: return
-        val list = mutableListOf<SessionItem>()
+        val parsed = mutableListOf<SessionItem>()
         for (i in 0 until arr.length()) {
-            arr.optJSONObject(i)?.let { list.add(SessionItem.fromJson(it)) }
+            arr.optJSONObject(i)?.let { parsed.add(SessionItem.fromJson(it)) }
         }
+        // 客户端按当前 Tab 类型兜底过滤，防止缓存/旧响应里混入其它类型会话
+        val list = SessionListAndChatLogic.filterByType(parsed, filterType)
         sessions.clear()
         sessions.addAll(list)
         adapter?.notifyDataSetChanged()
         val unreadSummary = data.optJSONObject("unreadSummary")
-        val unreadMsg = unreadSummary?.optInt("unreadMessages", 0) ?: 0
+        val unreadMsg = SessionListAndChatLogic.unreadMessagesFor(unreadSummary, filterType, list)
         bodyIndexEnabled = data.optJSONObject("bodyIndex")?.optBoolean("enabled", false) == true
         searchInput?.let { et ->
             val wantHint = if (bodyIndexEnabled) "搜索标题、目录或聊天正文…" else "搜索会话标题、目录（正文索引默认关）…"
@@ -328,6 +330,11 @@ class SessionsFragment : Fragment(), HubClient.Listener {
         filterType = state.first
         unreadOnly = state.second
         renderFilterPills(animateTo = targetIndex)
+        // 切 Tab 先立即清空旧类型列表与旧汇总，避免缓存/网络未返回前在「如意」下展示「全部」列表
+        sessions.clear()
+        adapter?.notifyDataSetChanged()
+        appliedListKey = null
+        summaryTv?.text = "正在加载…"
 
         val srl = swipeRefresh ?: run {
             tryApplyCachedList(currentListKey(), force = true)
@@ -392,7 +399,10 @@ class SessionsFragment : Fragment(), HubClient.Listener {
         val key = currentListKey()
         if (!hub.isOnline) {
             if (sessions.isNotEmpty() || appliedListKey == key) summaryTv?.text = "离线中 · 显示本地缓存会话"
-            else tryApplyCachedList(key, force = true)
+            else {
+                tryApplyCachedList(key, force = true)
+                if (sessions.isEmpty()) summaryTv?.text = "离线中 · 暂无该分类缓存（连接恢复后自动刷新）"
+            }
             if (!quiet) swipeRefresh?.isRefreshing = false
             return
         }
@@ -413,7 +423,10 @@ class SessionsFragment : Fragment(), HubClient.Listener {
         hub.rpc("mwAgentSessions", params, timeoutMs = 25_000) { res ->
             activeFetchKeys.remove(key)
             swipeRefresh?.isRefreshing = false
-            val data = res.getOrNull() ?: return@rpc
+            val data = res.getOrNull() ?: run {
+                if (currentListKey() == key && sessions.isEmpty()) summaryTv?.text = "加载失败，下拉刷新重试"
+                return@rpc
+            }
             lastFreshKey = key
             localCache?.saveList(key, data)
             if (memoryListCache.size > 24) memoryListCache.clear()

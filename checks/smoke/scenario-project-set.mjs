@@ -418,6 +418,8 @@ async function runAgentSessionsPage(ctx) {
   }
   const codexChatMeta = await run("window.agentHub.mwAgentSessions({ agentType: 'codex' }).then(async r => { const s = r.data.sessions.find(x => x.external_id === 'smoke-session-1'); const d = await window.agentHub.mwAgentSession({ id: s.id }); return d.data.messages.at(-1).meta; })");
   assert.ok(codexChatMeta?.steps?.some(st => st.kind === 'tool'), 'app-server 直聊最终消息保留 commandExecution 工具步骤 meta');
+  const codexIdleBusy = await run("window.agentHub.mwAgentSession({ id: 'codex:smoke-session-1' }).then(r => r.data.busy)");
+  assert.equal(codexIdleBusy, false, '会话空闲时 mwAgentSession 返回权威 busy=false（供客户端识别僵尸 progress 卡片）');
   if (ctx.screenshot) {
     await run("(() => { const p=document.querySelector('.mw-agent-session-detail-pane'); if(p) p.scrollTop=p.scrollHeight; })()");
     await new Promise(r => setTimeout(r, 120));

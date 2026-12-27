@@ -168,7 +168,16 @@ export function createDesktopActions({
       },
       mwAgentSessions:data=>mw.agentSessions(data),
       mwAgentSessionAutoSync:data=>{const next=mw.setAgentAutoSync(data);agentSyncer.restart();return next;},
-      mwAgentSession:data=>mw.agentSession(data),
+      mwAgentSession:data=>{
+        const id=String(data?.id||'');
+        try{agentChat?.reconcileOrphanProgress?.({sessionId:id||null});}catch{}
+        const detail=mw.agentSession(data);
+        if(detail&&detail.session){
+          const sid=detail.session.id;
+          detail.busy=Boolean(agentChat?.isBusy?.(sid)||(agentChat?.runningTurns?.()||[]).some(t=>t.sessionId===sid));
+        }
+        return detail;
+      },
       mwAgentSessionModels:data=>modelCatalog.list({ refresh: Boolean(data?.refresh) }),
       mwAgentSessionSetModel:data=>mw.agentSessionSetModel(data),
       mwAgentSessionsIndex:data=>mw.bodySearchIndex(data||{}),

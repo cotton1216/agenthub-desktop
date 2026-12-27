@@ -103,6 +103,7 @@ else {
       onChanged:info=>notifySessionsChanged(info?.reason||'chat',info||{}),
       onEnabledChanged:enabled=>{if(!enabled)codexWatcher?.stop();else startCodexWatcher();},
     });
+    try{agentChat.reconcileOrphanProgress?.();}catch(error){console.warn('[agenthub] 清理残留执行状态卡片失败：',error?.message||error);}
     wecomDelivery=createWecomDelivery({mw,agentChat,codexBus,onChanged:info=>notifySessionsChanged('wecom-delivered',info)});
     wecomChannel=createWecomChannel({mw,onReply:info=>{
       notifySessionsChanged('wecom-reply',{sessionId:info.sessionId});
