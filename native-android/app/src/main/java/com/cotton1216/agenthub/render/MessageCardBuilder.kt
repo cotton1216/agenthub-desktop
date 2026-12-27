@@ -447,7 +447,9 @@ object MessageCardBuilder {
 
         // 正文纯文本里提到的本机图片路径（未被 Markdown 图片语法覆盖时）
         val mdCovered = blocks.filterIsInstance<MdBlock.Image>().map { it.src }.toSet()
-        val barePaths = bareImagePathRegex.findAll(body).map { it.groupValues[1] }.distinct().filter { it !in mdCovered }.toList()
+        // 先把 [..](url) 链接整体去掉再扫本机裸路径，避免把 http URL 末尾的 /xxx.png 当成独立本机路径重复渲染成失败卡
+        val bodyWithoutLinks = body.replace(Regex("""!?\[[^\]]*]\([^)]*\)"""), "")
+        val barePaths = bareImagePathRegex.findAll(bodyWithoutLinks).map { it.groupValues[1] }.distinct().filter { it !in mdCovered }.toList()
         for (p in barePaths.take(4)) {
             parent.addView(buildImageView(ctx, sessionId, p), vmatchWrap(top = ctx.dp(6), bottom = ctx.dp(4)))
         }
@@ -543,63 +545,124 @@ object MessageCardBuilder {
         return card
     }
 
+    /** 有界预览图内存缓存：气泡因其他文本变化重建时，已加载过的图片立即同步显示，不再闪灰框或触发布局跳动 */
+    private val previewImageCache = java.util.concurrent.ConcurrentHashMap<String, android.graphics.drawable.Drawable>()
+
+    private fun putPreviewCache(key: String, d: android.graphics.drawable.Drawable) {
+        if (previewImageCache.size >= 36) {
+            val it = previewImageCache.keys.iterator()
+            if (it.hasNext()) { val k = it.next(); previewImageCache.remove(k) }
+        }
+        previewImageCache[key] = d
+    }
+
     private fun buildImageView(ctx: android.content.Context, sessionId: String, src: String): View {
-        val frame = FrameLayout(ctx)
+        val previewH = ctx.dp(190)
+        val frame = FrameLayout(ctx).apply {
+            background = roundBg(ctx.colorRes(R.color.ah_surface_2), ctx.dp(10).toFloat())
+            minimumHeight = previewH
+        }
         val iv = ImageView(ctx).apply {
-            adjustViewBounds = true
-            scaleType = ImageView.ScaleType.FIT_START
-            background = roundBg(ctx.colorRes(R.color.ah_surface_2), ctx.dp(8).toFloat())
+            // 固定尺寸容器 + CENTER_INSIDE：图片加载完成前后高度和宽度都不变，杜绝图片落地引起的列表高度跳变与抖动
+            adjustViewBounds = false
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, previewH)
         }
         val loading = TextView(ctx).apply {
             text = "图片加载中…"
             textSize = 12f
+            gravity = Gravity.CENTER
             setTextColor(ctx.colorRes(R.color.ah_muted))
-            setPadding(ctx.dp(12), ctx.dp(16), ctx.dp(12), ctx.dp(16))
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, previewH)
         }
+        frame.addView(iv)
         frame.addView(loading)
-        frame.addView(iv, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        val previewW = ctx.dp(540)
+        val previewHeight = ctx.dp(190)
+
+        fun showDrawable(d: android.graphics.drawable.Drawable) {
+            if (iv.tag != src) return
+            iv.setImageDrawable(d)
+            loading.visibility = View.GONE
+            loading.setOnClickListener(null)
+        }
 
         when {
             src.startsWith("data:image/") -> {
                 val bmp = decodeDataUrl(src)
-                if (bmp != null) { iv.setImageBitmap(bmp); loading.visibility = View.GONE }
+                if (bmp != null) showDrawable(android.graphics.drawable.BitmapDrawable(ctx.resources, bmp))
             }
             src.startsWith("http://") || src.startsWith("https://") -> {
-                iv.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.dp(180))
-                Glide.with(iv).load(src).fitCenter().into(iv)
-                loading.visibility = View.GONE
+                previewImageCache[src]?.let { cached ->
+                    showDrawable(cached)
+                } ?: run {
+                    iv.tag = src
+                    fun startLoad() {
+                        loading.text = "图片加载中…"
+                        loading.visibility = View.VISIBLE
+                        loading.setOnClickListener(null)
+                        Glide.with(ctx)
+                            .load(src)
+                            .fitCenter()
+                            .override(previewW, previewHeight)
+                            .diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL)
+                            .into(object : com.bumptech.glide.request.target.CustomTarget<android.graphics.drawable.Drawable>(previewW, previewHeight) {
+                                override fun onResourceReady(resource: android.graphics.drawable.Drawable, transition: com.bumptech.glide.request.transition.Transition<in android.graphics.drawable.Drawable>?) {
+                                    putPreviewCache(src, resource)
+                                    showDrawable(resource)
+                                }
+                                override fun onLoadFailed(errorDrawable: android.graphics.drawable.Drawable?) {
+                                    if (iv.tag != src) return
+                                    loading.text = "图片加载失败，点击重试"
+                                    loading.visibility = View.VISIBLE
+                                    loading.setOnClickListener { startLoad() }
+                                }
+                                override fun onLoadCleared(placeholder: android.graphics.drawable.Drawable?) {}
+                            })
+                    }
+                    startLoad()
+                }
             }
             else -> {
-                // 本机路径通过 RPC 拉 dataUrl
                 val cacheKey = "$sessionId:$src"
-                val cached = imageDataCache[cacheKey]
-                if (cached != null) {
-                    val bmp = decodeDataUrl(cached)
-                    if (bmp != null) { iv.setImageBitmap(bmp); loading.visibility = View.GONE }
-                } else {
-                    HubClient.get(ctx).rpc("mwAgentSessionImage", JSONObject().put("src", src).put("sessionId", sessionId)) { res ->
-                        val dataUrl = res.getOrNull()?.optString("dataUrl").orEmpty()
-                        if (dataUrl.startsWith("data:image/")) {
-                            imageDataCache[cacheKey] = dataUrl
-                            val bmp = decodeDataUrl(dataUrl)
-                            if (bmp != null) {
-                                iv.setImageBitmap(bmp)
-                                loading.visibility = View.GONE
-                            } else { loading.text = "图片解码失败" }
-                        } else {
-                            loading.text = "图片暂不可用（点击重试）"
-                            loading.setOnClickListener { iv.post { } }
+                val cachedDrawableKey = "local:$cacheKey"
+                previewImageCache[cachedDrawableKey]?.let { showDrawable(it) } ?: run {
+                    val cached = imageDataCache[cacheKey]
+                    val finishLocal: (String) -> Unit = { dataUrl ->
+                        val bmp = decodeDataUrl(dataUrl)
+                        if (bmp != null) {
+                            val d = android.graphics.drawable.BitmapDrawable(ctx.resources, bmp)
+                            putPreviewCache(cachedDrawableKey, d)
+                            showDrawable(d)
+                        } else loading.text = "图片解码失败"
+                    }
+                    if (cached != null) {
+                        finishLocal(cached)
+                    } else {
+                        HubClient.get(ctx).rpc("mwAgentSessionImage", JSONObject().put("src", src).put("sessionId", sessionId)) { res ->
+                            val dataUrl = res.getOrNull()?.optString("dataUrl").orEmpty()
+                            if (dataUrl.startsWith("data:image/")) {
+                                imageDataCache[cacheKey] = dataUrl
+                                iv.post { finishLocal(dataUrl) }
+                            } else {
+                                iv.post {
+                                    loading.text = "图片暂不可用（点击重试）"
+                                    loading.setOnClickListener { iv.callOnClick() }
+                                }
+                            }
                         }
                     }
                 }
             }
         }
 
-        iv.setOnClickListener {
-            val drawable = iv.drawable ?: return@setOnClickListener
+        val openFull = View.OnClickListener {
+            val drawable = iv.drawable ?: return@OnClickListener
             showLightbox(ctx, drawable)
         }
-        frame.setOnClickListener { iv.callOnClick() }
+        iv.setOnClickListener(openFull)
+        frame.setOnClickListener(openFull)
         return frame
     }
 
