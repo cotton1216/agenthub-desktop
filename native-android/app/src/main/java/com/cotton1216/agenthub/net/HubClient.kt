@@ -101,6 +101,7 @@ class HubClient private constructor(private val appContext: Context) {
     }
 
     fun reconnect() {
+        reconnectAttempt = 0
         connectSaved()
     }
 
@@ -108,7 +109,7 @@ class HubClient private constructor(private val appContext: Context) {
         synchronized(lock) {
             manualClose = false
             wantConnected = true
-            reconnectAttempt = 0
+            // 注意：不在这里重置 reconnectAttempt，否则每次自动重试失败都会退化为固定 1s 重连；成功后由 paired/hello-ok 重置
             mainHandler.removeCallbacks(reconnectRunnable)
             mainHandler.removeCallbacks(pingRunnable)
             try { ws?.close(1000, "switch target") } catch (_: Exception) {}
@@ -205,7 +206,7 @@ class HubClient private constructor(private val appContext: Context) {
                 notifyData(ev?.optString("reason") ?: "event")
             }
             "resync" -> notifyData("resync")
-            "host-offline" -> setState(ConnState.HOST_OFFLINE, msg.optString("error", "桌面端离线"))
+            "host-offline" -> handleHostOffline(msg.optString("error", "桌面端离线"))
             "error", "auth-error" -> {
                 val err = msg.optString("error", "连接被拒绝")
                 if (pendingTarget != null) {
@@ -236,8 +237,18 @@ class HubClient private constructor(private val appContext: Context) {
             notifyPairError(reason)
             return
         }
-        setState(ConnState.CONNECTING, reason)
+        setState(HubReconnectLogic.stateOnDisconnect(state), reason)
         scheduleReconnect()
+    }
+
+    private fun handleHostOffline(reason: String) {
+        failAllPending(reason)
+        setState(ConnState.HOST_OFFLINE, reason)
+        if (manualClose || !wantConnected || !hasSession()) return
+        // 收到 host-offline 不能只改状态干等 onClosed（弱网/VPN 下 close 帧可能迟到或丢失），
+        // 主动关闭当前隧道并立即排定重连（重连会重新发送 connect-host 建立新隧道）。
+        scheduleReconnect()
+        try { ws?.close(1000, "host offline reconnect") } catch (_: Exception) {}
     }
 
     private val reconnectRunnable = Runnable {
@@ -249,7 +260,7 @@ class HubClient private constructor(private val appContext: Context) {
     }
 
     private fun scheduleReconnect() {
-        val delay = minOf(15_000L, 1000L shl minOf(reconnectAttempt, 4))
+        val delay = HubReconnectLogic.nextReconnectDelayMs(reconnectAttempt)
         reconnectAttempt++
         mainHandler.removeCallbacks(reconnectRunnable)
         mainHandler.postDelayed(reconnectRunnable, delay)
@@ -257,14 +268,16 @@ class HubClient private constructor(private val appContext: Context) {
 
     private val pingRunnable = object : Runnable {
         override fun run() {
-            if (state == ConnState.ONLINE || state == ConnState.CONNECTING || state == ConnState.PAIRING) {
-                if (System.currentTimeMillis() - lastRxAt > 60_000L) {
-                    try { ws?.close(4000, "pong timeout") } catch (_: Exception) {}
+            // 只要还想保持连接就持续心跳（包含 HOST_OFFLINE），否则进入离线态后心跳停摆再也无法发现半开死连接
+            if (HubReconnectLogic.shouldKeepHeartbeat(wantConnected, manualClose, ws != null)) {
+                if (System.currentTimeMillis() - lastRxAt > HubReconnectLogic.PONG_TIMEOUT_MS) {
+                    // 半开死连接 close 握手也可能无响应，用 cancel 立即触发 onFailure/onClosed 走重连
+                    try { ws?.cancel() } catch (_: Exception) {}
                 } else {
                     sendRaw(JSONObject().put("type", "ping").put("t", System.currentTimeMillis()))
                 }
-                mainHandler.postDelayed(this, 20_000L)
             }
+            mainHandler.postDelayed(this, HubReconnectLogic.HEARTBEAT_INTERVAL_MS)
         }
     }
 

@@ -230,37 +230,33 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         }
         root.addView(stateBarTv)
 
-        // 会话模型与推理强度切换条（Codex 会话）
+        // 会话模型与推理强度切换胶囊（Codex 会话）：挂载到输入框正上方，不占用顶部消息区空间
         modelBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(4), dp(12), dp(4))
+            setPadding(dp(10), dp(4), dp(10), 0)
             visibility = if (agentType == "codex") View.VISIBLE else View.GONE
         }
         modelChipTv = TextView(this).apply {
-            textSize = 12f
+            textSize = 11.5f
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(colorRes(R.color.ah_accent))
             background = roundBg(colorRes(R.color.ah_surface_2), dp(13).toFloat())
             setPadding(dp(10), dp(4), dp(10), dp(4))
             maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
             setOnClickListener { openModelSelector() }
         }
         effortChipTv = TextView(this).apply {
-            textSize = 12f
+            textSize = 11.5f
+            maxLines = 1
             setTextColor(colorRes(R.color.ah_text))
             background = roundBg(colorRes(R.color.ah_surface_2), dp(13).toFloat())
             setPadding(dp(10), dp(4), dp(10), dp(4))
             setOnClickListener { openModelSelector() }
         }
-        modelBar.addView(modelChipTv)
-        modelBar.addView(effortChipTv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) })
-        modelBar.addView(TextView(this).apply {
-            text = "模型/强度"
-            textSize = 10.5f
-            setTextColor(colorRes(R.color.ah_muted))
-        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { gravity = Gravity.END or Gravity.CENTER_VERTICAL })
-        root.addView(modelBar)
+        modelBar.addView(modelChipTv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) })
+        modelBar.addView(effortChipTv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         updateModelBar()
         root.addView(View(this).apply { setBackgroundColor(colorRes(R.color.ah_line)) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxOf(1, (resources.displayMetrics.density * 0.5f).toInt())))
 
@@ -360,11 +356,11 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         composer.addView(inputEt, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8); gravity = Gravity.BOTTOM })
 
         interruptBtn = TextView(this).apply {
-            text = "打断"
+            text = "插话"
             textSize = 13.5f
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
-            background = roundBg(Color.parseColor("#EF4444"), dp(10).toFloat())
+            background = roundBg(colorRes(R.color.ah_accent), dp(10).toFloat())
             setPadding(dp(11), dp(10), dp(11), dp(10))
             visibility = View.GONE
             setOnClickListener { interruptTurn() }
@@ -392,6 +388,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             setOnClickListener { showAttachMenu() }
         }, LinearLayout.LayoutParams(dp(40), dp(40)).apply { gravity = Gravity.BOTTOM })
 
+        composerWrap.addView(modelBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         composerWrap.addView(composer)
         root.addView(composerWrap)
 
@@ -705,7 +702,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         applyHeaderPadding()
         updateToolsBtn()
         pinTv.visibility = if (compactHeaderMode) View.GONE else View.VISIBLE
-        modelBar.visibility = if (agentType == "codex" && !compactTinyMode) View.VISIBLE else View.GONE
+        modelBar.visibility = if (agentType == "codex") View.VISIBLE else View.GONE
         stateBarTv.visibility = if (compactTinyMode) View.GONE else View.VISIBLE
         composerWrap.visibility = if (compactTinyMode) View.GONE else View.VISIBLE
         if (compactTinyMode && !tinyTipShown) {
@@ -765,7 +762,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         pinned = session.optInt("pinned", 0) == 1 || session.optBoolean("pinned", false)
         sessionModel = session.optString("model", sessionModel)
         sessionEffort = session.optString("effort", sessionEffort)
-        modelBar.visibility = if (agentType == "codex" && !compactTinyMode) View.VISIBLE else View.GONE
+        modelBar.visibility = if (agentType == "codex") View.VISIBLE else View.GONE
         updateModelBar()
         updatePinText()
     }
@@ -785,7 +782,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
     private fun updateModelBar() {
         if (!::modelChipTv.isInitialized) return
         modelChipTv.text = if (sessionModel.isEmpty()) "默认模型 ⌄" else "$sessionModel ⌄"
-        effortChipTv.text = "推理：${effortLabel(sessionEffort)}"
+        effortChipTv.text = "推理：${effortLabel(sessionEffort)} ⌄"
     }
 
     private fun openModelSelector() {
@@ -906,7 +903,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
                 stateBarTv.text = when {
                     uploading -> stateBarTv.text
                     sending -> "消息发送中，回复实时同步…"
-                    running -> "正在执行，可在下方打断…"
+                    running -> "正在执行，可直接点「插话」或输入内容后点「插话」"
                     else -> if (pendingFiles.isNotEmpty()) "已选 ${pendingFiles.size} 个附件，点「发送」发送" else ""
                 }
             }
@@ -1120,9 +1117,22 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
     }
 
     private fun interruptTurn() {
+        val hasDraft = inputEt.text.toString().isNotBlank() || pendingFiles.isNotEmpty()
         HubClient.get(this).rpc("mwAgentSessionInterrupt", JSONObject().put("id", sessionId), timeoutMs = 15_000) { res ->
-            Toast.makeText(this, if (res.isSuccess) "已发送打断指令" else (res.exceptionOrNull()?.message ?: "打断失败"), Toast.LENGTH_SHORT).show()
-            handler.postDelayed({ loadDetail(scrollBottom = false, quiet = true) }, 500)
+            if (!res.isSuccess) {
+                Toast.makeText(this, res.exceptionOrNull()?.message ?: "插话失败", Toast.LENGTH_SHORT).show()
+                return@rpc
+            }
+            if (hasDraft) {
+                // 插话：先停止当前轮，再把输入框草稿作为新一轮发送（queue=true 兜底串行，草稿仅在成功受理发送后清空）
+                handler.postDelayed({
+                    if (!uploading) sendMessage()
+                }, 400L)
+                Toast.makeText(this, "已停下当前轮，正在发送你的插话…", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(this, "已停止本轮执行，可继续输入", Toast.LENGTH_SHORT).show()
+            }
+            handler.postDelayed({ loadDetail(scrollBottom = false, quiet = true) }, 600L)
         }
     }
 

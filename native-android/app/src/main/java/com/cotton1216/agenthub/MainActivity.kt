@@ -28,6 +28,7 @@ import com.cotton1216.agenthub.net.HubClient
 import com.cotton1216.agenthub.net.PairTarget
 import com.cotton1216.agenthub.net.PairUrlParser
 import com.cotton1216.agenthub.ui.*
+import com.cotton1216.agenthub.net.HubReconnectLogic
 import com.cotton1216.agenthub.update.UpdateInfo
 import com.cotton1216.agenthub.update.UpdateManager
 import com.journeyapps.barcodescanner.ScanContract
@@ -94,7 +95,9 @@ class MainActivity : AppCompatActivity(), HubClient.Listener {
 
     override fun onResume() {
         super.onResume()
-        if (!HubClient.get(this).hasSession() && !showingPair) showPair("")
+        val hub = HubClient.get(this)
+        if (!hub.hasSession() && !showingPair) showPair("")
+        else if (HubReconnectLogic.shouldKickReconnectOnResume(hub.getState().first, hub.hasSession())) hub.reconnect()
     }
 
     private fun showPair(subtitle: String) {
@@ -249,6 +252,13 @@ class MainActivity : AppCompatActivity(), HubClient.Listener {
             textSize = 11.5f
             setTypeface(typeface, android.graphics.Typeface.NORMAL)
             setTextColor(colorRes(R.color.ah_muted))
+            setOnClickListener {
+                val hub = HubClient.get(this@MainActivity)
+                if (!hub.isOnline && hub.hasSession()) {
+                    hub.reconnect()
+                    Toast.makeText(this@MainActivity, "正在重连桌面端…", Toast.LENGTH_SHORT).show()
+                }
+            }
         }.also { headTextCol.addView(it) }
         bar.addView(headTextCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
@@ -323,7 +333,7 @@ class MainActivity : AppCompatActivity(), HubClient.Listener {
                 pill.setTextColor(colorRes(R.color.ah_green))
             }
             ConnState.HOST_OFFLINE -> {
-                pill.text = "桌面端离线"
+                pill.text = "桌面端离线 · 点我重连"
                 pill.setTextColor(Color.parseColor("#D97706"))
             }
             ConnState.NEED_PAIR, ConnState.DISCONNECTED -> {
