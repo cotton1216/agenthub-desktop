@@ -49,7 +49,7 @@ test('parseDoubaoSessionListPage 兼容单行/多行 JSON 并返回游标与 has
   }, null, 2));
   assert.equal(page.items.length, 1);
   assert.equal(page.items[0].cliSession, 'abc_1');
-  assert.equal(page.items[0].updatedAt, Date.parse('2026-12-27T10:00:00Z'), '豆包 updated_at 的 +08:00 是错误标签，墙上时间须按 UTC 解析');
+  assert.equal(page.items[0].updatedAt, Date.parse('2026-12-27T10:00:00+08:00'), '豆包 updated_at 的 +08:00 是真实本地时区偏移，按原偏移解析');
   assert.equal(page.nextCursor, 'CUR2');
   assert.equal(page.hasMore, true);
 });
@@ -89,23 +89,24 @@ test('listDoubaoCliSessions 游标分页合并去重并突破单页 100 条限�
   assert.equal(items.some(i => i.cliSession === 's122'), true);
 });
 
-test('parseDoubaoUpdatedAt 修正豆包 UTC 墙上时间被标成 +08:00 的偏差', () => {
-  const now = Date.parse('2026-12-27T19:00:00+08:00');
-  assert.equal(parseDoubaoUpdatedAt('2026-12-27T10:28:02+08:00', { now }), Date.parse('2026-12-27T10:28:02Z'));
-  assert.equal(parseDoubaoUpdatedAt('2026-12-27 10:28:02', { now }), Date.parse('2026-12-27T10:28:02Z'));
+test('parseDoubaoUpdatedAt 按字符串自带 +08:00 解析，不把北京时间误当 UTC 再加 8 小时', () => {
+  const now = Date.parse('2026-12-27T23:00:00+08:00');
+  assert.equal(parseDoubaoUpdatedAt('2026-12-27T10:28:02+08:00', { now }), Date.parse('2026-12-27T10:28:02+08:00'));
+  assert.equal(parseDoubaoUpdatedAt('2026-12-27 10:28:02', { now }), Date.parse('2026-12-27T10:28:02+08:00'));
+  assert.equal(parseDoubaoUpdatedAt('2026-12-27T22:47:09+08:00', { now }), Date.parse('2026-12-27T22:47:09+08:00'));
 });
 
-test('parseDoubaoUpdatedAt 区分本地 cwd 会话与云端混杂墙上时间且绝不产生未来时间', () => {
-  // 固定当前时间为 2026-12-27 18:37 CST
+test('parseDoubaoUpdatedAt 本地与云端 +08:00 均保持原时刻且绝不产生未来时间', () => {
   const now = Date.parse('2026-12-27T18:37:00+08:00');
-  // 本地 CLI 会话（带 cwd）：+08:00 标签正确，不应再加 8 小时
+  // 带 cwd 本地会话与不带 cwd 云端会话一致按 +08:00 真实偏移解析
   assert.equal(parseDoubaoUpdatedAt('2026-12-25T18:49:16+08:00', { isLocal: true, now }), Date.parse('2026-12-25T18:49:16+08:00'));
   assert.equal(parseDoubaoUpdatedAt('2026-12-26T10:09:22+08:00', { isLocal: true, now }), Date.parse('2026-12-26T10:09:22+08:00'));
-  // 云端会话：UTC 墙上时间 12:01 按 UTC 解会落到未来 20:01，应回退本地 12:01（中午而非未来）
+  assert.equal(parseDoubaoUpdatedAt('2026-12-27T10:27:45+08:00', { now }), Date.parse('2026-12-27T10:27:45+08:00'));
   assert.equal(parseDoubaoUpdatedAt('2026-12-27T12:01:45+08:00', { now }), Date.parse('2026-12-27T12:01:45+08:00'));
   assert.equal(parseDoubaoUpdatedAt('2026-12-27T11:40:35+08:00', { now }), Date.parse('2026-12-27T11:40:35+08:00'));
-  // 云端会话正常 UTC 墙上时间 03:11 -> 本地 11:11（非未来则采用 UTC 解释）
-  assert.equal(parseDoubaoUpdatedAt('2026-12-27T03:11:11+08:00', { now }), Date.parse('2026-12-27T03:11:11Z'));
+  assert.equal(parseDoubaoUpdatedAt('2026-12-27T03:11:11+08:00', { now }), Date.parse('2026-12-27T03:11:11+08:00'));
+  // 显式 Z 的 ISO 字符串尊重其自身时区偏移
+  assert.equal(parseDoubaoUpdatedAt('2026-12-27T02:27:45Z', { now }), Date.parse('2026-12-27T02:27:45Z'));
 
   const page = parseDoubaoSessionListPage(JSON.stringify({
     type: 'result',
@@ -113,11 +114,14 @@ test('parseDoubaoUpdatedAt 区分本地 cwd 会话与云端混杂墙上时间且
       sessions: [
         { session_id: 's-local', title: '本地', cwd: '/Users/binny/work', updated_at: '2026-12-25T18:49:16+08:00' },
         { session_id: 's-cloud', title: '云端', updated_at: '2026-12-27T12:01:45+08:00' },
+        { session_id: 's-cloud-am', title: '云端上午', updated_at: '2026-12-27T10:27:45+08:00' },
       ],
       has_more: false,
     },
   }), { now });
   assert.equal(page.items[0].workdir, '/Users/binny/work');
+  assert.equal(page.items[1].updatedAt, Date.parse('2026-12-27T12:01:45+08:00'));
+  assert.equal(page.items[2].updatedAt, Date.parse('2026-12-27T10:27:45+08:00'), '上午 10:27 不得被错算成 18:27');
   assert(page.items.every(i => i.updatedAt <= now), '解析出的 updatedAt 均不在未来');
 });
 
@@ -308,7 +312,7 @@ test('豆包导出落库合并本地直聊：真实时间保留且匹配后不�
   assert.deepEqual(byAt.map(m => m.body), ['历史第一条', '历史回答一', '刚刚在手机上发的真实问题', '真实回答'], '按 at 排序不乱序');
 });
 
-test('列表 updatedAt 停滞但云端正文新增时：syncHot TTL 到期自动重导并更新 preview，且不伪造列表时间', async t => {
+test('列表 updatedAt 停滞但云端正文新增时：TTL 重导更新摘要并按真实发现窗口推进活跃时间且后续不漂移', async t => {
   const frozenUpdatedAt = 1760000100000;
   let extraReply = '';
   const { db, chat, state } = setup(t, {
@@ -325,21 +329,61 @@ test('列表 updatedAt 停滞但云端正文新增时：syncHot TTL 到期自动
   await chat.syncAll({ notifySummary: false });
   const row1 = db.agentSessions().sessions.find(s => s.external_id === 'stuck1');
   assert(row1.preview.startsWith('旧答复内容'));
-  const oldAt = row1.updated_at;
+  assert.equal(row1.updated_at, frozenUpdatedAt, '首次导入无新增内容时保持上游源时间');
 
-  // 云端已新增回复，但列表 updated_at 未变：TTL 内不重复打 CLI
   extraReply = '刚刚生成的最新答复，应该成为新摘要';
   state.exportCalls.length = 0;
   await chat.syncHot();
   assert.equal(state.exportCalls.length, 0, 'TTL 未过期不重导');
 
   await new Promise(r => setTimeout(r, 60));
+  const beforeCheck = Date.now();
   const hotRes = await chat.syncHot();
   assert.equal(hotRes.doubaoExported, 1, '列表 updatedAt 停滞也能按 TTL 重导出新正文');
   const row2 = db.agentSessions().sessions.find(s => s.external_id === 'stuck1');
   assert(row2.preview.startsWith('刚刚生成的最新答复'), 'preview 更新为最新回复: ' + row2.preview);
-  assert.equal(row2.updated_at, frozenUpdatedAt, '无本地真实时间锚点时列表 updated_at 保持上游真实时间，不刷成重导检查时刻');
-  assert(Math.max(...db.agentSession({ id: row2.id }).messages.map(m => Number(m.at))) <= frozenUpdatedAt + 1000, '导出插值时间锚定源时间不拉到当前时间');
+  assert(row2.updated_at >= beforeCheck - 1000 && row2.updated_at <= Date.now() + 5000, '内容确认新增时列表时间推进到真实发现窗口而非停滞源时间');
+  const lastMsgAt = Math.max(...db.agentSession({ id: row2.id }).messages.filter(m => m.kind !== 'progress').map(m => Number(m.at)));
+  assert(lastMsgAt >= beforeCheck - 120_000 && lastMsgAt > frozenUpdatedAt + 3600_000, '新增尾部消息插值时间不再被停滞的源时间拉回数月前');
+
+  // 再次内容未变的重检：既不回退到停滞源时间，也不随检查时间向前漂
+  await new Promise(r => setTimeout(r, 60));
+  await chat.syncHot();
+  const row3 = db.agentSessions().sessions.find(s => s.external_id === 'stuck1');
+  assert.equal(row3.updated_at, row2.updated_at, '后续内容未变重检时间保持不变');
+});
+
+test('旧口径 timeVersion 缺失迁移时清洗 +8h 污染并回到真实源时间，且不写入当前检查时刻', async t => {
+  const realSourceAt = Date.parse('2026-12-27T10:27:45+08:00');
+  const pollutedAt = realSourceAt + 8 * 3600_000; // 错误的 18:27:45
+  const { db, chat } = setup(t, {
+    listDoubao: async () => [{ adapter: 'doubao', cliSession: 'tzfix1', title: 'ach移动端模拟', updatedAt: realSourceAt }],
+    runExport: async () => [
+      { role: 'user', body: '上午真实问题' },
+      { role: 'assistant', body: '上午真实答复' },
+    ],
+  });
+  db.setAgentSync({ enabled: true });
+  await chat.syncAll({ notifySummary: false });
+  const row0 = db.agentSessions().sessions.find(s => s.external_id === 'tzfix1');
+  assert.equal(row0.updated_at, realSourceAt);
+
+  // 伪造 1.3.32 旧口径 meta（无 timeVersion、sourceHash 未变但 sourceUpdatedAt 为 +8h 污染值）和污染行时间
+  const prevMeta = JSON.parse(db.getAgentSetting('doubao_export_meta:tzfix1'));
+  db.setAgentSetting('doubao_export_meta:tzfix1', JSON.stringify({
+    ...prevMeta,
+    sourceUpdatedAt: pollutedAt,
+    timeVersion: undefined,
+  }));
+  db.setSessionUpdatedAt(row0.id, pollutedAt);
+  await chat.openSession({ id: row0.id, refresh: true });
+  const row1 = db.agentSessions().sessions.find(s => s.external_id === 'tzfix1');
+  assert.equal(row1.updated_at, realSourceAt, '清洗后回到真实 10:27 而非 18:27 或当前检查时刻');
+  const meta = JSON.parse(db.getAgentSetting('doubao_export_meta:tzfix1'));
+  assert.equal(meta.timeVersion, 3);
+  assert.equal(meta.sourceUpdatedAt, realSourceAt);
+  const maxAt = Math.max(...db.agentSession({ id: row1.id }).messages.map(m => Number(m.at)));
+  assert(maxAt <= realSourceAt + 5000, '消息插值时间也清洗到真实源时间窗口内');
 });
 
 test('历史豆包会话重导校验绝不把 updated_at 刷成当前时间；旧 meta 缺 sourceHash 或已被污染时间自动幂等并回落修复', async t => {

@@ -764,10 +764,10 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFil
         const countRow = one('SELECT COUNT(*) AS count FROM mw_agent_message WHERE session=?', id);
         const prevRow = one('SELECT updated_at FROM mw_agent_session WHERE id=?', id);
         const prevUpdated = Number(prevRow?.updated_at || 0);
-        // 豆包历史解析曾把部分会话时间写大成未来时间或整体偏移 +8h：由于 MAX 合并无法回落，这里对这两类污染特征允许下修回正确值
-        const pollutedSkew = agentType === 'doubao' && prevUpdated > 0 && cleanUpdatedAt > 0
-          && (prevUpdated > now + 5 * 60_000 || (prevUpdated - cleanUpdatedAt > 7.5 * 3600_000 && prevUpdated - cleanUpdatedAt < 8.5 * 3600_000));
-        const nextUpdated = pollutedSkew ? cleanUpdatedAt : Math.max(prevUpdated, cleanUpdatedAt);
+        // 正常会话只允许向上游推进的 MAX 合并（保留已确认的新增内容活跃时间，不被停滞的上游时间拉回）；
+        // 仅对超出当前时刻 5 分钟以上的异常未来时间允许回落，历史 +8h 偏移由 timeVersion=3 导出清洗负责下修。
+        const futureSkew = prevUpdated > now + 5 * 60_000 && cleanUpdatedAt > 0 && cleanUpdatedAt <= now;
+        const nextUpdated = futureSkew ? cleanUpdatedAt : Math.max(prevUpdated, cleanUpdatedAt);
         write(
           `INSERT INTO mw_agent_session(
             id,agent_type,provider,external_id,title,cwd,model_provider,originator,cli_version,source_path,
