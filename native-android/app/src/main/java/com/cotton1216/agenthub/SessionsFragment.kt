@@ -23,6 +23,7 @@ import androidx.fragment.app.Fragment
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+import androidx.viewpager2.widget.ViewPager2
 import com.cotton1216.agenthub.model.SessionItem
 import com.cotton1216.agenthub.net.HubClient
 import com.cotton1216.agenthub.ui.*
@@ -33,36 +34,45 @@ import java.util.Locale
 
 class SessionsFragment : Fragment(), HubClient.Listener {
 
+    private class PageState(val index: Int) {
+        val filterType: String = TabSwipeLogic.stateForIndex(index).first
+        val unreadOnly: Boolean = TabSwipeLogic.stateForIndex(index).second
+        val items = mutableListOf<SessionItem>()
+        var adapter: SessionAdapter? = null
+        var srl: SwipeRefreshLayout? = null
+        var emptyTv: TextView? = null
+        var appliedKey: String? = null
+        var lastSig: String? = null
+        var lastReqId = 0L
+        var lastFetchAt = 0L
+        var summaryText: String = "正在加载…"
+        var summaryReady = false
+    }
+
+    private class PageVH(
+        val frame: FrameLayout,
+        val srl: SwipeRefreshLayout,
+        val rv: RecyclerView,
+        val emptyTv: TextView
+    ) : RecyclerView.ViewHolder(frame)
+
     private val handler = Handler(Looper.getMainLooper())
-    private val sessions = mutableListOf<SessionItem>()
-    private var adapter: SessionAdapter? = null
-    private var swipeRefresh: SwipeRefreshLayout? = null
+    private val pageStates = List(TabSwipeLogic.KEYS.size) { PageState(it) }
+    private var currentPageIdx = 0
+    private var viewPager: ViewPager2? = null
     private var summaryTv: TextView? = null
     private var searchInput: EditText? = null
     private var filterBar: LinearLayout? = null
     private var filterHsv: HorizontalScrollView? = null
-    private var sessionRv: RecyclerView? = null
-    private var filterType = ""
-    private var unreadOnly = false
     private var hideEmpty = true
     private var bodyIndexEnabled = false
-    private var loading = false
-    private var lastLoadAt = 0L
     private var indicatorView: View? = null
-    private var indicatorAnimator: android.animation.ValueAnimator? = null
     private var currentIndicatorPos = 0f
-    private var tabDragging = false
-    private var switchingAnimRunning = false
+    private var pagerDragging = false
     private var localCache: com.cotton1216.agenthub.cache.SessionLocalCache? = null
     private val memoryListCache = LinkedHashMap<String, JSONObject>()
     private val activeFetchKeys = HashSet<String>()
-    private var appliedListKey: String? = null
-    private var lastFreshKey: String? = null
-    private var lastListSignature: String? = null
     private var hideEmptyTv: TextView? = null
-    private var switchAnimGen = 0
-    private var listReqSeq = 0L
-    private var latestAppliedReqSeq = 0L
     private val pinInFlight = HashSet<String>()
     private val pinOverrides = HashMap<String, Pair<Boolean, Long>>()
     private val timeFmt = SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
@@ -109,7 +119,7 @@ class SessionsFragment : Fragment(), HubClient.Listener {
         }
         root.addView(searchWrap)
 
-        // 类型筛选胶囊（固定宽度子项，选中加粗不挤动相邻标签，指示器位移不抖动）
+        // 类型筛选胶囊（固定宽度子项，选中加粗不挤动相邻标签；下划线随 ViewPager2 真实页偏移连续移动）
         val hsv = HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER }
         filterHsv = hsv
         filterBar = LinearLayout(ctx).apply {
@@ -118,7 +128,6 @@ class SessionsFragment : Fragment(), HubClient.Listener {
             setPadding(dp(12), dp(2), dp(12), 0)
         }
         hsv.addView(filterBar)
-        // 标签条本身只负责点击与横向滚动，切 Tab 手势统一交给下方列表区，避免横滚标签和切页手势双重响应
         val tabBarWrap = FrameLayout(ctx).apply {
             addView(hsv)
             val ind = View(ctx).apply {
@@ -155,7 +164,7 @@ class SessionsFragment : Fragment(), HubClient.Listener {
                 hideEmpty = !hideEmpty
                 c.getSharedPreferences("agenthub_ui", android.content.Context.MODE_PRIVATE).edit().putBoolean("hideEmptySessions", hideEmpty).apply()
                 updateHideEmptyToggle()
-                lastListSignature = null
+                invalidateAllPages()
                 loadSessions(quiet = false)
             }
         }
@@ -163,58 +172,106 @@ class SessionsFragment : Fragment(), HubClient.Listener {
         updateHideEmptyToggle()
         root.addView(summaryRow)
 
-        val rv = RecyclerView(ctx).apply {
-            layoutManager = LinearLayoutManager(ctx)
-            setBackgroundColor(colorRes(R.color.ah_surface))
-            adapter = SessionAdapter(sessions, onClick = { item -> openDetail(item) }, onTogglePin = { item -> toggleItemPin(item) })
-        }
-        sessionRv = rv
-        this.adapter = rv.adapter as SessionAdapter
-        val srl = SwipeRefreshLayout(ctx).apply {
-            addView(rv)
-            setOnRefreshListener { loadSessions(quiet = false) }
-        }
-        swipeRefresh = srl
-        val listSwipeWrap = TabSwipeFrameLayout(ctx).apply {
-            addView(srl)
-            useSmoothDrag = true
-            dragListener = object : TabSwipeFrameLayout.DragListener {
-                override fun onSwipeDragStart() {
-                    tabDragging = true
-                    switchingAnimRunning = false
-                    switchAnimGen++
-                    indicatorAnimator?.cancel()
-                    srl.animate().cancel()
+        // 真分页容器 ViewPager2：6 个标签各自一个独立列表页，左右两侧真实相邻页，手势与落位由框架接管
+        val vp = ViewPager2(ctx).apply {
+            offscreenPageLimit = 2
+            adapter = object : RecyclerView.Adapter<PageVH>() {
+                override fun getItemCount(): Int = pageStates.size
+
+                override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): PageVH {
+                    val f = FrameLayout(ctx).apply {
+                        setBackgroundColor(colorRes(R.color.ah_surface))
+                        layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                    }
+                    val srl = SwipeRefreshLayout(ctx)
+                    val rv = RecyclerView(ctx).apply {
+                        layoutManager = LinearLayoutManager(ctx)
+                        setBackgroundColor(colorRes(R.color.ah_surface))
+                    }
+                    srl.addView(rv)
+                    val emptyTv = TextView(ctx).apply {
+                        textSize = 13f
+                        setTextColor(colorRes(R.color.ah_muted))
+                        gravity = Gravity.CENTER
+                        setBackgroundColor(Color.TRANSPARENT)
+                    }
+                    f.addView(srl, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                    f.addView(emptyTv, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                    return PageVH(f, srl, rv, emptyTv)
                 }
-                override fun onSwipeDrag(deltaX: Float) {
-                    val w = srl.width.coerceAtLeast(1)
-                    val cur = TabSwipeLogic.selectedIndex(filterType, unreadOnly)
-                    val damped = TabSwipeLogic.rubberBandDx(deltaX, w, atStart = cur == 0, atEnd = cur == TabSwipeLogic.KEYS.lastIndex)
-                    srl.translationX = damped
-                    srl.alpha = 1f
-                    positionIndicatorAt(TabSwipeLogic.indicatorProgress(cur, TabSwipeLogic.KEYS.size, deltaX, w))
-                }
-                override fun onSwipeDragEnd(deltaX: Float, velocityX: Float, isCancel: Boolean) {
-                    tabDragging = false
-                    val w = srl.width.coerceAtLeast(1)
-                    val cur = TabSwipeLogic.selectedIndex(filterType, unreadOnly)
-                    val target = if (isCancel) cur else TabSwipeLogic.targetIndexForDrag(cur, TabSwipeLogic.KEYS.size, deltaX, velocityX, w)
-                    val startOffset = srl.translationX
-                    if (target != cur) {
-                        commitTabSwitch(target, if (target > cur) 1 else -1, startOffset)
-                    } else {
-                        srl.animate().translationX(0f).alpha(1f).setDuration(200)
-                            .setInterpolator(android.view.animation.PathInterpolator(0.22f, 0f, 0f, 1f)).start()
-                        animateIndicatorTo(cur)
+
+                override fun onBindViewHolder(holder: PageVH, position: Int) {
+                    val ps = pageStates[position]
+                    ps.srl = holder.srl
+                    ps.emptyTv = holder.emptyTv
+                    val ad = SessionAdapter(ps.items, onClick = { item -> openDetail(item) }, onTogglePin = { item -> toggleItemPin(item) })
+                    ps.adapter = ad
+                    holder.rv.adapter = ad
+                    holder.srl.setOnRefreshListener { loadPage(ps.index, quiet = false) }
+                    updateEmptyView(ps)
+                    ps.summaryText.takeIf { it.isNotEmpty() }?.let {
+                        if (ps.index == currentPageIdx) summaryTv?.text = it
+                    }
+                    // 预加载相邻页时顺带预热数据，滑过去立即有内容
+                    if (ps.items.isEmpty() && System.currentTimeMillis() - ps.lastFetchAt > 15_000L) {
+                        holder.rv.post { loadPage(ps.index, quiet = true) }
                     }
                 }
+
+                override fun onViewRecycled(holder: PageVH) {
+                    for (ps in pageStates) {
+                        if (ps.srl === holder.srl) { ps.srl = null; ps.adapter = null; ps.emptyTv = null }
+                    }
+                    holder.rv.adapter = null
+                    super.onViewRecycled(holder)
+                }
             }
+            registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
+                override fun onPageScrolled(position: Int, positionOffset: Float, positionOffsetPixels: Int) {
+                    positionIndicatorAt(position + positionOffset)
+                }
+
+                override fun onPageSelected(position: Int) {
+                    val changed = currentPageIdx != position
+                    currentPageIdx = position
+                    updateFilterPillStyles()
+                    if (changed || !pageStates[position].summaryReady) loadSessions(quiet = true)
+                    summaryTv?.text = pageStates[position].summaryText
+                    loadNeighborPages(position)
+                }
+
+                override fun onPageScrollStateChanged(state: Int) {
+                    pagerDragging = (state == ViewPager2.SCROLL_STATE_DRAGGING)
+                    if (state == ViewPager2.SCROLL_STATE_IDLE) {
+                        positionIndicatorAt(currentPageIdx.toFloat())
+                    }
+                }
+            })
         }
-        root.addView(listSwipeWrap, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        viewPager = vp
+        root.addView(vp, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        updateFilterPillStyles(resetIndicator = true)
+        summaryTv?.text = pageStates[0].summaryText
         return root
     }
 
-    private val searchDelay = Runnable { loadSessions(quiet = true) }
+    private fun loadNeighborPages(center: Int) {
+        for (i in (center - 1)..(center + 1)) {
+            if (i in pageStates.indices && i != center) {
+                if (System.currentTimeMillis() - pageStates[i].lastFetchAt > 15_000L) loadPage(i, quiet = true)
+            }
+        }
+    }
+
+    private val searchDelay = Runnable {
+        invalidateAllPages()
+        loadSessions(quiet = false)
+        loadNeighborPages(currentPageIdx)
+    }
+
+    private fun invalidateAllPages() {
+        for (ps in pageStates) { ps.appliedKey = null; ps.lastSig = null }
+    }
 
     private fun ensureFilterPillsBuilt() {
         val ctx = context ?: return
@@ -224,22 +281,20 @@ class SessionsFragment : Fragment(), HubClient.Listener {
             return
         }
         bar.removeAllViews()
-        // 用正常与粗体两种字宽的最大值固定槽位宽度，切换选中态只改颜色/字重不改宽度，标签永不横跳
-        val density = ctx.resources.displayMetrics.density
+        val probe = TextView(ctx).apply {
+            textSize = 12.5f
+            setPadding(dp(6), dp(7), dp(6), dp(9))
+        }
         TabSwipeLogic.LABELS.forEachIndexed { idx, label ->
-            val probe = TextView(ctx).apply {
-                textSize = 12.5f
-                setPadding(dp(10), dp(7), dp(10), dp(9))
-            }
             probe.paint.isFakeBoldText = false
             val normalW = probe.paint.measureText(label)
             probe.paint.isFakeBoldText = true
             val boldW = probe.paint.measureText(label)
-            val itemW = maxOf(normalW, boldW).toInt() + dp(22)
+            val itemW = maxOf(normalW, boldW).toInt() + dp(18)
             val item = LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
-                setOnClickListener { selectTabIndex(idx, 0) }
+                setOnClickListener { selectTabIndex(idx) }
             }
             val tv = TextView(ctx).apply {
                 text = label
@@ -257,7 +312,7 @@ class SessionsFragment : Fragment(), HubClient.Listener {
         val ctx = context ?: return
         val bar = filterBar ?: return
         if (bar.childCount < TabSwipeLogic.LABELS.size) return
-        val activeIdx = TabSwipeLogic.selectedIndex(filterType, unreadOnly)
+        val activeIdx = currentPageIdx
         TabSwipeLogic.LABELS.indices.forEach { idx ->
             val selected = idx == activeIdx
             val item = bar.getChildAt(idx) as? LinearLayout ?: return@forEach
@@ -265,12 +320,12 @@ class SessionsFragment : Fragment(), HubClient.Listener {
             tv.setTypeface(tv.typeface, if (selected) Typeface.BOLD else Typeface.NORMAL)
             tv.setTextColor(if (selected) colorRes(R.color.ah_accent) else colorRes(R.color.ah_muted))
         }
-        if (!tabDragging) {
-            if (resetIndicator) positionIndicatorAt(activeIdx.toFloat())
+        if (resetIndicator) positionIndicatorAt(activeIdx.toFloat())
+        if (!pagerDragging) {
             val hsv = filterHsv ?: return
             val child = bar.getChildAt(activeIdx) ?: return
             bar.post {
-                if (tabDragging) return@post
+                if (pagerDragging) return@post
                 val targetX = (child.left + child.width / 2 - hsv.width / 2).coerceAtLeast(0)
                 hsv.smoothScrollTo(targetX, 0)
             }
@@ -307,23 +362,26 @@ class SessionsFragment : Fragment(), HubClient.Listener {
         ind.visibility = View.VISIBLE
     }
 
-    private fun animateIndicatorTo(targetIdx: Int) {
-        indicatorAnimator?.cancel()
-        val start = currentIndicatorPos
-        indicatorAnimator = android.animation.ValueAnimator.ofFloat(start, targetIdx.toFloat()).apply {
-            duration = 230
-            interpolator = android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)
-            addUpdateListener { positionIndicatorAt(it.animatedValue as Float) }
-            start()
-        }
-    }
-
-    private fun currentListKey(): String {
+    private fun currentListKey(filterType: String, unreadOnly: Boolean): String {
         val q = searchInput?.text?.toString()?.trim().orEmpty()
         return "$q|$filterType|$unreadOnly|$hideEmpty"
     }
 
-    private fun applyListData(data: JSONObject) {
+    private fun pageListKey(ps: PageState) = currentListKey(ps.filterType, ps.unreadOnly)
+
+    private fun updateEmptyView(ps: PageState) {
+        val tv = ps.emptyTv ?: return
+        if (ps.items.isNotEmpty()) { tv.visibility = View.GONE; return }
+        val hub = HubClient.get(requireContext())
+        tv.visibility = View.VISIBLE
+        tv.text = when {
+            !hub.isOnline -> "离线中 · 暂无该分类缓存会话"
+            ps.summaryReady || ps.appliedKey == pageListKey(ps) -> if (searchInput?.text?.toString()?.trim().isNullOrEmpty()) "暂无会话" else "未找到匹配会话"
+            else -> "正在加载…"
+        }
+    }
+
+    private fun applyListData(ps: PageState, data: JSONObject) {
         val arr = data.optJSONArray("sessions") ?: return
         val parsed = mutableListOf<SessionItem>()
         for (i in 0 until arr.length()) {
@@ -340,108 +398,62 @@ class SessionsFragment : Fragment(), HubClient.Listener {
                 else -> { pinOverrides.remove(item.id); item }
             }
         }
-        // 客户端按当前 Tab 类型兜底过滤，防止缓存/旧响应里混入其它类型会话
-        val list = SessionListAndChatLogic.filterByType(merged, filterType)
+        val list = SessionListAndChatLogic.filterByType(merged, ps.filterType)
         val sig = buildString {
-            append(currentListKey()).append('#').append(list.size)
+            append(pageListKey(ps)).append('#').append(list.size)
             for (s in list) append(s.id).append(':').append(s.title).append(':').append(s.unread).append(':').append(s.pinned).append(':').append(s.snippet.hashCode()).append(':').append(s.updatedAt).append(';')
         }
-        if (sig != lastListSignature) {
-            lastListSignature = sig
-            sessions.clear()
-            sessions.addAll(list)
-            adapter?.notifyDataSetChanged()
+        if (sig != ps.lastSig) {
+            ps.lastSig = sig
+            ps.items.clear()
+            ps.items.addAll(list)
+            ps.adapter?.notifyDataSetChanged()
         }
         val unreadSummary = data.optJSONObject("unreadSummary")
-        val unreadMsg = SessionListAndChatLogic.unreadMessagesFor(unreadSummary, filterType, list)
+        val unreadMsg = SessionListAndChatLogic.unreadMessagesFor(unreadSummary, ps.filterType, list)
         bodyIndexEnabled = data.optJSONObject("bodyIndex")?.optBoolean("enabled", false) == true
         searchInput?.let { et ->
             val wantHint = if (bodyIndexEnabled) "搜索标题、目录或聊天正文…" else "搜索会话标题、目录（正文索引默认关）…"
             if (et.hint?.toString() != wantHint) et.hint = wantHint
         }
         val qNow = searchInput?.text?.toString()?.trim().orEmpty()
-        summaryTv?.text = if (qNow.isNotEmpty() && !bodyIndexEnabled && list.isEmpty())
+        ps.summaryReady = true
+        ps.summaryText = if (qNow.isNotEmpty() && !bodyIndexEnabled && list.isEmpty())
             "未匹配标题/目录 · 聊天正文搜索需先在电脑桌面开启「正文索引」"
             else "共 ${list.size} 个会话 · ${unreadMsg} 条未读"
-        lastLoadAt = System.currentTimeMillis()
+        if (ps.index == currentPageIdx) summaryTv?.text = ps.summaryText
+        updateEmptyView(ps)
     }
 
-    private fun tryApplyCachedList(key: String, force: Boolean): Boolean {
+    private fun tryApplyCachedList(ps: PageState, key: String, force: Boolean): Boolean {
         memoryListCache[key]?.let { cached ->
-            applyListData(cached)
-            appliedListKey = key
+            applyListData(ps, cached)
+            ps.appliedKey = key
             return true
         }
         val cache = localCache ?: return false
         cache.loadList(key) { cached ->
-            if (cached != null && currentListKey() == key && (force || appliedListKey != key) && lastFreshKey != key) {
-                applyListData(cached)
-                appliedListKey = key
+            if (cached != null && pageListKey(ps) == key && (force || ps.appliedKey != key)) {
+                applyListData(ps, cached)
+                ps.appliedKey = key
             }
         }
         return false
     }
 
-    private fun selectTabIndex(index: Int, direction: Int) {
-        val current = TabSwipeLogic.selectedIndex(filterType, unreadOnly)
-        val dir = if (direction != 0) direction else if (index > current) 1 else -1
-        if (index == current) return
-        commitTabSwitch(index.coerceIn(0, TabSwipeLogic.KEYS.lastIndex), dir, 0f)
-    }
-
-    private fun commitTabSwitch(targetIndex: Int, direction: Int, fromOffset: Float) {
-        val current = TabSwipeLogic.selectedIndex(filterType, unreadOnly)
-        if (targetIndex == current) return
-        val state = TabSwipeLogic.stateForIndex(targetIndex)
-        filterType = state.first
-        unreadOnly = state.second
-        appliedListKey = null
-        lastListSignature = null
-        updateFilterPillStyles()
-        animateIndicatorTo(targetIndex)
-
-        val srl = swipeRefresh
-        if (srl != null) {
-            srl.animate().cancel()
-            // 列表只在此处切换一次内容：有目标缓存立即展示缓存，无缓存再显示加载占位；
-            // 松手后列表从当前手指偏移处平滑滑回 0，不再往目标方向拉走再反向瞬移。
-            val cachedApplied = tryApplyCachedList(currentListKey(), force = false)
-            if (!cachedApplied && appliedListKey != currentListKey()) {
-                sessions.clear()
-                adapter?.notifyDataSetChanged()
-                summaryTv?.text = "正在加载…"
-            }
-            loadSessions(quiet = true)
-            switchingAnimRunning = true
-            val gen = ++switchAnimGen
-            val startX = fromOffset.coerceIn(-srl.width.toFloat(), srl.width.toFloat())
-            srl.translationX = startX
-            srl.alpha = 1f
-            srl.animate().translationX(0f).alpha(1f).setDuration(210)
-                .setInterpolator(android.view.animation.PathInterpolator(0.22f, 0f, 0f, 1f))
-                .withEndAction {
-                    if (gen == switchAnimGen) {
-                        srl.translationX = 0f
-                        srl.alpha = 1f
-                        switchingAnimRunning = false
-                    }
-                }.start()
-        } else {
-            tryApplyCachedList(currentListKey(), force = false)
-            loadSessions(quiet = true)
-        }
-    }
-
-    private fun stepFilterTab(delta: Int) {
-        val current = TabSwipeLogic.selectedIndex(filterType, unreadOnly)
-        val next = (current + delta).coerceIn(0, TabSwipeLogic.KEYS.lastIndex)
-        if (next != current) selectTabIndex(next, delta)
+    private fun selectTabIndex(index: Int) {
+        val safe = index.coerceIn(0, TabSwipeLogic.KEYS.lastIndex)
+        val vp = viewPager ?: return
+        if (vp.currentItem != safe) vp.setCurrentItem(safe, true)
     }
 
     override fun onResume() {
         super.onResume()
         HubClient.get(requireContext()).addListener(this)
+        currentPageIdx = viewPager?.currentItem ?: currentPageIdx
+        updateFilterPillStyles(resetIndicator = true)
         loadSessions(quiet = false)
+        loadNeighborPages(currentPageIdx)
         handler.removeCallbacks(pollRunnable)
         handler.postDelayed(pollRunnable, 4000)
     }
@@ -453,20 +465,22 @@ class SessionsFragment : Fragment(), HubClient.Listener {
         super.onPause()
     }
 
-    private fun sortSessionsInPlace() {
-        val sorted = sessions.sortedWith(
+    private fun sortPageInPlace(ps: PageState) {
+        val sorted = ps.items.sortedWith(
             compareByDescending<SessionItem> { it.pinned }.thenByDescending { it.updatedAt }.thenByDescending { it.id }
         )
-        sessions.clear()
-        sessions.addAll(sorted)
-        adapter?.notifyDataSetChanged()
+        ps.items.clear()
+        ps.items.addAll(sorted)
+        ps.adapter?.notifyDataSetChanged()
     }
 
-    private fun rollbackPin(sessionId: String, oldPinned: Boolean) {
-        val idx = sessions.indexOfFirst { it.id == sessionId }
-        if (idx >= 0) {
-            sessions[idx] = sessions[idx].copy(pinned = oldPinned)
-            sortSessionsInPlace()
+    private fun setPinAcrossPages(sessionId: String, pinned: Boolean) {
+        for (ps in pageStates) {
+            val idx = ps.items.indexOfFirst { it.id == sessionId }
+            if (idx >= 0) {
+                ps.items[idx] = ps.items[idx].copy(pinned = pinned)
+                sortPageInPlace(ps)
+            }
         }
     }
 
@@ -481,13 +495,7 @@ class SessionsFragment : Fragment(), HubClient.Listener {
         pinInFlight.add(item.id)
         pinOverrides[item.id] = Pair(target, System.currentTimeMillis())
 
-        // 1) 立即乐观更新列表并排到对应位置
-        val idx = sessions.indexOfFirst { it.id == item.id }
-        if (idx >= 0) {
-            sessions[idx] = sessions[idx].copy(pinned = target)
-            sortSessionsInPlace()
-        }
-        // 2) 同步内存与磁盘列表缓存，切 Tab 再切回不闪回旧状态
+        setPinAcrossPages(item.id, target)
         for ((k, json) in memoryListCache.toList()) {
             val arr = json.optJSONArray("sessions") ?: continue
             var touched = false
@@ -501,11 +509,10 @@ class SessionsFragment : Fragment(), HubClient.Listener {
         hub.rpc("mwAgentSessionPin", JSONObject().put("id", item.id).put("pinned", target), timeoutMs = 15_000) { res ->
             pinInFlight.remove(item.id)
             if (res.isSuccess) {
-                // 保留 override 直到某次服务端列表返回已包含新状态（applyListData 自动清除），防止并发旧响应覆盖
                 if (isAdded) loadSessions(quiet = true)
             } else {
                 pinOverrides.remove(item.id)
-                rollbackPin(item.id, !target)
+                setPinAcrossPages(item.id, !target)
                 if (isAdded) android.widget.Toast.makeText(
                     requireContext(),
                     res.exceptionOrNull()?.message?.takeIf { it.isNotBlank() } ?: "置顶设置失败，请重试",
@@ -525,48 +532,68 @@ class SessionsFragment : Fragment(), HubClient.Listener {
     }
 
     private fun loadSessions(quiet: Boolean) {
+        loadPage(currentPageIdx, quiet)
+    }
+
+    private fun loadPage(pageIdx: Int, quiet: Boolean) {
+        if (pageIdx !in pageStates.indices) return
+        val ps = pageStates[pageIdx]
+        ps.lastFetchAt = System.currentTimeMillis()
         val hub = HubClient.get(requireContext())
-        val key = currentListKey()
+        val key = pageListKey(ps)
         if (!hub.isOnline) {
-            if (sessions.isNotEmpty() || appliedListKey == key) summaryTv?.text = "离线中 · 显示本地缓存会话"
+            if (ps.items.isNotEmpty() || ps.appliedKey == key) ps.summaryText = "离线中 · 显示本地缓存会话"
             else {
-                tryApplyCachedList(key, force = true)
-                if (sessions.isEmpty()) summaryTv?.text = "离线中 · 暂无该分类缓存（连接恢复后自动刷新）"
+                tryApplyCachedList(ps, key, force = true)
+                if (ps.items.isEmpty()) ps.summaryText = "离线中 · 暂无该分类缓存（连接恢复后自动刷新）"
             }
-            if (!quiet) swipeRefresh?.isRefreshing = false
+            ps.summaryReady = true
+            if (ps.index == currentPageIdx) summaryTv?.text = ps.summaryText
+            ps.srl?.isRefreshing = false
+            updateEmptyView(ps)
             return
         }
         if (key in activeFetchKeys) {
-            if (!quiet) swipeRefresh?.isRefreshing = false
+            if (!quiet) ps.srl?.isRefreshing = false
             return
         }
-        if (appliedListKey != key) tryApplyCachedList(key, force = false)
+        if (ps.appliedKey != key) {
+            val hasCache = tryApplyCachedList(ps, key, force = false)
+            if (!hasCache && ps.items.isEmpty()) {
+                ps.summaryText = "正在加载…"
+                if (ps.index == currentPageIdx) summaryTv?.text = ps.summaryText
+            }
+        }
         activeFetchKeys.add(key)
-        val reqId = ++listReqSeq
+        val reqId = ps.lastReqId + 1
+        ps.lastReqId = reqId
         val params = JSONObject()
         val q = searchInput?.text?.toString()?.trim().orEmpty()
         if (q.isNotEmpty()) params.put("query", q)
-        if (filterType.isNotEmpty()) params.put("agentType", filterType)
-        if (unreadOnly) params.put("unreadOnly", true)
+        if (ps.filterType.isNotEmpty()) params.put("agentType", ps.filterType)
+        if (ps.unreadOnly) params.put("unreadOnly", true)
         params.put("hideEmpty", hideEmpty)
 
         hub.rpc("mwAgentSessions", params, timeoutMs = 25_000) { res ->
             activeFetchKeys.remove(key)
-            swipeRefresh?.isRefreshing = false
+            ps.srl?.isRefreshing = false
+            if (!isAdded) return@rpc
             val data = res.getOrNull() ?: run {
-                if (currentListKey() == key && sessions.isEmpty()) summaryTv?.text = "加载失败，下拉刷新重试"
+                if (pageListKey(ps) == key && ps.items.isEmpty()) {
+                    ps.summaryText = "加载失败，下拉刷新或点击重试"
+                    ps.summaryReady = true
+                    if (ps.index == currentPageIdx) summaryTv?.text = ps.summaryText
+                    updateEmptyView(ps)
+                }
                 return@rpc
             }
-            lastFreshKey = key
             localCache?.saveList(key, data)
             if (memoryListCache.size > 24) memoryListCache.clear()
             memoryListCache[key] = data
-            // 若网络返回期间用户又切到了别的 tab，只更新缓存不覆盖当前列表；旧序号响应也不覆盖新响应
-            if (currentListKey() != key) return@rpc
-            if (reqId < latestAppliedReqSeq) return@rpc
-            latestAppliedReqSeq = reqId
-            applyListData(data)
-            appliedListKey = key
+            // 只应用到该页自己的列表：切走别的 tab 不会污染其它页；同页旧响应不覆盖新响应
+            if (pageListKey(ps) != key || reqId < ps.lastReqId) return@rpc
+            applyListData(ps, data)
+            ps.appliedKey = key
         }
     }
 
