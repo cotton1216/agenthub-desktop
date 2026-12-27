@@ -237,7 +237,20 @@ object NewSessionDialog {
             setTextColor(ctx.colorRes(R.color.ah_accent))
             setPadding(0, dp(8), 0, dp(8))
         }
-        rootCol.addView(upBtn)
+        val topActionRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        topActionRow.addView(upBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val newDirBtn = TextView(ctx).apply {
+            text = "＋ 新建文件夹"
+            textSize = 13f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setTextColor(ctx.colorRes(R.color.ah_accent))
+            setPadding(dp(10), dp(8), dp(2), dp(8))
+        }
+        topActionRow.addView(newDirBtn)
+        rootCol.addView(topActionRow)
         val listCol = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         val scroll = ScrollView(ctx).apply { addView(listCol) }
         rootCol.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(290)))
@@ -311,6 +324,50 @@ object NewSessionDialog {
             }
         }
         upBtn.setOnClickListener { parentPath?.let { p -> loadDir(p) } }
+
+        newDirBtn.setOnClickListener {
+            val input = EditText(ctx).apply {
+                hint = "文件夹名称，如 my-project"
+                textSize = 15f
+                setPadding(dp(8), dp(10), dp(8), dp(10))
+                maxLines = 1
+            }
+            val wrap = LinearLayout(ctx).apply {
+                setPadding(dp(20), dp(6), dp(20), 0)
+                addView(input, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            }
+            val createDlg = AlertDialog.Builder(activity)
+                .setTitle("在「${currentPath.trimEnd('/').substringAfterLast('/')}」下新建文件夹")
+                .setView(wrap)
+                .setPositiveButton("创建", null)
+                .setNegativeButton("取消", null)
+                .create()
+            createDlg.setOnShowListener {
+                input.requestFocus()
+                createDlg.getButton(AlertDialog.BUTTON_POSITIVE)?.setOnClickListener {
+                    val name = input.text.toString().trim()
+                    if (name.isEmpty()) {
+                        Toast.makeText(activity, "请输入文件夹名称", Toast.LENGTH_SHORT).show()
+                        return@setOnClickListener
+                    }
+                    createDlg.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = false
+                    hub.rpc("mwAgentCreateWorkdir", JSONObject().put("parent", currentPath).put("name", name), timeoutMs = 12_000) { res ->
+                        if (activity.isFinishing || activity.isDestroyed || !createDlg.isShowing) return@rpc
+                        createDlg.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = true
+                        val data = res.getOrNull()
+                        if (data != null && data.optString("path").isNotBlank()) {
+                            createDlg.dismiss()
+                            val createdPath = data.optString("path")
+                            Toast.makeText(activity, if (data.optBoolean("existed")) "已选中同名文件夹" else "已新建文件夹", Toast.LENGTH_SHORT).show()
+                            loadDir(createdPath)
+                        } else {
+                            Toast.makeText(activity, res.exceptionOrNull()?.message ?: "新建文件夹失败", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+            }
+            createDlg.show()
+        }
         dlg.setOnShowListener {
             dlg.getButton(AlertDialog.BUTTON_POSITIVE)?.setOnClickListener {
                 if (currentPath.isNotBlank()) {

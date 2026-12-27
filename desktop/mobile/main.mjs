@@ -641,7 +641,7 @@ function openNewSessionDialog() {
     el('option', { value: 'ruyi', text: '如意' }),
   ]);
   const titleInput = el('input', { type: 'text', placeholder: '会话名称（可选）', style: 'width:100%;box-sizing:border-box;padding:9px 10px;border-radius:8px;border:1px solid #cbd5e1;margin-bottom:10px;font-size:14px' });
-  const cwdInput = el('input', { type: 'text', placeholder: '工作目录（电脑上的目录路径）', style: 'width:100%;box-sizing:border-box;padding:9px 10px;border-radius:8px;border:1px solid #cbd5e1;margin-bottom:8px;font-size:14px' });
+  const cwdInput = el('input', { type: 'text', placeholder: '工作目录（可填电脑目录路径，新路径会自动创建）', style: 'width:100%;box-sizing:border-box;padding:9px 10px;border-radius:8px;border:1px solid #cbd5e1;margin-bottom:8px;font-size:14px' });
   const cwdRecentSel = el('select', { style: 'width:100%;padding:7px 9px;border-radius:8px;border:1px solid #cbd5e1;margin-bottom:12px;font-size:12.5px;display:none' }, [el('option', { value: '', text: '点选最近使用的电脑目录…' })]);
   cwdRecentSel.onchange = () => { if (cwdRecentSel.value) cwdInput.value = cwdRecentSel.value; };
   transport.call('mwAgentBrowseWorkdir', {}).then(info => {
@@ -712,7 +712,20 @@ function drawSessions() {
     },
   });
 
-  const listWrap = el('div', { id: 'mSessionList', class: 'm-session-list' }, s.sessions.length ? s.sessions.map(sessionRow) : [
+  const showAllList = !!String(state.query || '').trim() || !!state.unreadOnly;
+  const listLimit = state.listLimit || 30;
+  const visibleSessions = (showAllList || listLimit >= s.sessions.length) ? s.sessions : s.sessions.slice(0, listLimit);
+  const hiddenCount = s.sessions.length - visibleSessions.length;
+  const loadMoreBtn = hiddenCount > 0 ? el('button', { type: 'button', class: 'm-btn-secondary m-load-more-btn', style: 'margin:10px 14px;width:calc(100% - 28px);', text: `加载更早会话（还有 ${hiddenCount} 个已缓存本地，再显示 30 个）`,
+    onClick: (ev) => {
+      const next = s.sessions.slice(state.listLimit || 30, (state.listLimit || 30) + 30);
+      state.listLimit = (state.listLimit || 30) + 30;
+      for (const item of next) listWrap.appendChild(sessionRow(item));
+      const left = s.sessions.length - (state.listLimit || 30);
+      if (left > 0) ev.currentTarget.textContent = `加载更早会话（还有 ${left} 个已缓存本地，再显示 30 个）`;
+      else ev.currentTarget.remove();
+    } }) : null;
+  const listWrap = el('div', { id: 'mSessionList', class: 'm-session-list' }, s.sessions.length ? [...visibleSessions.map(sessionRow), ...(loadMoreBtn ? [loadMoreBtn] : [])] : [
     el('div', { class: 'm-empty' }, [
       el('p', { text: s.enabled ? '没有匹配的会话' : 'Codex 会话同步尚未开启' }),
       !s.enabled ? el('button', { class: 'm-btn-primary', type: 'button', text: '开启同步', onClick: async () => {

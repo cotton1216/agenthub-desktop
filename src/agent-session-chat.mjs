@@ -1,8 +1,8 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { readdirSync, realpathSync, statSync } from 'node:fs';
+import { mkdirSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname as dirnamePath, parse as parsePath, resolve as resolvePath, sep as pathSep } from 'node:path';
+import { basename as basenamePath, dirname as dirnamePath, parse as parsePath, resolve as resolvePath, sep as pathSep } from 'node:path';
 import { Fault } from './store.mjs';
 import { chatBusy, chatNotRunning } from './chat-errors.mjs';
 import { resolveCli, runCliTurn } from './cli-adapters.mjs';
@@ -722,6 +722,51 @@ export function createAgentSessionChat({
     return validWorkdir([fallbackWorkdir, recentProjectWorkdir(), homedir()]) || homedir();
   }
 
+  /** 解析新建会话的显式工作目录：已存在的目录原样使用；不存在的新目录只允许建在电脑用户目录内并自动创建。 */
+  function resolveExplicitWorkdir(rawWorkdir) {
+    const text = String(rawWorkdir || '').trim();
+    if (!text) return defaultWorkdir();
+    const existing = validWorkdir([text]);
+    if (existing) return existing;
+    if (text.includes('\0') || text.length > 1000) throw new Fault(400, '目录路径不合法');
+    const home = realpathSync(homedir());
+    const candidate = resolvePath(text === '~' ? home : text.startsWith('~/') ? resolvePath(home, text.slice(2)) : text);
+    let ancestor = candidate;
+    let st = null;
+    for (;;) {
+      try { st = statSync(ancestor); break; } catch {}
+      const parent = dirnamePath(ancestor);
+      if (parent === ancestor) throw new Fault(403, '新建目录只能创建在电脑用户目录内');
+      ancestor = parent;
+    }
+    if (!st.isDirectory()) throw new Fault(400, '上级路径不是文件夹');
+    const realAnc = realpathSync(ancestor);
+    if (realAnc !== home && !realAnc.startsWith(home + pathSep)) throw new Fault(403, '新建目录只能创建在电脑用户目录内');
+    const leaf = basenamePath(candidate);
+    if (!leaf || leaf === '.' || leaf === '..' || leaf.startsWith('.')) throw new Fault(400, '目录名不能为特殊目录或以点号开头');
+    try { mkdirSync(candidate, { recursive: true }); } catch { throw new Fault(400, '创建目录失败：无权限或路径不可用'); }
+    const realNew = realpathSync(candidate);
+    if (realNew !== home && !realNew.startsWith(home + pathSep)) throw new Fault(403, '新建目录只能创建在电脑用户目录内');
+    return realNew;
+  }
+
+  function createWorkdir({ parent = '', name = '' } = {}) {
+    const cleanName = String(name || '').trim();
+    if (!cleanName) throw new Fault(400, '请输入文件夹名称');
+    if (cleanName.length > 100) throw new Fault(400, '文件夹名称不能超过 100 个字符');
+    if (/[/\\]/.test(cleanName) || cleanName === '.' || cleanName === '..' || cleanName.startsWith('.')) {
+      throw new Fault(400, '文件夹名称不能包含斜杠或以点号开头');
+    }
+    const home = realpathSync(homedir());
+    const base = typeof parent === 'string' && parent.trim() ? resolveExplicitWorkdir(parent.trim()) : defaultWorkdir();
+    if (base !== home && !base.startsWith(home + pathSep)) throw new Fault(403, '只能在电脑用户目录内新建文件夹');
+    const full = resolvePath(base, cleanName);
+    let existed = false;
+    try { existed = statSync(full).isDirectory(); } catch {}
+    const real = resolveExplicitWorkdir(full);
+    return { path: real, current: real, parent: base, existed };
+  }
+
   function browseWorkdir({ path: rawPath } = {}) {
     const home = realpathSync(homedir());
     const fallback = defaultWorkdir();
@@ -769,7 +814,7 @@ export function createAgentSessionChat({
     if (!SUPPORTED_CHAT_TYPES.has(adapter)) {
       throw new Fault(400, `${AGENT_TYPE_LABELS[adapter] || adapter || '该'} 类型暂不支持新建直聊会话（当前支持 Codex、豆包与如意；WorkBuddy 仅同步只读）`);
     }
-    const targetDir = validWorkdir([workdir, defaultWorkdir()]) || homedir();
+    const targetDir = resolveExplicitWorkdir(workdir) || homedir();
     const row = mw.createPendingSession({
       agentType: adapter,
       title: String(title || '').trim().slice(0, 80),
@@ -1042,7 +1087,7 @@ export function createAgentSessionChat({
     }
   } catch {}
 
-  return { syncAll, syncHot, toggleSync, openSession, createSession, browseWorkdir, continueConversation, sendMessage, sendNewSessionTurn, interrupt, listSendQueue: args => mw.listAgentSendQueue(args || {}), cancelQueuedSend: args => mw.cancelAgentSendQueue(String(args?.queueId || '')), isBusy: id => inFlight.has(id), reconcileOrphanProgress, runningTurns: () => [...runningTurns.entries()].map(([id, v]) => ({ sessionId: id, turnId: v.turnId })) };
+  return { syncAll, syncHot, toggleSync, openSession, createSession, browseWorkdir, createWorkdir, continueConversation, sendMessage, sendNewSessionTurn, interrupt, listSendQueue: args => mw.listAgentSendQueue(args || {}), cancelQueuedSend: args => mw.cancelAgentSendQueue(String(args?.queueId || '')), isBusy: id => inFlight.has(id), reconcileOrphanProgress, runningTurns: () => [...runningTurns.entries()].map(([id, v]) => ({ sessionId: id, turnId: v.turnId })) };
 }
 
 

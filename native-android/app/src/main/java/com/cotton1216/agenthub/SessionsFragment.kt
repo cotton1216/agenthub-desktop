@@ -54,6 +54,10 @@ class SessionsFragment : Fragment(), HubClient.Listener {
         var sortMode = false
         var sortDirty = false
         var itemTouchHelper: ItemTouchHelper? = null
+        var fullItems: List<SessionItem> = emptyList()
+        var displayLimit: Int = SessionListWindowLogic.DEFAULT_PAGE_SIZE
+        var lastData: JSONObject? = null
+        var footerTv: TextView? = null
         fun scopeKey(): String = SessionOrderLogic.scopeKey(filterType, unreadOnly)
     }
 
@@ -61,7 +65,8 @@ class SessionsFragment : Fragment(), HubClient.Listener {
         val frame: FrameLayout,
         val srl: SwipeRefreshLayout,
         val rv: RecyclerView,
-        val emptyTv: TextView
+        val emptyTv: TextView,
+        val footerTv: TextView
     ) : RecyclerView.ViewHolder(frame)
 
     private val handler = Handler(Looper.getMainLooper())
@@ -262,9 +267,32 @@ class SessionsFragment : Fragment(), HubClient.Listener {
                         gravity = Gravity.CENTER
                         setBackgroundColor(Color.TRANSPARENT)
                     }
+                    val footerTv = TextView(ctx).apply {
+                        textSize = 12.5f
+                        gravity = Gravity.CENTER
+                        setTextColor(colorRes(R.color.ah_accent))
+                        background = roundBg(colorRes(R.color.ah_surface_2), ctx.dp(8).toFloat(), colorRes(R.color.ah_line), ctx.dp(1))
+                        visibility = View.GONE
+                        isClickable = true
+                    }
                     f.addView(srl, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
                     f.addView(emptyTv, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-                    return PageVH(f, srl, rv, emptyTv)
+                    val fpad = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40), Gravity.BOTTOM).apply {
+                        leftMargin = dp(14); rightMargin = dp(14); bottomMargin = dp(6)
+                    }
+                    f.addView(footerTv, fpad)
+                    rv.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+                        override fun onScrolled(rvScroll: RecyclerView, dx: Int, dy: Int) {
+                            if (dy <= 0) return
+                            val psCur = pageStates.firstOrNull { it.rv === rvScroll } ?: return
+                            if (psCur.sortMode || psCur.displayLimit >= psCur.fullItems.size) return
+                            if (!rvScroll.canScrollVertically(1)) {
+                                psCur.displayLimit += SessionListWindowLogic.DEFAULT_PAGE_SIZE
+                                psCur.lastData?.let { applyListData(psCur, it) }
+                            }
+                        }
+                    })
+                    return PageVH(f, srl, rv, emptyTv, footerTv)
                 }
 
                 override fun onBindViewHolder(holder: PageVH, position: Int) {
@@ -272,6 +300,7 @@ class SessionsFragment : Fragment(), HubClient.Listener {
                     ps.srl = holder.srl
                     ps.emptyTv = holder.emptyTv
                     ps.rv = holder.rv
+                    ps.footerTv = holder.footerTv
                     val ad = SessionAdapter(
                         ps.items,
                         onClick = { item -> if (!ps.sortMode) openDetail(item) },
@@ -317,7 +346,7 @@ class SessionsFragment : Fragment(), HubClient.Listener {
                         if (ps.srl === holder.srl) {
                             ps.itemTouchHelper?.attachToRecyclerView(null)
                             ps.itemTouchHelper = null
-                            ps.srl = null; ps.adapter = null; ps.emptyTv = null; ps.rv = null
+                            ps.srl = null; ps.adapter = null; ps.emptyTv = null; ps.rv = null; ps.footerTv = null
                         }
                     }
                     holder.rv.adapter = null
@@ -649,17 +678,30 @@ class SessionsFragment : Fragment(), HubClient.Listener {
                 else -> { pinOverrides.remove(item.id); item }
             }
         }
-        if (ps.sortMode) { ps.summaryReady = true; return }
+        val qNow = searchInput?.text?.toString()?.trim().orEmpty()
         val manual = manualOrders[ps.scopeKey()].orEmpty()
         val list = SessionOrderLogic.applyOrder(SessionListAndChatLogic.filterByType(merged, ps.filterType), manual) { it.id }
+        ps.fullItems = list
+        ps.lastData = data
+        // 默认首屏只显示最近 30 条（其余已在本地缓存）；手动排序、搜索、只看未读时展示全量匹配结果
+        val expandAll = ps.sortMode || qNow.isNotEmpty() || ps.unreadOnly
+        val visible = SessionListWindowLogic.window(list, ps.displayLimit, expandAll)
+        if (ps.sortMode) {
+            if (ps.items.map { it.id } != visible.map { it.id }) {
+                ps.items.clear(); ps.items.addAll(visible); ps.adapter?.notifyDataSetChanged()
+            }
+            updateListFooter(ps, 0)
+            ps.summaryReady = true
+            return
+        }
         val sig = buildString {
-            append(pageListKey(ps)).append('#').append(list.size)
-            for (s in list) append(s.id).append(':').append(s.title).append(':').append(s.unread).append(':').append(s.pinned).append(':').append(s.snippet.hashCode()).append(':').append(s.updatedAt).append(';')
+            append(pageListKey(ps)).append('#').append(list.size).append('#').append(visible.size)
+            for (s in visible) append(s.id).append(':').append(s.title).append(':').append(s.unread).append(':').append(s.pinned).append(':').append(s.snippet.hashCode()).append(':').append(s.updatedAt).append(';')
         }
         if (sig != ps.lastSig) {
             ps.lastSig = sig
             ps.items.clear()
-            ps.items.addAll(list)
+            ps.items.addAll(visible)
             ps.adapter?.notifyDataSetChanged()
         }
         val unreadSummary = data.optJSONObject("unreadSummary")
@@ -669,13 +711,37 @@ class SessionsFragment : Fragment(), HubClient.Listener {
             val wantHint = if (bodyIndexEnabled) "搜索标题、目录或聊天正文…" else "搜索会话标题、目录（正文索引默认关）…"
             if (et.hint?.toString() != wantHint) et.hint = wantHint
         }
-        val qNow = searchInput?.text?.toString()?.trim().orEmpty()
+        val remaining = SessionListWindowLogic.remainingCount(list.size, visible.size)
+        updateListFooter(ps, remaining)
         ps.summaryReady = true
         ps.summaryText = if (qNow.isNotEmpty() && !bodyIndexEnabled && list.isEmpty())
             "未匹配标题/目录 · 聊天正文搜索需先在电脑桌面开启「正文索引」"
+            else if (remaining > 0) "显示近 ${visible.size} 个 · 共 ${list.size} 个会话 · ${unreadMsg} 条未读（其余已缓存本地）"
             else "共 ${list.size} 个会话 · ${unreadMsg} 条未读" + if (manual.isNotEmpty()) " · 已自定义排序" else ""
         if (isCurrentPage(ps)) summaryTv?.text = ps.summaryText
         updateEmptyView(ps)
+    }
+
+    private fun updateListFooter(ps: PageState, remaining: Int) {
+        val srl = ps.srl ?: return
+        val ftv = ps.footerTv ?: return
+        val params = srl.layoutParams as? FrameLayout.LayoutParams ?: return
+        val targetMargin = if (remaining > 0) dp(48) else 0
+        if (params.bottomMargin != targetMargin) {
+            params.bottomMargin = targetMargin
+            srl.layoutParams = params
+        }
+        if (remaining > 0) {
+            ftv.text = "加载更早会话（还有 $remaining 个已缓存本地，再显示 30 个）"
+            ftv.visibility = View.VISIBLE
+            ftv.setOnClickListener {
+                ps.displayLimit += SessionListWindowLogic.DEFAULT_PAGE_SIZE
+                ps.lastData?.let { applyListData(ps, it) }
+            }
+        } else {
+            ftv.visibility = View.GONE
+            ftv.setOnClickListener(null)
+        }
     }
 
     private fun tryApplyCachedList(ps: PageState, key: String, force: Boolean): Boolean {
@@ -780,6 +846,7 @@ class SessionsFragment : Fragment(), HubClient.Listener {
             ps.sortMode = true
             ps.sortDirty = false
             ps.srl?.isRefreshing = false
+            ps.lastData?.let { applyListData(ps, it) }
             updateSortModeUi()
         } else {
             ps.sortMode = false

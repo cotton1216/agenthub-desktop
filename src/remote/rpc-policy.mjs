@@ -12,6 +12,7 @@ export const MOBILE_RPC_METHODS = new Set([
   'mwAgentSessionSend',
   'mwAgentSessionCreate',
   'mwAgentBrowseWorkdir',
+  'mwAgentCreateWorkdir',
   'mwAgentSessionModels',
   'mwAgentSessionSetModel',
   'mwAgentSessionContinue',
@@ -64,6 +65,7 @@ const ARG_SANITIZERS = {
   mwAgentHandoffWorktree: arg => ({ id: String(arg?.id || '') }),
   mwAgentSessionOpen: arg => ({ id: String(arg?.id || ''), refresh: Boolean(arg?.refresh), ...(arg?.includeTools ? { includeTools: true } : {}) }),
   mwAgentBrowseWorkdir: arg => ({ path: String(arg?.path || '').slice(0, 500) }),
+  mwAgentCreateWorkdir: arg => ({ parent: String(arg?.parent || '').slice(0, 500), name: String(arg?.name || '').slice(0, 120) }),
   mwAgentSessionCreate: arg => ({
     agentType: String(arg?.agentType || 'codex').trim().slice(0, 32),
     title: String(arg?.title || '').trim().slice(0, 80),
