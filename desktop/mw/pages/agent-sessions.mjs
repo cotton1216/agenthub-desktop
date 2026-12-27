@@ -10,6 +10,7 @@ import { createHandoffController } from '../components/handoff-composer.mjs';
 import { renderSessionMessage, renderToolBlock, hasRunningTurn } from '../components/session-message-item.mjs';
 import { typeLabel, typePill } from '../components/agent-type-pill.mjs';
 import { createDetailSnapshotLedger } from '../detail-snapshot-ledger.mjs';
+import { openCloudSyncModal } from '../components/cloud-sync-modal.mjs';
 
 const BASE_TYPES = [
   ['all', '全部'],
@@ -208,10 +209,25 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
       if (page.isConnected) drawBody();
     },
   });
+  function openCloudModal() {
+    openCloudSyncModal({
+      onOpenLocalSession: async sid => {
+        activeType = 'all';
+        app.agentSessionType = 'all';
+        unreadOnly = false;
+        query = '';
+        selectedId = sid;
+        app.agentSession = sid;
+        detail = null;
+        detailWarning = '';
+        try { await loadLocalSessions({ reopenDetail: true }); } catch (err) { noteHost.textContent = err.message; }
+      },
+    });
+  }
   headSlot.append(indexHeader({
     title,
     stats: indexStats([['同步', '加载中']]),
-    actions: [btn('刷新', () => refreshNow())],
+    actions: [btn('云端同步', openCloudModal), btn('刷新', () => refreshNow())],
   }));
   noteHost.textContent = '正在读取 Agent 会话同步状态…';
   body.append(make('p', '正在加载…', 'muted mw-agent-session-placeholder'));
@@ -1040,6 +1056,8 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
       actions.push(btn('启用会话同步', enableSync));
     }
     if (state.sessions.length) actions.push(btn('清空数据', clearData));
+    actions.push(btn('云端同步', openCloudModal));
+    actions.at(-1).classList.add('mw-cloud-entry-btn');
     actions.push(btn('刷新', refreshNow));
     const visible = visibleSessions();
     const stats = indexStats([
