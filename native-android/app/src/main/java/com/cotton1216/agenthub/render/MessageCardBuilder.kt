@@ -42,7 +42,7 @@ object MessageCardBuilder {
 
     private val imageDataCache = ConcurrentHashMap<String, String>()
     private val bareImagePathRegex = Regex("(/[\\w./\\-()\\u4e00-\\u9fa5]+\\.(?:png|jpe?g|webp|gif))", RegexOption.IGNORE_CASE)
-    /** 宽度随内容收缩但不超过上限的容器，保证短消息窄气泡、长消息满气泡宽（微信气泡手感） */
+    /** 上限宽度容器：短消息按内容自然收缩；长文本在 AT_MOST cap 下自然撑满可用宽度 */
     private class MaxWidthLinearLayout(ctx: android.content.Context, private val maxWidthPx: Int) : LinearLayout(ctx) {
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             val specSize = MeasureSpec.getSize(widthMeasureSpec)
@@ -92,7 +92,8 @@ object MessageCardBuilder {
 
     private fun screenBubbleMax(ctx: android.content.Context): Int {
         val screenW = ctx.resources.displayMetrics.widthPixels
-        return (screenW * 0.74f).toInt() - ctx.dp(44)
+        // 头像 36dp + 左右边距约 38dp 之外全部留给气泡列，长内容可撑满头像旁父容器宽度
+        return (screenW - ctx.dp(76)).coerceAtLeast(ctx.dp(200))
     }
 
     /** 把气泡与 meta（名字+时间）包装为左右对齐行；meta 在气泡上方 wrap_content，不会撑大气泡 */
@@ -127,7 +128,7 @@ object MessageCardBuilder {
             })
         }
 
-        val maxColW = (ctx.resources.displayMetrics.widthPixels * 0.76f).toInt() - ctx.dp(44)
+        val maxColW = screenBubbleMax(ctx)
         // 带 maxWidth 的包装容器承载 metaRow + card，宽度随内容收缩
         val outerCol = MaxWidthLinearLayout(ctx, maxColW).apply {
             orientation = LinearLayout.VERTICAL
@@ -142,11 +143,11 @@ object MessageCardBuilder {
 
         if (isUser) {
             row.addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
-            row.addView(outerCol, wrapWrap(right = ctx.dp(8)))
+            row.addView(outerCol, wrapWrap(left = ctx.dp(14), right = ctx.dp(8)))
             row.addView(avatar)
         } else {
             row.addView(avatar)
-            row.addView(outerCol, wrapWrap(left = ctx.dp(8)))
+            row.addView(outerCol, wrapWrap(left = ctx.dp(8), right = ctx.dp(14)))
             row.addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
         }
         return row
@@ -204,7 +205,7 @@ object MessageCardBuilder {
                 bodyCol.addView(buildImageView(ctx, sessionId, src), wrapWrap(top = ctx.dp(2)))
             }
         }
-        card.addView(bodyCol, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        card.addView(bodyCol, wrapWrap())
 
         val nonImageFiles = msg.files.filter { !isImageFileName(it.name, it.mime) }
         for (f in nonImageFiles) {

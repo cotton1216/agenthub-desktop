@@ -7,7 +7,7 @@ import android.content.pm.PackageManager
 import android.graphics.drawable.GradientDrawable
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.inputmethod.InputMethodManager
 import android.widget.ImageView
@@ -76,12 +76,9 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
     private lateinit var micBtn: ImageView
     private var lastListFingerprint: String = ""
 
-    // 语音输入（原生 SpeechRecognizer 流式转写，不支持时自动回退系统听写弹窗）
-    private var speechRecognizer: SpeechRecognizer? = null
-    private var listeningVoice = false
-    private var voicePrefixText = ""
-    private var voiceAccumText = ""
-    private var voiceRestartAttempts = 0
+    // 按住说话（微信式悬浮层：松手发送、左下取消、右下编辑）
+    private var voicePanel: VoiceHoldPanel? = null
+    private var voiceHolding = false
 
     private val pendingFiles = mutableListOf<PendingFile>()
     private val MAX_FILE_BYTES = 30L * 1024L * 1024L
@@ -106,7 +103,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
     private val firstScrollRunnable = Runnable { scrollToBottomNow() }
 
     private val voicePermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) startVoiceInput() else Toast.makeText(this, "需要麦克风权限才能语音输入", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, if (granted) "麦克风权限已开启，请按住麦克风说话" else "需要麦克风权限才能语音输入", Toast.LENGTH_SHORT).show()
     }
     private val voiceIntentLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val texts = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
@@ -220,8 +217,19 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             setPadding(dp(9), dp(9), dp(9), dp(9))
             scaleType = ImageView.ScaleType.FIT_CENTER
             background = roundBg(colorRes(R.color.ah_surface), dp(20).toFloat(), colorRes(R.color.ah_line), dp(1))
-            contentDescription = "语音输入"
-            setOnClickListener { onMicClicked() }
+            contentDescription = "按住说话"
+            isClickable = true
+            isLongClickable = true
+            setOnLongClickListener { true }
+            setOnTouchListener { _, ev ->
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> { micBtn.parent?.requestDisallowInterceptTouchEvent(true); handleVoiceDown(); true }
+                    MotionEvent.ACTION_MOVE -> { voicePanel?.updateTouch(ev.rawX, ev.rawY); true }
+                    MotionEvent.ACTION_UP -> { voicePanel?.endHold(false); micBtn.parent?.requestDisallowInterceptTouchEvent(false); true }
+                    MotionEvent.ACTION_CANCEL -> { voicePanel?.endHold(true); micBtn.parent?.requestDisallowInterceptTouchEvent(false); true }
+                    else -> true
+                }
+            }
         }
         composer.addView(micBtn, LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(8) })
 
@@ -447,21 +455,49 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
 
     override fun onResume() {
         super.onResume()
+        applyInputGestureExclusion(true)
         HubClient.get(this).addListener(this)
         loadDetail(scrollBottom = true, quiet = false)
         scheduleNextPoll()
+    }
+
+    /** 输入栏左下（麦克风/取消）与右下（编辑/发送）常驻手势排除区：防止按住滑向按钮时触发系统侧滑返回 */
+    private fun applyInputGestureExclusion(enable: Boolean) {
+        if (android.os.Build.VERSION.SDK_INT < 29) return
+        try {
+            val host = window.decorView.findViewById<ViewGroup>(android.R.id.content) ?: return
+            val apply = {
+                try {
+                    if (!enable || host.height <= 0) {
+                        if (!enable) host.systemGestureExclusionRects = emptyList()
+                    } else {
+                        val w = host.width
+                        val h = host.height
+                        val zoneW = dp(210)
+                        val zoneH = dp(110)
+                        host.systemGestureExclusionRects = listOf(
+                            android.graphics.Rect(0, h - zoneH, zoneW, h),
+                            android.graphics.Rect(w - zoneW, h - zoneH, w, h)
+                        )
+                    }
+                } catch (_: Exception) {}
+            }
+            apply()
+            host.post(apply)
+        } catch (_: Exception) {}
     }
 
     override fun onPause() {
         HubClient.get(this).removeListener(this)
         handler.removeCallbacks(pollRunnable)
         handler.removeCallbacks(eventReload)
-        if (listeningVoice) stopVoiceInput()
+        voicePanel?.cancelAndDismiss()
+        applyInputGestureExclusion(false)
         super.onPause()
     }
 
     override fun onDestroy() {
-        stopVoiceInput()
+        voicePanel?.cancelAndDismiss()
         handler.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
@@ -510,7 +546,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             // 按真实发生时间 at 升序排列（增量补录的历史消息 seq 较大但 at 较早，不能按 seq 直接排）
             val sortedList = list.sortedBy { if (it.at > 0) it.at else Long.MAX_VALUE }
             val running = sortedList.any { it.isRunningProgress } || sending
-            if (!listeningVoice) {
+            if (!voiceHolding) {
                 stateBarTv.text = when {
                     uploading -> stateBarTv.text
                     sending -> "消息发送中，回复实时同步…"
@@ -707,144 +743,91 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         } catch (_: Exception) {}
     }
 
-    // ---------- 语音输入 ----------
-    private fun onMicClicked() {
-        if (listeningVoice) {
-            stopVoiceInput()
-            ensureInputFocused()
-            return
-        }
+    // ---------- 按住说话（参考微信松手发送 / 取消 / 编辑悬浮交互） ----------
+    private fun handleVoiceDown() {
+        if (voicePanel?.isActive == true) return
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             voicePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
             return
         }
-        startVoiceInput()
-    }
-
-    private fun startVoiceInput() {
-        if (listeningVoice) return
-        voicePrefixText = inputEt.text.toString().trimEnd()
-        voiceAccumText = ""
-        voiceRestartAttempts = 0
         try {
-            if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-                launchSystemVoiceIntent()
-                return
-            }
-            val rec = SpeechRecognizer.createSpeechRecognizer(this)
-            speechRecognizer = rec
-            rec.setRecognitionListener(voiceListener)
-            listeningVoice = true
-            updateMicVisual()
-            stateBarTv.text = "🎤 正在聆听，请说话… 说完点左侧麦克风结束"
-            startListeningInternal(rec)
-        } catch (_: Exception) {
-            try { speechRecognizer?.destroy() } catch (_: Exception) {}
-            speechRecognizer = null
-            listeningVoice = false
-            updateMicVisual()
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+            imm.hideSoftInputFromWindow(inputEt.windowToken, 0)
+        } catch (_: Exception) {}
+        micBtn.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        val panel = voicePanel ?: createVoicePanel().also { voicePanel = it }
+        val started = panel.beginHold()
+        if (started) {
+            voiceHolding = true
+            updateMicVisual(true)
+        } else {
+            voiceHolding = false
+            updateMicVisual(false)
             launchSystemVoiceIntent()
         }
     }
 
-    private fun startListeningInternal(rec: SpeechRecognizer) {
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "zh-CN")
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
-        }
-        rec.startListening(intent)
-    }
+    private fun createVoicePanel(): VoiceHoldPanel =
+        VoiceHoldPanel(this, object : VoiceHoldPanel.Callbacks {
+            override fun onVoiceSend(text: String) {
+                sendVoiceText(text)
+            }
 
-    private fun appendSegment(base: String, seg: String): String {
-        val a = base.trimEnd()
-        val b = seg.trim()
-        if (b.isEmpty()) return a
-        return if (a.isEmpty()) b else "$a $b"
-    }
+            override fun onVoiceEdit(text: String) {
+                val clean = text.trim()
+                if (clean.isEmpty()) return
+                val base = inputEt.text.toString().trimEnd()
+                val merged = if (base.isEmpty()) clean else "$base $clean"
+                inputEt.setText(merged)
+                inputEt.setSelection(merged.length)
+                ensureInputFocused()
+            }
 
-    private fun renderVoiceDraft(partial: String = "") {
-        val head = if (voicePrefixText.isEmpty()) voiceAccumText else appendSegment(voicePrefixText, voiceAccumText)
-        val full = if (partial.isBlank()) head else appendSegment(head, partial)
-        inputEt.setText(full)
-        inputEt.setSelection(full.length)
-    }
-
-    private val voiceListener = object : RecognitionListener {
-        override fun onReadyForSpeech(params: android.os.Bundle?) {}
-        override fun onBeginningOfSpeech() { voiceRestartAttempts = 0 }
-        override fun onRmsChanged(rmsdB: Float) {}
-        override fun onBufferReceived(buffer: ByteArray?) {}
-        override fun onEndOfSpeech() {
-            if (listeningVoice) scheduleRestartListening(450L)
-        }
-        override fun onError(error: Int) {
-            if (!listeningVoice) return
-            when (error) {
-                SpeechRecognizer.ERROR_NO_MATCH,
-                SpeechRecognizer.ERROR_SPEECH_TIMEOUT,
-                SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> scheduleRestartListening(450L)
-                SpeechRecognizer.ERROR_CLIENT -> {
-                    stopVoiceInput()
-                }
-                else -> {
-                    // 连续异常时停止监听并保留已识别文字，避免死循环弹错
-                    val hadText = voiceAccumText.isNotEmpty()
-                    stopVoiceInput()
-                    if (!hadText) Toast.makeText(this@SessionDetailActivity, "未听清内容，可再点麦克风重试（也可点键盘上的语音键）", Toast.LENGTH_SHORT).show()
+            override fun onVoiceActiveChanged(active: Boolean) {
+                voiceHolding = active
+                updateMicVisual(active)
+                if (!active && !isFinishing && !isDestroyed) {
+                    loadDetail(scrollBottom = false, quiet = true)
                 }
             }
-        }
-        override fun onResults(results: android.os.Bundle?) {
-            val list = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-            val best = list?.firstOrNull()?.trim().orEmpty()
-            if (best.isNotEmpty()) {
-                voiceAccumText = appendSegment(voiceAccumText, best)
-                renderVoiceDraft("")
-            }
-            if (listeningVoice) scheduleRestartListening(250L)
-        }
-        override fun onPartialResults(partialResults: android.os.Bundle?) {
-            val list = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-            val best = list?.firstOrNull().orEmpty()
-            if (best.isNotEmpty()) renderVoiceDraft(best)
-        }
-        override fun onEvent(eventType: Int, params: android.os.Bundle?) {}
-    }
+        })
 
-    private fun scheduleRestartListening(delayMs: Long) {
-        if (!listeningVoice || isFinishing || isDestroyed) return
-        if (voiceRestartAttempts++ > 20) {
-            stopVoiceInput()
+    private fun sendVoiceText(text: String) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        if (sending || uploading) {
+            Toast.makeText(this, "上一条消息仍在发送中，请稍候再试", Toast.LENGTH_SHORT).show()
             return
         }
-        handler.postDelayed({
-            val rec = speechRecognizer ?: return@postDelayed
-            if (listeningVoice) {
-                try { startListeningInternal(rec) } catch (_: Exception) { stopVoiceInput() }
+        val hub = HubClient.get(this)
+        if (!hub.isOnline) {
+            Toast.makeText(this, "连接未就绪，请稍候重试", Toast.LENGTH_SHORT).show()
+            return
+        }
+        sending = true
+        updateButtons(true)
+        scheduleNextPoll()
+        stateBarTv.text = "语音消息发送中，回复实时同步…"
+        val params = JSONObject()
+            .put("id", sessionId)
+            .put("body", clean)
+            .put("clientMsgId", UUID.randomUUID().toString())
+        hub.rpc("mwAgentSessionSend", params, timeoutMs = 15 * 60_000) { res ->
+            sending = false
+            updateButtons(false)
+            scheduleNextPoll()
+            res.onFailure {
+                Toast.makeText(this, "发送失败：${it.message ?: "未知错误"}", Toast.LENGTH_LONG).show()
             }
-        }, delayMs)
-    }
-
-    private fun stopVoiceInput() {
-        listeningVoice = false
-        val rec = speechRecognizer
-        speechRecognizer = null
-        try { rec?.stopListening() } catch (_: Exception) {}
-        try { rec?.destroy() } catch (_: Exception) {}
-        if (::micBtn.isInitialized) updateMicVisual()
-        if (listeningVoice == false && ::stateBarTv.isInitialized && stateBarTv.text.toString().startsWith("🎤")) {
-            stateBarTv.text = ""
+            loadDetail(scrollBottom = true, quiet = true)
         }
     }
 
-    private fun updateMicVisual() {
+    private fun updateMicVisual(active: Boolean) {
         if (!::micBtn.isInitialized) return
-        if (listeningVoice) {
-            micBtn.background = roundBg(colorRes(R.color.ah_accent), dp(20).toFloat())
-            micBtn.setColorFilter(Color.WHITE)
+        if (active) {
+            micBtn.background = roundBg(Color.parseColor("#95EC69"), dp(20).toFloat())
+            micBtn.setColorFilter(Color.parseColor("#14532D"))
         } else {
             micBtn.background = roundBg(colorRes(R.color.ah_surface), dp(20).toFloat(), colorRes(R.color.ah_line), dp(1))
             micBtn.setColorFilter(colorRes(R.color.ah_text))
