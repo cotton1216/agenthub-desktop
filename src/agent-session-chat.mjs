@@ -8,14 +8,22 @@ import { resolveCli, runCliTurn } from './cli-adapters.mjs';
 import { listDoubaoCliSessions } from './cli-sessions.mjs';
 import { createLiveTurnTracker } from './live-turn-runner.mjs';
 import { streamStateSnapshot } from './cli-stream-events.mjs';
+import {
+  readRuyiSessionById,
+  readWorkBuddySessionById,
+  readWorkBuddySessionMessages,
+  scanRuyiSessions,
+  scanWorkBuddySessions,
+} from './local-agent-history.mjs';
 
 const MAX_EXPORT_BYTES = 8 * 1024 * 1024;
 const EXPORT_TIMEOUT_MS = 30_000;
 const SUPPORTED_CHAT_TYPES = new Set(['codex', 'doubao']);
+const LOCAL_HISTORY_TYPES = new Set(['workbuddy', 'ruyi']);
 
-export const AGENT_TYPE_LABELS = { codex: 'Codex', doubao: '豆包', workbuddy: 'WorkBuddy' };
+export const AGENT_TYPE_LABELS = { codex: 'Codex', doubao: '豆包', workbuddy: 'WorkBuddy', ruyi: '如意' };
 
-export function formatSyncSummary(sync, doubaoCount = 0) {
+export function formatSyncSummary(sync, doubaoCount = 0, localHistory = null) {
   const parts = [`已同步 ${Number(sync?.synced || 0)} 个会话`];
   if (sync?.skipped) parts.push(`跳过 ${sync.skipped} 个未变化文件`);
   if (sync?.renamed) parts.push(`更新 ${sync.renamed} 个标题`);
@@ -24,6 +32,8 @@ export function formatSyncSummary(sync, doubaoCount = 0) {
   if (sync?.truncated) parts.push(`仅处理最近 ${sync.handledFiles} / ${sync.totalFiles} 个文件`);
   if (sync?.errors?.length) parts.push(`${sync.errors.length} 个文件读取失败`);
   if (doubaoCount) parts.push(`收录 ${doubaoCount} 个豆包会话`);
+  if (localHistory?.workbuddyCount) parts.push(`收录 ${localHistory.workbuddyCount} 个 WorkBuddy 会话`);
+  if (localHistory?.ruyiCount) parts.push(`收录 ${localHistory.ruyiCount} 个如意会话`);
   return parts.join('，');
 }
 
@@ -152,8 +162,18 @@ export function createAgentSessionChat({
     if (syncInFlight) return syncInFlight;
     syncInFlight = (async () => {
       const current = mw.agentSessions();
-      if (!current.enabled) throw new Fault(409, '请先启用 Codex 本地会话同步');
-      const next = mw.syncAgentSessions();
+      if (!current.enabled) throw new Fault(409, '请先启用 Agent 会话历史同步');
+      let next;
+      try {
+        next = mw.syncAgentSessions();
+      } catch (error) {
+        // 未安装 Codex CLI 时目录不存在：不阻断豆包 / WorkBuddy / 如意本地历史同步
+        if (String(error?.message || '').includes('未找到 Codex 会话目录')) {
+          next = { sync: { synced: 0, skipped: 0, renamed: 0, tooLarge: 0, truncated: false, handledFiles: 0, totalFiles: 0, errors: [] } };
+        } else {
+          throw error;
+        }
+      }
       let doubaoCount = 0;
       if (includeDoubao) {
         try {
@@ -172,7 +192,62 @@ export function createAgentSessionChat({
           record({ kind: 'warn', source: 'sync', title: '豆包会话列表读取失败', body: message });
         }
       }
-      const summary = formatSyncSummary(next.sync, doubaoCount);
+      const localHistory = { workbuddyCount: 0, ruyiCount: 0, errors: 0 };
+      if (includeDoubao) {
+        try {
+          const wb = scanWorkBuddySessions({ env });
+          if (wb.available) {
+            for (const item of wb.items) {
+              try {
+                mw.syncExternalSessionHistory({
+                  agentType: 'workbuddy',
+                  externalId: item.externalId,
+                  title: item.title || undefined,
+                  cwd: item.cwd,
+                  updatedAt: item.updatedAt,
+                  sourcePath: item.sourcePath,
+                  sourceMtime: item.sourceMtime,
+                  sourceSize: item.sourceSize,
+                  sourcePinned: item.sourcePinned,
+                  signature: item.signature,
+                  loadMessages: () => readWorkBuddySessionMessages(item.sourcePath).messages,
+                });
+                localHistory.workbuddyCount++;
+              } catch { localHistory.errors++; }
+              if (localHistory.workbuddyCount % 20 === 0) await new Promise(resolve => setImmediate(resolve));
+            }
+          }
+        } catch (error) {
+          record({ kind: 'warn', source: 'sync', title: 'WorkBuddy 会话读取失败', body: error?.message || '读取失败' });
+        }
+        try {
+          const ruyi = scanRuyiSessions({ env });
+          if (ruyi.available) {
+            for (const item of ruyi.items) {
+              try {
+                mw.syncExternalSessionHistory({
+                  agentType: 'ruyi',
+                  externalId: item.externalId,
+                  title: item.title,
+                  cwd: item.cwd,
+                  startedAt: item.startedAt,
+                  updatedAt: item.updatedAt,
+                  sourcePath: item.sourcePath,
+                  sourceMtime: item.sourceMtime,
+                  sourceSize: item.sourceSize,
+                  signature: item.signature,
+                  loadMessages: () => readRuyiSessionById(item.externalId, { env })?.messages || [],
+                });
+                localHistory.ruyiCount++;
+              } catch { localHistory.errors++; }
+              if (localHistory.ruyiCount % 20 === 0) await new Promise(resolve => setImmediate(resolve));
+            }
+          }
+        } catch (error) {
+          record({ kind: 'warn', source: 'sync', title: '如意会话读取失败', body: error?.message || '读取失败' });
+        }
+      }
+      const summary = formatSyncSummary(next.sync, doubaoCount, localHistory);
       mw.setAgentSetting('agent_sync:last_auto_sync_at', Date.now());
       mw.setAgentSetting('agent_sync:last_auto_summary', summary);
       if (notifySummary) {
@@ -180,7 +255,7 @@ export function createAgentSessionChat({
         record({ kind: hasWarn ? 'warn' : 'success', source: 'sync', title: 'Agent 会话同步', body: summary });
       }
       emitChanged({ reason: 'sync' });
-      return { ...mw.agentSessions(), sync: next.sync, doubaoCount, notice: summary };
+      return { ...mw.agentSessions(), sync: next.sync, doubaoCount, workbuddyCount: localHistory.workbuddyCount, ruyiCount: localHistory.ruyiCount, notice: summary };
     })().finally(() => { syncInFlight = null; });
     return syncInFlight;
   }
@@ -190,7 +265,7 @@ export function createAgentSessionChat({
     mw.setAgentSync({ enabled: nextEnabled });
     try { onEnabledChanged?.(nextEnabled); } catch {}
     if (!nextEnabled) {
-      record({ kind: 'info', source: 'sync', title: 'Agent 会话同步已关闭', body: '已关闭 Codex 本地会话同步，已同步的会话记录仍保留。' });
+      record({ kind: 'info', source: 'sync', title: 'Agent 会话同步已关闭', body: '已关闭本地会话历史同步（Codex / 豆包 / WorkBuddy / 如意），已同步的会话记录仍保留。' });
       return mw.agentSessions();
     }
     try {
@@ -208,6 +283,49 @@ export function createAgentSessionChat({
 
   async function openSession({ id, refresh = false } = {}) {
     let detail = mw.agentSession({ id });
+    if (LOCAL_HISTORY_TYPES.has(detail.session.agent_type)) {
+      if (!refresh && detail.messages.length) return { ...detail, warning: '' };
+      const running = exportInFlight.get(detail.session.id);
+      if (running) {
+        try { await running; } catch {}
+        detail = mw.agentSession({ id });
+        if (detail.messages.length) return { ...detail, warning: '' };
+      }
+      const agentType = detail.session.agent_type;
+      const label = AGENT_TYPE_LABELS[agentType] || agentType;
+      const task = (async () => {
+        const found = agentType === 'workbuddy'
+          ? readWorkBuddySessionById(detail.session.external_id, { env })
+          : readRuyiSessionById(detail.session.external_id, { env });
+        if (!found) throw new Error('未在本机找到对应的原始会话文件（可能已删除或位于另一台电脑）');
+        if (!found.messages.length) throw new Error('本地原始会话文件中未解析到有效对话正文');
+        mw.syncExternalSessionHistory({
+          agentType,
+          externalId: detail.session.external_id,
+          title: found.title || detail.session.title,
+          cwd: found.cwd || detail.session.cwd,
+          startedAt: found.startedAt,
+          updatedAt: found.updatedAt,
+          sourcePath: found.sourcePath,
+          sourceMtime: found.sourceMtime,
+          sourceSize: found.sourceSize,
+          signature: found.signature,
+          messages: found.messages,
+        }, { force: true });
+        return mw.agentSession({ id: detail.session.id });
+      })();
+      exportInFlight.set(detail.session.id, task);
+      try {
+        const updated = await task;
+        return { ...updated, warning: '' };
+      } catch (error) {
+        const message = error?.message || '读取本地会话文件失败';
+        if (detail.messages.length) return { ...detail, warning: `${label} 历史刷新失败，展示本机缓存：` + message };
+        throw new Fault(502, `读取 ${label} 本地会话失败：` + message);
+      } finally {
+        if (exportInFlight.get(detail.session.id) === task) exportInFlight.delete(detail.session.id);
+      }
+    }
     if (detail.session.agent_type !== 'doubao') return { ...detail, warning: '' };
     if (!refresh && detail.messages.length) return { ...detail, warning: '' };
     const running = exportInFlight.get(detail.session.id);
