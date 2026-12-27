@@ -13,7 +13,7 @@ import kotlin.math.max
  * 3. 若本地缓存与增量窗口覆盖不到服务端真实区间（比如跨设备删改导致 seq 空洞），则标记 needsFullReload 兜底全量拉一次。
  */
 object SessionCacheMerger {
-    const val DEFAULT_MAX_CACHE_ITEMS = 300
+    const val DEFAULT_MAX_CACHE_ITEMS = 2000
     const val DEFAULT_OVERLAP = 50
 
     data class MergeResult(
@@ -45,6 +45,7 @@ object SessionCacheMerger {
         minSeq: Long,
         maxSeq: Long,
         maxCacheItems: Int = DEFAULT_MAX_CACHE_ITEMS,
+        preserveNewerExisting: Boolean = true,
     ): MergeResult {
         val bySeq = LinkedHashMap<Long, JSONObject>()
         if (!isFull) {
@@ -53,7 +54,7 @@ object SessionCacheMerger {
             // 借鉴 Alma threadStateLedger：全量快照只覆盖其窗口内的序号；
             // 请求在途期间通过实时事件/并发写入追加到本地、序号高于快照最大 seq 的消息不能被旧快照抹掉。
             val snapshotMaxSeq = maxSeqOf(incoming)
-            if (snapshotMaxSeq > 0L) {
+            if (preserveNewerExisting && snapshotMaxSeq > 0L) {
                 for (m in existing) {
                     val s = m.optLong("seq", 0L)
                     if (s > snapshotMaxSeq) bySeq[s] = m

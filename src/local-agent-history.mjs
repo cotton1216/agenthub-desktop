@@ -14,7 +14,7 @@ import { isCodexNoiseText, redactSecrets } from './codex-sessions.mjs';
 import { toolValueToText, withChatBlocks } from './mw/journal-blocks.mjs';
 
 export const MAX_LOCAL_SESSIONS = 500;
-export const MAX_LOCAL_MESSAGES = 400;
+export const MAX_LOCAL_MESSAGES = 2000;
 export const MAX_LOCAL_BODY_CHARS = 20000;
 export const MAX_LOCAL_FILE_BYTES = 20 * 1024 * 1024;
 export const LARGE_LOCAL_TAIL_BYTES = 8 * 1024 * 1024;
@@ -164,7 +164,7 @@ export function scanWorkBuddySessions({ env = process.env, homeDir = homedir(), 
         sourceMtime: fileInfo.mtimeMs,
         sourceSize: fileInfo.size,
         // 签名同时考虑正文文件 mtime/size 与 DB 标题/置顶变化
-        signature: `wb:${fileInfo.mtimeMs}:${fileInfo.size}:${title}`,
+        signature: `wb:m${MAX_LOCAL_MESSAGES}:${fileInfo.mtimeMs}:${fileInfo.size}:${title}`,
         sourcePinned: Number(row.pin_order) > 0 ? 1 : 0,
       });
       if (items.length >= maxItems) break;
@@ -390,7 +390,7 @@ export function scanRuyiSessions({ env = process.env, homeDir = homedir(), limit
           startedAt: parsed.header?.createdAt || null,
           messageCount: parsed.messages.length,
           isNonChat: isRuyiNonChatSession({ externalId, cwd: parsed.header?.cwd, dirName: subDir, env }),
-          signature: `ruyi:${f.mtimeMs}:${f.size}`,
+          signature: `ruyi:m${MAX_LOCAL_MESSAGES}:${f.mtimeMs}:${f.size}`,
         };
         ruyiMetaCache.set(f.path, { mtimeMs: f.mtimeMs, size: f.size, meta });
       } catch {
@@ -432,7 +432,7 @@ export function readRuyiSessionById(externalId, { env = process.env, homeDir = h
     startedAt: parsed.header?.createdAt || null,
     messages: parsed.messages,
     toolEvents: parsed.toolEvents || [],
-    signature: `ruyi:${Math.floor(st.mtimeMs)}:${st.size}`,
+    signature: `ruyi:m${MAX_LOCAL_MESSAGES}:${Math.floor(st.mtimeMs)}:${st.size}`,
     sourcePath: entry.path,
     sourceMtime: Math.floor(st.mtimeMs),
     sourceSize: st.size,
@@ -465,7 +465,7 @@ export function readWorkBuddySessionById(externalId, { env = process.env, homeDi
     updatedAt: parsed.updatedAt || Math.floor(st.mtimeMs),
     messages: parsed.messages,
     toolEvents: parsed.toolEvents || [],
-    signature: `wb:${Math.floor(st.mtimeMs)}:${st.size}:${title || ''}`,
+    signature: `wb:m${MAX_LOCAL_MESSAGES}:${Math.floor(st.mtimeMs)}:${st.size}:${title || ''}`,
     sourcePath,
     sourceMtime: Math.floor(st.mtimeMs),
     sourceSize: st.size,

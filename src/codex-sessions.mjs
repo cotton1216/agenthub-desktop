@@ -8,7 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 export const MAX_CODEX_FILES = 500;
 export const MAX_CODEX_FILE_BYTES = 20 * 1024 * 1024;
 export const LARGE_CODEX_TAIL_BYTES = 8 * 1024 * 1024;
-export const MAX_CODEX_MESSAGES = 400;
+export const MAX_CODEX_MESSAGES = 2000;
 export const MAX_CODEX_TOOL_EVENTS = 400;
 export const MAX_CODEX_BODY_CHARS = 20000;
 const MAX_DEPTH = 5;

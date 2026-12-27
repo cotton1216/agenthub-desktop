@@ -42,7 +42,7 @@ const PROVIDER = 'codex';
 const ENABLED_KEY = 'agent_sync:codex:enabled';
 const LAST_SYNC_KEY = 'agent_sync:codex:last_sync';
 const PARSER_VERSION_KEY = 'agent_sync:codex:parser_version';
-const PARSER_VERSION = '5';
+const PARSER_VERSION = '6';
 
 function threadGroupKey(file) {
   const uuid = codexThreadIdFromPath(file.path);
@@ -184,11 +184,21 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFil
     return session;
   }
 
-  function detailOf(id, { fromSeq, includeTools = false } = {}) {
+  function detailOf(id, { fromSeq, includeTools = false, anchorExternalId } = {}) {
     const session = attachSessionModel(one(`SELECT ${SESSION_COLUMNS} FROM mw_agent_session WHERE id=?`, id));
     if (!session) throw new Fault(404, 'Agent 会话不存在或已清空');
     session.unread = Number(one(`SELECT COUNT(*) AS n FROM mw_agent_message WHERE session=? AND role='assistant' AND seq>?`, id, session.last_read_seq)?.n || 0);
-    const incremental = Number.isInteger(fromSeq) && fromSeq > 0;
+    let incremental = Number.isInteger(fromSeq) && fromSeq > 0;
+    let historyRewritten = false;
+    // 同步重写会按 1..N 重排 seq：校验客户端 overlap 起点处的 external_id 是否仍一致，
+    // 不一致说明历史发生重排/删改，直接回退全量快照（由手机端整表替换），避免旧 seq 残留错位与幽灵重复。
+    if (incremental && typeof anchorExternalId === 'string' && anchorExternalId.length > 0) {
+      const anchorRow = one('SELECT external_id FROM mw_agent_message WHERE session=? AND seq=?', id, fromSeq);
+      if (!anchorRow || String(anchorRow.external_id || '') !== anchorExternalId) {
+        incremental = false;
+        historyRewritten = true;
+      }
+    }
     const messages = (incremental
       ? all('SELECT seq,role,body,at,external_id,kind,meta FROM mw_agent_message WHERE session=? AND seq>=? ORDER BY seq', id, fromSeq)
       : all('SELECT seq,role,body,at,external_id,kind,meta FROM mw_agent_message WHERE session=? ORDER BY seq', id)).map(toMessage);
@@ -196,7 +206,7 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFil
     const toolBlocksCount = Number(one('SELECT COUNT(*) AS c FROM mw_agent_tool_block WHERE session=?', id)?.c || 0);
     return {
       session, messages,
-      totalMessages: Number(stats.total || 0), maxSeq: Number(stats.maxSeq || 0), minSeq: Number(stats.minSeq || 0), incremental,
+      totalMessages: Number(stats.total || 0), maxSeq: Number(stats.maxSeq || 0), minSeq: Number(stats.minSeq || 0), incremental, historyRewritten,
       toolBlocksCount,
       ...(includeTools ? { toolBlocks: toolBlocksOf(id) } : {}),
     };
@@ -326,7 +336,9 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFil
       const rawFrom = typeof data === 'object' && data !== null ? Number(data.fromSeq) : NaN;
       const fromSeq = Number.isInteger(rawFrom) && rawFrom > 0 && rawFrom <= 2_000_000_000 ? rawFrom : undefined;
       const includeTools = Boolean(data && typeof data === 'object' && data.includeTools);
-      return detailOf(resolvedId, { fromSeq, includeTools });
+      const anchorExternalId = typeof data === 'object' && data !== null && typeof data.anchorExternalId === 'string'
+        ? data.anchorExternalId.slice(0, 300) : undefined;
+      return detailOf(resolvedId, { fromSeq, includeTools, anchorExternalId });
     },
 
     agentSessionSetModel(data) {

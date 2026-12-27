@@ -44,9 +44,11 @@ const ARG_SANITIZERS = {
     ...(arg?.hideEmpty ? { hideEmpty: true } : {}),
   }),
   mwAgentSession: arg => ({
-    id: String(arg?.id || ''),
+    id: String(arg?.id || '').slice(0, 200),
     ...(Number.isFinite(Number(arg?.fromSeq)) && Number(arg.fromSeq) > 0
       ? { fromSeq: Math.min(2_000_000_000, Math.floor(Number(arg.fromSeq))) } : {}),
+    ...(arg?.anchorExternalId ? { anchorExternalId: String(arg.anchorExternalId).slice(0, 300) } : {}),
+    ...(arg?.refresh ? { refresh: true } : {}),
     ...(arg?.includeTools ? { includeTools: true } : {}),
   }),
   mwAgentSessionModels: arg => ({ refresh: Boolean(arg?.refresh), ...(arg?.agentType ? { agentType: String(arg.agentType).slice(0, 32) } : {}) }),

@@ -64,4 +64,16 @@ class SessionCacheMergerTest {
         assertEquals("snapshot-82", r.messages.first { it.getLong("seq") == 82L }.getString("body"))
         assertEquals("cached-85", r.messages.last().getString("body"))
     }
+
+    @Test
+    fun `默认缓存上限扩到2000且全量重排快照不保留旧幽灵seq`() {
+        assertEquals(2000, SessionCacheMerger.DEFAULT_MAX_CACHE_ITEMS)
+        // 历史重排后服务端 seq 变为 1..50，本地旧缓存残留了 51..120 的旧消息：cleanReplace 必须全部丢弃旧残留
+        val existing = (1L..120L).map { msg(it, "old-$it") }
+        val snap = (1L..50L).map { msg(it, "rewritten-$it") }
+        val clean = SessionCacheMerger.merge(existing, snap, isFull = true, totalMessages = 50, minSeq = 1, maxSeq = 50, preserveNewerExisting = false)
+        assertEquals(50, clean.messages.size)
+        assertEquals("rewritten-50", clean.messages.last().getString("body"))
+        assertFalse(clean.needsFullReload)
+    }
 }
