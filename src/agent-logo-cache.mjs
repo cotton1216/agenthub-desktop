@@ -3,6 +3,13 @@ import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSyn
 import { isIP } from 'node:net';
 import { extname, join } from 'node:path';
 
+export function builtinLogoName(type) {
+  const t = String(type || '').toLowerCase();
+  if (t === 'codex' || t === 'doubao' || t === 'workbuddy') return t;
+  if (t === 'ruyi' || t === 'dsh') return 'ruyi';
+  return '';
+}
+
 const MAX_BYTES = 512 * 1024;
 const DEFAULT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const ALLOWED_MIME = new Set([
@@ -60,7 +67,7 @@ function svgDataUrl(svgText) {
  * 智能体图标磁盘缓存：data URL 或远程图标落盘到 <dataDir>/logos，
  * 返回给前端的永远是 data:image/...;base64 形式，前端 CSP 无需放开远程 img-src。
  */
-export function createAgentLogoCache({ dataDir, fetchImpl = globalThis.fetch, ttlMs = DEFAULT_TTL_MS } = {}) {
+export function createAgentLogoCache({ dataDir, builtinDir = '', fetchImpl = globalThis.fetch, ttlMs = DEFAULT_TTL_MS } = {}) {
   const dir = join(dataDir, 'logos');
   let ensured = false;
   function ensureDir() {
@@ -144,7 +151,18 @@ export function createAgentLogoCache({ dataDir, fetchImpl = globalThis.fetch, tt
 
   async function getLogo({ type = 'other', url = '' } = {}, { forceRefresh = false } = {}) {
     const parsed = validateUrl(url);
-    if (parsed.kind === 'builtin') return { dataUrl: '', cached: false, builtin: true };
+    if (parsed.kind === 'builtin') {
+      // 未传远端 iconUrl 时优先返回仓库内置的官方 Logo（离线可读、无跨域与网络延迟）
+      const name = builtinLogoName(type);
+      if (builtinDir && name) {
+        const p = join(builtinDir, `${name}.png`);
+        if (existsSync(p)) {
+          const bytes = readFileSync(p);
+          return { dataUrl: `data:image/png;base64,${bytes.toString('base64')}`, cached: true, builtin: true };
+        }
+      }
+      return { dataUrl: '', cached: false, builtin: true };
+    }
     const base = join(dir, keyFor(type, url));
     const cached = entryToDataUrl(base);
     const fresh = cached && Date.now() - (cached.cachedAt || 0) < ttlMs;

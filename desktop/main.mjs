@@ -87,7 +87,7 @@ else {
     bridge=createBridge({mw,codexBus});
     const notifySessionsChanged=(reason='update',extra={})=>{try{if(win&&!win.isDestroyed())win.webContents.send('mw-agent-sessions-changed',{at:Date.now(),reason,...extra});}catch{};try{remoteController?.broadcast(reason,extra);}catch{}};
     const startCodexWatcher=()=>{try{const enabled=mw.agentSessions().enabled;if(enabled)codexWatcher?.start(mw.agentSessions().directory);else codexWatcher?.stop();}catch{}};
-    logoCache=createAgentLogoCache({dataDir:home});
+    logoCache=createAgentLogoCache({dataDir:home,builtinDir:join(here,'../src/assets/agent-logos')});
     imageCache=createAgentImageCache({dataDir:home,resolveSessionCwd:id=>{try{return mw.agentSession({id})?.session?.cwd||null;}catch{return null;}}});
     a2aClient=createA2aClient({});
     agentChat=createAgentSessionChat({
