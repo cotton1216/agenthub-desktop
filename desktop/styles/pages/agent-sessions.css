@@ -682,9 +682,10 @@
 .mw-agent-logo.is-codex { color: var(--pill-codex-text); }
 .mw-agent-logo.is-doubao { color: var(--pill-doubao-text); }
 .mw-agent-logo.is-workbuddy { color: var(--pill-workbuddy-text); }
+.mw-agent-logo.is-ruyi { color: #0284C7; }
 .mw-agent-logo.is-a2a { color: var(--pill-a2a-text); }
 .mw-agent-logo.is-other { color: var(--pill-other-text); }
-.mw-agent-logo-img { display: block; border-radius: 3px; object-fit: contain; }
+.mw-agent-logo-img { display: block; border-radius: 50%; object-fit: contain; }
 .mw-agent-type-pill.is-a2a { background: var(--pill-a2a-bg); color: var(--pill-a2a-text); border-color: var(--pill-a2a-border); }
 .mw-agent-type-tab { display: inline-flex; align-items: center; gap: 5px; }
 

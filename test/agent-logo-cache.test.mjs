@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, readdirSync } from 'node:fs';
@@ -63,4 +64,20 @@ test('Logo 缓存安全校验：拒绝非本机 HTTP、HTML 伪装与超大图�
   const loopCache = createAgentLogoCache({ dataDir: root, fetchImpl: async () => response(Buffer.from([1, 2, 3]), 'image/png') });
   const ok = await loopCache.getLogo({ type: 'a2a', url: 'http://127.0.0.1:43819/icon.png' });
   assert.match(ok.dataUrl, /^data:image\/png;base64,/);
+});
+
+test('内置官方 Logo：未传 iconUrl 时按 agentType 返回本地官方 PNG dataURL（含如意别名 dsh）', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ah-logo-builtin-'));
+  const repoBuiltin = fileURLToPath(new URL('../src/assets/agent-logos', import.meta.url));
+  const cache = createAgentLogoCache({ dataDir: dir, builtinDir: repoBuiltin });
+  for (const [type, name] of [['codex', 'codex'], ['doubao', 'doubao'], ['workbuddy', 'workbuddy'], ['ruyi', 'ruyi'], ['dsh', 'ruyi']]) {
+    const r = await cache.getLogo({ type, url: '' });
+    assert.ok(r.dataUrl.startsWith('data:image/png;base64,'), `${type} 应有官方 PNG dataURL`);
+    assert.equal(r.builtin, true);
+    assert.ok(Buffer.from(r.dataUrl.split(',')[1], 'base64').length > 5000);
+  }
+  const other = await cache.getLogo({ type: 'a2a', url: '' });
+  assert.equal(other.dataUrl, '');
+  assert.equal(other.builtin, true);
+  rmSync(dir, { recursive: true, force: true });
 });

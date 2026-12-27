@@ -88,6 +88,14 @@ fun agentAvatarColor(type: String): Int = when (type.lowercase()) {
     else -> Color.parseColor("#64748B")
 }
 
+fun agentLogoRes(type: String): Int = when (type.lowercase()) {
+    "codex" -> R.drawable.agent_logo_codex
+    "doubao" -> R.drawable.agent_logo_doubao
+    "workbuddy" -> R.drawable.agent_logo_workbuddy
+    "ruyi", "dsh" -> R.drawable.agent_logo_ruyi
+    else -> 0
+}
+
 fun agentAvatarChar(type: String): String = when (type.lowercase()) {
     "codex" -> "C"
     "doubao" -> "豆"

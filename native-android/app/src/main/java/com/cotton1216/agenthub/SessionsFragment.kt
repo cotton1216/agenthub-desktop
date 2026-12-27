@@ -290,6 +290,13 @@ class SessionAdapter(
             }
             avatarWrap.addView(badge, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END))
         }
+        val logoRes = agentLogoRes(item.agentType)
+        if (logoRes != 0) {
+            avatarWrap.addView(android.widget.ImageView(ctx).apply {
+                setImageResource(logoRes)
+                scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            }, FrameLayout.LayoutParams(avatarSize, avatarSize, Gravity.BOTTOM or Gravity.START))
+        }
         row.addView(avatarWrap, LinearLayout.LayoutParams(ctx.dp(52), ctx.dp(52)))
 
         // 右侧：标题+时间 / 摘要+消息数

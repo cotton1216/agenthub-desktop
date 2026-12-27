@@ -53,6 +53,16 @@ object MessageCardBuilder {
 
     private fun chatAvatar(ctx: android.content.Context, isUser: Boolean, sessionId: String): View {
         val size = ctx.dp(36)
+        if (!isUser) {
+            val logoRes = agentLogoRes(agentTypeCache[sessionId] ?: "codex")
+            if (logoRes != 0) {
+                return android.widget.ImageView(ctx).apply {
+                    setImageResource(logoRes)
+                    scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+                    layoutParams = LinearLayout.LayoutParams(size, size)
+                }
+            }
+        }
         return TextView(ctx).apply {
             text = if (isUser) "我" else agentAvatarChar(agentTypeCache[sessionId] ?: "codex")
             gravity = Gravity.CENTER

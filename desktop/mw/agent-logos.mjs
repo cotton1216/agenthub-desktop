@@ -10,6 +10,7 @@ const SVG_ICONS = {
 };
 
 function clsOf(type) {
+  if (type === 'ruyi' || type === 'dsh') return 'ruyi';
   return ['codex', 'doubao', 'workbuddy', 'a2a'].includes(type) ? type : 'other';
 }
 
@@ -29,8 +30,8 @@ export function agentLogo(type = 'other', { iconUrl = '', size = 14 } = {}) {
   const svg = host.querySelector('svg');
   if (svg) { svg.setAttribute('width', String(size)); svg.setAttribute('height', String(size)); }
 
-  if (iconUrl) {
-    const key = `${clsOf(type)}|${iconUrl}`;
+  {
+    const key = `${clsOf(type)}|${iconUrl || 'builtin'}`;
     const applyDataUrl = dataUrl => {
       if (!dataUrl) return;
       host.replaceChildren();
