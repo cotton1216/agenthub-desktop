@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<defs>
+  <filter id="starDrop" x="-30%" y="-30%" width="170%" height="180%"><feDropShadow dx="0" dy="26" stdDeviation="30" flood-color="#1E1B4B" flood-opacity="0.38"/></filter>
+  <linearGradient id="bg3" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7C6FF7"/><stop offset="0.45" stop-color="#5B4FE8"/><stop offset="1" stop-color="#3730A3"/></linearGradient>
+  <radialGradient id="glow3" cx="0.32" cy="0.22" r="0.8"><stop offset="0" stop-color="#E0E7FF" stop-opacity="0.45"/><stop offset="1" stop-color="#4F46E5" stop-opacity="0"/></radialGradient>
+  <linearGradient id="starFill" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="0.5" stop-color="#F8FAFF"/><stop offset="1" stop-color="#C7D2FE"/></linearGradient>
+</defs>
+<rect width="1024" height="1024" fill="url(#bg3)"/>
+<rect width="1024" height="1024" fill="url(#glow3)"/>
+<g filter="url(#starDrop)">
+  <path d="M 482 242 C 489.0 487.3 528.7 527.0 774 534 C 528.7 541.0 489.0 580.7 482 826 C 475.0 580.7 435.3 541.0 190 534 C 435.3 527.0 475.0 487.3 482 242 Z" fill="url(#starFill)"/>
+  <path d="M 786 174 C 788.1 236.3 799.7 247.9 862 250 C 799.7 252.1 788.1 263.7 786 326 C 783.9 263.7 772.3 252.1 710 250 C 772.3 247.9 783.9 236.3 786 174 Z" fill="#FFFFFF"/>
+</g>
+</svg>
