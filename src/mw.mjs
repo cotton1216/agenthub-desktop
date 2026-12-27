@@ -16,6 +16,7 @@ import { createLocalAgents } from './mw/local-agents.mjs';
 import { createBridgeStore } from './mw/bridge.mjs';
 import { createWecomStore } from './mw/wecom.mjs';
 import { createScheduledTasks } from './mw/scheduled-tasks.mjs';
+import { createCloudSyncMw } from './mw/cloud-sync.mjs';
 
 export function openMw(filename, options = {}) {
   const db = openDatabase(filename);
@@ -30,6 +31,7 @@ export function openMw(filename, options = {}) {
     ...createBridgeStore(ctx),
     ...createWecomStore(ctx),
     ...createScheduledTasks(ctx),
+    ...createCloudSyncMw(ctx),
     ...createCliBindings(ctx),
     ...createLocalAgents(ctx),
     ...createAgentSessions(ctx, options.agentSessions),

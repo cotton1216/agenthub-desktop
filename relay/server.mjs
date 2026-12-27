@@ -3,7 +3,10 @@ import { randomUUID, timingSafeEqual } from 'node:crypto';
 import {readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
+import { homedir } from 'node:os';
 import { attachWsUpgrade } from '../src/net/ws-lite.mjs';
+import { createCloudServerStore } from '../src/cloud/cloud-server-store.mjs';
+import { createCloudHttpHandler } from '../src/cloud/cloud-http.mjs';
 
 const STATIC_FILES = {
   '/index.html': ['index.html', 'text/html; charset=utf-8'],
@@ -29,8 +32,31 @@ export function createRelayServer({
   publicDir = process.env.RELAY_PUBLIC_DIR || (existsSync(join(dirname(fileURLToPath(import.meta.url)), 'public')) ? join(dirname(fileURLToPath(import.meta.url)), 'public') : resolve(dirname(fileURLToPath(import.meta.url)), '..', 'desktop', 'generated', 'mobile-app')),
   idleMs = 180_000,
   maxMessageBytes = 8 * 1024 * 1024,
+  cloudSync = null,
   log = (...args) => console.log('[agenthub-relay]', ...args),
 } = {}) {
+  // 云端会话库：默认开启（可通过 cloudSync:false 或 AGENTHUB_CLOUD_SYNC=0 关闭），数据独立于中继进程内存
+  const cloudEnabled = cloudSync !== false && process.env.AGENTHUB_CLOUD_SYNC !== '0';
+  const cloudCfg = (cloudSync && typeof cloudSync === 'object') ? cloudSync : {};
+  let cloudStore = null;
+  let cloudHandler = null;
+  if (cloudEnabled) {
+    const cloudDir = cloudCfg.dir || process.env.AGENTHUB_CLOUD_DIR || join(homedir(), '.agenthub-cloud');
+    cloudStore = createCloudServerStore({ filePath: join(cloudDir, 'cloud-sync.sqlite'), blobDir: join(cloudDir, 'blobs') });
+    // 支持通过环境变量 JSON 预置账号令牌（写入时仅落 SHA-256 哈希）
+    try {
+      const rawTokens = process.env.AGENTHUB_CLOUD_TOKENS || cloudCfg.bootstrapTokens || '';
+      if (rawTokens) {
+        const parsed = typeof rawTokens === 'string' ? JSON.parse(rawTokens) : rawTokens;
+        if (Array.isArray(parsed)) {
+          for (const item of parsed) cloudStore.issueToken({ token: item.token, accountId: item.accountId, label: item.label || '' });
+        } else if (parsed && typeof parsed === 'object') {
+          for (const [token, accountId] of Object.entries(parsed)) cloudStore.issueToken({ token, accountId: String(accountId) });
+        }
+      }
+    } catch (err) { log('AGENTHUB_CLOUD_TOKENS 解析失败（忽略预置）', err?.message); }
+    cloudHandler = createCloudHttpHandler({ store: cloudStore, log });
+  }
   const onlineHosts = new Map(); // deviceId -> { socket, peer, authed, clients:Map<connId, client> , lastSeenAt }
   const clientsById = new Map(); // connId -> { connId, deviceId, hostRecord, peer, closed }
 
@@ -169,12 +195,16 @@ export function createRelayServer({
     });
   }
 
-  const server = createServer((req, res) => {
+  const server = createServer(async (req, res) => {
     try {
       const url = new URL(req.url || '/', 'http://localhost');
+      if (cloudHandler && (url.pathname === '/cloud' || url.pathname.startsWith('/cloud/'))) {
+        await cloudHandler(req, res, url);
+        return;
+      }
       if (url.pathname === '/healthz') {
         res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
-        res.end(JSON.stringify({ ok: true, service: 'agenthub-relay', onlineHosts: onlineHosts.size, activeClients: clientsById.size }));
+        res.end(JSON.stringify({ ok: true, service: 'agenthub-relay', onlineHosts: onlineHosts.size, activeClients: clientsById.size, cloudSync: Boolean(cloudStore) }));
         return;
       }
       const mapped = url.pathname === '/' ? '/index.html' : url.pathname;
@@ -222,6 +252,7 @@ export function createRelayServer({
   return {
     server,
     onlineHosts,
+    cloudStore,
     start({ port = Number(process.env.PORT || process.env.RELAY_PORT || 43830), bindHost = process.env.RELAY_BIND_HOST || '127.0.0.1' } = {}) {
       return new Promise((resolve, reject) => {
         server.once('error', reject);
@@ -237,6 +268,7 @@ export function createRelayServer({
       for (const peer of [...peers]) peer.terminate();
       peers.clear();
       await new Promise(resolve => server.close(() => resolve()));
+      try { cloudStore?.close(); } catch {}
     },
   };
 }

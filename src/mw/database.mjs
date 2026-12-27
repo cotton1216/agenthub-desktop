@@ -168,6 +168,26 @@ export function openDatabase(filename) {
     CREATE INDEX IF NOT EXISTS mw_scheduled_task_due ON mw_scheduled_task(enabled, next_run_at);
   `);
   migrate(db);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS mw_cloud_session(
+      key TEXT PRIMARY KEY,device_id TEXT NOT NULL,device_name TEXT NOT NULL DEFAULT '',platform TEXT NOT NULL DEFAULT '',
+      origin_id TEXT NOT NULL,agent_type TEXT NOT NULL,title TEXT NOT NULL,cwd TEXT,model TEXT NOT NULL DEFAULT '',effort TEXT NOT NULL DEFAULT '',
+      updated_at INTEGER NOT NULL,message_count INTEGER NOT NULL DEFAULT 0,preview TEXT NOT NULL DEFAULT '',
+      pinned INTEGER NOT NULL DEFAULT 0,unread INTEGER NOT NULL DEFAULT 0,rev INTEGER NOT NULL DEFAULT 1,synced_at INTEGER NOT NULL,
+      source_external_id TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS idx_mw_cloud_session_list ON mw_cloud_session(updated_at DESC);
+    CREATE TABLE IF NOT EXISTS mw_cloud_message(
+      session_key TEXT NOT NULL,seq INTEGER NOT NULL,role TEXT NOT NULL,kind TEXT NOT NULL DEFAULT 'chat',
+      body TEXT NOT NULL,at INTEGER NOT NULL,external_id TEXT NOT NULL DEFAULT '',meta TEXT,
+      PRIMARY KEY(session_key,seq)
+    );
+    CREATE TABLE IF NOT EXISTS mw_cloud_resume_link(
+      local_session_id TEXT PRIMARY KEY,source_key TEXT NOT NULL,origin_agent_type TEXT NOT NULL,target_adapter TEXT NOT NULL,
+      source_cwd TEXT,target_workdir TEXT NOT NULL,package_hash TEXT NOT NULL,package_chars INTEGER NOT NULL,
+      status TEXT NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,note TEXT NOT NULL DEFAULT ''
+    );
+  `);
   return db;
 }
 

@@ -1,0 +1,201 @@
+import { createReadStream } from 'node:fs';
+import { CLOUD_CONSOLE_HTML, CLOUD_CONSOLE_JS, CLOUD_CONSOLE_CSS } from './cloud-console-assets.mjs';
+
+const STATIC_MAP = {
+  '/cloud': [CLOUD_CONSOLE_HTML, 'text/html; charset=utf-8'],
+  '/cloud/': [CLOUD_CONSOLE_HTML, 'text/html; charset=utf-8'],
+  '/cloud/app.js': [CLOUD_CONSOLE_JS, 'application/javascript; charset=utf-8'],
+  '/cloud/styles.css': [CLOUD_CONSOLE_CSS, 'text/css; charset=utf-8'],
+};
+
+function writeJson(res, status, obj) {
+  const body = JSON.stringify(obj);
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'content-length': Buffer.byteLength(body),
+    'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
+    'referrer-policy': 'no-referrer',
+  });
+  res.end(body);
+}
+
+function readBody(req, maxBytes) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    let done = false;
+    req.on('data', chunk => {
+      if (done) return;
+      total += chunk.length;
+      if (total > maxBytes) {
+        done = true;
+        reject(Object.assign(new Error('请求体超过大小限制'), { status: 413 }));
+        req.resume();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => { if (!done) { done = true; resolve(Buffer.concat(chunks)); } });
+    req.on('error', err => { if (!done) { done = true; reject(err); } });
+  });
+}
+
+/**
+ * 创建 /cloud 路径命名空间处理器：
+ * - 静态网页 /cloud、/cloud/、/cloud/app.js、/cloud/styles.css（严格 CSP，无外部依赖）
+ * - 鉴权 REST API /cloud/v1/*（Bearer 令牌 → 账号维度隔离）
+ * 返回 handle(req, res, url) -> Promise<boolean>，非 /cloud 路径返回 false 交给外层路由。
+ */
+export function createCloudHttpHandler({
+  store,
+  maxBodyBytes = 16 * 1024 * 1024,
+  ratePerMinute = 900,
+  log = () => {},
+} = {}) {
+  if (!store) throw new Error('createCloudHttpHandler requires store');
+  const buckets = new Map(); // ip -> { count, resetAt }
+
+  function rateCheck(ip) {
+    const now = Date.now();
+    const b = buckets.get(ip);
+    if (!b || now > b.resetAt) {
+      buckets.set(ip, { count: 1, resetAt: now + 60_000 });
+      if (buckets.size > 5000) {
+        for (const [k, v] of buckets) if (now > v.resetAt) buckets.delete(k);
+      }
+      return true;
+    }
+    b.count += 1;
+    return b.count <= ratePerMinute;
+  }
+
+  return async function handleCloudRequest(req, res, url) {
+    const pathname = url.pathname;
+    if (pathname !== '/cloud' && !pathname.startsWith('/cloud/')) return false;
+
+    const method = req.method || 'GET';
+    try {
+      const entry = STATIC_MAP[pathname];
+      if (entry && method === 'GET') {
+        res.writeHead(200, {
+          'content-type': entry[1],
+          'cache-control': pathname === '/cloud/app.js' || pathname === '/cloud/styles.css' ? 'public, max-age=60' : 'no-cache',
+          'x-content-type-options': 'nosniff',
+          'referrer-policy': 'no-referrer',
+          'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+        });
+        res.end(entry[0]);
+        return true;
+      }
+
+      // 同源校验：若请求带 Origin（浏览器场景），必须与请求 Host 一致，防止恶意网页调用云端/本机回环接口
+      const originHeader = String(req.headers.origin || '').trim();
+      if (originHeader) {
+        try {
+          const originHost = new URL(originHeader).host.toLowerCase();
+          const reqHost = String(req.headers.host || '').toLowerCase();
+          if (!reqHost || originHost !== reqHost) {
+            writeJson(res, 403, { ok: false, error: '拒绝跨站来源请求（Origin 不匹配）' });
+            return true;
+          }
+        } catch {
+          writeJson(res, 403, { ok: false, error: '无效的 Origin 请求头' });
+          return true;
+        }
+      }
+
+      const ip = String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || 'local').split(',')[0].trim();
+      if (!rateCheck(ip)) { writeJson(res, 429, { ok: false, error: '请求过于频繁，请稍后再试' }); return true; }
+
+      const authHeader = String(req.headers.authorization || '');
+      const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+      const auth = store.authenticate(token);
+      if (!auth) {
+        writeJson(res, 401, { ok: false, error: '云端访问令牌无效或已吊销' });
+        return true;
+      }
+      const accountId = auth.accountId;
+
+      if (pathname === '/cloud/v1/me' && method === 'GET') {
+        writeJson(res, 200, { ok: true, accountId, label: auth.label, serverTime: Date.now() });
+        return true;
+      }
+      if (pathname === '/cloud/v1/stats' && method === 'GET') {
+        writeJson(res, 200, { ok: true, stats: store.stats({ accountId }) });
+        return true;
+      }
+      if (pathname === '/cloud/v1/sessions' && method === 'GET') {
+        const out = store.listSessions({
+          accountId,
+          query: url.searchParams.get('query') || '',
+          agentType: url.searchParams.get('agentType') || 'all',
+          deviceId: url.searchParams.get('deviceId') || '',
+          limit: Number(url.searchParams.get('limit') || 50),
+          offset: Number(url.searchParams.get('offset') || 0),
+        });
+        writeJson(res, 200, { ok: true, ...out });
+        return true;
+      }
+      if (pathname === '/cloud/v1/messages' && method === 'GET') {
+        const out = store.getMessages({
+          accountId,
+          deviceId: url.searchParams.get('deviceId') || '',
+          originId: url.searchParams.get('originId') || '',
+          fromSeq: Number(url.searchParams.get('fromSeq') || 0),
+          limit: Number(url.searchParams.get('limit') || 500),
+        });
+        if (!out) { writeJson(res, 404, { ok: false, error: '云端会话不存在或不属于当前账号' }); return true; }
+        writeJson(res, 200, { ok: true, ...out });
+        return true;
+      }
+      if (pathname === '/cloud/v1/changes' && method === 'GET') {
+        const out = store.pullChanges({
+          accountId,
+          since: Number(url.searchParams.get('since') || 0),
+          limit: Number(url.searchParams.get('limit') || 200),
+        });
+        writeJson(res, 200, { ok: true, ...out });
+        return true;
+      }
+      if (pathname === '/cloud/v1/push' && method === 'POST') {
+        const buf = await readBody(req, maxBodyBytes);
+        let payload;
+        try { payload = JSON.parse(buf.toString('utf8')); } catch { writeJson(res, 400, { ok: false, error: '请求 JSON 格式错误' }); return true; }
+        const out = store.pushSessions({ accountId, device: payload?.device || {}, sessions: payload?.sessions || [] });
+        writeJson(res, 200, out);
+        return true;
+      }
+      if (pathname === '/cloud/v1/blobs' && method === 'POST') {
+        const buf = await readBody(req, 12 * 1024 * 1024);
+        const sha = String(req.headers['x-content-sha256'] || '').toLowerCase();
+        const mime = String(req.headers['content-type'] || 'application/octet-stream').split(';')[0];
+        const out = store.putBlob({ accountId, sha256: sha, mime, buffer: buf });
+        writeJson(res, 200, { ok: true, ...out });
+        return true;
+      }
+      if (pathname.startsWith('/cloud/v1/blobs/') && method === 'GET') {
+        const sha = pathname.slice('/cloud/v1/blobs/'.length);
+        const blob = store.getBlob({ accountId, sha256: sha });
+        if (!blob) { writeJson(res, 404, { ok: false, error: '附件不存在' }); return true; }
+        res.writeHead(200, {
+          'content-type': blob.mime,
+          'content-length': blob.size,
+          'cache-control': 'private, max-age=3600',
+          'x-content-type-options': 'nosniff',
+          'content-security-policy': "default-src 'none'; sandbox",
+        });
+        createReadStream(blob.path).pipe(res);
+        return true;
+      }
+
+      writeJson(res, 404, { ok: false, error: '云端接口不存在' });
+      return true;
+    } catch (err) {
+      const status = Number(err?.status) || 500;
+      if (status >= 500) log('cloud request error', pathname, err?.message);
+      writeJson(res, status, { ok: false, error: status >= 500 ? '云端服务内部错误' : String(err?.message || '请求失败') });
+      return true;
+    }
+  };
+}
