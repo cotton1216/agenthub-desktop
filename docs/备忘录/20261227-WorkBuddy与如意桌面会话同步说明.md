@@ -14,7 +14,7 @@
 - 支持 `AGENTHUB_WORKBUDDY_HOME` 环境变量覆盖默认根目录（用于测试隔离）。
 
 ### 如意桌面端（如意AI.app，品牌标识 xianxingtong / dsh）
-- 正文文件：`~/.xianxingtong/sessions/<编码cwd>/<目录>/session.v4.jsonl.zstd`（若存在也兼容扫描 `~/.dsh/sessions`）。默认上限最近 500 个文件。
+- 正文文件：`~/.xianxingtong/sessions/<编码cwd>/<目录>/session.v4.jsonl.zstd`（若存在也兼容扫描 `~/.dsh/sessions`）。默认上限最近 500 个真实会话（扫描全部文件缓存元数据后过滤截断）。**默认排除 `chat-import` 导入转储会话**（目录或 ID 以 `import-` 开头、或 `cwd` 含 `dsh-chat-import-workspace`），这类会话是插件从其他工具导入的历史暂存（首条消息常为「当前时间：…」转储），会淹没真实如意桌面会话；本机实测 566 个文件中仅 66 个为真实桌面交互会话。被排除的 import ID 会在每次 `syncAll` 时从 Hub 库中精准清除（不误删其他如意会话），如需包含可设 `AGENTHUB_RUYI_INCLUDE_IMPORTED=1`。同时跳过无任何有效消息的正文空壳会话。
 - **多帧 zstd 解压**：如意会话文件是持续追加压缩的多帧 zstd 流（直接 `zstdDecompressSync(整文件)` 只会解出第 1 帧 header）。实现 `decompressZstdFrames` 按 zstd 魔数 `28 B5 2F FD` 切分独立帧逐帧解压拼接，并对魔数误命中做逐帧容错。
   - 需要 Node ≥ 22.15 的 `zlib.zstdDecompressSync`；不支持时单会话记错误跳过，不影响桌面主进程。
   - 文件级元数据缓存以 `(path, mtimeMs, size)` 为 key，未变化不重解压；正文落库按 `source_signature` 跳过未变化会话，未变化时不触发 `loadMessages()` 重读文件。

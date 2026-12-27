@@ -242,3 +242,38 @@ test('syncAll 自动收录 WorkBuddy/如意正文并写入通知摘要，openSes
 
 import { readFileSync } from 'node:fs';
 function readFileSyncCompat(p) { return readFileSync(p); }
+
+test('如意 chat-import 导入转储会话默认排除，且 syncAll 自动清理旧库中误同步的 import 会话', async t => {
+  const root = makeTempDir(t);
+  const codex = writeCodexStub(root);
+  const { sessionsDir } = setupRuyiFixture(root);
+  // 造一个 chat-import 导入转储目录（无 session/title，内容是「当前时间」与转储文本）
+  const impDir = join(sessionsDir, 'encoded-import', 'import-imp-0001');
+  mkdirSync(impDir, { recursive: true });
+  writeFileSync(join(impDir, 'session.v4.jsonl.zstd'), zstdFramesOf([
+    { type: 'session', version: 4, id: 'import-imp-0001', createdAt: 1798331000000, cwd: '/Users/x/.xianxingtong/dsh-chat-import-workspace' },
+    { type: 'user/message', seq: 1, time: 1798331001000, data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '当前时间：2026-12-27T01:00:00Z [session session-x #1] 转储' }] } },
+  ]));
+
+  const env = { AGENTHUB_RUYI_SESSIONS_DIR: sessionsDir };
+  const scan = scanRuyiSessions({ env });
+  assert.deepEqual(scan.items.map(x => x.externalId), ['ry-uuid-1'], 'import 暂存会话被排除，只保留真实桌面交互会话');
+  assert.deepEqual(scan.skippedImportIds, ['import-imp-0001']);
+  assert.equal(readRuyiSessionById('import-imp-0001', { env }), null, '手动按 import id 读取同样拒绝');
+
+  const db = openMw(join(root, 'mw.sqlite'), { agentSessions: { codexSessionsDir: codex.codexDir, codexHome: codex.codexHome } });
+  t.after(() => { try { db.close(); } catch {} });
+  // 模拟旧版本已把 import 会话写进了库
+  db.upsertExternalSession({ agentType: 'ruyi', externalId: 'import-imp-0001', title: '当前时间：2026...', updatedAt: Date.now() });
+  const chat = createAgentSessionChat({
+    mw: db,
+    env: { ...process.env, AGENTHUB_RUYI_SESSIONS_DIR: sessionsDir, AGENTHUB_WORKBUDDY_HOME: join(root, 'no-wb') },
+    listDoubao: async () => [],
+    runTurn: async () => ({ text: 'mock' }),
+  });
+  await db.setAgentSync({ enabled: true });
+  const res = await chat.syncAll();
+  assert.equal(res.ruyiCount, 1);
+  const ruyiSessions = db.agentSessions().sessions.filter(s => s.agent_type === 'ruyi');
+  assert.deepEqual(ruyiSessions.map(s => s.external_id), ['ry-uuid-1'], '旧的 import 会话已从本地库清除，真实会话保留');
+});

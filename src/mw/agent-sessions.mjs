@@ -527,6 +527,21 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome } = {}) {
       return { id, changed: true, titleChanged: !existing || existing.title !== safeTitle, messageCount: totalSeq };
     },
 
+    removeExternalSessions(agentType, externalIds) {
+      const ids = [...new Set((Array.isArray(externalIds) ? externalIds : []).filter(x => typeof x === 'string' && x.trim()).map(x => `${agentType}:${x.trim()}`))].slice(0, 2000);
+      if (!ids.length) return 0;
+      let removed = 0;
+      tx(() => {
+        for (let i = 0; i < ids.length; i += 200) {
+          const chunk = ids.slice(i, i + 200);
+          const ph = chunk.map(() => '?').join(',');
+          write(`DELETE FROM mw_agent_message WHERE session IN (${ph})`, ...chunk);
+          removed += Number(write(`DELETE FROM mw_agent_session WHERE agent_type=? AND id IN (${ph})`, agentType, ...chunk)?.changes || 0);
+        }
+      });
+      return removed;
+    },
+
     replaceSessionMessages(id, messages, { touchUpdated = false } = {}) {
       const now = Date.now();
       const localRows = all(`SELECT role,body,at,external_id,kind,meta FROM mw_agent_message WHERE session=? AND external_id LIKE ? ORDER BY seq`, id, LOCAL_EXTERNAL_PREFIX + '%');
