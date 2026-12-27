@@ -1,3 +1,4 @@
+.csm-modal [hidden] { display: none !important; }
 /* 云端同步与跨机恢复弹窗：基于全局语义 CSS 变量，兼容浅色/深色/Orca 换肤主题 */
 .csm-overlay {
   position: fixed;
@@ -53,8 +54,8 @@
 }
 .csm-status-left { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; color: var(--text-2, #35445f); }
 .csm-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
-.csm-dot.is-ok { background: #22a06b; box-shadow: 0 0 0 3px rgba(34, 160, 107, 0.16); }
-.csm-dot.is-idle { background: #d99b2b; box-shadow: 0 0 0 3px rgba(217, 155, 43, 0.16); }
+.csm-dot.is-ok { background: var(--success-text, #22a06b); box-shadow: 0 0 0 3px rgba(34, 160, 107, 0.16); }
+.csm-dot.is-idle { background: var(--warn-text, #8a5300); box-shadow: 0 0 0 3px rgba(217, 155, 43, 0.16); }
 .csm-muted-pill { padding: 2px 8px; background: var(--surface-active, #e9efff); border-radius: 999px; font-size: 11px; color: var(--badge-text, #2c4585); }
 .csm-status-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
@@ -82,7 +83,7 @@
 .csm-banner { padding: 9px 14px; border-radius: 9px; font-size: 12.5px; line-height: 1.5; flex: none; border: 1px solid; }
 .csm-banner.is-ok { background: var(--success-bg, #f0f8f2); border-color: var(--success-border, #cbe7d3); color: var(--success-text, #25643d); }
 .csm-banner.is-warn { background: var(--warn-bg, #fff8eb); border-color: var(--warn-border, #efd29a); color: var(--warn-text, #8a5300); }
-.csm-banner.is-err { background: rgba(220, 38, 38, 0.08); border-color: rgba(220, 38, 38, 0.28); color: #dc2626; }
+.csm-banner.is-err { background: var(--warn-bg, #fff8eb); border-color: var(--warn-border, #efd29a); color: var(--warn-text-strong, #dc2626); }
 
 /* 两栏浏览 */
 .csm-library { flex: 1; min-height: 0; display: grid; grid-template-columns: 345px minmax(0, 1fr); gap: 14px; }
@@ -123,10 +124,10 @@
 .csm-item-meta { display: flex; align-items: center; gap: 6px; font-size: 11px; flex-wrap: wrap; }
 .csm-device-tag { color: var(--muted, #576581); max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .csm-pill { padding: 1px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 600; background: var(--surface-active, #e9efff); color: var(--badge-text, #2c4585); }
-.csm-pill.is-codex { background: rgba(16, 163, 127, 0.14); color: #0f8a6c; }
-.csm-pill.is-ruyi { background: rgba(37, 99, 235, 0.14); color: #2563eb; }
-.csm-pill.is-doubao { background: rgba(59, 130, 246, 0.14); color: #2563eb; }
-.csm-pill.is-workbuddy { background: rgba(168, 85, 247, 0.14); color: #9333ea; }
+.csm-pill.is-codex { background: var(--success-bg, #f0f8f2); color: var(--success-text-strong, #1f6b3a); }
+.csm-pill.is-ruyi { background: var(--surface-active, #e9efff); color: var(--badge-text, #2c4585); }
+.csm-pill.is-doubao { background: var(--surface-active, #e9efff); color: var(--badge-text, #2c4585); }
+.csm-pill.is-workbuddy { background: var(--surface-active, #e9efff); color: var(--muted-2, #66758f); }
 .csm-item-preview { font-size: 11.5px; color: var(--muted, #576581); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .csm-pager { display: flex; align-items: center; justify-content: space-between; padding: 7px 10px; border-top: 1px solid var(--line, #e0e6ef); }
@@ -214,3 +215,6 @@
   .csm-resume-config { overflow: visible; }
   .csm-package-pre { max-height: 280px; }
 }
+
+/* 会话页顶部固定单行小字栏适配：紧凑按钮避免挤压换行 */
+.mw-agent-session-topbar .mw-cloud-entry-btn { padding: 2px 8px; font-size: 11px; white-space: nowrap; flex: none; }

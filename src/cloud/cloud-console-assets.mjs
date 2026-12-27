@@ -66,6 +66,7 @@ export const CLOUD_CONSOLE_CSS = `
 body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif; background:var(--bg); color:var(--text); }
 .muted { color:var(--muted); } .small { font-size:12px; margin-left:10px; }
 button, input, select { font:inherit; }
+[hidden] { display:none !important; }
 .login-wrap { min-height:100vh; display:flex; align-items:center; justify-content:center; padding:24px; }
 .login-card { width:100%; max-width:440px; background:var(--panel); border:1px solid var(--border); border-radius:20px; padding:34px; box-shadow:0 20px 60px rgba(0,0,0,.25); }
 .brand-mark { width:48px; height:48px; border-radius:14px; background:linear-gradient(135deg,#7c6cff,#4b7bff); color:#fff; display:flex; align-items:center; justify-content:center; font-weight:800; font-size:20px; margin-bottom:18px; }

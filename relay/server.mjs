@@ -40,6 +40,7 @@ export function createRelayServer({
   const cloudCfg = (cloudSync && typeof cloudSync === 'object') ? cloudSync : {};
   let cloudStore = null;
   let cloudHandler = null;
+  let cloudPruneTimer = null;
   if (cloudEnabled) {
     const cloudDir = cloudCfg.dir || process.env.AGENTHUB_CLOUD_DIR || join(homedir(), '.agenthub-cloud');
     cloudStore = createCloudServerStore({ filePath: join(cloudDir, 'cloud-sync.sqlite'), blobDir: join(cloudDir, 'blobs') });
@@ -56,6 +57,9 @@ export function createRelayServer({
       }
     } catch (err) { log('AGENTHUB_CLOUD_TOKENS 解析失败（忽略预置）', err?.message); }
     cloudHandler = createCloudHttpHandler({ store: cloudStore, log });
+    try { cloudStore.pruneChanges(); } catch {}
+    cloudPruneTimer = setInterval(() => { try { cloudStore.pruneChanges(); } catch {} }, 6 * 3600 * 1000);
+    cloudPruneTimer.unref?.();
   }
   const onlineHosts = new Map(); // deviceId -> { socket, peer, authed, clients:Map<connId, client> , lastSeenAt }
   const clientsById = new Map(); // connId -> { connId, deviceId, hostRecord, peer, closed }
@@ -268,6 +272,7 @@ export function createRelayServer({
       for (const peer of [...peers]) peer.terminate();
       peers.clear();
       await new Promise(resolve => server.close(() => resolve()));
+      if (cloudPruneTimer) clearInterval(cloudPruneTimer);
       try { cloudStore?.close(); } catch {}
     },
   };

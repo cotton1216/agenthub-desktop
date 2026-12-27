@@ -185,21 +185,33 @@ export async function pushLocalSessionsToCloud({
     totalMessagesPrepared += sendMsgs.length;
   }
 
-  // 按每批最多 15 个会话拆分 HTTP 请求
+  // 按「每批最多 15 个会话 且 估算请求体不超过 8MB」拆包，防止个别大会话触发 413 后整批阻塞
   let sessionsPushed = 0;
   let messagesPushed = 0;
-  for (let i = 0; i < pushItems.length; i += 15) {
-    const part = pushItems.slice(i, i + 15).map(({ _stateKey, _quickSig, _maxSeq, _pushedCount, ...rest }) => rest);
-    if (!part.length) continue;
+  let batchItems = [];
+  let batchBytes = 0;
+  const flushBatch = async () => {
+    if (!batchItems.length) return;
+    const part = batchItems.map(({ _stateKey, _quickSig, _maxSeq, _pushedCount, ...rest }) => rest);
     const res = await client.push({ device, sessions: part });
     sessionsPushed += Number(res.sessionsUpserted) || 0;
     messagesPushed += Number(res.messagesUpserted) || 0;
     // 写回游标（服务端返回成功才推进游标）
-    const savedPart = pushItems.slice(i, i + 15);
-    for (const item of savedPart) {
+    for (const item of batchItems) {
       mw.setAgentSetting(item._stateKey, JSON.stringify({ quickSig: item._quickSig, maxSeq: item._maxSeq, pushedCount: item._pushedCount, pushedAt: Date.now() }));
     }
+    batchItems = [];
+    batchBytes = 0;
+  };
+  for (const item of pushItems) {
+    const estBytes = JSON.stringify(item.messages).length * 2 + 2000;
+    if (batchItems.length && (batchItems.length >= 15 || batchBytes + estBytes > 8 * 1024 * 1024)) {
+      await flushBatch();
+    }
+    batchItems.push(item);
+    batchBytes += estBytes;
   }
+  await flushBatch();
 
   return { candidates: candidates.length, scannedDirty: dirty.length, pushedSessionsCount: pushItems.length, changedOnServer: sessionsPushed, messagesUpsertedOnServer: messagesPushed, skippedClean, queuedNextRun: queuedCount, totalMessagesPrepared };
 }

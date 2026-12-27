@@ -270,7 +270,7 @@ export function openCloudSyncModal({ initialKey = '', onOpenLocalSession = null 
 
     const right = make('div', '', 'csm-status-actions');
     right.append(btn('同步设置', () => { state.tab = state.tab === 'settings' ? 'library' : 'settings'; draw(); }));
-    right.children.at(-1).className = state.tab === 'settings' ? 'csm-btn csm-btn-soft is-active' : 'csm-btn csm-btn-soft';
+    right.lastElementChild.className = state.tab === 'settings' ? 'csm-btn csm-btn-soft is-active' : 'csm-btn csm-btn-soft';
     if (cfg?.configured) {
       const pBtn = btn('立即推送', () => doSync('push'));
       pBtn.className = 'csm-btn csm-btn-soft';
