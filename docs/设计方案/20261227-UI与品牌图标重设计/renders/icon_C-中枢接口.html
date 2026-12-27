@@ -1,0 +1,22 @@
+<html><body style="margin:0;padding:0;overflow:hidden"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+<defs>
+  <linearGradient id="bgC" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#F8FAFF"/><stop offset="1" stop-color="#E9EEFF"/>
+  </linearGradient>
+  <linearGradient id="cGrad" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#5B5CF0"/><stop offset="1" stop-color="#3F37C9"/>
+  </linearGradient>
+</defs>
+<rect width="1024" height="1024" fill="url(#bgC)"/>
+<g transform="translate(512 512)">
+  <circle r="248" fill="none" stroke="url(#cGrad)" stroke-width="86"/>
+  <circle r="86" fill="url(#cGrad)"/>
+  <!-- 四个 45° 斜向精确等距触点，圆角短桩从外环连出 -->
+  <g stroke="url(#cGrad)" stroke-width="72" stroke-linecap="round">
+    <path d="M 201 -201 L 270 -270"/>
+    <path d="M -201 -201 L -270 -270"/>
+    <path d="M 201 201 L 270 270"/>
+    <path d="M -201 201 L -270 270"/>
+  </g>
+</g>
+</svg></body></html>
