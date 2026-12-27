@@ -24,6 +24,7 @@ import { homedir } from 'node:os';
 import { openManual } from '../src/manual.mjs';
 import { Fault } from '../src/store.mjs';
 import { createDesktopActions } from './actions.mjs';
+import { createCloudSyncService } from '../src/cloud/service.mjs';
 import { createAutomationService } from '../src/automation-service.mjs';
 import { createRemoteHostController } from '../src/remote/host-controller.mjs';
 
@@ -43,6 +44,7 @@ let codexBus;
 let doubaoBus;
 let ruyiBus;
 let agentChat;
+let cloudSyncService;
 let agentSyncer;
 let hotSyncTimer;
 let codexWatcher;
@@ -105,6 +107,8 @@ else {
       onChanged:info=>notifySessionsChanged(info?.reason||'chat',info||{}),
       onEnabledChanged:enabled=>{if(!enabled)codexWatcher?.stop();else startCodexWatcher();},
     });
+    cloudSyncService = createCloudSyncService({ mw, agentChat });
+    cloudSyncService.startTimer();
     try{agentChat.reconcileOrphanProgress?.();}catch(error){console.warn('[agenthub] 清理残留执行状态卡片失败：',error?.message||error);}
     wecomDelivery=createWecomDelivery({mw,agentChat,codexBus,onChanged:info=>notifySessionsChanged('wecom-delivered',info)});
     wecomChannel=createWecomChannel({mw,onReply:info=>{
@@ -164,7 +168,7 @@ else {
       mw, store, bridge, agentChat, agentSyncer, agentHandoff, a2aServer, a2aClient, logoCache, imageCache,
       dialog, clipboard, getWin:()=>win, runRoot, autoOnboardSpaceQuietly, localAgentAutoEffective,
       discoverLocalAgents, notifySessionsChanged,
-      extraActions: {}, wecomChannel, automationService,
+      extraActions: {}, wecomChannel, automationService, cloudSyncService,
     });
     remoteController = createRemoteHostController({
       home,
@@ -206,7 +210,8 @@ else {
     win.loadFile(join(here,'index.html'));
   }).catch(error=>{console.error(error); app.exit(1);});
   app.on('window-all-closed',()=>app.quit());
-  app.on('before-quit',event=>{
+  app.on('before-quit', () => { try { cloudSyncService?.stopTimer(); } catch {} });
+app.on('before-quit',event=>{
     if(desktopActions?._hasActiveRun?.()) return event.preventDefault();
     if(bridge && !quitAfterStop && (bridge.status().running || bridge.status().active.length)){
       event.preventDefault(); quitAfterStop=true;
