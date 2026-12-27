@@ -89,7 +89,7 @@ window.PORTAL_PROJECTS.agenthub = {
     },
     {
       q: '不同智能体的历史会话同步逻辑一样吗？',
-      a: '目前支持四家：① Codex 走本地 rollout 文件增量解析（文件监听 + 定时同步，多段合并，超 20MB 读尾部，保留最近 400 条），可在 Hub 直接对话；② 豆包列表通过 doubao --list --limit 100 --cursor 游标分页拉取最近 300 条（可用 AGENTHUB_DOUBAO_LIST_PAGES 调整），正文在每次同步时自动对「无正文或源 updatedAt 有新进展」的会话小并发执行 doubao --export 增量补齐，打开会话也会按新鲜度自动刷新（无需手动点刷新历史），消息时间按会话最后活跃时间向前单调排列；③ WorkBuddy 读 ~/.workbuddy/workbuddy.db 未删且有本地 jsonl 正文的会话，跳过工具调用与推理块；④ 如意读 ~/.xianxingtong/sessions 下多帧 zstd 压缩的 session.v4.jsonl.zstd，只保留真人输入与助手文本（排除时间上下文/技能目录注入，且默认过滤 chat-import 导入暂存会话）。这四家列表、搜索、正文查看、Logo 筛选在桌面与手机（原生 1.3.5+ 体验最佳）同步可见；WorkBuddy 与如意暂不支持直接直聊，可通过「@ 智能体交接」交给 Codex 或豆包执行。注意：这里同步的是豆包 CLI（跨目录未归档任务会话）与各家桌面工作会话，不是豆包手机/网页普通聊天 App 的云端闲聊历史。',
+      a: '目前支持四家：① Codex 走本地 rollout 文件增量解析（文件监听 + 定时同步，多段合并，超 20MB 读尾部，保留最近 400 条），可在 Hub 直接对话；② 豆包列表通过 doubao --list --limit 100 --cursor 游标分页拉取最近 300 条（可用 AGENTHUB_DOUBAO_LIST_PAGES 调整），正文在每次同步时自动对「无正文或源 updatedAt 有新进展」的会话小并发执行 doubao --export 增量补齐，打开会话也会按新鲜度自动刷新（无需手动点刷新历史），消息时间按会话最后活跃时间向前单调排列；③ WorkBuddy 读 ~/.workbuddy/workbuddy.db 未删且有本地 jsonl 正文的会话，跳过工具调用与推理块；④ 如意读 ~/.xianxingtong/sessions 下多帧 zstd 压缩的 session.v4.jsonl.zstd，只保留真人输入与助手文本（排除时间上下文/技能目录注入，且默认过滤 chat-import 导入暂存会话）。同步侧采用双节奏：桌面每 20 秒执行「热会话增量同步」（优先刷新最近 10 分钟活跃会话与豆包最新更新的少量会话），后台周期同步（默认 1 分钟）继续分批补齐历史正文。这四家列表、搜索、正文查看、Logo 筛选、最新正文摘要预览与「隐藏空会话」开关在桌面与手机（原生 1.3.6+）同步可见；WorkBuddy 与如意暂不支持直接直聊，可通过「@ 智能体交接」交给 Codex 或豆包执行。注意：这里同步的是豆包 CLI（跨目录未归档任务会话）与各家桌面工作会话，不是豆包手机/网页普通聊天 App 的云端闲聊历史。',
     },
     {
       q: '为什么我在 Codex 桌面打开的标签页发消息不回复？',
@@ -108,7 +108,7 @@ window.PORTAL_PROJECTS.agenthub = {
         { type: 'h3', text: '1. 安装 Android 手机端' },
         { type: 'p', text: '直接下载公网安装包并安装到手机（支持 Android 8.0+）：' },
         { type: 'linkbox', text: '下载 AgentHub-Native-1.3.6.apk（公网直链）', href: 'https://ah-relay.kfxh.work/dl/AgentHub-Native-1.3.6.apk' },
-        { type: 'callout', tone: 'success', title: '覆盖安装保留配对', text: '已装过旧版原生 App 的设备可直接覆盖安装 1.3.5（或在 App 内「我的 → 检查更新」直接升级），已配对的信息会保留，无需重新扫码。' },
+        { type: 'callout', tone: 'success', title: '覆盖安装保留配对', text: '已装过旧版原生 App 的设备可直接覆盖安装 1.3.6（或在 App 内「我的 → 检查更新」直接升级），已配对的信息会保留，无需重新扫码。' },
         { type: 'h3', text: '2. 安装或运行桌面端' },
         { type: 'steps', items: [
           { title: '下载安装包（macOS / Windows）', desc: '在仓库 GitHub Actions 页手动运行「桌面安装包构建」工作流，运行完成后在页面底部 Artifacts 下载（保留 30 天）。或推送 v* 标签自动打包并创建 Release。' },
@@ -173,7 +173,16 @@ window.PORTAL_PROJECTS.agenthub = {
   ],
   releases: [
     {
-      version: 'v1.3.5 (211)', date: '2026-12-27', tag: '当前最新', type: 'green',
+      version: 'v1.3.6 (212)', date: '2026-12-27', tag: '当前最新', type: 'green',
+      title: '借鉴 Orca：隐藏空会话、正文摘要预览与 20 秒热会话同步',
+      items: [
+        '借鉴 Orca「Hide empty sessions」：桌面与原生 App 均新增「隐藏空会话」开关（默认开启，记忆本机偏好），过滤正文为 0 条的占位会话，勾选状态可一键切换查看全部。',
+        '会话列表第二行直接展示最新一条正文摘要（压缩空白、截断 80 字），无需逐个点开即可辨认会话内容，桌面与手机端同步生效。',
+        '桌面新增 20 秒热会话增量同步（AGENTHUB_HOT_SYNC_INTERVAL_MS 可调，0 关闭）：只拉豆包第 1 页最新会话并优先补导有源时间推进的少量会话，同时增量扫最近 10 分钟内有文件改动的 WorkBuddy / 如意本地会话；全量同步运行时自动让路，不刷消息中心通知。',
+      ],
+    },
+    {
+      version: 'v1.3.5 (211)', date: '2026-12-27', tag: '同步增强', type: 'blue',
       title: '豆包会话正文自动增量同步与时间顺序修复',
       items: [
         '修复豆包大量会话只同步标题、点开空白（此前 108 个中 97 个无正文）的问题：后台每次同步自动小并发补齐缺失正文（单轮最多 24 个，自动分批跑完）。',
