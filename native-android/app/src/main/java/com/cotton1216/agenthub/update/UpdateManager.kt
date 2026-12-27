@@ -55,16 +55,26 @@ object UpdateManager {
                     }
                     try {
                         val o = JSONObject(resp.body?.string() ?: "{}")
+                        val notesRaw = o.opt("notes")
+                        val notesStr = when (notesRaw) {
+                            is org.json.JSONArray -> (0 until notesRaw.length()).joinToString("\n") { notesRaw.optString(it) }
+                            null -> ""
+                            else -> notesRaw.toString()
+                        }
                         val info = UpdateInfo(
                             versionName = o.optString("versionName"),
                             versionCode = o.optInt("versionCode", 0),
-                            apkUrl = o.optString("apkUrl"),
+                            // 正确字段为 apkUrl；兼容历史误写为 url 的清单
+                            apkUrl = o.optString("apkUrl").ifEmpty { o.optString("url") },
                             sha256 = o.optString("sha256"),
-                            notes = o.optString("notes"),
+                            notes = notesStr,
                             force = o.optBoolean("force", false)
                         )
                         if (info.versionCode > BuildConfig.VERSION_CODE && info.apkUrl.isNotEmpty()) {
                             cb(true, info, null)
+                        } else if (info.versionCode > BuildConfig.VERSION_CODE && info.apkUrl.isEmpty()) {
+                            // 服务端明明有更高版本，却因清单缺下载地址解析不到：必须报错，不能谎报「已是最新版本」
+                            cb(false, null, "服务器有新版 v${info.versionName}，但更新清单缺少有效的 apkUrl 下载地址")
                         } else {
                             cb(false, info, null)
                         }
