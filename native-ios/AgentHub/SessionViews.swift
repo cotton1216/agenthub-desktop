@@ -20,6 +20,7 @@ struct SessionsView: View {
                         filterTab(label: "Codex", active: filterType == "codex") { filterType = "codex"; load() }
                         filterTab(label: "豆包", active: filterType == "doubao") { filterType = "doubao"; load() }
                         filterTab(label: "WorkBuddy", active: filterType == "workbuddy") { filterType = "workbuddy"; load() }
+                        filterTab(label: "如意", active: filterType == "ruyi") { filterType = "ruyi"; load() }
                         filterTab(label: "只看未读", active: unreadOnly) { unreadOnly.toggle(); load() }
                     }.padding(.horizontal, 14).padding(.top, 8)
                 }

@@ -5,7 +5,7 @@ import { agentLogoDataUrl, BRAND_LOGO } from './brand-assets.mjs';
 
 const STORAGE_KEY = 'ah.mobile.session.v1';
 const TYPE_LABELS = { codex: 'Codex', doubao: '豆包', workbuddy: 'WorkBuddy', ruyi: '如意', dsh: '如意' };
-const TYPE_CLASS = t => (['codex', 'doubao', 'workbuddy'].includes(t) ? t : 'other');
+const TYPE_CLASS = t => (['codex', 'doubao', 'workbuddy'].includes(t) ? t : (t === 'ruyi' || t === 'dsh' ? 'ruyi' : 'other'));
 const typeLabel = t => TYPE_LABELS[t] || t || '未知';
 
 const app = document.getElementById('app');
@@ -830,13 +830,13 @@ function drawComposer() {
   const wrap = document.getElementById('mComposerWrap');
   if (!wrap || !state.detail) return;
   const sess = state.detail.session;
-  const supported = ['codex', 'doubao'].includes(sess?.agent_type);
+  const supported = ['codex', 'doubao', 'ruyi'].includes(sess?.agent_type);
   const running = isTurnRunning() || state.sendingIds.has(sess.id);
   const existingInput = document.getElementById('mComposerInput');
   if (existingInput && state.draft !== existingInput.value) state.draft = existingInput.value;
 
   if (!supported) {
-    wrap.replaceChildren(el('p', { class: 'm-composer-tip', text: '该智能体类型暂不支持直接对话（仅支持 Codex / 豆包）。' }));
+    wrap.replaceChildren(el('p', { class: 'm-composer-tip', text: '该智能体类型暂不支持直接对话（当前支持 Codex / 豆包 / 如意；WorkBuddy 可在桌面端通过 @ 交接）。' }));
     return;
   }
   const ta = el('textarea', {

@@ -89,7 +89,7 @@ window.PORTAL_PROJECTS.agenthub = {
     },
     {
       q: '不同智能体的历史会话同步逻辑一样吗？',
-      a: '目前支持四家：① Codex 走本地 rollout 文件增量解析（文件监听 + 定时同步，多段合并，超 20MB 读尾部，保留最近 400 条），可在 Hub 直接对话；② 豆包列表通过 doubao --list --limit 100 --cursor 游标分页拉取最近 300 条（可用 AGENTHUB_DOUBAO_LIST_PAGES 调整），正文在每次同步时自动对「无正文或源 updatedAt 有新进展」的会话小并发执行 doubao --export 增量补齐，打开会话也会按新鲜度自动刷新（无需手动点刷新历史），消息时间按会话最后活跃时间向前单调排列；③ WorkBuddy 读 ~/.workbuddy/workbuddy.db 未删且有本地 jsonl 正文的会话，跳过工具调用与推理块；④ 如意读 ~/.xianxingtong/sessions 下多帧 zstd 压缩的 session.v4.jsonl.zstd，只保留真人输入与助手文本（排除时间上下文/技能目录注入，且默认过滤 chat-import 导入暂存会话）。同步侧采用双节奏：桌面每 20 秒执行「热会话增量同步」（优先刷新最近 10 分钟活跃会话与豆包最新更新的少量会话），后台周期同步（默认 1 分钟）继续分批补齐历史正文。这四家列表、搜索、正文查看、Logo 筛选、最新正文摘要预览与「隐藏空会话」开关在桌面与手机（原生 1.3.6+）同步可见；WorkBuddy 与如意暂不支持直接直聊，可通过「@ 智能体交接」交给 Codex 或豆包执行。注意：这里同步的是豆包 CLI（跨目录未归档任务会话）与各家桌面工作会话，不是豆包手机/网页普通聊天 App 的云端闲聊历史。',
+      a: '目前支持四家：① Codex 走本地 rollout 文件增量解析（文件监听 + 定时同步，多段合并，超 20MB 读尾部，保留最近 400 条），可在 Hub 直接对话；② 豆包列表通过 doubao --list --limit 100 --cursor 游标分页拉取最近 300 条（可用 AGENTHUB_DOUBAO_LIST_PAGES 调整），正文在每次同步时自动对「无正文或源 updatedAt 有新进展」的会话小并发执行 doubao --export 增量补齐，打开会话也会按新鲜度自动刷新（无需手动点刷新历史），消息时间按会话最后活跃时间向前单调排列；③ WorkBuddy 读 ~/.workbuddy/workbuddy.db 未删且有本地 jsonl 正文的会话，跳过工具调用与推理块；④ 如意读 ~/.xianxingtong/sessions 下多帧 zstd 压缩的 session.v4.jsonl.zstd，只保留真人输入与助手文本（排除时间上下文/技能目录注入，且默认过滤 chat-import 导入暂存会话）。同步侧采用双节奏：桌面每 20 秒执行「热会话增量同步」（优先刷新最近 10 分钟活跃会话与豆包最新更新的少量会话），后台周期同步（默认 1 分钟）继续分批补齐历史正文。这四家列表、搜索、正文查看、Logo 筛选、最新正文摘要预览与「隐藏空会话」开关在桌面与手机（原生 1.3.6+）同步可见；如意（DeepSeek Harness/dsh 二开）已支持在 Hub 内直接对话，自动复用如意账号与模型网关，WorkBuddy 暂不支持直接直聊，仍可通过「@ 智能体交接」交给 Codex、豆包或如意执行。注意：这里同步的是豆包 CLI（跨目录未归档任务会话）与各家桌面工作会话，不是豆包手机/网页普通聊天 App 的云端闲聊历史。',
     },
     {
       q: '为什么我在 Codex 桌面打开的标签页发消息不回复？',
@@ -144,10 +144,10 @@ window.PORTAL_PROJECTS.agenthub = {
         { type: 'list', items: [
           'Codex：基于本地 rollout .jsonl 文件只读增量同步，配合 350ms 防抖文件监听与后台周期同步（默认 1 分钟，可选 5 分钟或暂停）；多段文件合并去重，超 20MB 大文件自动读头部元数据 + 尾部 8MB 内容，单会话最多保留最近 400 条并做密钥脱敏。',
           '豆包：列表通过只读 doubao --list 游标分页同步最近 300 个未归档会话元数据；正文在每次同步时对「本地无正文或源 updatedAt 有推进」的会话以并发 3、单轮最多 24 个自动 doubao --export 补齐（空会话 24 小时内不重复探测）。打开会话时若发现源会话有新消息也会自动刷新正文，无需手动点「刷新历史」。受 --export 格式限制无逐条时间戳，消息时间按会话最后活跃时间向前单调排列保证顺序稳定。',
-          '直聊执行通道：Codex 统一走常驻 codex app-server（用完每轮释放写锁，同线程串行互斥）；豆包优先常驻 doubao acp serve（ACP 协议），云端会话不在本机 ACP 索引时自动回退 CLI --resume。',
-          'WorkBuddy：只读 ~/.workbuddy/workbuddy.db 与本地 projects/*.jsonl 增量同步，跳过云端未落盘与已删会话，过滤工具调用与推理块并脱敏。',
-          '如意（如意AI.app / xianxingtong）：只读 ~/.xianxingtong/sessions 下 session.v4.jsonl.zstd 多帧压缩流，过滤 runtime-context / skill-catalog 等注入噪音，仅保留真人输入与助手正文。',
-          'WorkBuddy / 如意的会话在手机（原生 1.3.4+）与桌面同步只读展示，支持筛选、搜索、刷新历史与 @ 交接给其他智能体执行，不支持直接输入直聊。',
+          '直聊执行通道：Codex 统一走常驻 codex app-server（用完每轮释放写锁，同线程串行互斥）；豆包优先常驻 doubao acp serve（ACP 协议），云端会话不在本机 ACP 索引时自动回退 CLI --resume；如意（dsh 二开）优先常驻 dsh --profile acp（ACP v1，session/resume 续接同一 sessionId，每轮结束 session/close 释放会话锁），ACP 启动失败自动回退 dsh --profile headless --json 一次性通道。',
+          'WorkBuddy：只读 ~/.workbuddy/workbuddy.db 与本地 projects/*.jsonl 增量同步，跳过云端未落盘与已删会话，过滤工具调用与推理块并脱敏；无公开 CLI/ACP，本期不支持直聊，仅支持 @ 交接。',
+          '如意（如意AI.app / xianxingtong，DeepSeek Harness/dsh 二开）：历史只读 ~/.xianxingtong/sessions 下 session.v4.jsonl.zstd 多帧压缩流，过滤 runtime-context / skill-catalog 等注入噪音，仅保留真人输入与助手正文；直聊时从 profiles/desktop/cordis.patch.yml 提取 llm-pi-ai 与 agent-default-model 段生成精简 --patch（指向 ai.thchengtay.com 网关），API Key 从 .credentials.yaml 的 ai-server-account 记录读取并以 AI_SERVER_API_KEY 注入子进程，Hub 不保存账号密码；凭据失效时提示重新打开如意登录。',
+          'WorkBuddy 会话在手机（原生 1.3.4+）与桌面同步只读展示，支持筛选、搜索、刷新历史与 @ 交接给其他智能体执行，暂不支持直接输入直聊；如意会话支持直接输入直聊（桌面端与手机原生 App 直接可用，手机浏览器 H5 需随版本 OTA/构建更新）。',
         ] },
         { type: 'callout', tone: 'warn', title: '修改了 Agent 绑定后重启又复活？', text: '如果你手动删除或改名过某个自动接入的适配器分组，Hub 会记住你的手动调整，重启时不会自动重新创建；需要补回时可到「Agent 团队 → 本机智能体自动接入」手动点「立即扫描并接入」。' },
       ],

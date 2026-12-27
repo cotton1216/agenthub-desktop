@@ -99,6 +99,7 @@ button { cursor: pointer; }
 .m-pill.is-codex { background: var(--surface-2); color: var(--muted); }
 .m-pill.is-doubao { background: var(--surface-2); color: var(--muted); }
 .m-pill.is-workbuddy { background: var(--surface-2); color: var(--muted); }
+.m-pill.is-ruyi { background: var(--surface-2); color: var(--muted); }
 .m-pill.is-other { background: var(--surface-2); color: var(--muted); }
 .m-pill.is-user { background: rgba(37, 99, 235, 0.12); color: var(--accent); }
 .m-pill.is-handoff { background: rgba(234, 179, 8, 0.15); color: #a16207; }

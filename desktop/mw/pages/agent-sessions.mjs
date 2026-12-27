@@ -17,7 +17,7 @@ const BASE_TYPES = [
   ['workbuddy', 'WorkBuddy'],
   ['ruyi', '如意'],
 ];
-const CHATABLE_TYPES = new Set(['codex', 'doubao']);
+const CHATABLE_TYPES = new Set(['codex', 'doubao', 'ruyi']);
 
 
 const fmtTime = at => at ? new Date(at).toLocaleString('zh-CN', { hour12: false }) : '—';
@@ -608,11 +608,14 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     const activeTurn = hasRunningTurn(detail?.session?.id === session.id ? detail.messages : [], sendingFor, session.id);
 
     const head = make('div', '', 'mw-agent-session-composer-head');
+    const channelHint = session.agent_type === 'ruyi'
+      ? `通过本机如意 / DeepSeek Harness（dsh）ACP 通道续接，自动复用如意账号与模型网关（ID：${session.external_id.slice(0, 10)}…），执行过程实时同步；ACP 进程启动失败时自动回退 headless 通道，会话被占用或登录失效会给出明确提示`
+      : `通过本机 ${typeLabel(session.agent_type)} CLI 续接（ID：${session.external_id.slice(0, 10)}…），执行过程实时同步`;
     head.append(
       make('strong', targetsCount ? `交接给 ${targetsCount} 个智能体目标` : (chatable ? '与该会话通信' : '智能体交接')),
       make('span', chatable
-        ? `通过本机 ${typeLabel(session.agent_type)} CLI 续接（ID：${session.external_id.slice(0, 10)}…），执行过程实时同步`
-        : `当前支持 Codex 与豆包直接对话；${typeLabel(session.agent_type)} 可通过 @ 交接给其他智能体`, 'muted'),
+        ? channelHint
+        : `当前支持 Codex、豆包与如意直接对话；${typeLabel(session.agent_type)} 可通过 @ 交接给其他智能体`, 'muted'),
     );
     box.append(head);
 
@@ -651,7 +654,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     });
     const footer = make('div', '', 'mw-agent-session-composer-foot');
     const statusText = activeTurn
-      ? '对方正在通过本机 CLI 思考与回复（执行过程实时同步中），可随时打断…'
+      ? '对方正在通过本机智能体通道思考与回复（执行过程实时同步中），可随时打断…'
       : targetsCount
         ? `将携带上下文与交接文档派发给 ${targetsCount} 个目标，${handoffCtrl.getDraft(session.id).needReceipt ? '回执会写回当前会话' : '结果记录在本会话卡片'}`
         : (chatable ? '回复来自真实 CLI 执行，不伪造送达。' : '请选择上方 @ 交接目标后派发任务');
