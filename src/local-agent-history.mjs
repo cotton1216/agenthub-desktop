@@ -311,16 +311,26 @@ function parseRuyiV4Text(text) {
   return { header, title, messages: kept, latestAt };
 }
 
+function isRuyiImportArchive({ externalId, cwd, dirName, env }) {
+  if (env?.AGENTHUB_RUYI_INCLUDE_IMPORTED === '1') return false;
+  if (String(externalId || '').startsWith('import-')) return true;
+  if (String(dirName || '').startsWith('import-')) return true;
+  if (String(cwd || '').includes('dsh-chat-import-workspace')) return true;
+  return false;
+}
+
 export function scanRuyiSessions({ env = process.env, homeDir = homedir(), limit = MAX_LOCAL_SESSIONS } = {}) {
   const dirs = ruyiSessionDirs(env, homeDir).filter(d => existsSync(d));
   if (!dirs.length) {
-    return { available: false, items: [], totalFiles: 0 };
+    return { available: false, items: [], totalFiles: 0, skippedImportIds: [] };
   }
+  // 先扫描全部文件的元数据（按 mtime+size 缓存），过滤导入暂存与空会话后再截断 limit，
+  // 避免 chat-import 导入的数百条「当前时间」转储会话把真实桌面交互会话挤出前 500。
   const allFiles = listRuyiSessionFiles(dirs);
-  const files = allFiles.slice(0, Math.max(1, Number(limit) || MAX_LOCAL_SESSIONS));
   const alive = new Set();
-  const items = [];
-  for (const f of files) {
+  const candidates = [];
+  const skippedImportIds = [];
+  for (const f of allFiles) {
     alive.add(f.path);
     const cached = ruyiMetaCache.get(f.path);
     let meta = cached && cached.mtimeMs === f.mtimeMs && cached.size === f.size ? cached.meta : null;
@@ -328,7 +338,8 @@ export function scanRuyiSessions({ env = process.env, homeDir = homedir(), limit
       try {
         const text = decompressZstdFrames(readFileSync(f.path));
         const parsed = parseRuyiV4Text(text);
-        const externalId = parsed.header?.id || f.path.split('/').slice(-2, -1)[0].replace(/^session-/, '');
+        const subDir = f.path.split('/').slice(-2, -1)[0];
+        const externalId = parsed.header?.id || subDir.replace(/^session-/, '');
         meta = {
           externalId,
           title: parsed.title || fallbackTitle(parsed.messages, `如意会话 ${externalId.slice(-8)}`),
@@ -336,6 +347,7 @@ export function scanRuyiSessions({ env = process.env, homeDir = homedir(), limit
           updatedAt: Math.max(Number(parsed.latestAt || 0), f.mtimeMs) || Date.now(),
           startedAt: parsed.header?.createdAt || null,
           messageCount: parsed.messages.length,
+          isImport: isRuyiImportArchive({ externalId, cwd: parsed.header?.cwd, dirName: subDir, env }),
           signature: `ruyi:${f.mtimeMs}:${f.size}`,
         };
         ruyiMetaCache.set(f.path, { mtimeMs: f.mtimeMs, size: f.size, meta });
@@ -344,13 +356,20 @@ export function scanRuyiSessions({ env = process.env, homeDir = homedir(), limit
       }
     }
     if (!meta.externalId) continue;
+    if (meta.isImport) {
+      skippedImportIds.push(meta.externalId);
+      continue;
+    }
+    if (meta.messageCount === 0) continue; // 无任何有效对话内容的空壳会话不收录
     ruyiPathIndex.set(meta.externalId, { path: f.path, mtimeMs: f.mtimeMs, size: f.size });
-    items.push({ ...meta, sourcePath: f.path, sourceMtime: f.mtimeMs, sourceSize: f.size });
+    candidates.push({ ...meta, sourcePath: f.path, sourceMtime: f.mtimeMs, sourceSize: f.size });
   }
+  candidates.sort((a, b) => b.updatedAt - a.updatedAt || b.sourceMtime - a.sourceMtime);
+  const items = candidates.slice(0, Math.max(1, Number(limit) || MAX_LOCAL_SESSIONS));
   for (const key of ruyiMetaCache.keys()) {
     if (!alive.has(key)) ruyiMetaCache.delete(key);
   }
-  return { available: true, items, totalFiles: allFiles.length };
+  return { available: true, items, totalFiles: allFiles.length, skippedImportIds };
 }
 
 export function readRuyiSessionById(externalId, { env = process.env, homeDir = homedir() } = {}) {
@@ -361,6 +380,7 @@ export function readRuyiSessionById(externalId, { env = process.env, homeDir = h
   }
   if (!entry || !existsSync(entry.path)) return null;
   const parsed = parseRuyiV4Text(decompressZstdFrames(readFileSync(entry.path)));
+  if (isRuyiImportArchive({ externalId: parsed.header?.id || externalId, cwd: parsed.header?.cwd, dirName: entry.path.split('/').slice(-2, -1)[0], env })) return null;
   const meta = entry && ruyiMetaCache.get(entry.path)?.meta;
   const st = statSync(entry.path);
   return {

@@ -89,7 +89,7 @@ window.PORTAL_PROJECTS.agenthub = {
     },
     {
       q: '不同智能体的历史会话同步逻辑一样吗？',
-      a: '目前支持四家：① Codex 走本地 rollout 文件增量解析（文件监听 + 定时同步，多段合并，超 20MB 读尾部，保留最近 400 条），可在 Hub 直接对话；② 豆包列表走 doubao --list，正文首次打开用 doubao --export 缓存，可点「刷新历史」，支持直接对话；③ WorkBuddy 读 ~/.workbuddy/workbuddy.db 未删且有本地 jsonl 正文的会话，跳过工具调用与推理块；④ 如意读 ~/.xianxingtong/sessions 下多帧 zstd 压缩的 session.v4.jsonl.zstd，只保留真人输入与助手文本（排除时间上下文/技能目录注入）。这四家列表、搜索、正文查看、Logo 筛选在桌面与手机（原生 1.3.4+）同步可见；WorkBuddy 与如意暂不支持直接直聊，可通过「@ 智能体交接」把任务交给 Codex 或豆包执行。',
+      a: '目前支持四家：① Codex 走本地 rollout 文件增量解析（文件监听 + 定时同步，多段合并，超 20MB 读尾部，保留最近 400 条），可在 Hub 直接对话；② 豆包列表走 doubao --list，正文首次打开用 doubao --export 缓存，可点「刷新历史」，支持直接对话；③ WorkBuddy 读 ~/.workbuddy/workbuddy.db 未删且有本地 jsonl 正文的会话，跳过工具调用与推理块；④ 如意读 ~/.xianxingtong/sessions 下多帧 zstd 压缩的 session.v4.jsonl.zstd，只保留真人输入与助手文本（排除时间上下文/技能目录注入，且默认过滤 chat-import 导入暂存会话，只呈现如意桌面真实交互会话）。这四家列表、搜索、正文查看、Logo 筛选在桌面与手机（原生 1.3.4+）同步可见；WorkBuddy 与如意暂不支持直接直聊，可通过「@ 智能体交接」把任务交给 Codex 或豆包执行。',
     },
     {
       q: '为什么我在 Codex 桌面打开的标签页发消息不回复？',
