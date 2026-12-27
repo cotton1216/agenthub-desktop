@@ -54,17 +54,21 @@ class SessionRowMetaAndVoiceTest {
     fun tabSwipeMapsDirectionsAndStopsAtBounds() {
         assertEquals(0, com.cotton1216.agenthub.ui.TabSwipeLogic.selectedIndex("", false))
         assertEquals(1, com.cotton1216.agenthub.ui.TabSwipeLogic.selectedIndex("codex", false))
-        assertEquals(4, com.cotton1216.agenthub.ui.TabSwipeLogic.selectedIndex("", true))
+        assertEquals(4, com.cotton1216.agenthub.ui.TabSwipeLogic.selectedIndex("ruyi", false))
+        assertEquals(5, com.cotton1216.agenthub.ui.TabSwipeLogic.selectedIndex("", true))
         // 手指左滑 dx<0 -> 下一个 tab；手指右滑 dx>0 -> 上一个 tab
         assertEquals(1, com.cotton1216.agenthub.ui.TabSwipeLogic.targetIndex(0, -100f, 50f))
         assertEquals(2, com.cotton1216.agenthub.ui.TabSwipeLogic.targetIndex(1, -100f, 50f))
         assertEquals(4, com.cotton1216.agenthub.ui.TabSwipeLogic.targetIndex(3, -100f, 50f))
-        assertEquals(4, com.cotton1216.agenthub.ui.TabSwipeLogic.targetIndex(4, -100f, 50f))
+        assertEquals(5, com.cotton1216.agenthub.ui.TabSwipeLogic.targetIndex(4, -100f, 50f))
+        assertEquals(5, com.cotton1216.agenthub.ui.TabSwipeLogic.targetIndex(5, -100f, 50f))
         assertEquals(0, com.cotton1216.agenthub.ui.TabSwipeLogic.targetIndex(0, 100f, 50f))
         assertEquals(3, com.cotton1216.agenthub.ui.TabSwipeLogic.targetIndex(4, 100f, 50f))
+        assertEquals(4, com.cotton1216.agenthub.ui.TabSwipeLogic.targetIndex(5, 100f, 50f))
         assertEquals(2, com.cotton1216.agenthub.ui.TabSwipeLogic.targetIndex(2, -20f, 50f))
         assertEquals("" to false, com.cotton1216.agenthub.ui.TabSwipeLogic.stateForIndex(0))
         assertEquals("doubao" to false, com.cotton1216.agenthub.ui.TabSwipeLogic.stateForIndex(2))
-        assertEquals("" to true, com.cotton1216.agenthub.ui.TabSwipeLogic.stateForIndex(4))
+        assertEquals("ruyi" to false, com.cotton1216.agenthub.ui.TabSwipeLogic.stateForIndex(4))
+        assertEquals("" to true, com.cotton1216.agenthub.ui.TabSwipeLogic.stateForIndex(5))
     }
 }

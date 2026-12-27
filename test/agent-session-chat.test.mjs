@@ -38,6 +38,7 @@ function setup(t, overrides = {}) {
   const state = { exportCalls: 0, turnCalls: [], exportError: null, turnImpl: null };
   const chat = createAgentSessionChat({
     mw: db,
+    env: { ...process.env, AGENTHUB_WORKBUDDY_HOME: join(root, 'isolated-empty-wb'), AGENTHUB_RUYI_SESSIONS_DIR: join(root, 'isolated-empty-ruyi') },
     resolve: adapter => `/fake/${adapter}`,
     listDoubao: overrides.listDoubao ?? (async () => [
       { adapter: 'doubao', cliSession: '10000000000000001', title: '豆包样例会话', updatedAt: 1760000000000 },

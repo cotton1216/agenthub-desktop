@@ -537,10 +537,11 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
                 for (i in 0 until arr.length()) list.add(MessageItem.fromJson(arr.optJSONObject(i)))
             }
 
-            if (agentType == "doubao" && list.isEmpty() && !openedTriggered) {
+            if (agentType in listOf("doubao", "workbuddy", "ruyi") && !openedTriggered) {
+                // 每次进入详情页静默触发一次后端新鲜度同步（豆包按源 updatedAt 判断是否需要重导；有缓存先展示缓存不闪屏）
                 openedTriggered = true
                 hub.rpc("mwAgentSessionOpen", JSONObject().put("id", sessionId), timeoutMs = 120_000) {
-                    loadDetail(scrollBottom = true, quiet = true)
+                    loadDetail(scrollBottom = list.isEmpty() || scrollBottom, quiet = true)
                 }
             }
 
@@ -561,7 +562,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             val fp = buildString {
                 append(titleTv.text).append(';').append(pinned).append(';')
                 for (m in sortedList) {
-                    append(m.seq).append(':').append(m.kind).append(':').append(m.status).append(':')
+                    append(m.seq).append(':').append(m.at).append(':').append(m.kind).append(':').append(m.status).append(':')
                         .append(m.stepCount).append(':').append(m.forked).append(':')
                         .append(m.body.hashCode()).append(':').append(m.currentText.hashCode()).append(':')
                         .append(m.images.size).append(':').append(m.files.size).append('|')

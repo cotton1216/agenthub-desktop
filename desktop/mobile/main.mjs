@@ -4,7 +4,7 @@ import { MobileTransport, httpToWsBase, defaultRelayWsFromLocation, isNativeShel
 import { agentLogoDataUrl, BRAND_LOGO } from './brand-assets.mjs';
 
 const STORAGE_KEY = 'ah.mobile.session.v1';
-const TYPE_LABELS = { codex: 'Codex', doubao: '豆包', workbuddy: 'WorkBuddy' };
+const TYPE_LABELS = { codex: 'Codex', doubao: '豆包', workbuddy: 'WorkBuddy', ruyi: '如意', dsh: '如意' };
 const TYPE_CLASS = t => (['codex', 'doubao', 'workbuddy'].includes(t) ? t : 'other');
 const typeLabel = t => TYPE_LABELS[t] || t || '未知';
 
@@ -500,7 +500,7 @@ function draw() {
 
 function drawSessions() {
   const s = state.list || { sessions: [], unreadSummary: {}, enabled: false };
-  const types = ['all', 'codex', 'doubao', 'workbuddy', ...[...state.seenTypes].filter(t => !['codex', 'doubao', 'workbuddy'].includes(t))];
+  const types = ['all', 'codex', 'doubao', 'workbuddy', 'ruyi', ...[...state.seenTypes].filter(t => !['codex', 'doubao', 'workbuddy', 'ruyi'].includes(t))];
   const syncActions = [
     el('button', {
       class: 'm-btn-small',

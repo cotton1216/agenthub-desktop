@@ -1,0 +1,163 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { openMw } from '../src/mw.mjs';
+import { createAgentSessionChat, formatSyncSummary, withMonotonicTimes } from '../src/agent-session-chat.mjs';
+import { listDoubaoCliSessions, parseDoubaoSessionListPage } from '../src/cli-sessions.mjs';
+
+function writeCodexSession(dir, cwd) {
+  const day = join(dir, '2026', '12', '25');
+  mkdirSync(day, { recursive: true });
+  writeFileSync(join(day, 'rollout-codex.jsonl'), [
+    JSON.stringify({ timestamp: '2026-12-25T10:00:00.000Z', type: 'session_meta', payload: { id: 'codex-1', cwd } }),
+    JSON.stringify({ timestamp: '2026-12-25T10:00:01.000Z', type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'codex hi' }] } }),
+  ].join('\n') + '\n');
+}
+
+function setup(t, overrides = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'doubao-sync-'));
+  const codexDir = join(root, 'codex', 'sessions');
+  mkdirSync(codexDir, { recursive: true });
+  writeCodexSession(codexDir, root);
+  const db = openMw(join(root, 'mw.sqlite'), { agentSessions: { codexSessionsDir: codexDir, codexHome: join(root, 'codex') } });
+  t.after(() => { try { db.close(); } catch {} rmSync(root, { recursive: true, force: true }); });
+
+  const state = { exportCalls: [] };
+  const chat = createAgentSessionChat({
+    mw: db,
+    env: { ...process.env, AGENTHUB_WORKBUDDY_HOME: join(root, 'empty-wb'), AGENTHUB_RUYI_SESSIONS_DIR: join(root, 'empty-ruyi') },
+    resolve: () => '/fake/doubao',
+    listDoubao: overrides.listDoubao ?? (async () => []),
+    runExport: overrides.runExport ?? (async ({ cliSession }) => {
+      state.exportCalls.push(cliSession);
+      return [{ role: 'user', body: '问题-' + cliSession }, { role: 'assistant', body: '回答-' + cliSession }];
+    }),
+    doubaoBodyBatch: overrides.doubaoBodyBatch ?? 24,
+  });
+  return { db, chat, state };
+}
+
+test('parseDoubaoSessionListPage 兼容单行/多行 JSON 并返回游标与 has_more', () => {
+  const page = parseDoubaoSessionListPage('日志前缀\n' + JSON.stringify({
+    type: 'result',
+    result: { sessions: [{ session_id: 'abc_1', title: '标题一', updated_at: '2026-12-27T10:00:00+08:00' }], next_cursor: 'CUR2', has_more: true },
+  }, null, 2));
+  assert.equal(page.items.length, 1);
+  assert.equal(page.items[0].cliSession, 'abc_1');
+  assert.equal(page.nextCursor, 'CUR2');
+  assert.equal(page.hasMore, true);
+});
+
+test('listDoubaoCliSessions 游标分页合并去重并突破单页 100 条限制', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'fake-doubao-bin-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const script = join(dir, 'doubao');
+  const body = (from, count, cursor) => JSON.stringify({
+    type: 'result',
+    result: {
+      sessions: Array.from({ length: count }, (_, i) => ({
+        session_id: 's' + (from + i), title: 'S' + (from + i), updated_at: new Date(1760000000000 - (from + i) * 1000).toISOString(),
+      })),
+      next_cursor: cursor,
+      has_more: Boolean(cursor),
+    },
+  });
+  // 第一页输出 s0..s119（next_cursor=CUR2），第二页 --cursor CUR2 输出 s120..s122
+  writeFileSync(script, [
+    '#!/bin/sh',
+    'case " $* " in',
+    '  *" --cursor CUR2 "*) cat <<\'EOF\'',
+    body(120, 3, ''),
+    'EOF',
+    '  ;;',
+    '  *) cat <<\'EOF\'',
+    body(0, 120, 'CUR2'),
+    'EOF',
+    '  ;;',
+    'esac',
+  ].join('\n'));
+  chmodSync(script, 0o755);
+
+  const items = await listDoubaoCliSessions({ env: {}, resolve: () => script, maxPages: 3 });
+  assert.equal(items.length, 123, '120 + 3 页去重合并（含重叠 s120）');
+  assert.equal(items.some(i => i.cliSession === 's122'), true);
+});
+
+test('withMonotonicTimes 为无时间戳豆包消息生成严格递增时间且不超会话 updatedAt', () => {
+  const end = 1760000060000;
+  const out = withMonotonicTimes([{ role: 'user', body: 'a' }, { role: 'assistant', body: 'b' }, { role: 'user', body: 'c' }], end);
+  assert(out[2].at <= end, '最后一条不超过会话 updatedAt');
+  assert(out[0].at < out[1].at && out[1].at < out[2].at);
+  assert(out.every(m => m.at <= end));
+});
+
+test('同步自动补齐缺失正文，源 updatedAt 推进后自动重导最新正文且时间不乱序', async t => {
+  let currentUpdatedAt = 1760000100000;
+  let listVersion = 1;
+  const bodies = { 'd1': '第一轮答', 'd2': '第二轮答', 'd3': '' };
+  const { db, chat, state } = setup(t, {
+    listDoubao: async () => [
+      { adapter: 'doubao', cliSession: 'd1', title: '豆包D1', updatedAt: 1760000100000 },
+      { adapter: 'doubao', cliSession: 'd2', title: '豆包D2', updatedAt: currentUpdatedAt },
+      { adapter: 'doubao', cliSession: 'd3', title: '豆包空会话', updatedAt: 1760000000000 },
+    ],
+    runExport: async ({ cliSession }) => {
+      state.exportCalls.push(cliSession);
+      if (cliSession === 'd3' || bodies[cliSession] === '') return [];
+      const tag = cliSession === 'd2' ? bodies.d2 : bodies.d1;
+      return [{ role: 'user', body: '问 ' + tag }, { role: 'assistant', body: tag }];
+    },
+  });
+  db.setAgentSync({ enabled: true });
+
+  // 第一轮同步：d1 和 d2 被自动补正文，d3 为空只记录导出签名
+  const r1 = await chat.syncAll({ notifySummary: false });
+  assert.equal(r1.doubaoBodyExported, 2);
+  assert(state.exportCalls.includes('d1') && state.exportCalls.includes('d2'));
+  assert.equal(new Set(state.exportCalls).size, state.exportCalls.length, '每个候选会话每轮只导出一次');
+  const d2Row = db.agentSessions().sessions.find(s => s.external_id === 'd2');
+  const d2Detail = db.agentSession({ id: d2Row.id });
+  assert(d2Detail.messages.length === 2);
+  assert(d2Detail.messages[0].at < d2Detail.messages[1].at, '豆包两条消息 at 必须严格递增');
+
+  // 再次同步：源未变不重复导出（d3 空会话 24h 内也不重探）
+  state.exportCalls.length = 0;
+  await chat.syncAll({ notifySummary: false });
+  assert.equal(state.exportCalls.length, 0);
+
+  // d2 在豆包外部继续聊天导致 updatedAt 推进：下一次同步自动重导最新正文，openSession 也无需手动 refresh
+  currentUpdatedAt = 1760000200000;
+  bodies.d2 = '第二轮答（已追加最新对话）';
+  listVersion++;
+  const r2 = await chat.syncAll({ notifySummary: false });
+  assert(listVersion > 1 && r2.doubaoBodyExported === 1);
+  assert.deepEqual(state.exportCalls, ['d2']);
+  const opened = await chat.openSession({ id: d2Row.id });
+  assert.equal(opened.messages.at(-1).body, '第二轮答（已追加最新对话）');
+  assert.equal(state.exportCalls.length, 1, '源未再变化时 openSession 命中新缓存');
+
+  // 空导出不清空已有非空正文缓存
+  const originalRun = bodies.d1;
+  bodies.d1 = '';
+  db.upsertExternalSession({ agentType: 'doubao', externalId: 'd1', title: '豆包D1', updatedAt: 1760000300000 });
+  const d1Row = db.agentSessions().sessions.find(s => s.external_id === 'd1');
+  const afterEmpty = await chat.openSession({ id: d1Row.id });
+  assert.equal(afterEmpty.messages.length, 2, '云端偶发返回空数组时不应抹掉本地已有正文');
+  assert(originalRun && afterEmpty.warning === '');
+});
+
+test('单轮补正文批次上限受 doubaoBodyBatch 控制', async t => {
+  const list = Array.from({ length: 10 }, (_, i) => ({ adapter: 'doubao', cliSession: 'b' + i, title: '批量' + i, updatedAt: 1760000100000 + i }));
+  const { db, chat, state } = setup(t, { listDoubao: async () => list, doubaoBodyBatch: 4 });
+  db.setAgentSync({ enabled: true });
+  const r = await chat.syncAll({ notifySummary: false });
+  assert.equal(r.doubaoBodyExported, 4);
+  assert.equal(state.exportCalls.length, 4);
+});
+
+test('formatSyncSummary 追加补正文统计且不影响默认格式', () => {
+  assert.equal(formatSyncSummary({ synced: 1 }, 2), '已同步 1 个会话，收录 2 个豆包会话');
+  assert.equal(formatSyncSummary({ synced: 1 }, 2, null, { exported: 3 }), '已同步 1 个会话，收录 2 个豆包会话，补豆包正文 3 个');
+});

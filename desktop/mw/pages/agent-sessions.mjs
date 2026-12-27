@@ -15,6 +15,7 @@ const BASE_TYPES = [
   ['codex', 'Codex'],
   ['doubao', '豆包'],
   ['workbuddy', 'WorkBuddy'],
+  ['ruyi', '如意'],
 ];
 const CHATABLE_TYPES = new Set(['codex', 'doubao']);
 
@@ -115,7 +116,7 @@ function onboarding(state, onEnable) {
   if (!state.directoryExists) {
     card.append(make('p', '未找到该目录。请确认本机已使用 Codex CLI；如目录在其他位置，可通过环境变量 AGENTHUB_CODEX_SESSIONS 指定后重启。', 'mw-agent-onboarding-warn'));
   }
-  const enable = btn('启用 Codex 同步', onEnable);
+  const enable = btn('启用会话同步', onEnable);
   enable.classList.add('mw-agent-primary');
   card.append(enable);
   panel.append(card);
@@ -688,11 +689,13 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     const detailPin = pinButton(session, togglePin, 'mw-agent-detail-pin');
     detailPin.append(document.createTextNode(session.pinned ? '已置顶' : '置顶'));
     actions.append(detailPin);
-    if (session.agent_type === 'doubao') {
+    if (['doubao', 'workbuddy', 'ruyi'].includes(session.agent_type)) {
       const refreshBtn = btn(refreshingHistory === session.id ? '刷新中…' : '刷新历史', () => refreshHistory(session.id));
       refreshBtn.classList.add('mw-agent-history-refresh');
       refreshBtn.disabled = Boolean(refreshingHistory);
-      refreshBtn.title = '从豆包 CLI 重新导出最新对话记录（平时直接读本机缓存，不自动重复拉取）';
+      refreshBtn.title = session.agent_type === 'doubao'
+        ? '从豆包 CLI 重新导出最新对话记录（平时直接读本机缓存，不自动重复拉取）'
+        : `从本机 ${typeLabel(session.agent_type)} 会话文件中重新读取最新对话记录`;
       actions.append(refreshBtn);
     }
     head.append(meta, titleRow, actions);
@@ -777,7 +780,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     listHeader.append(listTitle, listFilters);
     listPane.append(listHeader);
     if (isOnboarding) {
-      listPane.append(make('p', '启用同步后在此展示本机 Agent 会话。', 'muted mw-agent-session-empty'));
+      listPane.append(make('p', '启用同步后在此展示 Codex、豆包、WorkBuddy、如意的本地历史会话。', 'muted mw-agent-session-empty'));
     } else if (visible.length) {
       const list = make('div', '', 'mw-agent-session-list');
       for (const session of visible) list.append(sessionRow(session, session.id === selectedId, selectSession, togglePin));
@@ -787,7 +790,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
         ? `没有匹配当前搜索/筛选条件的会话（本地会话表共 ${state.totalSessions} 条；未读筛选${unreadOnly ? '已开启' : '未开启'}）。`
         : activeType !== 'all'
         ? `暂无 ${typeLabel(activeType)} 类型的会话记录。`
-        : (state.enabled && !state.directoryExists ? '未找到 Codex 会话目录，请检查目录后重新同步。' : '还没有可展示的会话，点击“立即同步”读取最新记录。');
+        : (!state.directoryExists && !list.length ? '未找到 Codex 目录；若已安装豆包 / WorkBuddy / 如意，同步仍会自动收录其本地历史。' : '还没有可展示的会话，点击“立即同步”读取最新记录。');
       listPane.append(make('p', empty, 'muted mw-agent-session-empty'));
     }
 
@@ -829,7 +832,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     if (state.enabled) {
       actions.push(btn('立即同步', syncNow), btn('关闭同步', disableSync));
     } else if (state.sessions.length) {
-      actions.push(btn('启用 Codex 同步', enableSync));
+      actions.push(btn('启用会话同步', enableSync));
     }
     if (state.sessions.length) actions.push(btn('清空数据', clearData));
     actions.push(btn('刷新', refreshNow));
