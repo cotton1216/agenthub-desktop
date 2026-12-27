@@ -62,4 +62,21 @@ object TabSwipeLogic {
         val step = (-dxPx / (w * 0.72f)).coerceIn(-1f, 1f)
         return (safe + step).coerceIn(0f, (count - 1).toFloat())
     }
+
+    /** 解析持久化的顶部 Tab 顺序（逻辑索引序列），非法/缺失项自动按默认顺序补齐 */
+    fun sanitizeTabOrder(raw: String?): List<Int> {
+        val n = KEYS.size
+        val parsed = raw?.split(',')?.mapNotNull { it.trim().toIntOrNull() }.orEmpty()
+        val out = mutableListOf<Int>()
+        for (i in parsed) if (i in 0 until n && !out.contains(i)) out.add(i)
+        for (i in 0 until n) if (!out.contains(i)) out.add(i)
+        return out
+    }
+
+    fun moveInOrder(order: MutableList<Int>, from: Int, to: Int): Boolean {
+        if (from !in order.indices || to !in order.indices || from == to) return false
+        val item = order.removeAt(from)
+        order.add(to, item)
+        return true
+    }
 }

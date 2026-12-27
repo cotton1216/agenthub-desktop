@@ -305,6 +305,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         scrollView.setOnScrollChangeListener { _, _, _, _, _ -> updateBackBottomBtn() }
         scrollView.viewTreeObserver.addOnScrollChangedListener { updateBackBottomBtn() }
         messagesCol.viewTreeObserver.addOnGlobalLayoutListener { updateBackBottomBtn() }
+        com.cotton1216.agenthub.render.MessageSpeaker.addListener(ttsIconListener)
 
         // 底部：待发送附件预览条 + 微信式输入栏（左语音麦克风、中圆角白底输入框、右发送与「＋」）
         composerWrap = LinearLayout(this).apply {
@@ -741,7 +742,12 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         super.onPause()
     }
 
+    private val ttsIconListener: () -> Unit = {
+        if (::messagesCol.isInitialized) com.cotton1216.agenthub.render.MessageActionHelper.refreshSpeakerIcons(messagesCol)
+    }
+
     override fun onDestroy() {
+        com.cotton1216.agenthub.render.MessageSpeaker.removeListener(ttsIconListener)
         voicePanel?.cancelAndDismiss()
         com.cotton1216.agenthub.render.MessageSpeaker.stop()
         handler.removeCallbacksAndMessages(null)
@@ -1024,6 +1030,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
                 }
             }
         }
+        com.cotton1216.agenthub.render.MessageActionHelper.refreshSpeakerIcons(messagesCol)
         scrollView.post {
             if (atBottom) scrollToBottomNow()
             else if (keepScroll) scrollView.scrollTo(0, oldScrollY)

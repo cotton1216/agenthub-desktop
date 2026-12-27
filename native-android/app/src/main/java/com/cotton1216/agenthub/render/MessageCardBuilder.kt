@@ -97,7 +97,7 @@ object MessageCardBuilder {
     }
 
     /** 把气泡与 meta（名字+时间）包装为左右对齐行；meta 在气泡上方 wrap_content，不会撑大气泡 */
-    private fun wrapInAvatarRow(ctx: android.content.Context, card: View, isUser: Boolean, sessionId: String, metaText: String, metaTime: String, trailing: TextView? = null): View {
+    private fun wrapInAvatarRow(ctx: android.content.Context, card: View, isUser: Boolean, sessionId: String, metaText: String, metaTime: String, trailing: TextView? = null, actionBar: View? = null): View {
         val row = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.TOP
@@ -139,6 +139,12 @@ object MessageCardBuilder {
             addView(card, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 gravity = if (isUser) Gravity.END else Gravity.START
             })
+            if (actionBar != null) {
+                addView(actionBar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    gravity = if (isUser) Gravity.END else Gravity.START
+                    topMargin = ctx.dp(2)
+                })
+            }
         }
 
         if (isUser) {
@@ -218,7 +224,9 @@ object MessageCardBuilder {
 
         val metaName = if (isUser) "我" else agentLabel(agentTypeCache[sessionId] ?: "codex")
         val metaTime = if (msg.at > 0) timeFmt.format(Date(msg.at)) else ""
-        val row = wrapInAvatarRow(ctx, card, isUser, sessionId, metaName, metaTime)
+        val ttsTag = sessionId + ":" + msg.at + ":" + msg.body.hashCode()
+        val actionBar = MessageActionHelper.buildInlineActionBar(ctx, msgText, ttsTag)
+        val row = wrapInAvatarRow(ctx, card, isUser, sessionId, metaName, metaTime, actionBar = actionBar)
         row.setPadding(0, ctx.dp(3), 0, ctx.dp(3))
         row.setOnLongClickListener { onMsgLongPress(it); true }
         return row
@@ -327,6 +335,13 @@ object MessageCardBuilder {
             })
         }
         val progText = replyText.ifBlank { msg.body }.ifBlank { statusText }
+        val progTag = sessionId + ":prog:" + msg.at + ":" + progText.hashCode()
+        val progBar = MessageActionHelper.buildInlineActionBar(ctx, progText, progTag)
+        if (progBar != null) {
+            outer.addView(progBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                setMargins(ctx.dp(44), ctx.dp(1), ctx.dp(24), ctx.dp(4))
+            })
+        }
         outer.setOnLongClickListener { MessageActionHelper.showMenu(ctx, it, progText); true }
         card.setOnLongClickListener { MessageActionHelper.showMenu(ctx, it, progText); true }
         return outer
@@ -794,7 +809,9 @@ object MessageCardBuilder {
             applyExpand(expanded)
             toggleTv.text = if (expanded) "收起" else "展开"
         }
-        val instrRow = wrapInAvatarRow(ctx, card, false, sessionId, "定时统筹指令", if (msg.at > 0) timeFmt.format(Date(msg.at)) else "", toggleTv)
+        val instrTag = sessionId + ":instr:" + msg.at + ":" + info.body.hashCode()
+        val instrBar = MessageActionHelper.buildInlineActionBar(ctx, instrFullText, instrTag)
+        val instrRow = wrapInAvatarRow(ctx, card, false, sessionId, "定时统筹指令", if (msg.at > 0) timeFmt.format(Date(msg.at)) else "", toggleTv, actionBar = instrBar)
         instrRow.setOnLongClickListener { onInstrLp(it); true }
         return instrRow
     }

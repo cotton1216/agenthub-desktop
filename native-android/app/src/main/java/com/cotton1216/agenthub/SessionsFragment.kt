@@ -67,6 +67,21 @@ class SessionsFragment : Fragment(), HubClient.Listener {
     private val handler = Handler(Looper.getMainLooper())
     private val pageStates = List(TabSwipeLogic.KEYS.size) { PageState(it) }
     private var currentPageIdx = 0
+    // 顶部 Tab 手动排序：tabOrder 保存当前显示槽位对应的逻辑 tab 索引（0..5）
+    private val tabOrder = mutableListOf<Int>(0, 1, 2, 3, 4, 5)
+    private var tabDragView: View? = null
+    private var pillLastTouchRawX = 0f
+    private var selectedLogicalBeforeDrag = 0
+    private val tabPillByLogical = mutableMapOf<Int, View>()
+    private val tabOrigLeft = mutableMapOf<Int, Int>()
+    private val tabOrigWidth = mutableMapOf<Int, Int>()
+    private var tabRightMarginPx = 0
+    private var tabDragBarLeftScreenX = 0f
+    private var tabDragHsvInitialScroll = 0
+    private fun uiPrefs() = requireContext().getSharedPreferences("agenthub_ui", android.content.Context.MODE_PRIVATE)
+    private fun displayPages(): List<PageState> = tabOrder.map { pageStates[it] }
+    private fun currentPs(): PageState = displayPages().getOrNull(currentPageIdx) ?: pageStates[0]
+    private fun isCurrentPage(ps: PageState): Boolean = displayPages().getOrNull(currentPageIdx) === ps
     private var viewPager: ViewPager2? = null
     private var summaryTv: TextView? = null
     private var searchInput: EditText? = null
@@ -155,6 +170,8 @@ class SessionsFragment : Fragment(), HubClient.Listener {
         }
         root.addView(tabBarWrap)
         root.addView(View(ctx).apply { setBackgroundColor(colorRes(R.color.ah_line)) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxOf(1, (ctx.resources.displayMetrics.density).toInt())))
+        tabOrder.clear()
+        tabOrder.addAll(TabSwipeLogic.sanitizeTabOrder(uiPrefs().getString("tab_order_v1", null)))
         ensureFilterPillsBuilt()
 
         val summaryRow = LinearLayout(ctx).apply {
@@ -197,7 +214,7 @@ class SessionsFragment : Fragment(), HubClient.Listener {
             background = roundBg(ctx.colorRes(R.color.ah_surface_2), ctx.dp(11).toFloat())
             setPadding(ctx.dp(10), ctx.dp(3), ctx.dp(10), ctx.dp(3))
             setOnClickListener {
-                val ps = pageStates[currentPageIdx]
+                val ps = currentPs()
                 setSortMode(ps, !ps.sortMode)
             }
         }
@@ -240,7 +257,7 @@ class SessionsFragment : Fragment(), HubClient.Listener {
                 }
 
                 override fun onBindViewHolder(holder: PageVH, position: Int) {
-                    val ps = pageStates[position]
+                    val ps = displayPages()[position]
                     ps.srl = holder.srl
                     ps.emptyTv = holder.emptyTv
                     ps.rv = holder.rv
@@ -276,7 +293,7 @@ class SessionsFragment : Fragment(), HubClient.Listener {
                     holder.srl.setOnRefreshListener { loadPage(ps.index, quiet = false) }
                     updateEmptyView(ps)
                     ps.summaryText.takeIf { it.isNotEmpty() }?.let {
-                        if (ps.index == currentPageIdx) summaryTv?.text = it
+                        if (isCurrentPage(ps)) summaryTv?.text = it
                     }
                     // 预加载相邻页时顺带预热数据，滑过去立即有内容
                     if (ps.items.isEmpty() && System.currentTimeMillis() - ps.lastFetchAt > 15_000L) {
@@ -302,7 +319,7 @@ class SessionsFragment : Fragment(), HubClient.Listener {
                 }
 
                 override fun onPageSelected(position: Int) {
-                    val oldPage = pageStates[currentPageIdx]
+                    val oldPage = currentPs()
                     if (position != oldPage.index && oldPage.sortMode) setSortMode(oldPage, false)
                     val changed = currentPageIdx != position
                     currentPageIdx = position
@@ -328,12 +345,13 @@ class SessionsFragment : Fragment(), HubClient.Listener {
     }
 
     private fun loadNeighborPages(center: Int) {
+        val pages = displayPages()
         for (i in (center - 1)..(center + 1)) {
-            if (i in pageStates.indices && i != center) {
-                if (System.currentTimeMillis() - pageStates[i].lastFetchAt > 15_000L) loadPage(i, quiet = true)
-            }
+            if (i !in pages.indices) continue
+            loadPage(pages[i].index, quiet = true)
         }
     }
+
 
     private val searchDelay = Runnable {
         invalidateAllPages()
@@ -346,10 +364,11 @@ class SessionsFragment : Fragment(), HubClient.Listener {
         for (ps in pageStates) { ps.appliedKey = null; ps.lastSig = null }
     }
 
-    private fun ensureFilterPillsBuilt() {
+        private fun ensureFilterPillsBuilt() {
         val ctx = context ?: return
         val bar = filterBar ?: return
-        if (bar.childCount == TabSwipeLogic.LABELS.size) {
+        val currentTags = (0 until bar.childCount).map { bar.getChildAt(it).tag as? Int }
+        if (bar.childCount == TabSwipeLogic.LABELS.size && currentTags == tabOrder.toList()) {
             updateFilterPillStyles()
             return
         }
@@ -358,7 +377,8 @@ class SessionsFragment : Fragment(), HubClient.Listener {
             textSize = 12.5f
             setPadding(dp(6), dp(7), dp(6), dp(9))
         }
-        TabSwipeLogic.LABELS.forEachIndexed { idx, label ->
+        tabOrder.forEach { logicalIdx ->
+            val label = TabSwipeLogic.LABELS[logicalIdx]
             probe.paint.isFakeBoldText = false
             val normalW = probe.paint.measureText(label)
             probe.paint.isFakeBoldText = true
@@ -367,7 +387,11 @@ class SessionsFragment : Fragment(), HubClient.Listener {
             val item = LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
-                setOnClickListener { selectTabIndex(idx) }
+                tag = logicalIdx
+                setOnClickListener {
+                    val mySlot = bar.indexOfChild(this)
+                    if (mySlot >= 0) selectTabIndex(mySlot)
+                }
             }
             val tv = TextView(ctx).apply {
                 text = label
@@ -376,9 +400,152 @@ class SessionsFragment : Fragment(), HubClient.Listener {
                 setPadding(dp(6), dp(7), dp(6), dp(9))
             }
             item.addView(tv)
+            tabPillByLogical[logicalIdx] = item
+            attachTabReorderHandlers(item, bar)
             bar.addView(item, LinearLayout.LayoutParams(itemW, ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(4) })
         }
         updateFilterPillStyles(resetIndicator = true)
+    }
+
+    /** 顶部 Tab 长按 0.4s 后左右拖动换位，松手保存顺序并同步分页与选中态 */
+    private fun attachTabReorderHandlers(pill: View, bar: LinearLayout) {
+        pill.isLongClickable = true
+        pill.setOnTouchListener { v, ev ->
+            when (ev.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> pillLastTouchRawX = ev.rawX
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    if (tabDragView === v) {
+                        v.parent?.requestDisallowInterceptTouchEvent(true)
+                        pillLastTouchRawX = ev.rawX
+                        performTabDragMove(v, bar, ev.rawX)
+                        return@setOnTouchListener true
+                    }
+                }
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                    if (tabDragView === v) {
+                        finishTabDrag(bar)
+                        return@setOnTouchListener true
+                    }
+                }
+            }
+            false
+        }
+        pill.setOnLongClickListener { v ->
+            startTabDrag(v)
+            true
+        }
+    }
+
+    private fun screenCenterXOf(v: View): Float {
+        val loc = IntArray(2)
+        v.getLocationOnScreen(loc)
+        return loc[0] + v.width / 2f
+    }
+
+    private fun startTabDrag(v: View) {
+        if (tabDragView != null) return
+        val bar = filterBar ?: return
+        val hsv = filterHsv
+        tabDragView = v
+        selectedLogicalBeforeDrag = currentPs().index
+        tabOrigLeft.clear()
+        tabOrigWidth.clear()
+        tabPillByLogical.forEach { (logical, pill) ->
+            if (bar.indexOfChild(pill) >= 0) {
+                tabOrigLeft[logical] = pill.left
+                tabOrigWidth[logical] = pill.width
+            }
+        }
+        val firstPill = tabPillByLogical[tabOrder[0]] ?: v
+        tabRightMarginPx = ((firstPill.layoutParams as? LinearLayout.LayoutParams)?.rightMargin) ?: dp(4)
+        val loc = IntArray(2)
+        hsv?.getLocationOnScreen(loc)
+        tabDragBarLeftScreenX = (loc[0] - (hsv?.scrollX ?: 0)).toFloat()
+        tabDragHsvInitialScroll = hsv?.scrollX ?: 0
+        v.parent?.requestDisallowInterceptTouchEvent(true)
+        v.alpha = 0.85f
+        v.translationZ = dp(12).toFloat()
+        v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+    }
+
+    private fun performTabDragMove(v: View, bar: LinearLayout, rawX: Float) {
+        v.parent?.requestDisallowInterceptTouchEvent(true)
+        val vLogical = (v.tag as? Int) ?: return
+        val vOrigLeft = tabOrigLeft[vLogical] ?: return
+        val vW = tabOrigWidth[vLogical] ?: v.width
+        val totalContentW = tabOrigWidth.values.sum() + tabRightMarginPx * tabOrigWidth.size
+
+        // 靠近左右屏幕边缘时自动滚动标签横向容器，让屏幕外标签也能被拖到
+        val hsv = filterHsv
+        if (hsv != null) {
+            val loc = IntArray(2)
+            hsv.getLocationOnScreen(loc)
+            val screenLeft = loc[0].toFloat()
+            val screenRight = (loc[0] + hsv.width).toFloat()
+            if (rawX < screenLeft + dp(36)) hsv.scrollBy(-dp(8), 0)
+            else if (rawX > screenRight - dp(36)) hsv.scrollBy(dp(8), 0)
+        }
+        val fingerBarX = (rawX - tabDragBarLeftScreenX).coerceIn(0f, totalContentW.toFloat())
+
+        // 计算当前 tabOrder 排列下每个逻辑标签的新 left 坐标
+        val desiredLeft = mutableMapOf<Int, Int>()
+        var cursor = 0
+        for (logical in tabOrder) {
+            desiredLeft[logical] = cursor
+            cursor += (tabOrigWidth[logical] ?: vW) + tabRightMarginPx
+        }
+        // 拖动标签中心靠近哪个槽位中心，就移动到哪个槽位（用槽位中点比较，稳定不抖动）
+        val slotCenters = tabOrder.map { logical -> desiredLeft[logical]!! + (tabOrigWidth[logical] ?: vW) / 2f }
+        var targetLogicalPos = slotCenters.indices.minByOrNull { kotlin.math.abs(slotCenters[it] - fingerBarX) } ?: tabOrder.indexOf(vLogical)
+        targetLogicalPos = targetLogicalPos.coerceIn(0, tabOrder.lastIndex)
+        val curPos = tabOrder.indexOf(vLogical)
+        if (curPos >= 0 && curPos != targetLogicalPos) {
+            TabSwipeLogic.moveInOrder(tabOrder, curPos, targetLogicalPos)
+        }
+        // 重算目标位置后的其他标签位移（仅平移，不 remove/add，避免打断当前触摸流）
+        cursor = 0
+        val targetLefts = mutableMapOf<Int, Int>()
+        for (logical in tabOrder) {
+            targetLefts[logical] = cursor
+            cursor += (tabOrigWidth[logical] ?: vW) + tabRightMarginPx
+        }
+        tabPillByLogical.forEach { (logical, pill) ->
+            val orig = tabOrigLeft[logical] ?: return@forEach
+            if (logical == vLogical) {
+                pill.translationX = (fingerBarX - vW / 2f - orig).coerceIn(-orig.toFloat(), (totalContentW - vW - orig).toFloat())
+            } else {
+                pill.translationX = ((targetLefts[logical] ?: orig) - orig).toFloat()
+            }
+        }
+        positionIndicatorAt(bar.indexOfChild(v).toFloat())
+    }
+
+    private fun finishTabDrag(bar: LinearLayout) {
+        val dragged = tabDragView ?: return
+        tabDragView = null
+        uiPrefs().edit().putString("tab_order_v1", tabOrder.joinToString(",")).apply()
+        // 拖动结束后再一次性重排真实子 View，保证后续布局与点击下标一致
+        val orderedPills = tabOrder.mapNotNull { tabPillByLogical[it] }
+        bar.removeAllViews()
+        for (p in orderedPills) {
+            p.alpha = 1f
+            p.translationZ = 0f
+            p.translationX = 0f
+            bar.addView(p)
+        }
+        val newSlot = tabOrder.indexOf(selectedLogicalBeforeDrag).coerceAtLeast(0)
+        currentPageIdx = newSlot
+        viewPager?.let { vp ->
+            vp.adapter?.notifyDataSetChanged()
+            vp.setCurrentItem(newSlot, false)
+        }
+        summaryTv?.text = currentPs().summaryText
+        bar.post {
+            updateFilterPillStyles(resetIndicator = true)
+            filterHsv?.let { hsv ->
+                hsv.post { hsv.scrollTo((tabPillByLogical[selectedLogicalBeforeDrag]?.left ?: 0) - hsv.width / 3, 0) }
+            }
+        }
     }
 
     private fun updateFilterPillStyles(resetIndicator: Boolean = false) {
@@ -496,7 +663,7 @@ class SessionsFragment : Fragment(), HubClient.Listener {
         ps.summaryText = if (qNow.isNotEmpty() && !bodyIndexEnabled && list.isEmpty())
             "未匹配标题/目录 · 聊天正文搜索需先在电脑桌面开启「正文索引」"
             else "共 ${list.size} 个会话 · ${unreadMsg} 条未读" + if (manual.isNotEmpty()) " · 已自定义排序" else ""
-        if (ps.index == currentPageIdx) summaryTv?.text = ps.summaryText
+        if (isCurrentPage(ps)) summaryTv?.text = ps.summaryText
         updateEmptyView(ps)
     }
 
@@ -622,7 +789,7 @@ class SessionsFragment : Fragment(), HubClient.Listener {
     }
 
     private fun resetManualOrderForCurrentPage() {
-        val ps = pageStates[currentPageIdx]
+        val ps = currentPs()
         val scope = ps.scopeKey()
         persistManualOrderLocal(scope, emptyList())
         if (ps.sortMode) {
@@ -641,7 +808,7 @@ class SessionsFragment : Fragment(), HubClient.Listener {
 
     private fun updateSortModeUi() {
         val ctx = context ?: return
-        val ps = pageStates[currentPageIdx]
+        val ps = currentPs()
         sortModeBtn?.let { btn ->
             btn.text = if (ps.sortMode) "完成排序" else "手动排序"
             btn.setTextColor(if (ps.sortMode) Color.WHITE else ctx.colorRes(R.color.ah_accent))
@@ -746,7 +913,7 @@ class SessionsFragment : Fragment(), HubClient.Listener {
     }
 
     private fun loadSessions(quiet: Boolean) {
-        loadPage(currentPageIdx, quiet)
+        loadPage(currentPs().index, quiet)
     }
 
     private fun loadPage(pageIdx: Int, quiet: Boolean) {
@@ -763,7 +930,7 @@ class SessionsFragment : Fragment(), HubClient.Listener {
                 if (ps.items.isEmpty()) ps.summaryText = "离线中 · 暂无该分类缓存（连接恢复后自动刷新）"
             }
             ps.summaryReady = true
-            if (ps.index == currentPageIdx) summaryTv?.text = ps.summaryText
+            if (isCurrentPage(ps)) summaryTv?.text = ps.summaryText
             ps.srl?.isRefreshing = false
             updateEmptyView(ps)
             return
@@ -776,7 +943,7 @@ class SessionsFragment : Fragment(), HubClient.Listener {
             val hasCache = tryApplyCachedList(ps, key, force = false)
             if (!hasCache && ps.items.isEmpty()) {
                 ps.summaryText = "正在加载…"
-                if (ps.index == currentPageIdx) summaryTv?.text = ps.summaryText
+                if (isCurrentPage(ps)) summaryTv?.text = ps.summaryText
             }
         }
         activeFetchKeys.add(key)
@@ -797,7 +964,7 @@ class SessionsFragment : Fragment(), HubClient.Listener {
                 if (pageListKey(ps) == key && ps.items.isEmpty()) {
                     ps.summaryText = "加载失败，下拉刷新或点击重试"
                     ps.summaryReady = true
-                    if (ps.index == currentPageIdx) summaryTv?.text = ps.summaryText
+                    if (isCurrentPage(ps)) summaryTv?.text = ps.summaryText
                     updateEmptyView(ps)
                 }
                 return@rpc
