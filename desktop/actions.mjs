@@ -16,7 +16,7 @@ import { resolveDataHome } from '../src/data-home.mjs';
 export function createDesktopActions({
   mw, store, bridge, agentChat, agentSyncer, agentHandoff, a2aServer, a2aClient, logoCache, imageCache,
   dialog, clipboard, getWin, runRoot, autoOnboardSpaceQuietly, localAgentAutoEffective,
-  discoverLocalAgents, notifySessionsChanged, extraActions = {}, wecomChannel, automationService,
+  discoverLocalAgents, notifySessionsChanged, extraActions = {}, wecomChannel, automationService, cloudSyncService = null,
 }) {
   const sessionDetailRefreshThrottler = createSessionRefreshThrottler({
     // 手机端 refresh:true（打开详情/手动刷新）必须透传给 openSession 触发真实源重读；节流器已做单飞与最小间隔防抖
@@ -204,7 +204,15 @@ export function createDesktopActions({
       mwAgentSessionsSync:()=>agentChat.syncAll(),
       mwAgentSessionOpen:data=>agentChat.openSession(data),
       mwAgentSessionCreate:data=>agentChat.createSession(data||{}),mwAgentBrowseWorkdir:data=>agentChat.browseWorkdir(data||{}),mwAgentCreateWorkdir:data=>agentChat.createWorkdir(data||{}),
-      mwAgentSessionSend:data=>agentChat.sendMessage(data).catch(error=>{if(error?.status===499)return{interrupted:true,...mw.agentSession({id:data?.id})};throw error;}),
+      mwAgentSessionSend:data=>(cloudSyncService?cloudSyncService.sendWithPendingRecovery(data||{}):agentChat.sendMessage(data)).catch(error=>{if(error?.status===499)return{interrupted:true,...mw.agentSession({id:data?.id})};throw error;}),
+      cloudSyncGetConfig:(data={})=>cloudSyncService?cloudSyncService.publicConfig({revealToken:Boolean(data.revealToken)}):null,
+      cloudSyncSaveConfig:async data=>{if(!cloudSyncService)throw new Fault(503,'云同步服务未初始化');return cloudSyncService.saveConfig(data||{});},
+      cloudSyncNow:async data=>{if(!cloudSyncService)throw new Fault(503,'云同步服务未初始化');const r=await cloudSyncService.syncNow(data||{});notifySessionsChanged?.('cloud-sync');return r;},
+      cloudSyncSearchSessions:async data=>{if(!cloudSyncService)throw new Fault(503,'云同步服务未初始化');return cloudSyncService.searchSessions(data||{});},
+      cloudSyncGetMessages:async data=>{if(!cloudSyncService)throw new Fault(503,'云同步服务未初始化');return cloudSyncService.getMessages(data||{});},
+      cloudSyncPreviewResume:async data=>{if(!cloudSyncService)throw new Fault(503,'云同步服务未初始化');return cloudSyncService.previewResume(data||{});},
+      cloudSyncExecuteResume:async data=>{if(!cloudSyncService)throw new Fault(503,'云同步服务未初始化');const r=await cloudSyncService.executeResume(data||{});notifySessionsChanged?.('cloud-sync-resume');return r;},
+      cloudSyncChooseWorkdir:async()=>{const result=await dialog.showOpenDialog(getWin(),{title:'选择本机恢复工作目录',properties:['openDirectory']});return result.canceled?null:(result.filePaths[0]||null);},
       mwAgentSessionContinue:data=>agentChat.continueConversation(data||{}),
       mwAgentSendQueue:data=>({ queue: agentChat.listSendQueue({ sessionId: data?.sessionId || data?.id || undefined, limit: data?.limit }), activeTurns: agentChat.runningTurns() }),
       mwAgentSendQueueCancel:data=>({ item: agentChat.cancelQueuedSend(data||{}) }),
