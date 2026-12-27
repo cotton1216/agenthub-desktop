@@ -19,7 +19,8 @@ function createPreview(options = {}, { imageSlot = false } = {}) {
   preview.renderer.rules.link_open = (tokens, idx) => {
     if (imageSlot) {
       const href = tokens[idx]?.attrGet('href') || '';
-      if (isImageLinkSource(href)) {
+      const label = String(tokens[idx + 1]?.content || '').trim();
+      if (isImageLinkSource(href) || /^(?:image|screenshot|photo|picture|图片|截图)$/i.test(label)) {
         return `<span class="mw-md-image-slot" data-image-src="${preview.utils.escapeHtml(href)}">图片：`;
       }
     }

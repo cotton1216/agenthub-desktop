@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openMw } from '../src/mw.mjs';
 import { createAgentSessionChat, formatSyncSummary, withMonotonicTimes } from '../src/agent-session-chat.mjs';
-import { listDoubaoCliSessions, parseDoubaoSessionListPage } from '../src/cli-sessions.mjs';
+import { listDoubaoCliSessions, parseDoubaoSessionListPage, parseDoubaoUpdatedAt } from '../src/cli-sessions.mjs';
 
 function writeCodexSession(dir, cwd) {
   const day = join(dir, '2026', '12', '25');
@@ -46,6 +46,7 @@ test('parseDoubaoSessionListPage 兼容单行/多行 JSON 并返回游标与 has
   }, null, 2));
   assert.equal(page.items.length, 1);
   assert.equal(page.items[0].cliSession, 'abc_1');
+  assert.equal(page.items[0].updatedAt, Date.parse('2026-12-27T10:00:00Z'), '豆包 updated_at 的 +08:00 是错误标签，墙上时间须按 UTC 解析');
   assert.equal(page.nextCursor, 'CUR2');
   assert.equal(page.hasMore, true);
 });
@@ -83,6 +84,29 @@ test('listDoubaoCliSessions 游标分页合并去重并突破单页 100 条限�
   const items = await listDoubaoCliSessions({ env: {}, resolve: () => script, maxPages: 3 });
   assert.equal(items.length, 123, '120 + 3 页去重合并（含重叠 s120）');
   assert.equal(items.some(i => i.cliSession === 's122'), true);
+});
+
+test('parseDoubaoUpdatedAt 修正豆包 UTC 墙上时间被标成 +08:00 的偏差', () => {
+  assert.equal(parseDoubaoUpdatedAt('2026-12-27T10:28:02+08:00'), Date.parse('2026-12-27T10:28:02Z'));
+  assert.equal(parseDoubaoUpdatedAt('2026-12-27 10:28:02'), Date.parse('2026-12-27T10:28:02Z'));
+});
+
+test('withMonotonicTimes 继承本机直聊真实时间、未知导出时间标记 timeApprox 且顺序严格递增', () => {
+  const realAt = 1798366200000;
+  const out = withMonotonicTimes(
+    [{ role: 'user', body: '早上好' }, { role: 'user', body: '刚发的置顶问题' }, { role: 'assistant', body: '刚发的回答' }],
+    1798366282000,
+    [{ seq: 1, role: 'user', body: '刚发的置顶问题', at: realAt, external_id: 'local:turn-user-9' }],
+  );
+  assert.equal(out[1].at, realAt);
+  assert.equal(out[1].meta.timeApprox, false);
+  assert.equal(out[0].meta.timeApprox, true);
+  assert(out[0].at < out[1].at && out[1].at < out[2].at, '插值后仍严格单调递增保持会话顺序');
+  // 旧版伪造的 export:* 等差时间不可信，不会当成真实时间继承
+  const legacy = withMonotonicTimes([{ role: 'user', body: '老问题' }], 1798366282000, [
+    { seq: 1, role: 'user', body: '老问题', at: 1798338302000, external_id: 'export:1' },
+  ]);
+  assert.equal(legacy[0].meta.timeApprox, true);
 });
 
 test('withMonotonicTimes 为无时间戳豆包消息生成严格递增时间且不超会话 updatedAt', () => {
@@ -223,4 +247,33 @@ test('syncHot 在未开启同步时直接跳过且不调用外部列表', async 
   const r = await chat.syncHot();
   assert.equal(r.skipped, 'disabled');
   assert.equal(listCalls, 0);
+});
+
+test('豆包导出落库合并本地直聊：真实时间保留且匹配后不重复残留在末尾', async t => {
+  const { db, chat } = setup(t, {
+    runExport: async () => [
+      { role: 'user', body: '历史第一条' },
+      { role: 'assistant', body: '历史回答一' },
+      { role: 'user', body: '刚刚在手机上发的真实问题' },
+      { role: 'assistant', body: '真实回答' },
+    ],
+  });
+  db.setAgentSync({ enabled: true });
+  const row = db.upsertExternalSession({ agentType: 'doubao', externalId: 'd-real', title: 'ach电脑端', updatedAt: 1760000100000 });
+  const realUserAt = 1798366200000;
+  const realAsstAt = 1798366215000;
+  db.appendSessionMessages(row.id, [
+    { role: 'user', body: '刚刚在手机上发的真实问题', at: realUserAt, externalId: 'local:turn-user-t1' },
+    { role: 'assistant', body: '真实回答', at: realAsstAt, externalId: 'local:live-t1' },
+  ]);
+  const detail = await chat.openSession({ id: row.id, refresh: true });
+  assert.equal(detail.messages.length, 4, '匹配的 local 消息被导出项吸收，不重复残留');
+  const u = detail.messages.find(m => m.body === '刚刚在手机上发的真实问题');
+  const a = detail.messages.find(m => m.body === '真实回答');
+  assert.equal(Number(u.at), realUserAt);
+  assert.equal(u.meta?.timeApprox, false);
+  assert.equal(Number(a.at), realAsstAt);
+  assert.equal(a.meta?.timeApprox, false);
+  const byAt = [...detail.messages].sort((x, y) => x.at - y.at);
+  assert.deepEqual(byAt.map(m => m.body), ['历史第一条', '历史回答一', '刚刚在手机上发的真实问题', '真实回答'], '按 at 排序不乱序');
 });

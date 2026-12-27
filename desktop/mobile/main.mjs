@@ -1235,7 +1235,7 @@ function messageNode(m) {
   const forkTag = m.meta?.forked ? '<span class="m-fork-pill" title="原会话正被 Codex 桌面写锁占用，已在带完整上下文的临时分支代执行并回写">分支代执行</span>' : '';
   const head = el('div', { class: 'm-msg-head' }, [
     el('span', { html: rolePill + forkTag }),
-    el('time', { class: 'm-msg-time', text: fmtFullTime(m.at) }),
+    el('time', { class: 'm-msg-time', text: m.meta?.timeApprox ? '' : fmtFullTime(m.at) }),
   ]);
   const body = el('div', { class: 'm-msg-body m-md' + (isAutomationMessage(m.body) ? ' is-automation' : ''), html: renderMessageHtml(m.body || '') });
   const node = el('article', { class: cls }, [head, body]);

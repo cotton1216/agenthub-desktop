@@ -1196,31 +1196,24 @@ class SessionAdapter(
             setTextColor(ctx.colorRes(R.color.ah_text))
         }
         line1.addView(titleTv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        // 置顶标识：仅在置顶会话的时间左侧显示一枚细线小图钉（无底色方块），普通行保持干净；置顶切换改为长按会话行
+        if (item.pinned) {
+            line1.addView(android.widget.ImageView(ctx).apply {
+                setImageResource(R.drawable.ic_pin_small)
+                imageTintList = android.content.res.ColorStateList.valueOf(ctx.colorRes(R.color.ah_muted))
+                contentDescription = "已置顶"
+            }, LinearLayout.LayoutParams(ctx.dp(13), ctx.dp(13)).apply {
+                marginStart = ctx.dp(6)
+                marginEnd = ctx.dp(2)
+            })
+        }
         line1.addView(TextView(ctx).apply {
             text = formatListTime(item.updatedAt)
             textSize = 12f
             setTextColor(ctx.colorRes(R.color.ah_muted))
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            marginStart = ctx.dp(8)
+            marginStart = if (item.pinned) ctx.dp(2) else ctx.dp(8)
         })
-        // 右侧图钉按钮：既是置顶状态标识（已置顶为紫底紫色图钉），也可直接点击切换，不触发整行进详情
-        val pinBtn = FrameLayout(ctx).apply {
-            background = roundBg(
-                if (item.pinned) 0xFFEFEDFF.toInt() else Color.TRANSPARENT,
-                ctx.dp(8).toFloat()
-            )
-            isClickable = true
-            isFocusable = false
-            contentDescription = if (item.pinned) "取消置顶" else "置顶"
-            addView(android.widget.ImageView(ctx).apply {
-                setImageResource(R.drawable.ic_pin_small)
-                imageTintList = android.content.res.ColorStateList.valueOf(
-                    if (item.pinned) ctx.colorRes(R.color.ah_accent) else ctx.colorRes(R.color.ah_muted)
-                )
-                alpha = if (item.pinned) 1f else 0.6f
-            }, FrameLayout.LayoutParams(ctx.dp(17), ctx.dp(17), Gravity.CENTER))
-        }
-        pinBtn.setOnClickListener { onTogglePin(item) }
         if (sortModeProvider()) {
             val handle = TextView(ctx).apply {
                 text = "≡"
@@ -1236,11 +1229,6 @@ class SessionAdapter(
                 }
             }
             line1.addView(handle, LinearLayout.LayoutParams(ctx.dp(32), ctx.dp(32)).apply {
-                marginStart = ctx.dp(2)
-                marginEnd = ctx.dp(-2)
-            })
-        } else {
-            line1.addView(pinBtn, LinearLayout.LayoutParams(ctx.dp(32), ctx.dp(32)).apply {
                 marginStart = ctx.dp(2)
                 marginEnd = ctx.dp(-2)
             })
@@ -1283,5 +1271,14 @@ class SessionAdapter(
             marginStart = ctx.dp(12)
         })
         row.setOnClickListener { if (!sortModeProvider()) onClick(item) }
+        row.setOnLongClickListener {
+            if (sortModeProvider()) return@setOnLongClickListener true
+            val label = if (item.pinned) "取消置顶" else "置顶"
+            android.app.AlertDialog.Builder(ctx)
+                .setItems(arrayOf(label)) { _, _ -> onTogglePin(item) }
+                .setNegativeButton("取消", null)
+                .show()
+            true
+        }
     }
 }

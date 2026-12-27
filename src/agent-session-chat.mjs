@@ -40,20 +40,78 @@ export function formatSyncSummary(sync, doubaoCount = 0, localHistory = null, do
 }
 
 /**
- * 豆包 --export 只输出 [{query,response}] 不带时间戳。
- * 为缺失 at 的消息按会话最后更新时间向前均匀回推并严格单调递增，避免全部消息挤在同一个拉取时刻导致排序错乱。
+ * 豆包 --export 只输出 [{query,response}] 不带逐条时间戳。
+ * 不再把伪造的每分钟倒推时间当作真实时间展示：优先把本机直聊（local: 前缀）或已确认真实时间（meta.timeApprox===false）
+ * 的消息按 role+body 匹配回导出序列，继承其真实 at 与 meta；无真实时间的导出消息只在相邻真实锚点间单调插值用于排序，
+ * 并写入 meta.timeApprox=true，由客户端隐藏具体时刻，避免错误时间展示与历史时间漂移。
  */
-export function withMonotonicTimes(messages, sourceUpdatedAt) {
+export function withMonotonicTimes(messages, sourceUpdatedAt, existingMessages = []) {
   const list = Array.isArray(messages) ? messages : [];
-  if (!list.length || list.every(m => Number(m.at) > 0)) return list;
-  const end = Number(sourceUpdatedAt) > 0 ? Number(sourceUpdatedAt) : Date.now();
-  const span = Math.min(Math.max(list.length, 2) * 60_000, 90 * 24 * 3600 * 1000);
-  const start = end - span;
   const n = list.length;
-  return list.map((m, i) => ({
-    ...m,
-    at: Number(m.at) > 0 ? Number(m.at) : (n > 1 ? start + Math.floor(((span - n) * i) / n) + i : end),
-  }));
+  if (!n) return [];
+  const parseMeta = raw => {
+    if (!raw) return {};
+    if (typeof raw === 'object') return raw;
+    try { const o = JSON.parse(raw); return o && typeof o === 'object' ? o : {}; } catch { return {}; }
+  };
+  const keyOf = m => `${m?.role || ''}\u0000${String(m?.body ?? '').trim()}`;
+  const pool = new Map();
+  const existing = (Array.isArray(existingMessages) ? existingMessages : [])
+    .slice()
+    .sort((a, b) => (Number(a?.seq) || 0) - (Number(b?.seq) || 0));
+  for (const row of existing) {
+    const at = Number(row?.at) || 0;
+    const ext = String(row?.external_id || row?.externalId || '');
+    const meta = parseMeta(row?.meta);
+    const trusted = row?.kind !== 'progress' && (ext.startsWith('local:') || meta.timeApprox === false);
+    if (!trusted || at <= 0) continue;
+    const key = keyOf(row);
+    if (!pool.has(key)) pool.set(key, []);
+    pool.get(key).push({ at, meta });
+  }
+  const anchors = new Array(n).fill(null);
+  for (let i = 0; i < n; i++) {
+    const q = pool.get(keyOf(list[i]));
+    if (q && q.length) anchors[i] = q.shift();
+  }
+  let prevAnchor = 0;
+  for (let i = 0; i < n; i++) {
+    if (anchors[i] != null) {
+      if (prevAnchor && anchors[i].at < prevAnchor) anchors[i] = null;
+      else prevAnchor = anchors[i].at;
+    }
+  }
+  const anchorIdxs = [];
+  for (let i = 0; i < n; i++) if (anchors[i] != null) anchorIdxs.push(i);
+  const end = Number(sourceUpdatedAt) > 0 ? Number(sourceUpdatedAt) : Date.now();
+  const firstIdx = anchorIdxs.length ? anchorIdxs[0] : -1;
+  const lastIdx = anchorIdxs.length ? anchorIdxs[anchorIdxs.length - 1] : -1;
+  const minKnown = firstIdx > 0 ? Math.max(1, anchors[firstIdx].at - firstIdx * 60_000) : (end - (n - 1) * 60_000);
+  const maxKnown = lastIdx >= 0 && lastIdx < n - 1 ? anchors[lastIdx].at + (n - 1 - lastIdx) * 30_000 : end;
+
+  const out = new Array(n);
+  let prevOut = 0;
+  for (let i = 0; i < n; i++) {
+    const real = anchors[i];
+    let at = real ? real.at : 0;
+    if (!real) {
+      let leftI = -1;
+      for (let j = i - 1; j >= 0; j--) if (anchors[j] != null) { leftI = j; break; }
+      let rightI = -1;
+      for (let j = i + 1; j < n; j++) if (anchors[j] != null) { rightI = j; break; }
+      const lPos = leftI >= 0 ? leftI : -1;
+      const rPos = rightI >= 0 ? rightI : n;
+      const lVal = leftI >= 0 ? anchors[leftI].at : minKnown;
+      const rVal = rightI >= 0 ? anchors[rightI].at : maxKnown;
+      at = Math.round(lVal + (rVal - lVal) * ((i - lPos) / Math.max(1, rPos - lPos)));
+    }
+    if (at <= prevOut) at = prevOut + 1000;
+    prevOut = at;
+    const inheritedMeta = real ? { ...real.meta } : {};
+    const meta = { ...inheritedMeta, ...parseMeta(list[i].meta), timeApprox: !real };
+    out[i] = { ...list[i], at, meta };
+  }
+  return out;
 }
 
 export function parseDoubaoExport(stdout) {
@@ -351,8 +409,8 @@ export function createAgentSessionChat({
       const cwd = validWorkdir([sessionRow.cwd, fallbackWorkdir, homedir()]);
       const raw = await runExport({ bin, cliSession: sessionRow.external_id, workdir: cwd, env });
       const cleaned = (Array.isArray(raw) ? raw : []).filter(m => m && (m.role === 'user' || m.role === 'assistant') && String(m.body ?? '').trim());
-      const messages = withMonotonicTimes(cleaned, sessionRow.updated_at);
       const before = mw.agentSession({ id: sessionRow.id });
+      const messages = withMonotonicTimes(cleaned, sessionRow.updated_at, before.messages);
       if (!messages.length && before.messages.length) {
         return { detail: before, wrote: false };
       }

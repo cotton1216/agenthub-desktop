@@ -223,7 +223,7 @@ object MessageCardBuilder {
         card.setOnLongClickListener { onMsgLongPress(it); true }
 
         val metaName = if (isUser) "我" else agentLabel(agentTypeCache[sessionId] ?: "codex")
-        val metaTime = if (msg.at > 0) timeFmt.format(Date(msg.at)) else ""
+        val metaTime = if (msg.at > 0 && !msg.timeApprox) timeFmt.format(Date(msg.at)) else ""
         val ttsTag = sessionId + ":" + msg.at + ":" + msg.body.hashCode()
         val actionBar = MessageActionHelper.buildInlineActionBar(ctx, msgText, ttsTag)
         val row = wrapInAvatarRow(ctx, card, isUser, sessionId, metaName, metaTime, actionBar = actionBar)
