@@ -1107,6 +1107,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
     }
 
     private fun renderMessageItems(list: List<MessageItem>, tools: List<ToolBlockUi> = emptyList(), scrollBottom: Boolean, keepScroll: Boolean) {
+        com.cotton1216.agenthub.render.MessageCardBuilder.updateSessionGallery(sessionId, list)
         val fp = buildString {
             append(titleTv.text).append(';').append(pinned).append(';').append(showTools).append(';')
             for (m in list) {

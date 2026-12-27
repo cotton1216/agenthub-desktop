@@ -41,6 +41,33 @@ object MessageCardBuilder {
     }
 
     private val imageDataCache = ConcurrentHashMap<String, String>()
+    /** 会话内全部可预览图片的有序去重列表，供点开大图后左右滑动切换 */
+    private val sessionGallerySources = ConcurrentHashMap<String, List<String>>()
+
+    private fun bareImagePathsOf(body: String): List<String> {
+        val bodyWithoutLinks = body.replace(Regex("""!?\[[^\]]*]\([^)]*\)"""), "")
+        val mdCovered = MarkdownParser.parse(body).filterIsInstance<MdBlock.Image>().map { it.src }.toSet()
+        return bareImagePathRegex.findAll(bodyWithoutLinks).map { it.groupValues[1] }.distinct().filter { it !in mdCovered }.toList()
+    }
+
+    private fun extractImageSources(m: MessageItem): List<String> {
+        val out = ArrayList<String>()
+        fun add(s: String?) {
+            val v = s?.trim().orEmpty()
+            if (v.isNotEmpty() && v !in out) out.add(v)
+        }
+        MarkdownParser.parse(m.body).forEach { if (it is MdBlock.Image) add(it.src) }
+        m.images.forEach { add(it) }
+        bareImagePathsOf(m.body).forEach { add(it) }
+        return out
+    }
+
+    /** 会话详情每次渲染前同步当前已加载消息的图片画廊集合 */
+    fun updateSessionGallery(sessionId: String, messages: List<MessageItem>) {
+        val out = ArrayList<String>()
+        for (m in messages) for (s in extractImageSources(m)) if (s !in out) out.add(s)
+        sessionGallerySources[sessionId] = out
+    }
     private val bareImagePathRegex = Regex("(/[\\w./\\-()\\u4e00-\\u9fa5]+\\.(?:png|jpe?g|webp|gif))", RegexOption.IGNORE_CASE)
     /** 上限宽度容器：短消息按内容自然收缩；长文本在 AT_MOST cap 下自然撑满可用宽度 */
     private class MaxWidthLinearLayout(ctx: android.content.Context, private val maxWidthPx: Int) : LinearLayout(ctx) {
@@ -446,10 +473,8 @@ object MessageCardBuilder {
         }
 
         // 正文纯文本里提到的本机图片路径（未被 Markdown 图片语法覆盖时）
-        val mdCovered = blocks.filterIsInstance<MdBlock.Image>().map { it.src }.toSet()
         // 先把 [..](url) 链接整体去掉再扫本机裸路径，避免把 http URL 末尾的 /xxx.png 当成独立本机路径重复渲染成失败卡
-        val bodyWithoutLinks = body.replace(Regex("""!?\[[^\]]*]\([^)]*\)"""), "")
-        val barePaths = bareImagePathRegex.findAll(bodyWithoutLinks).map { it.groupValues[1] }.distinct().filter { it !in mdCovered }.toList()
+        val barePaths = bareImagePathsOf(body)
         for (p in barePaths.take(4)) {
             parent.addView(buildImageView(ctx, sessionId, p), vmatchWrap(top = ctx.dp(6), bottom = ctx.dp(4)))
         }
@@ -658,8 +683,11 @@ object MessageCardBuilder {
         }
 
         val openFull = View.OnClickListener {
-            val drawable = iv.drawable ?: return@OnClickListener
-            showLightbox(ctx, drawable)
+            if (iv.drawable == null) return@OnClickListener
+            val gallery = sessionGallerySources[sessionId].orEmpty()
+            val items = if (src in gallery) gallery else listOf(src)
+            val start = items.indexOf(src).coerceAtLeast(0)
+            ImageGalleryDialog.show(ctx, sessionId, items, start)
         }
         iv.setOnClickListener(openFull)
         frame.setOnClickListener(openFull)
@@ -673,19 +701,6 @@ object MessageCardBuilder {
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
         }
     } catch (_: Exception) { null }
-
-    private fun showLightbox(ctx: android.content.Context, drawable: android.graphics.drawable.Drawable) {
-        val dialog = Dialog(ctx, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
-        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
-        val iv = ImageView(ctx).apply {
-            setImageDrawable(drawable)
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            setBackgroundColor(Color.BLACK)
-            setOnClickListener { dialog.dismiss() }
-        }
-        dialog.setContentView(iv)
-        dialog.show()
-    }
 
     private fun buildFileCard(ctx: android.content.Context, f: com.cotton1216.agenthub.model.MessageFile): View {
         val (tagText, tagBg, tagFg) = fileBadgeStyle(f.name)
