@@ -338,7 +338,7 @@ test('同一 Codex 线程多个 rollout 分段合并去重：旧段绝不覆盖�
   assert.equal(noName.sessions[0].title, '压缩前的真实需求');
 
   const raw = new DatabaseSync(join(root, 'test.sqlite'), { readOnly: true });
-  assert.equal(raw.prepare("SELECT value FROM mw_setting WHERE key='agent_sync:codex:parser_version'").get().value, '5');
+  assert.equal(raw.prepare("SELECT value FROM mw_setting WHERE key='agent_sync:codex:parser_version'").get().value, '6');
   assert.ok(raw.prepare('SELECT source_signature FROM mw_agent_session WHERE id=?').get(`codex:${tid}`).source_signature.includes(newPath));
   raw.close();
 });
