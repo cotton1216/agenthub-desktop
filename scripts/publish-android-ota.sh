@@ -32,7 +32,7 @@ json.dump({
 PY
 
 scp -q "$TMP_JSON" "${HOST_ALIAS}:${REMOTE_DIR}/native-android-version.json.tmp"
-ssh "$HOST_ALIAS" "cp ${REMOTE_DIR}/native-android-version.json ${REMOTE_DIR}/native-android-version.json.bak-latest 2>/dev/null || true; mv ${REMOTE_DIR}/native-android-version.json.tmp ${REMOTE_DIR}/native-android-version.json"
+ssh "$HOST_ALIAS" "chmod 644 ${REMOTE_DIR}/native-android-version.json.tmp && cp ${REMOTE_DIR}/native-android-version.json ${REMOTE_DIR}/native-android-version.json.bak-latest 2>/dev/null || true; mv ${REMOTE_DIR}/native-android-version.json.tmp ${REMOTE_DIR}/native-android-version.json"
 rm -f "$TMP_JSON"
 
 # 线上强校验：清单 apkUrl 非空、versionCode 正确、SHA 与远端 APK 一致（用 App 的 OkHttp UA 避免被 WAF 拦截）
