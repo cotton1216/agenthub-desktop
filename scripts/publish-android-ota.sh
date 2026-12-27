@@ -34,15 +34,15 @@ scp -q "$TMP_JSON" "${HOST_ALIAS}:${REMOTE_DIR}/native-android-version.json.tmp"
 ssh "$HOST_ALIAS" "cp ${REMOTE_DIR}/native-android-version.json ${REMOTE_DIR}/native-android-version.json.bak-latest 2>/dev/null || true; mv ${REMOTE_DIR}/native-android-version.json.tmp ${REMOTE_DIR}/native-android-version.json"
 rm -f "$TMP_JSON"
 
-# 线上强校验：清单 apkUrl 非空、versionCode 正确、SHA 与远端 APK 一致
-python3 - "$VCODE" "${PUBLIC_BASE}/native-android-version.json" "$SHA" <<'PY'
-import sys, json, urllib.request, hashlib
-vc, manifest_url, sha = int(sys.argv[1]), sys.argv[2], sys.argv[3]
-with urllib.request.urlopen(f"{manifest_url}?t=verify", timeout=20) as r:
-    o = json.loads(r.read().decode())
-assert o.get("versionCode") == vc and o.get("apkUrl") and isinstance(o.get("notes"), str), f"线上清单字段异常: {o}"
-with urllib.request.urlopen(o["apkUrl"], timeout=30) as r2:
-    remote_sha = hashlib.sha256(r2.read()).hexdigest()
-assert remote_sha == sha, f"线上 APK SHA 不一致: {remote_sha} != {sha}"
-print(f"OTA 发布并校验成功: v{o['versionName']} ({o['versionCode']}) -> {o['apkUrl']}")
-PY
+# 线上强校验：清单 apkUrl 非空、versionCode 正确、SHA 与远端 APK 一致（用 App 的 OkHttp UA 避免被 WAF 拦截）
+TMP_VERIFY_APK="$(mktemp /tmp/ah-ota-verify.XXXXXX.apk)"
+curl -fsSL -A "okhttp/4.12.0" "${PUBLIC_BASE}/native-android-version.json?t=verify" -o "${TMP_JSON}.online"
+ONLINE_APK_URL="$(python3 -c "import json;o=json.load(open('${TMP_JSON}.online'));assert o.get('versionCode')==$VCODE and o.get('apkUrl') and isinstance(o.get('notes'),str),o;print(o['apkUrl'])")"
+curl -fsSL -A "okhttp/4.12.0" "$ONLINE_APK_URL" -o "$TMP_VERIFY_APK"
+REMOTE_SHA="$(shasum -a 256 "$TMP_VERIFY_APK" | awk '{print $1}')"
+rm -f "$TMP_VERIFY_APK" "${TMP_JSON}.online"
+if [ "$REMOTE_SHA" != "$SHA" ]; then
+  echo "线上 APK SHA 不一致: $REMOTE_SHA != $SHA" >&2
+  exit 1
+fi
+echo "OTA 发布并校验成功: v${VNAME} (${VCODE}) -> ${ONLINE_APK_URL}"
