@@ -7,6 +7,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 /**
@@ -17,9 +18,7 @@ import java.util.concurrent.Executors
  */
 class SessionLocalCache(context: Context) {
     private val dir = File(context.filesDir, "session-cache").apply { mkdirs() }
-    private val io = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "ah-session-cache").apply { isDaemon = true }
-    }
+    private val io: ExecutorService = sharedIo
     private val main = Handler(Looper.getMainLooper())
 
     data class CachedDetail(
@@ -27,6 +26,30 @@ class SessionLocalCache(context: Context) {
         val messages: List<JSONObject>,
         val savedAt: Long,
     )
+
+    companion object {
+        private const val MAX_MEMORY_DETAILS = 20
+        private val sharedIo: ExecutorService = Executors.newSingleThreadExecutor { r ->
+            Thread(r, "ah-session-cache-shared").apply { isDaemon = true }
+        }
+        private val memLock = Any()
+        private val memoryDetails = object : LinkedHashMap<String, CachedDetail>(24, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedDetail>): Boolean =
+                size > MAX_MEMORY_DETAILS
+        }
+
+        private fun putMemory(sessionId: String, detail: CachedDetail) {
+            synchronized(memLock) { memoryDetails[sessionId] = detail }
+        }
+
+        fun clearMemoryCacheForTest() {
+            synchronized(memLock) { memoryDetails.clear() }
+        }
+    }
+
+    /** 同步读取进程内详情内存缓存（零磁盘 IO，首帧即可直接渲染）。 */
+    fun getMemoryDetail(sessionId: String): CachedDetail? =
+        synchronized(memLock) { memoryDetails[sessionId] }
 
     private fun keyHash(key: String): String {
         val bytes = MessageDigest.getInstance("SHA-256").digest(key.toByteArray(Charsets.UTF_8))
@@ -54,6 +77,11 @@ class SessionLocalCache(context: Context) {
     }
 
     fun loadDetail(sessionId: String, onResult: (CachedDetail?) -> Unit) {
+        val mem = getMemoryDetail(sessionId)
+        if (mem != null) {
+            main.post { onResult(mem) }
+            return
+        }
         io.execute {
             val result: CachedDetail? = try {
                 val f = detailFile(sessionId)
@@ -64,7 +92,9 @@ class SessionLocalCache(context: Context) {
                     for (i in 0 until arr.length()) {
                         arr.optJSONObject(i)?.let { list.add(it) }
                     }
-                    if (list.isEmpty()) null else CachedDetail(root.optJSONObject("session"), list, root.optLong("savedAt", 0L))
+                    if (list.isEmpty()) null else CachedDetail(root.optJSONObject("session"), list, root.optLong("savedAt", 0L)).also {
+                        putMemory(sessionId, it)
+                    }
                 }
             } catch (_: Exception) { null }
             main.post { onResult(result) }
@@ -73,12 +103,14 @@ class SessionLocalCache(context: Context) {
 
     fun saveDetail(sessionId: String, session: JSONObject?, messages: List<JSONObject>) {
         if (messages.isEmpty()) return
-        // 先拷贝一层引用数组，避免后台写盘时外部列表被并发修改
+        // 先拷贝一层引用数组，避免后台写盘时外部列表被并发修改；内存缓存同步更新，立即可被下次进入读取
         val snapshot = ArrayList(messages)
+        val savedAt = System.currentTimeMillis()
+        putMemory(sessionId, CachedDetail(session, snapshot, savedAt))
         io.execute {
             try {
                 val root = JSONObject().apply {
-                    put("savedAt", System.currentTimeMillis())
+                    put("savedAt", savedAt)
                     if (session != null) put("session", session)
                     put("messages", SessionCacheMerger.toJsonArray(snapshot))
                 }
@@ -90,6 +122,9 @@ class SessionLocalCache(context: Context) {
 
     fun updateSessionMeta(sessionId: String, session: JSONObject?) {
         if (session == null) return
+        synchronized(memLock) {
+            memoryDetails[sessionId]?.let { putMemory(sessionId, it.copy(session = session)) }
+        }
         io.execute {
             try {
                 val f = detailFile(sessionId)

@@ -379,7 +379,45 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFil
     };
   }
 
-  return {
+  /** 一次性修复存量本地直聊时间：助手回复行 at 曾被固定在提问瞬间、新建会话首轮用户行曾被写成完成时刻。 */
+  function repairLocalTurnTimestamps({ force = false } = {}) {
+    if (!force && setting('agent_local_at_fix_v1') === '1') return { fixed: 0 };
+    const now = Date.now();
+    let fixed = 0;
+    tx(() => {
+      const liveRows = all("SELECT external_id, at, meta FROM mw_agent_message WHERE external_id LIKE 'local:turn-live-%' AND kind='chat'");
+      for (const r of liveRows) {
+        let metaObj = null;
+        try { metaObj = r.meta ? JSON.parse(r.meta) : null; } catch { metaObj = null; }
+        const dur = Number(metaObj?.durationMs) || 0;
+        if (dur < 500 || metaObj?.status === 'running') continue;
+        const newAt = Math.min(now, Math.round(Number(r.at) + dur));
+        if (!(newAt > Number(r.at))) continue;
+        write('UPDATE mw_agent_message SET at=?, meta=? WHERE external_id=?', newAt, JSON.stringify({ ...(metaObj || {}), timeApprox: false, finishedAt: newAt }), r.external_id);
+        fixed += 1;
+      }
+      const legacyNewRows = all("SELECT session, seq, at, meta FROM mw_agent_message WHERE kind='chat' AND external_id LIKE 'local:%' AND external_id NOT LIKE 'local:turn-%' AND json_extract(meta,'$.durationMs') IS NOT NULL ORDER BY session, seq");
+      for (const r of legacyNewRows) {
+        let metaObj = null;
+        try { metaObj = JSON.parse(r.meta || '{}'); } catch { metaObj = {}; }
+        const dur = Number(metaObj?.durationMs) || 0;
+        if (dur < 500 || !Array.isArray(metaObj?.steps)) continue;
+        const prev = one('SELECT seq, role, at FROM mw_agent_message WHERE session=? AND seq=?', r.session, Number(r.seq) - 1);
+        const newAssistantAt = Math.min(now, Math.round(Number(r.at) + dur));
+        if (newAssistantAt <= Number(r.at)) continue;
+        write('UPDATE mw_agent_message SET at=? WHERE session=? AND seq=?', newAssistantAt, r.session, Number(r.seq));
+        if (prev && prev.role === 'user' && Math.abs(Number(prev.at) - Number(r.at)) <= 5000) {
+          write('UPDATE mw_agent_message SET at=? WHERE session=? AND seq=?', Math.max(1, Math.round(Number(r.at) - dur)), r.session, Number(prev.seq));
+        }
+        fixed += 1;
+      }
+      setSetting('agent_local_at_fix_v1', '1');
+    });
+    return { fixed };
+  }
+
+  const api = {
+    repairLocalTurnTimestamps,
     agentSessions: params => state(params),
 
     findAgentSessionByExternal(data) {
@@ -929,14 +967,17 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFil
       return detailOf(id);
     },
 
-    updateLocalMessage(externalId, { body, kind, meta } = {}) {
+    updateLocalMessage(externalId, { body, kind, meta, at } = {}) {
       if (typeof externalId !== 'string' || !externalId.startsWith(LOCAL_EXTERNAL_PREFIX)) return 0;
       const row = one('SELECT session FROM mw_agent_message WHERE external_id=?', externalId);
       if (!row) return 0;
+      const hasAt = Number(at) > 0;
       write(
-        'UPDATE mw_agent_message SET body=COALESCE(?,body),kind=COALESCE(?,kind),meta=CASE WHEN ? THEN ? ELSE meta END WHERE external_id=?',
-        body == null ? null : String(body), kind || null, meta !== undefined ? 1 : 0, meta ? JSON.stringify(meta) : null, externalId,
+        'UPDATE mw_agent_message SET body=COALESCE(?,body),kind=COALESCE(?,kind),meta=CASE WHEN ? THEN ? ELSE meta END,at=CASE WHEN ? THEN ? ELSE at END WHERE external_id=?',
+        body == null ? null : String(body), kind || null, meta !== undefined ? 1 : 0, meta ? JSON.stringify(meta) : null,
+        hasAt ? 1 : 0, hasAt ? Number(at) : 0, externalId,
       );
+      if (hasAt) write('UPDATE mw_agent_session SET updated_at=MAX(COALESCE(updated_at,0),?) WHERE id=?', Number(at), row.session);
       return row.session;
     },
 
@@ -983,4 +1024,6 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFil
       return state();
     },
   };
+  try { repairLocalTurnTimestamps(); } catch {}
+  return api;
 }

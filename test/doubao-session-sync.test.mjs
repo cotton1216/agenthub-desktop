@@ -380,7 +380,7 @@ test('旧口径 timeVersion 缺失迁移时清洗 +8h 污染并回到真实源�
   const row1 = db.agentSessions().sessions.find(s => s.external_id === 'tzfix1');
   assert.equal(row1.updated_at, realSourceAt, '清洗后回到真实 10:27 而非 18:27 或当前检查时刻');
   const meta = JSON.parse(db.getAgentSetting('doubao_export_meta:tzfix1'));
-  assert.equal(meta.timeVersion, 4);
+  assert.equal(meta.timeVersion, 5);
   assert.equal(meta.sourceUpdatedAt, realSourceAt);
   const maxAt = Math.max(...db.agentSession({ id: row1.id }).messages.map(m => Number(m.at)));
   assert(maxAt <= realSourceAt + 5000, '消息插值时间也清洗到真实源时间窗口内');

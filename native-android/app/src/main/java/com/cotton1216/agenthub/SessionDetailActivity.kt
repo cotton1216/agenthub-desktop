@@ -56,6 +56,9 @@ private data class MixedRow(val msg: MessageItem? = null, val tool: ToolBlockUi?
 
 private data class PendingFile(val localFile: File, val name: String, val size: Long, val mime: String)
 
+private const val INITIAL_RENDER_WINDOW = 80
+private const val RENDER_WINDOW_STEP = 120
+
 class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
 
     private val handler = Handler(Looper.getMainLooper())
@@ -123,6 +126,12 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
     private val renderedRowFps = HashMap<String, String>()
     private val renderedFullTexts = HashMap<String, String>()
     private var initialPaintDone = false
+    private var renderWindowLimit = INITIAL_RENDER_WINDOW
+    private var suppressRevealOnce = false
+    private var diskRestoreStarted = false
+    private var cachedMetaApplied = false
+    private var lastRenderInputMessages: List<MessageItem> = emptyList()
+    private var lastRenderInputTools: List<ToolBlockUi> = emptyList()
     private var revealAnimator: android.animation.ValueAnimator? = null
     private var revealActiveKey: String? = null
     private var revealCardView: View? = null
@@ -133,6 +142,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         val msg: MessageItem? = null,
         val reasoning: String? = null,
         val tool: ToolBlockUi? = null,
+        val loadMoreCount: Int = 0,
     )
 
     private val pendingFiles = mutableListOf<PendingFile>()
@@ -769,25 +779,66 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
     }
 
     private fun restoreFromCache() {
-        if (restoredCache || sessionId.isEmpty()) return
-        restoredCache = true
+        if (sessionId.isEmpty()) return
+        // 1) 进程内内存缓存同步读取：首帧即可带消息气泡上屏，不会先闪「正在加载」
+        val mem = localCache.getMemoryDetail(sessionId)
+        if (mem != null && mem.messages.isNotEmpty() && cachedRawMessages.isEmpty()) {
+            applyCachedDetail(mem)
+        }
+        if (cachedRawMessages.isNotEmpty()) return
+        // 2) 磁盘缓存异步读取；未命中前展示轻量骨架气泡而非整屏空白
+        if (diskRestoreStarted) return
+        diskRestoreStarted = true
+        showSkeletonIfNeeded()
         localCache.loadDetail(sessionId) { cached ->
-            if (isFinishing || cached == null || cached.messages.isEmpty()) return@loadDetail
-            if (cachedRawMessages.isNotEmpty()) return@loadDetail // 网络已抢先返回并渲染
-            cachedRawMessages = cached.messages
-            lastSavedCacheFp = cacheFingerprintOf(cached.messages)
+            if (isFinishing || isDestroyed) return@loadDetail
+            if (cached == null || cachedRawMessages.isNotEmpty()) return@loadDetail
+            restoredCache = true
+            applyCachedDetail(cached)
+        }
+    }
+
+    private fun applyCachedDetail(cached: SessionLocalCache.CachedDetail) {
+        if (cached.messages.isEmpty()) return
+        cachedRawMessages = ArrayList(cached.messages)
+        restoredCache = true
+        if (!cachedMetaApplied) {
+            cachedMetaApplied = true
             cached.session?.let { applySessionMeta(it) }
-            val items = cached.messages.map { MessageItem.fromJson(it) }
-                .sortedWith(compareBy({ if (it.at > 0) it.at else Long.MAX_VALUE }, { it.seq }))
-            renderMessageItems(items, scrollBottom = true, keepScroll = false)
-            lastMaxSeqSeen = SessionCacheMerger.maxSeqOf(cachedRawMessages)
-            if (HubClient.get(this).isOnline && !freshNetworkArrived) {
-                stateBarTv.text = ""
-                stateBarTv.visibility = View.GONE
-            } else if (!HubClient.get(this).isOnline) {
-                stateBarTv.text = "离线中 · 显示本地缓存"
+            HubClient.get(this).rpc("mwAgentSessionMarkRead", org.json.JSONObject().put("id", sessionId), timeoutMs = 10_000) {}
+        }
+        stateBarTv.text = ""
+        stateBarTv.visibility = View.GONE
+        lastSavedCacheFp = SessionCacheMerger.detailCacheFingerprint(cachedRawMessages)
+        val items = cachedRawMessages.map { MessageItem.fromJson(it) }
+            .sortedWith(compareBy({ if (it.at > 0) it.at else Long.MAX_VALUE }, { it.seq }))
+        renderMessageItems(items, emptyList(), scrollBottom = true, keepScroll = false)
+    }
+
+    /** 冷缓存未命中时的轻量骨架占位（避免消息区整屏空白；renderMessageItems 挂载时会自动移除这些非行 View） */
+    private fun showSkeletonIfNeeded() {
+        if (cachedRawMessages.isNotEmpty() || messagesCol.childCount > 0) return
+        stateBarTv.text = "正在加载会话…"
+        if (!compactTinyMode) stateBarTv.visibility = View.VISIBLE
+        val screenW = resources.displayMetrics.widthPixels
+        val ratios = floatArrayOf(0.62f, 0.48f, 0.70f, 0.54f, 0.40f)
+        for ((idx, ratio) in ratios.withIndex()) {
+            val w = (screenW * ratio).toInt().coerceAtLeast(dp(120))
+            val bubble = TextView(this).apply {
+                tag = "ah_skeleton"
+                text = ""
+                isClickable = false
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = dp(14).toFloat()
+                    setColor(colorRes(R.color.ah_surface_2))
+                }
+                layoutParams = LinearLayout.LayoutParams(w, dp(42)).apply {
+                    topMargin = dp(8); bottomMargin = dp(4)
+                    marginStart = dp(16); marginEnd = dp(16)
+                    gravity = if (idx % 3 == 1) Gravity.END else Gravity.START
+                }
             }
-            updateBackBottomBtn()
+            messagesCol.addView(bubble)
         }
     }
 
@@ -1049,16 +1100,31 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         }
     }
 
-    private fun cacheFingerprintOf(list: List<JSONObject>): String = buildString {
-        append(list.size).append(':').append(SessionCacheMerger.maxSeqOf(list)).append(':')
-        for (m in list) append(m.optLong("seq")).append(':').append(m.optString("body").hashCode()).append(':')
-    }
+    private fun cacheFingerprintOf(list: List<JSONObject>): String =
+        SessionCacheMerger.detailCacheFingerprint(list)
 
     private fun messageCellFp(m: MessageItem): String = buildString {
         append(m.kind).append(':').append(m.status).append(':').append(m.stepCount).append(':').append(m.forked).append(':')
             .append(m.body.hashCode()).append(':').append(m.currentText.hashCode()).append(':')
             .append(m.images.size).append(':').append(m.files.size).append(':').append(m.reasoning.hashCode()).append(':')
             .append(m.at).append(':').append(m.id)
+    }
+
+    private fun expandRenderWindowKeepingAnchor() {
+        val topVisibleView = renderedRowViews.values.firstOrNull { it.bottom > scrollView.scrollY && it.top < scrollView.bottom }
+        val anchorKey = topVisibleView?.let { v -> renderedRowViews.entries.firstOrNull { it.value === v }?.key }
+        val relTop = if (topVisibleView != null) topVisibleView.top - scrollView.scrollY else 0
+        suppressRevealOnce = true
+        renderWindowLimit += RENDER_WINDOW_STEP
+        renderMessageItems(lastRenderInputMessages, lastRenderInputTools, scrollBottom = false, keepScroll = true)
+        if (anchorKey != null) {
+            scrollView.post {
+                scrollView.post {
+                    val target = renderedRowViews[anchorKey]
+                    if (target != null) scrollView.scrollTo(0, (target.top - relTop).coerceAtLeast(0))
+                }
+            }
+        }
     }
 
     private fun innerCardLp() = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -1165,9 +1231,16 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
     }
 
     private fun renderMessageItems(list: List<MessageItem>, tools: List<ToolBlockUi> = emptyList(), scrollBottom: Boolean, keepScroll: Boolean) {
+        lastRenderInputMessages = list
+        lastRenderInputTools = tools
+        val suppressReveal = suppressRevealOnce
+        suppressRevealOnce = false
         com.cotton1216.agenthub.render.MessageCardBuilder.updateSessionGallery(sessionId, list)
+        val (visibleList, hiddenCount) = SessionCacheMerger.renderWindow(list, renderWindowLimit)
+        val windowStartAt = visibleList.firstOrNull()?.at ?: 0L
+        val visibleTools = if (hiddenCount > 0) tools.filter { it.at >= windowStartAt } else tools
         val fp = buildString {
-            append(titleTv.text).append(';').append(pinned).append(';').append(showTools).append(';')
+            append(titleTv.text).append(';').append(pinned).append(';').append(showTools).append(';').append(renderWindowLimit).append(';')
             for (m in list) {
                 append(m.seq).append(':').append(m.at).append(':').append(m.kind).append(':').append(m.status).append(':')
                     .append(m.stepCount).append(':').append(m.forked).append(':')
@@ -1197,12 +1270,15 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             return k
         }
 
-        if (list.isEmpty() && tools.isEmpty()) {
+        if (visibleList.isEmpty() && visibleTools.isEmpty() && hiddenCount == 0) {
             cells.add(DetailCell(key = "__empty__", fp = "empty"))
         } else {
+            if (hiddenCount > 0) {
+                cells.add(DetailCell(key = "__load_more__", fp = "loadMore:$hiddenCount:$renderWindowLimit", loadMoreCount = hiddenCount))
+            }
             val rows = mutableListOf<MixedRow>()
-            for (m in list) rows.add(MixedRow(msg = m, at = if (m.at > 0) m.at else Long.MAX_VALUE))
-            if (showTools) for (t in tools) rows.add(MixedRow(tool = t, at = if (t.at > 0) t.at else Long.MAX_VALUE))
+            for (m in visibleList) rows.add(MixedRow(msg = m, at = if (m.at > 0) m.at else Long.MAX_VALUE))
+            if (showTools) for (t in visibleTools) rows.add(MixedRow(tool = t, at = if (t.at > 0) t.at else Long.MAX_VALUE))
             rows.sortWith(compareBy({ it.at }, { it.msg?.seq ?: 0L }))
             for (r in rows) {
                 val m = r.msg
@@ -1225,7 +1301,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         // 选一条最适合流式揭示的回复（本批最后一条、纯文本/普通 Markdown 且无附件的新回复或前缀续写增长）
         var revealTargetCell: DetailCell? = null
         var revealResumeHeight: Int? = null
-        if (initialPaintDone) {
+        if (initialPaintDone && !suppressReveal) {
             for (c in cells) {
                 val m = c.msg ?: continue
                 if (m.isUser || m.isProgress || m.images.isNotEmpty() || m.files.isNotEmpty()) continue
@@ -1252,7 +1328,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         val newFps = HashMap<String, String>()
         val newTexts = HashMap<String, String>()
         val newlyAddedViews = mutableListOf<View>()
-        val allowAnimate = initialPaintDone
+        val allowAnimate = initialPaintDone && !suppressReveal
 
         for (c in cells) {
             val prevOuter = if (presentKeys.contains(c.key)) prevViews[c.key] else null
@@ -1269,6 +1345,22 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
                         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                             topMargin = dp(3); bottomMargin = dp(3); marginStart = dp(22); marginEnd = dp(8)
                         }
+                    }
+                    c.loadMoreCount > 0 -> TextView(this).apply {
+                        text = "查看更早的 ${c.loadMoreCount} 条历史消息"
+                        textSize = 12f
+                        gravity = Gravity.CENTER
+                        setTextColor(colorRes(R.color.ah_muted))
+                        setPadding(dp(12), dp(8), dp(12), dp(8))
+                        background = android.graphics.drawable.GradientDrawable().apply {
+                            cornerRadius = dp(14).toFloat()
+                            setColor(colorRes(R.color.ah_surface_2))
+                        }
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                            gravity = Gravity.CENTER_HORIZONTAL
+                            topMargin = dp(6); bottomMargin = dp(10)
+                        }
+                        setOnClickListener { expandRenderWindowKeepingAnchor() }
                     }
                     else -> TextView(this).apply {
                         text = "暂无消息"

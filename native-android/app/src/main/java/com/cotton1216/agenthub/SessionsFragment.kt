@@ -117,10 +117,12 @@ class SessionsFragment : Fragment(), HubClient.Listener {
     }
 
     private val eventReload = Runnable { loadSessions(quiet = true) }
+    private var detailPrefetcher: com.cotton1216.agenthub.cache.SessionDetailPrefetcher? = null
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         val ctx = requireContext()
         localCache = com.cotton1216.agenthub.cache.SessionLocalCache(ctx)
+        detailPrefetcher = com.cotton1216.agenthub.cache.SessionDetailPrefetcher(HubClient.get(ctx), localCache!!)
         hideEmpty = ctx.getSharedPreferences("agenthub_ui", android.content.Context.MODE_PRIVATE).getBoolean("hideEmptySessions", true)
         loadManualOrdersFromPrefs(ctx)
         val root = LinearLayout(ctx).apply {
@@ -781,6 +783,7 @@ class SessionsFragment : Fragment(), HubClient.Listener {
         HubClient.get(requireContext()).removeListener(this)
         handler.removeCallbacks(pollRunnable)
         handler.removeCallbacks(eventReload)
+        detailPrefetcher?.cancel()
         super.onPause()
     }
 
@@ -1069,6 +1072,7 @@ class SessionsFragment : Fragment(), HubClient.Listener {
             if (pageListKey(ps) != key || reqId < ps.lastReqId) return@rpc
             applyListData(ps, data)
             ps.appliedKey = key
+            if (isCurrentPage(ps)) detailPrefetcher?.prefetchTop(ps.items, maxCount = 8)
         }
     }
 

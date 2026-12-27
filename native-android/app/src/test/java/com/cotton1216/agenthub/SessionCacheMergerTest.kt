@@ -76,4 +76,33 @@ class SessionCacheMergerTest {
         assertEquals("rewritten-50", clean.messages.last().getString("body"))
         assertFalse(clean.needsFullReload)
     }
+
+    @Test
+    fun `detailCacheFingerprint 时间修正也会改变指纹触发缓存落盘`() {
+        val old = listOf(JSONObject().put("seq", 1).put("body", "同样正文").put("at", 1000L).put("meta", JSONObject().put("timeApprox", true)))
+        val fixed = listOf(JSONObject().put("seq", 1).put("body", "同样正文").put("at", 2000L).put("meta", JSONObject().put("timeApprox", false)))
+        assertNotEquals(SessionCacheMerger.detailCacheFingerprint(old), SessionCacheMerger.detailCacheFingerprint(fixed))
+        assertEquals(SessionCacheMerger.detailCacheFingerprint(fixed), SessionCacheMerger.detailCacheFingerprint(fixed))
+    }
+
+    @Test
+    fun `renderWindow 只取最近窗口且保留隐藏条数`() {
+        val big = (1..200).toList()
+        val (win, hidden) = SessionCacheMerger.renderWindow(big, 80)
+        assertEquals(80, win.size)
+        assertEquals(120, hidden)
+        assertEquals(200, win.last())
+        val (all, zeroHidden) = SessionCacheMerger.renderWindow(big.take(50), 80)
+        assertEquals(50, all.size)
+        assertEquals(0, zeroHidden)
+    }
+
+    @Test
+    fun `shouldPrefetch 对新鲜缓存或在途与刚尝试过的会话跳过`() {
+        val now = 1_000_000L
+        assertTrue(SessionCacheMerger.shouldPrefetch(memorySavedAt = 0L, now = now, inFlightOrQueued = false, lastAttemptAt = 0L))
+        assertFalse(SessionCacheMerger.shouldPrefetch(memorySavedAt = now - 10_000L, now = now, inFlightOrQueued = false, lastAttemptAt = 0L))
+        assertFalse(SessionCacheMerger.shouldPrefetch(memorySavedAt = 0L, now = now, inFlightOrQueued = true, lastAttemptAt = 0L))
+        assertFalse(SessionCacheMerger.shouldPrefetch(memorySavedAt = 0L, now = now, inFlightOrQueued = false, lastAttemptAt = now - 5_000L))
+    }
 }

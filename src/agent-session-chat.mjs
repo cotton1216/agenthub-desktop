@@ -83,11 +83,15 @@ export function withMonotonicTimes(messages, sourceUpdatedAt, existingMessages =
   }
   const anchorIdxs = [];
   for (let i = 0; i < n; i++) if (anchors[i] != null) anchorIdxs.push(i);
-  const end = Number(sourceUpdatedAt) > 0 ? Number(sourceUpdatedAt) : Date.now();
+  const nowLimit = Date.now();
+  const end = Number(sourceUpdatedAt) > 0 ? Number(sourceUpdatedAt) : nowLimit;
   const firstIdx = anchorIdxs.length ? anchorIdxs[0] : -1;
   const lastIdx = anchorIdxs.length ? anchorIdxs[anchorIdxs.length - 1] : -1;
   const minKnown = firstIdx > 0 ? Math.max(1, anchors[firstIdx].at - firstIdx * 60_000) : (end - (n - 1) * 60_000);
-  const maxKnown = lastIdx >= 0 && lastIdx < n - 1 ? anchors[lastIdx].at + (n - 1 - lastIdx) * 30_000 : end;
+  // 最后一个真实锚点之后铺到真实发现终点 end（不再按每条 30s 把数小时对话硬压进几分钟）
+  const maxKnown = lastIdx >= 0 && lastIdx < n - 1
+    ? Math.max(anchors[lastIdx].at, Math.min(nowLimit, end))
+    : end;
 
   const out = new Array(n);
   let prevOut = 0;
@@ -105,7 +109,7 @@ export function withMonotonicTimes(messages, sourceUpdatedAt, existingMessages =
       const rVal = rightI >= 0 ? anchors[rightI].at : maxKnown;
       at = Math.round(lVal + (rVal - lVal) * ((i - lPos) / Math.max(1, rPos - lPos)));
     }
-    if (at <= prevOut) at = prevOut + 1000;
+    if (at <= prevOut) at = Math.min(nowLimit, prevOut + 1000);
     prevOut = at;
     const inheritedMeta = real ? { ...real.meta } : {};
     const meta = { ...inheritedMeta, ...parseMeta(list[i].meta), timeApprox: !real };
@@ -376,7 +380,7 @@ export function createAgentSessionChat({
   const DOUBAO_META_PREFIX = 'doubao_export_meta:';
   const DOUBAO_EMPTY_REPROBE_MS = 24 * 3600 * 1000;
   // 豆包时间口径版本：3 修正 --list +08:00 误按 UTC 解析（+8h）并改为内容真实变更才推进；4 修正超出前 300 条窗口会话 sourceUpdatedAt 缺失时回退 checkNow 的问题
-  const DOUBAO_TIME_VERSION = 4;
+  const DOUBAO_TIME_VERSION = 5;
   // 未合并本地 MAX 的纯上游 --list 时间缓存（DB source_mtime 被 upsertExternalSession 写成 MAX 后的值，可能残留旧污染，不可直接当纯源时间用）
   const doubaoCleanListTimes = new Map();
   let lastCleanListFetch = { at: 0, items: [] };
@@ -474,7 +478,7 @@ export function createAgentSessionChat({
       const beforeLastAtInit = before.messages.reduce((mx, m) => (m.kind !== 'progress' && Number(m.at) > mx ? Number(m.at) : mx), 0);
       const interpEnd = hashChanged
         ? Math.max(sourceUpdatedAt || 0, localRealAt, checkNow)
-        : (Math.max(sourceUpdatedAt || 0, localRealAt) || beforeLastAtInit || checkNow);
+        : (Math.max(sourceUpdatedAt || 0, localRealAt, Number(meta?.contentArrivedAt) || 0) || beforeLastAtInit || checkNow);
       const messages = withMonotonicTimes(cleaned, interpEnd, before.messages);
       const beforeLastAt = before.messages.reduce((mx, m) => (m.kind !== 'progress' && Number(m.at) > mx ? Number(m.at) : mx), 0);
       const stableAnchor = Math.max(sourceUpdatedAt || 0, localRealAt) || beforeLastAt || checkNow;
@@ -719,7 +723,15 @@ export function createAgentSessionChat({
     const tracker = createLiveTurnTracker({
       adapter: (viaDoubaoAcp || viaRuyiAcp) ? 'doubao-acp' : adapter,
       intervalMs: liveIntervalMs,
-      onUpdate: ({ body: liveBody, meta }) => mw.updateLocalMessage(liveExternalId, { body: liveBody, kind: meta.status === 'running' ? 'progress' : 'chat', meta }),
+      onUpdate: ({ body: liveBody, meta, live }) => {
+        const finished = live === false;
+        mw.updateLocalMessage(liveExternalId, {
+          body: liveBody,
+          kind: meta?.status === 'running' && !finished ? 'progress' : 'chat',
+          at: finished ? Math.max(startedAt + 1, Date.now()) : undefined,
+          meta: finished ? { ...(meta || {}), timeApprox: false } : meta,
+        });
+      },
     });
 
     try {
@@ -1000,9 +1012,11 @@ export function createAgentSessionChat({
       if (!reply || !cliSession || cliSession === 'auto') throw new Fault(502, `${label} CLI 未返回完整的新会话回复或会话 ID`);
       await tracker.finish(reply, { status: 'completed', durationMs: Date.now() - startedAt });
       const row = mw.upsertExternalSession({ agentType: adapter, externalId: cliSession, title: String(title || text).slice(0, 60), cwd: targetDir });
+      const finishedAt = Math.max(startedAt + 1, Date.now());
+      const turnTag = `n${startedAt.toString(36)}`;
       mw.appendSessionMessages(row.id, [
-        { role: 'user', body: text, at: Date.now() },
-        { role: 'assistant', body: reply, at: Date.now() + 1, meta: { steps: tracker.state.steps.slice(-40) } },
+        { role: 'user', body: text, at: startedAt, externalId: `local:turn-user-${turnTag}`, meta: { timeApprox: false } },
+        { role: 'assistant', body: reply, at: finishedAt, externalId: `local:turn-live-${turnTag}`, meta: { steps: tracker.state.steps.slice(-40), durationMs: finishedAt - startedAt, status: 'completed', timeApprox: false } },
       ]);
       emitChanged({ reason: 'chat', sessionId: row.id });
       return { sessionId: row.id, sessionTitle: row.title, reply, cliSession };

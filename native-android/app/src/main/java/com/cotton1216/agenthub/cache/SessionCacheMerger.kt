@@ -30,6 +30,35 @@ object SessionCacheMerger {
         return m
     }
 
+    /** 详情落盘指纹：包含 at 与影响时间/状态展示的 meta 字段，保证服务端只修正时间也会重写手机缓存。 */
+    fun detailCacheFingerprint(list: List<JSONObject>): String = buildString {
+        append(list.size).append(':').append(maxSeqOf(list)).append(':')
+        for (m in list) {
+            val meta = m.optJSONObject("meta")
+            append(m.optLong("seq")).append(':')
+                .append(m.optLong("at")).append(':')
+                .append(m.optString("kind")).append(':')
+                .append(m.optString("body").hashCode()).append(':')
+                .append(meta?.optString("status").orEmpty()).append(':')
+                .append(meta?.optInt("stepCount", -1) ?: -1).append(':')
+                .append(meta?.optBoolean("timeApprox", false) == true).append('|')
+        }
+    }
+
+    /** 首屏只挂载最近 limit 条卡片（返回展示子列表与隐藏条数），limit<=0 表示不截断。 */
+    fun <T> renderWindow(list: List<T>, limit: Int): Pair<List<T>, Int> {
+        if (limit <= 0 || list.size <= limit) return Pair(list, 0)
+        return Pair(list.subList(list.size - limit, list.size), list.size - limit)
+    }
+
+    /** 列表后台详情预取节流：内存 90s 内已新鲜、在途或刚尝试过的不重复预取。 */
+    fun shouldPrefetch(memorySavedAt: Long, now: Long, inFlightOrQueued: Boolean, lastAttemptAt: Long, ttlMs: Long = 90_000L): Boolean {
+        if (inFlightOrQueued) return false
+        if (memorySavedAt > 0L && now - memorySavedAt < ttlMs) return false
+        if (lastAttemptAt > 0L && now - lastAttemptAt < ttlMs) return false
+        return true
+    }
+
     /** 返回下一次增量请求的 fromSeq；返回 0 表示本地无可用缓存、应全量拉取。 */
     fun nextFromSeq(cachedMessages: List<JSONObject>, overlap: Int = DEFAULT_OVERLAP): Long {
         val maxSeq = maxSeqOf(cachedMessages)
