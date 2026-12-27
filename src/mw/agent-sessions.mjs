@@ -173,20 +173,26 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome } = {}) {
     const type = typeof opts.agentType === 'string' && opts.agentType ? opts.agentType : 'all';
     const pinnedOnly = Boolean(opts.pinnedOnly);
     const unreadOnly = Boolean(opts.unreadOnly);
+    const hideEmpty = Boolean(opts.hideEmpty);
     const where = [];
     const args = [];
     if (type !== 'all') { where.push('agent_type=?'); args.push(type); }
     if (pinnedOnly) where.push('pinned=1');
+    if (hideEmpty) where.push('message_count > 0');
     if (unreadOnly) where.push(`EXISTS (SELECT 1 FROM mw_agent_message m WHERE m.session=mw_agent_session.id AND m.role='assistant' AND m.seq>mw_agent_session.last_read_seq)`);
     if (q) {
       const pattern = '%' + q.replace(/[\\%_]/g, ch => '\\' + ch) + '%';
       where.push(`(title LIKE ? ESCAPE '\\' OR COALESCE(cwd,'') LIKE ? ESCAPE '\\' OR external_id LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM mw_agent_message m WHERE m.session=mw_agent_session.id AND m.body LIKE ? ESCAPE '\\'))`);
       args.push(pattern, pattern, pattern, pattern);
     }
-    const sql = `SELECT ${SESSION_COLUMNS}, ${UNREAD_SUBQUERY} AS unread_count FROM mw_agent_session${where.length ? ' WHERE ' + where.join(' AND ') : ''} ORDER BY pinned DESC, updated_at DESC, id DESC`;
+    const previewSubquery = `(SELECT body FROM mw_agent_message pm WHERE pm.session=mw_agent_session.id ORDER BY pm.seq DESC LIMIT 1)`;
+    const sql = `SELECT ${SESSION_COLUMNS}, ${UNREAD_SUBQUERY} AS unread_count, ${previewSubquery} AS preview_body FROM mw_agent_session${where.length ? ' WHERE ' + where.join(' AND ') : ''} ORDER BY pinned DESC, updated_at DESC, id DESC`;
     const sessions = all(sql, ...args).map(row => {
       row.unread = Number(row.unread_count || 0);
       delete row.unread_count;
+      const text = String(row.preview_body || '').replace(/\s+/g, ' ').trim();
+      delete row.preview_body;
+      row.preview = text.length > 80 ? text.slice(0, 80) + '…' : text;
       return row;
     });
     if (q) {
@@ -213,6 +219,7 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome } = {}) {
       agentType: type,
       pinnedOnly,
       unreadOnly,
+      hideEmpty,
       unreadSummary: unreadSummary(),
       sessions,
     };

@@ -76,8 +76,10 @@ function sessionRow(session, active, onSelect, onTogglePin) {
   if (active) row.setAttribute('aria-current', 'true');
   const top = make('div', '', 'mw-agent-session-row-top');
   top.append(typePill(session.agent_type), make('span', session.title, 'mw-agent-session-title'), pinButton(session, onTogglePin));
-  const cwd = make('span', '工作目录：' + baseName(session.cwd), 'mw-agent-session-cwd');
-  cwd.title = session.cwd || '';
+  const cwdText = '工作目录：' + baseName(session.cwd);
+  const showPreview = Boolean(session.preview);
+  const cwd = make('span', showPreview ? session.preview : cwdText, ('mw-agent-session-cwd' + (showPreview ? ' mw-agent-session-preview' : '')).trim());
+  cwd.title = showPreview ? (session.cwd ? session.cwd + '\n' + session.preview : session.preview) : (session.cwd || '');
   const meta = make('span', `${session.message_count} 条 · ${fmtShort(session.updated_at)}`, 'mw-agent-session-time');
   const metaLine = make('div', '', 'mw-agent-session-meta-line');
   metaLine.append(meta);
@@ -137,6 +139,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
   let query = '';
   let pinnedOnly = false;
   let unreadOnly = false;
+  let hideEmpty = localStorage.getItem('mw-agent-sessions-hide-empty') !== '0';
   let searchTimer = null;
   let pollTimer = null;
   let unsubscribePush = null;
@@ -178,6 +181,12 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
   unreadFilterCheck.type = 'checkbox';
   unreadFilterCheck.className = 'mw-agent-session-unread-only';
   unreadFilterLabel.append(unreadFilterCheck, document.createTextNode(' 只看未读'));
+  const hideEmptyFilterLabel = make('label', '', 'mw-agent-session-unread-filter');
+  const hideEmptyFilterCheck = make('input');
+  hideEmptyFilterCheck.type = 'checkbox';
+  hideEmptyFilterCheck.className = 'mw-agent-session-hide-empty';
+  hideEmptyFilterLabel.title = '过滤正文为 0 条的空会话（如豆包空任务壳），可在设置中随时切回查看全部';
+  hideEmptyFilterLabel.append(hideEmptyFilterCheck, document.createTextNode(' 隐藏空会话'));
   headerHost.append(headSlot, toolbar);
   const noteHost = make('p', '', 'mw-agent-sessions-note');
   const body = make('div', '', 'mw-agent-sessions-body');
@@ -205,12 +214,12 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     return state?.sessions || [];
   }
 
-  const filterArgs = () => ({ query, agentType: activeType, pinnedOnly, unreadOnly });
+  const filterArgs = () => ({ query, agentType: activeType, pinnedOnly, unreadOnly, hideEmpty });
 
   function stateSignature(s) {
     if (!s) return '';
-    return [s.enabled, s.lastSyncAt, s.lastAutoSyncAt, s.totalSessions,
-      ...s.sessions.map(x => `${x.id}:${x.message_count}:${x.pinned}:${x.title}:${x.updated_at}:${x.unread || 0}`)].join('|');
+    return [s.enabled, s.lastSyncAt, s.lastAutoSyncAt, s.totalSessions, hideEmpty,
+      ...s.sessions.map(x => `${x.id}:${x.message_count}:${x.pinned}:${x.title}:${x.updated_at}:${x.unread || 0}:${x.preview || ''}`)].join('|');
   }
 
   async function loadLocalSessions({ reopenDetail = false } = {}) {
@@ -255,6 +264,11 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
   });
   unreadFilterCheck.addEventListener('change', async () => {
     unreadOnly = unreadFilterCheck.checked;
+    await loadLocalSessions();
+  });
+  hideEmptyFilterCheck.addEventListener('change', async () => {
+    hideEmpty = hideEmptyFilterCheck.checked;
+    try { localStorage.setItem('mw-agent-sessions-hide-empty', hideEmpty ? '1' : '0'); } catch {}
     await loadLocalSessions();
   });
   autoSyncSelect.addEventListener('change', async () => {
@@ -756,13 +770,14 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     const listTitle = make('div', '', 'mw-agent-session-pane-head');
     listTitle.append(make('strong', activeType === 'all' ? '全部会话' : typeLabel(activeType) + ' 会话'));
     unreadFilterCheck.checked = unreadOnly;
+    hideEmptyFilterCheck.checked = hideEmpty;
     const listTools = make('div', '', 'mw-agent-pane-tools');
     if ((state.unreadSummary?.unreadMessages || 0) > 0) {
       const readAllBtn = btn('全部已读', markAllRead);
       readAllBtn.className = 'mw-agent-read-all-btn';
       listTools.append(readAllBtn);
     }
-    listTools.append(unreadFilterLabel, make('span', query || pinnedOnly || unreadOnly ? `${visible.length} / ${state.totalSessions} 个` : `${visible.length} 个`, 'mw-agent-session-count'));
+    listTools.append(hideEmptyFilterLabel, unreadFilterLabel, make('span', query || pinnedOnly || unreadOnly || hideEmpty ? `${visible.length} / ${state.totalSessions} 个` : `${visible.length} 个`, 'mw-agent-session-count'));
     listTitle.append(listTools);
     const listFilters = make('div', '', 'mw-agent-session-list-filters');
     const listStats = make('div', '', 'mw-agent-list-stats');

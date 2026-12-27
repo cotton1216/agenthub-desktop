@@ -161,3 +161,66 @@ test('formatSyncSummary 追加补正文统计且不影响默认格式', () => {
   assert.equal(formatSyncSummary({ synced: 1 }, 2), '已同步 1 个会话，收录 2 个豆包会话');
   assert.equal(formatSyncSummary({ synced: 1 }, 2, null, { exported: 3 }), '已同步 1 个会话，收录 2 个豆包会话，补豆包正文 3 个');
 });
+
+test('hideEmpty 过滤空会话并返回 preview，syncHot 只补源有新消息的活跃会话', async t => {
+  let upToDate = false;
+  let listCalls = 0;
+  const { db, chat, state } = setup(t, {
+    listDoubao: async () => {
+      listCalls++;
+      return [
+        { adapter: 'doubao', cliSession: 'hot1', title: '活跃会话', updatedAt: upToDate ? 1760000200000 : 1760000100000 },
+        { adapter: 'doubao', cliSession: 'empty1', title: '空壳会话', updatedAt: 1760000300000 },
+        { adapter: 'doubao', cliSession: 'stale1', title: '静态会话', updatedAt: 1760000050000 },
+      ];
+    },
+    runExport: async ({ cliSession }) => {
+      state.exportCalls.push(cliSession);
+      if (cliSession === 'empty1') return [];
+      return [
+        { role: 'user', body: '用户提问 ' + cliSession },
+        { role: 'assistant', body: (upToDate ? '最新答复更新后' : '首次答复') + ' 的正文内容，用于预览测试与空白   压缩' },
+      ];
+    },
+  });
+  db.setAgentSync({ enabled: true });
+  await chat.syncAll({ notifySummary: false });
+  const allRows = db.agentSessions().sessions;
+  assert.equal(allRows.filter(s => s.agent_type === 'doubao').length, 3);
+
+  // 不带 hideEmpty 默认返回全部
+  assert.equal(db.agentSessions({}).sessions.length, 4);
+  // hideEmpty: true 过滤掉 0 条空壳会话 empty1
+  const nonEmpty = db.agentSessions({ hideEmpty: true });
+  assert.equal(nonEmpty.hideEmpty, true);
+  assert(!nonEmpty.sessions.some(s => s.external_id === 'empty1'));
+  assert(nonEmpty.sessions.every(s => Number(s.message_count) > 0));
+  const hotRow = nonEmpty.sessions.find(s => s.external_id === 'hot1');
+  assert(hotRow.preview.startsWith('首次答复'), 'preview 应取最后一条正文并压缩空白: ' + hotRow.preview);
+  assert(!hotRow.preview.includes('\n'));
+
+  // 无变化时 syncHot 不重导任何豆包会话
+  state.exportCalls.length = 0;
+  listCalls = 0;
+  const hot1Res = await chat.syncHot();
+  assert.equal(hot1Res.doubaoExported, 0);
+  assert.equal(state.exportCalls.length, 0);
+  assert.equal(listCalls, 1, 'syncHot 只请求第一页豆包列表');
+
+  // hot1 源 updatedAt 推进后，syncHot 自动补导最新正文并返回 preview
+  upToDate = true;
+  const hot2Res = await chat.syncHot();
+  assert.equal(hot2Res.doubaoExported, 1);
+  assert.deepEqual(state.exportCalls, ['hot1']);
+  const after = db.agentSessions({ agentType: 'doubao', query: 'hot1' });
+  const row = after.sessions.find(s => s.external_id === 'hot1');
+  assert(row.preview.startsWith('最新答复更新后'), '热同步后 preview 立即更新');
+});
+
+test('syncHot 在未开启同步时直接跳过且不调用外部列表', async t => {
+  let listCalls = 0;
+  const { chat } = setup(t, { listDoubao: async () => { listCalls++; return []; } });
+  const r = await chat.syncHot();
+  assert.equal(r.skipped, 'disabled');
+  assert.equal(listCalls, 0);
+});

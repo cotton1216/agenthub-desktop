@@ -44,6 +44,7 @@ class SessionsFragment : Fragment(), HubClient.Listener {
     private var sessionRv: RecyclerView? = null
     private var filterType = ""
     private var unreadOnly = false
+    private var hideEmpty = true
     private var loading = false
     private var lastLoadAt = 0L
     private val timeFmt = SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
@@ -59,6 +60,7 @@ class SessionsFragment : Fragment(), HubClient.Listener {
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         val ctx = requireContext()
+        hideEmpty = ctx.getSharedPreferences("agenthub_ui", android.content.Context.MODE_PRIVATE).getBoolean("hideEmptySessions", true)
         val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(colorRes(R.color.ah_surface))
@@ -151,6 +153,20 @@ class SessionsFragment : Fragment(), HubClient.Listener {
             }
             bar.addView(tv, layoutParams().apply { rightMargin = dp(8) })
         }
+        // 隐藏空会话开关（独立胶囊放在末尾，不进入 TabSwipeLogic 横滑索引，避免影响切 Tab 顺序）
+        bar.addView(TextView(ctx).apply {
+            text = if (hideEmpty) "隐藏空会话 ✓" else "含空会话"
+            textSize = 12f
+            setTextColor(if (hideEmpty) colorRes(R.color.ah_accent) else colorRes(R.color.ah_muted))
+            background = roundBg(colorRes(R.color.ah_surface_2), dp(13).toFloat())
+            setPadding(dp(11), dp(5), dp(11), dp(5))
+            setOnClickListener {
+                hideEmpty = !hideEmpty
+                ctx.getSharedPreferences("agenthub_ui", android.content.Context.MODE_PRIVATE).edit().putBoolean("hideEmptySessions", hideEmpty).apply()
+                renderFilterPills()
+                loadSessions(quiet = false)
+            }
+        }, layoutParams().apply { rightMargin = dp(8) })
         val hsv = filterHsv
         bar.post {
             val child = bar.getChildAt(activeIdx) ?: return@post
@@ -221,6 +237,7 @@ class SessionsFragment : Fragment(), HubClient.Listener {
         if (q.isNotEmpty()) params.put("query", q)
         if (filterType.isNotEmpty()) params.put("agentType", filterType)
         if (unreadOnly) params.put("unreadOnly", true)
+        params.put("hideEmpty", hideEmpty)
 
         hub.rpc("mwAgentSessions", params, timeoutMs = 25_000) { res ->
             loading = false
@@ -393,6 +410,7 @@ class SessionAdapter(
             })
         }
         val cleanSnippet = item.snippet.replace('\n', ' ').replace(Regex("\\s+"), " ").trim()
+            .ifEmpty { item.preview.replace('\n', ' ').replace(Regex("\\s+"), " ").trim() }
         if (cleanSnippet.isNotEmpty()) {
             line2.addView(TextView(ctx).apply {
                 text = cleanSnippet
