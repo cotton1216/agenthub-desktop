@@ -26,6 +26,7 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import android.widget.FrameLayout
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
@@ -110,6 +111,29 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
     private var freshNetworkArrived = false
     private var newBelowCount = 0
     private var lastMaxSeqSeen = 0L
+    private var lastSavedCacheFp = ""
+    private var isSessionRunningNow = false
+    private var lastHubRefreshing = false
+    // 增量 Diff 渲染与流式揭示状态：已挂载行按稳定 key 复用，不再每次全量 removeAllViews
+    private val renderedRowViews = LinkedHashMap<String, View>()
+    private val renderedRowFps = HashMap<String, String>()
+    private val renderedFullTexts = HashMap<String, String>()
+    private var initialPaintDone = false
+    private var revealRunnable: Runnable? = null
+    private var revealActiveKey: String? = null
+    private var revealSlot: FrameLayout? = null
+    private var revealMsg: MessageItem? = null
+    private var revealFullText = ""
+    private var revealShown = 0
+    private var revealFollowBottom = false
+
+    private data class DetailCell(
+        val key: String,
+        val fp: String,
+        val msg: MessageItem? = null,
+        val reasoning: String? = null,
+        val tool: ToolBlockUi? = null,
+    )
 
     private val pendingFiles = mutableListOf<PendingFile>()
     private val MAX_FILE_BYTES = 30L * 1024L * 1024L
@@ -715,7 +739,8 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
 
     private fun scheduleNextPoll() {
         handler.removeCallbacks(pollRunnable)
-        handler.postDelayed(pollRunnable, if (sending) 1200 else 4000)
+        val active = sending || isSessionRunningNow || lastHubRefreshing
+        handler.postDelayed(pollRunnable, if (active) 1300 else 4000)
     }
 
     private fun restoreFromCache() {
@@ -725,6 +750,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             if (isFinishing || cached == null || cached.messages.isEmpty()) return@loadDetail
             if (cachedRawMessages.isNotEmpty()) return@loadDetail // 网络已抢先返回并渲染
             cachedRawMessages = cached.messages
+            lastSavedCacheFp = cacheFingerprintOf(cached.messages)
             cached.session?.let { applySessionMeta(it) }
             val items = cached.messages.map { MessageItem.fromJson(it) }
                 .sortedBy { if (it.at > 0) it.at else Long.MAX_VALUE }
@@ -841,8 +867,14 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         val useFull = forceFullNext
         forceFullNext = false
         val fromSeq = if (!useFull) SessionCacheMerger.nextFromSeq(cachedRawMessages) else 0L
-        val params = org.json.JSONObject().put("id", sessionId).put("includeTools", showTools)
-        if (fromSeq > 0L) params.put("fromSeq", fromSeq)
+        val params = org.json.JSONObject().put("id", sessionId).put("includeTools", showTools).put("refresh", true)
+        if (fromSeq > 0L) {
+            params.put("fromSeq", fromSeq)
+            // 增量锚点：把本地 seq==fromSeq 那条消息的 external_id 带给 Hub 校验，
+            // 一旦外部历史重排导致同 seq 换了消息，Hub 会直接回全量快照由本地整表替换，杜绝残留错位
+            val anchorExt = cachedRawMessages.firstOrNull { it.optLong("seq", 0L) == fromSeq }?.optString("external_id").orEmpty()
+            if (anchorExt.isNotEmpty()) params.put("anchorExternalId", anchorExt)
+        }
         val requestedFromSeq = fromSeq
 
         hub.rpc("mwAgentSession", params, timeoutMs = 25_000) { res ->
@@ -865,6 +897,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             detailFailCount = 0
             handler.removeCallbacks(detailRetryRunnable)
             freshNetworkArrived = true
+            lastHubRefreshing = data.optBoolean("refreshing", false)
             serverBusy = if (data.has("busy")) data.optBoolean("busy") else null
             val session = data.optJSONObject("session")
             if (session != null) applySessionMeta(session)
@@ -873,16 +906,25 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             val incoming = mutableListOf<org.json.JSONObject>()
             if (arr != null) for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { incoming.add(it) }
 
+            // 以服务端实际返回口径判断是否为全量快照（Hub 锚点不一致时会主动把增量请求降级为全量快照）
+            val isFullSnapshot = if (data.has("incremental")) !data.optBoolean("incremental") else (requestedFromSeq <= 0L)
+            val historyRewritten = data.optBoolean("historyRewritten", false)
             val merged = SessionCacheMerger.merge(
                 existing = cachedRawMessages,
                 incoming = incoming,
-                isFull = requestedFromSeq <= 0L,
-                totalMessages = if (data.has("totalMessages")) data.optLong("totalMessages") else (if (requestedFromSeq <= 0L) incoming.size.toLong() else 0L),
+                isFull = isFullSnapshot,
+                totalMessages = if (data.has("totalMessages")) data.optLong("totalMessages") else (if (isFullSnapshot) incoming.size.toLong() else 0L),
                 minSeq = data.optLong("minSeq", 0L),
                 maxSeq = data.optLong("maxSeq", 0L),
+                preserveNewerExisting = !historyRewritten,
             )
             cachedRawMessages = merged.messages
-            session?.let { localCache.saveDetail(sessionId, it, merged.messages) }
+            // 只有合并后内容真正变化才写手机磁盘缓存，避免空闲轮询每 4s 重写一次大 JSON
+            val cacheFp = cacheFingerprintOf(merged.messages)
+            if (cacheFp != lastSavedCacheFp) {
+                lastSavedCacheFp = cacheFp
+                session?.let { localCache.saveDetail(sessionId, it, merged.messages) }
+            }
 
             val sortedList = merged.messages.map { MessageItem.fromJson(it) }
                 .sortedBy { if (it.at > 0) it.at else Long.MAX_VALUE }
@@ -913,6 +955,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
                     else -> if (pendingFiles.isNotEmpty()) "已选 ${pendingFiles.size} 个附件，点「发送」发送" else ""
                 }
             }
+            isSessionRunningNow = running
             updateButtons(running)
 
             renderMessageItems(sortedList, if (showTools) tools else emptyList(), scrollBottom = scrollBottom, keepScroll = true)
@@ -942,6 +985,44 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         }
     }
 
+    private fun cacheFingerprintOf(list: List<JSONObject>): String = buildString {
+        append(list.size).append(':').append(SessionCacheMerger.maxSeqOf(list)).append(':')
+        for (m in list) append(m.optLong("seq")).append(':').append(m.optString("body").hashCode()).append(':')
+    }
+
+    private fun messageCellFp(m: MessageItem): String = buildString {
+        append(m.kind).append(':').append(m.status).append(':').append(m.stepCount).append(':').append(m.forked).append(':')
+            .append(m.body.hashCode()).append(':').append(m.currentText.hashCode()).append(':')
+            .append(m.images.size).append(':').append(m.files.size).append(':').append(m.reasoning.hashCode()).append(':')
+            .append(m.at).append(':').append(m.id)
+    }
+
+    private fun innerCardLp() = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+
+    private fun setSlotChild(slot: FrameLayout, card: View) {
+        slot.removeAllViews()
+        slot.addView(card, innerCardLp())
+        MessageSpeakerHolder.refresh(slot)
+    }
+
+    private object MessageSpeakerHolder {
+        fun refresh(v: View) = com.cotton1216.agenthub.render.MessageActionHelper.refreshSpeakerIcons(v)
+    }
+
+    private fun finishActiveRevealNow() {
+        revealRunnable?.let { handler.removeCallbacks(it) }
+        revealRunnable = null
+        val slot = revealSlot
+        val fm = revealMsg
+        val key = revealActiveKey
+        revealActiveKey = null
+        revealSlot = null
+        revealMsg = null
+        if (slot != null && fm != null && key != null && renderedRowViews[key] === slot) {
+            setSlotChild(slot, com.cotton1216.agenthub.render.MessageCardBuilder.build(this, sessionId, fm) {})
+        }
+    }
+
     private fun renderMessageItems(list: List<MessageItem>, tools: List<ToolBlockUi> = emptyList(), scrollBottom: Boolean, keepScroll: Boolean) {
         val fp = buildString {
             append(titleTv.text).append(';').append(pinned).append(';').append(showTools).append(';')
@@ -959,40 +1040,205 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         val hadInputFocus = inputEt.hasFocus()
         val oldScrollY = scrollView.scrollY
         val atBottom = !scrollView.canScrollVertically(1) || scrollBottom
-        messagesCol.removeAllViews()
+
+        // 新一轮刷新到来时，先把上一轮未播完的打字机立即补全，保证任何时刻都不会残留半截文本
+        finishActiveRevealNow()
+
+        val cells = mutableListOf<DetailCell>()
+        val usedKeys = HashSet<String>()
+        fun uniqueKey(raw: String): String {
+            var k = raw
+            var n = 2
+            while (!usedKeys.add(k)) k = "$raw#${n++}"
+            return k
+        }
+
         if (list.isEmpty() && tools.isEmpty()) {
-            messagesCol.addView(TextView(this).apply {
-                text = "暂无消息"
-                textSize = 14f
-                gravity = Gravity.CENTER
-                setTextColor(colorRes(R.color.ah_muted))
-                setPadding(0, dp(50), 0, 0)
-            })
+            cells.add(DetailCell(key = "__empty__", fp = "empty"))
         } else {
             val rows = mutableListOf<MixedRow>()
             for (m in list) rows.add(MixedRow(msg = m, at = if (m.at > 0) m.at else Long.MAX_VALUE))
             if (showTools) for (t in tools) rows.add(MixedRow(tool = t, at = if (t.at > 0) t.at else Long.MAX_VALUE))
             rows.sortBy { it.at }
             for (r in rows) {
-                if (r.msg != null) {
-                    val m = r.msg
-                    if (m.reasoning.isNotBlank()) {
-                        messagesCol.addView(buildReasoningCard(m.reasoning), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                            topMargin = dp(4); bottomMargin = dp(2); marginStart = dp(34); marginEnd = dp(8)
-                        })
-                    }
-                    messagesCol.addView(MessageCardBuilder.build(this, sessionId, m) {})
+                val m = r.msg
+                if (m != null) {
+                    val baseKey = uniqueKey(if (m.seq > 0) "m_${m.seq}" else "m_at_${m.at}")
+                    if (m.reasoning.isNotBlank()) cells.add(DetailCell(key = "$baseKey:r", fp = "r:${m.reasoning.hashCode()}", reasoning = m.reasoning))
+                    cells.add(DetailCell(key = baseKey, fp = messageCellFp(m), msg = m))
                 } else if (r.tool != null) {
-                    messagesCol.addView(buildToolBlockCard(r.tool), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        topMargin = dp(3); bottomMargin = dp(3); marginStart = dp(22); marginEnd = dp(8)
-                    })
+                    val t = r.tool
+                    cells.add(DetailCell(key = uniqueKey("t_${t.at}_${t.content.hashCode()}"), fp = "t:${t.name}:${t.isError}:${t.content.hashCode()}", tool = t))
                 }
             }
         }
+
+        val prevViews = HashMap(renderedRowViews)
+        val prevFps = HashMap(renderedRowFps)
+        val prevTexts = HashMap(renderedFullTexts)
+        val presentKeys = prevViews.keys.filter { renderedRowViews[it]?.let { v -> messagesCol.indexOfChild(v) >= 0 } == true }.toSet()
+
+        // 选一条最适合打字机流式揭示的回复（本批最后一条、纯文本/普通 Markdown 且无附件的新回复或前缀续写增长）
+        var revealTargetCell: DetailCell? = null
+        var revealStartChars = 0
+        if (initialPaintDone) {
+            for (c in cells) {
+                val m = c.msg ?: continue
+                if (m.isUser || m.isProgress || m.images.isNotEmpty() || m.files.isNotEmpty()) continue
+                val txt = m.body
+                if (txt.length < 8 || txt.contains("```")) continue
+                val prevText = prevTexts[c.key]
+                val isContinuation = prevText != null && prevViews[c.key] != null && txt.startsWith(prevText) && txt.length > prevText.length
+                val isBrandNew = prevViews[c.key] == null && !presentKeys.contains(c.key)
+                if (isContinuation) {
+                    revealTargetCell = c
+                    revealStartChars = prevText!!.length
+                } else if (isBrandNew && prevText != txt) {
+                    revealTargetCell = c
+                    revealStartChars = minOf(txt.length, 12)
+                }
+            }
+        }
+
+        val desiredViews = mutableListOf<View>()
+        val newViewsMap = LinkedHashMap<String, View>()
+        val newFps = HashMap<String, String>()
+        val newTexts = HashMap<String, String>()
+        val newlyAddedViews = mutableListOf<View>()
+        val allowAnimate = initialPaintDone
+
+        for (c in cells) {
+            val prevOuter = if (presentKeys.contains(c.key)) prevViews[c.key] else null
+            val fpSame = prevOuter != null && prevFps[c.key] == c.fp
+            val m = c.msg
+            if (m == null) {
+                val v: View = when {
+                    c.reasoning != null -> buildReasoningCard(c.reasoning).apply {
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                            topMargin = dp(4); bottomMargin = dp(2); marginStart = dp(34); marginEnd = dp(8)
+                        }
+                    }
+                    c.tool != null -> buildToolBlockCard(c.tool).apply {
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                            topMargin = dp(3); bottomMargin = dp(3); marginStart = dp(22); marginEnd = dp(8)
+                        }
+                    }
+                    else -> TextView(this).apply {
+                        text = "暂无消息"
+                        textSize = 14f
+                        gravity = Gravity.CENTER
+                        setTextColor(colorRes(R.color.ah_muted))
+                        setPadding(0, dp(50), 0, 0)
+                    }
+                }
+                val finalV = if (fpSame) prevOuter!! else v
+                desiredViews.add(finalV)
+                newViewsMap[c.key] = finalV
+                newFps[c.key] = c.fp
+                if (allowAnimate && finalV !== prevOuter) newlyAddedViews.add(finalV)
+                continue
+            }
+
+            // 消息气泡统一包一层固定槽位 FrameLayout：后续打字或内容更新只换槽内卡片，不动 messagesCol 的子视图顺序与位置
+            val slot = (prevOuter as? FrameLayout) ?: FrameLayout(this).apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            }
+            if (revealTargetCell?.key == c.key) {
+                val startN = revealStartChars.coerceIn(0, m.body.length)
+                if (!fpSame || revealStartChars < m.body.length) {
+                    setSlotChild(slot, com.cotton1216.agenthub.render.MessageCardBuilder.build(this, sessionId, m.copy(body = m.body.take(startN))) {})
+                }
+            } else if (!fpSame) {
+                setSlotChild(slot, com.cotton1216.agenthub.render.MessageCardBuilder.build(this, sessionId, m) {})
+            }
+            desiredViews.add(slot)
+            newViewsMap[c.key] = slot
+            newFps[c.key] = c.fp
+            newTexts[c.key] = m.body
+            if (allowAnimate && prevOuter == null) newlyAddedViews.add(slot)
+        }
+
+        // 增量 Diff 挂载：只移除消失的行、只移动位置变化的行，已就位的未变化 View 完全不动（不闪图、不打断选中态）
+        val desiredSet = desiredViews.toHashSet()
+        val toRemove = mutableListOf<View>()
+        for (idx in 0 until messagesCol.childCount) {
+            val ch = messagesCol.getChildAt(idx) ?: continue
+            if (!desiredSet.contains(ch)) toRemove.add(ch)
+        }
+        for (v in toRemove) messagesCol.removeView(v)
+        for ((idx, v) in desiredViews.withIndex()) {
+            val cur = messagesCol.indexOfChild(v)
+            if (cur != idx) {
+                if (cur >= 0) messagesCol.removeViewAt(cur)
+                val lp = if (v.layoutParams is LinearLayout.LayoutParams) v.layoutParams
+                         else LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                messagesCol.addView(v, idx, lp)
+            }
+        }
+
+        renderedRowViews.clear(); renderedRowViews.putAll(newViewsMap)
+        renderedRowFps.clear(); renderedRowFps.putAll(newFps)
+        renderedFullTexts.clear(); renderedFullTexts.putAll(newTexts)
+
+        if (allowAnimate) {
+            for ((order, v) in newlyAddedViews.withIndex()) {
+                v.animate().cancel()
+                v.alpha = 0f
+                v.translationY = dp(10).toFloat()
+                v.animate().alpha(1f).translationY(0f).setDuration(240L).setStartDelay(minOf(order, 4) * 35L).start()
+            }
+        }
+
         com.cotton1216.agenthub.render.MessageActionHelper.refreshSpeakerIcons(messagesCol)
+        initialPaintDone = true
+
+        val rc = revealTargetCell
+        if (rc != null && rc.msg != null && revealStartChars < rc.msg.body.length) {
+            revealActiveKey = rc.key
+            revealSlot = renderedRowViews[rc.key] as? FrameLayout
+            revealMsg = rc.msg
+            revealFullText = rc.msg.body
+            revealShown = revealStartChars.coerceIn(0, revealFullText.length)
+            revealFollowBottom = atBottom
+            val tick = object : Runnable {
+                override fun run() {
+                    val slot = revealSlot ?: return
+                    if (revealActiveKey == null) return
+                    val targetLen = revealFullText.length
+                    val remain = targetLen - revealShown
+                    if (remain <= 0) {
+                        finishActiveRevealNow()
+                        return
+                    }
+                    val step = maxOf(5, (remain * 0.28).toInt() + 1)
+                    revealShown = minOf(targetLen, revealShown + step)
+                    val fm = revealMsg ?: return
+                    val done = revealShown >= targetLen
+                    val display = if (done) fm else fm.copy(body = revealFullText.take(revealShown))
+                    setSlotChild(slot, com.cotton1216.agenthub.render.MessageCardBuilder.build(this@SessionDetailActivity, sessionId, display) {})
+                    if (revealFollowBottom && !scrollView.isPressed) scrollToBottomNow()
+                    if (!done) {
+                        handler.postDelayed(this, 28L)
+                    } else {
+                        revealRunnable = null
+                        revealActiveKey = null
+                        revealSlot = null
+                        revealMsg = null
+                    }
+                }
+            }
+            revealRunnable = tick
+            handler.postDelayed(tick, 36L)
+        }
+
         scrollView.post {
-            if (atBottom) scrollToBottomNow()
-            else if (keepScroll) scrollView.scrollTo(0, oldScrollY)
+            if (revealRunnable != null) {
+                if (atBottom && !scrollView.isPressed) scrollToBottomNow()
+            } else if (atBottom) {
+                scrollToBottomSmooth()
+            } else if (keepScroll) {
+                scrollView.scrollTo(0, oldScrollY)
+            }
             updateBackBottomBtn()
         }
         if (hadInputFocus && !inputEt.hasFocus()) inputEt.requestFocus()

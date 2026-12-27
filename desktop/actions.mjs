@@ -1,4 +1,5 @@
 import { realpath, stat } from 'node:fs/promises';
+import { createSessionRefreshThrottler } from '../src/session-refresh-throttler.mjs';
 import { join, resolve } from 'node:path';
 import { scanProjects } from '../src/project-index.mjs';
 import { projectRoot, readAgents, readIndex, saveAgents, saveIndex } from '../src/project-root.mjs';
@@ -17,6 +18,10 @@ export function createDesktopActions({
   dialog, clipboard, getWin, runRoot, autoOnboardSpaceQuietly, localAgentAutoEffective,
   discoverLocalAgents, notifySessionsChanged, extraActions = {}, wecomChannel,
 }) {
+  const sessionDetailRefreshThrottler = createSessionRefreshThrottler({
+    runRefresh: (sessionId, opts) => agentChat?.openSession?.({ id: sessionId, refresh: true, includeTools: Boolean(opts?.includeTools) }) || Promise.resolve(),
+    minIntervalMs: 4000,
+  });
   const modelCatalog = createCodexModelCatalog({ cacheDir: resolveDataHome({ env: process.env }) });
   let activeRun;
     const workspacePath = async path => {
@@ -172,9 +177,14 @@ export function createDesktopActions({
         const id=String(data?.id||'');
         try{agentChat?.reconcileOrphanProgress?.({sessionId:id||null});}catch{}
         const detail=mw.agentSession(data);
+        detail.refreshing=false;
         if(detail&&detail.session){
           const sid=detail.session.id;
           detail.busy=Boolean(agentChat?.isBusy?.(sid)||(agentChat?.runningTurns?.()||[]).some(t=>t.sessionId===sid));
+          // 手机端请求 refresh:true 时后台非阻塞按需重读该会话源数据（节流防并发），立即返回当前库内容，完成后由下一轮轮询取回
+          if(data?.refresh&&agentChat?.openSession){
+            detail.refreshing=sessionDetailRefreshThrottler.kick(sid,{includeTools:Boolean(data?.includeTools)});
+          }
         }
         return detail;
       },
