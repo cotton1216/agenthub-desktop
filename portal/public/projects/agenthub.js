@@ -24,7 +24,7 @@ window.PORTAL_PROJECTS.agenthub = {
   features: [
     {
       icon: 'assets/logo-codex.png', title: '多智能体统一会话视图',
-      desc: 'Codex、豆包等会话统一汇入 Hub 本地会话库，展示各智能体官方真实 Logo。支持标题/目录/正文搜索、类型筛选、只看置顶与未读红点角标。',
+      desc: 'Codex、豆包、WorkBuddy、如意的本地历史会话统一汇入 Hub 会话库，展示各智能体官方真实 Logo。支持标题/目录/正文搜索、类型筛选、只看置顶与未读红点角标。',
     },
     {
       icon: 'assets/logo-doubao.png', title: '原生气泡与流式语音输入',
@@ -89,7 +89,7 @@ window.PORTAL_PROJECTS.agenthub = {
     },
     {
       q: '不同智能体的历史会话同步逻辑一样吗？',
-      a: '不一样，目前自动同步进统一会话中心的是 Codex 和豆包两类：Codex 走本地 rollout 文件增量解析（文件监听 + 定时元数据同步，分段合并去重、超 20MB 读尾部窗口、单会话保留最近 400 条）；豆包列表走只读 doubao --list 元数据同步，历史正文只在首次打开本地为空时用 doubao --export 拉取一次并缓存，之后只读本地缓存，想看外部新增对话需手动点「刷新历史」。WorkBuddy、如意的官方 Logo 与类型胶囊已支持，但历史采集器尚未接入，可在项目集团队里作为工作会话登记使用。',
+      a: '目前支持四家：① Codex 走本地 rollout 文件增量解析（文件监听 + 定时同步，多段合并，超 20MB 读尾部，保留最近 400 条），可在 Hub 直接对话；② 豆包列表走 doubao --list，正文首次打开用 doubao --export 缓存，可点「刷新历史」，支持直接对话；③ WorkBuddy 读 ~/.workbuddy/workbuddy.db 未删且有本地 jsonl 正文的会话，跳过工具调用与推理块；④ 如意读 ~/.xianxingtong/sessions 下多帧 zstd 压缩的 session.v4.jsonl.zstd，只保留真人输入与助手文本（排除时间上下文/技能目录注入）。这四家列表、搜索、正文查看、Logo 筛选在桌面与手机（原生 1.3.4+）同步可见；WorkBuddy 与如意暂不支持直接直聊，可通过「@ 智能体交接」把任务交给 Codex 或豆包执行。',
     },
     {
       q: '为什么我在 Codex 桌面打开的标签页发消息不回复？',
@@ -137,7 +137,7 @@ window.PORTAL_PROJECTS.agenthub = {
         { type: 'table', headers: ['环节', '默认状态', '具体行为'], rows: [
           ['扫描本机智能体', '开启', '只检查 CLI 可执行文件与 .app 应用包路径，不启动第三方客户端，不读取历史会话'],
           ['自动登记桥接会话', '开启（按项目集）', '新建/打开项目集时自动为 Codex CLI、豆包 CLI 建「管理会话 + 工作会话」并绑定 auto 独立新线程'],
-          ['Agent 会话历史同步', '关闭', '需在「Agent 会话」页显式点击「启用 Codex 同步」后才开始读取 ~/.codex/sessions'],
+          ['Agent 会话历史同步', '关闭', '需在「Agent 会话」页显式点击「启用会话同步」后才开始读取本地会话（Codex/豆包/WorkBuddy/如意四家共用同一开关）'],
           ['CLI 桥接收发', '关闭', '需到「Agent 团队」点「启动桥接」后才开始自动处理收到的消息'],
         ] },
         { type: 'h3', text: '不同智能体的同步策略差异' },
@@ -145,7 +145,9 @@ window.PORTAL_PROJECTS.agenthub = {
           'Codex：基于本地 rollout .jsonl 文件只读增量同步，配合 350ms 防抖文件监听与后台周期同步（默认 1 分钟，可选 5 分钟或暂停）；多段文件合并去重，超 20MB 大文件自动读头部元数据 + 尾部 8MB 内容，单会话最多保留最近 400 条并做密钥脱敏。',
           '豆包：列表通过只读 doubao --list 更新元数据；历史正文只在首次打开本地为空时通过 doubao --export 拉取一次并缓存。之后切标签、搜索和后台同步都只读本地缓存；外部新聊的内容需手动点「刷新历史」重新导出。',
           '直聊执行通道：Codex 统一走常驻 codex app-server（用完每轮释放写锁，同线程串行互斥）；豆包优先常驻 doubao acp serve（ACP 协议），云端会话不在本机 ACP 索引时自动回退 CLI --resume。',
-          'WorkBuddy / 如意（dsh）：官方 Logo 与类型标签已支持展示，可在项目集空间登记为工作会话；自动历史会话采集暂未接入，不会从它们的桌面应用自动抓取历史列表。',
+          'WorkBuddy：只读 ~/.workbuddy/workbuddy.db 与本地 projects/*.jsonl 增量同步，跳过云端未落盘与已删会话，过滤工具调用与推理块并脱敏。',
+          '如意（如意AI.app / xianxingtong）：只读 ~/.xianxingtong/sessions 下 session.v4.jsonl.zstd 多帧压缩流，过滤 runtime-context / skill-catalog 等注入噪音，仅保留真人输入与助手正文。',
+          'WorkBuddy / 如意的会话在手机（原生 1.3.4+）与桌面同步只读展示，支持筛选、搜索、刷新历史与 @ 交接给其他智能体执行，不支持直接输入直聊。',
         ] },
         { type: 'callout', tone: 'warn', title: '修改了 Agent 绑定后重启又复活？', text: '如果你手动删除或改名过某个自动接入的适配器分组，Hub 会记住你的手动调整，重启时不会自动重新创建；需要补回时可到「Agent 团队 → 本机智能体自动接入」手动点「立即扫描并接入」。' },
       ],
@@ -171,7 +173,24 @@ window.PORTAL_PROJECTS.agenthub = {
   ],
   releases: [
     {
-      version: 'v1.3.2 (208)', date: '2026-12-27', tag: '当前最新', type: 'green',
+      version: 'v1.3.4 (210)', date: '2026-12-27', tag: '当前最新', type: 'green',
+      title: 'WorkBuddy 与如意桌面会话历史同步上线',
+      items: [
+        '统一会话中心正式接入 WorkBuddy 与如意（如意AI.app / xianxingtong）本地历史会话：桌面与手机均可查看正文、搜索、按类型筛选。',
+        '支持「如意」独立筛选胶囊与横滑切换；WorkBuddy / 如意会话详情支持「刷新历史」与空缓存自动加载兜底。',
+        '只读解析不改第三方数据：多帧 zstd 解压、注入上下文与工具调用噪音过滤、密钥脱敏、签名增量同步（未变化会话不重复读取正文）。',
+      ],
+    },
+    {
+      version: 'v1.3.3 (209)', date: '2026-12-27', tag: '列表与交互', type: 'blue',
+      title: '会话列表胶囊化改版 & 横滑切 Tab & 按住说话',
+      items: [
+        '会话列表头像去彩圈、置顶与手机分支改为第二行胶囊、新增类型胶囊；顶部筛选 tab 支持在列表或标签栏左右滑动切换。',
+        '长回复气泡撑满可用宽度、短气泡紧凑；语音改为微信式按住说话：松手发送、左滑取消、右滑转编辑。',
+      ],
+    },
+    {
+      version: 'v1.3.2 (208)', date: '2026-12-27', tag: '稳定性', type: 'blue',
       title: '各智能体接入官方真实 Logo & OTA 脚本加固',
       items: [
         '桌面端与移动端接入 Codex、豆包、WorkBuddy、如意的官方真实 Logo（从本机客户端图标与官方图标库提取，统一 256×256 圆形白底头像）。',

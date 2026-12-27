@@ -536,7 +536,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
                 for (i in 0 until arr.length()) list.add(MessageItem.fromJson(arr.optJSONObject(i)))
             }
 
-            if (agentType == "doubao" && list.isEmpty() && !openedTriggered) {
+            if (agentType in listOf("doubao", "workbuddy", "ruyi") && list.isEmpty() && !openedTriggered) {
                 openedTriggered = true
                 hub.rpc("mwAgentSessionOpen", JSONObject().put("id", sessionId), timeoutMs = 120_000) {
                     loadDetail(scrollBottom = true, quiet = true)
