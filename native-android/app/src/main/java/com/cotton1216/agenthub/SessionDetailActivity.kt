@@ -120,15 +120,9 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
     private val renderedRowFps = HashMap<String, String>()
     private val renderedFullTexts = HashMap<String, String>()
     private var initialPaintDone = false
-    private var revealRunnable: Runnable? = null
+    private var revealAnimator: android.animation.ValueAnimator? = null
     private var revealActiveKey: String? = null
-    private var revealSlot: FrameLayout? = null
-    private var revealMsg: MessageItem? = null
-    private var revealFullText = ""
-    private var revealShown = 0
-    private var revealFollowBottom = false
-    private var revealStartCount = 0
-    private var revealDurationMs = 1200.0
+    private var revealCardView: View? = null
 
     private data class DetailCell(
         val key: String,
@@ -739,6 +733,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
     override fun onDestroy() {
         com.cotton1216.agenthub.render.MessageSpeaker.removeListener(ttsIconListener)
         com.cotton1216.agenthub.render.MessageSpeaker.stop()
+        finishActiveRevealNow()
         handler.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
@@ -1020,18 +1015,95 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         fun refresh(v: View) = com.cotton1216.agenthub.render.MessageActionHelper.refreshSpeakerIcons(v)
     }
 
+    /** 结束当前流式揭示：取消动画并取消绘制裁剪即显示全文（卡片存的就是完整文本，无需重建 View）。 */
     private fun finishActiveRevealNow() {
-        revealRunnable?.let { handler.removeCallbacks(it) }
-        revealRunnable = null
-        val slot = revealSlot
-        val fm = revealMsg
-        val key = revealActiveKey
+        val anim = revealAnimator
+        val card = revealCardView
+        revealAnimator = null
         revealActiveKey = null
-        revealSlot = null
-        revealMsg = null
-        if (slot != null && fm != null && key != null && renderedRowViews[key] === slot) {
-            setSlotChild(slot, com.cotton1216.agenthub.render.MessageCardBuilder.build(this, sessionId, fm) {})
+        revealCardView = null
+        anim?.cancel()
+        card?.clipBounds = null
+    }
+
+    /**
+     * 无抖动流式揭示：在 OnPreDraw（完成测量布局之后、首帧绘制之前）同步设置初始裁剪边界，
+     * 保证第一帧就是裁剪后的画面，绝不先闪一帧全文再缩回；之后只沿整行下沿推进 clipBounds，不重排字体与高度。
+     */
+    private fun startClipReveal(card: View, key: String, resumeFromHeight: Int?) {
+        val observer = card.viewTreeObserver
+        observer.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                if (card.viewTreeObserver.isAlive) card.viewTreeObserver.removeOnPreDrawListener(this)
+                if (revealActiveKey != key || card.parent == null || card.width <= 0 || card.height <= 0) {
+                    return true
+                }
+                startClipRevealNow(card, key, resumeFromHeight)
+                return true
+            }
+        })
+    }
+
+    private fun startClipRevealNow(card: View, key: String, resumeFromHeight: Int?) {
+        if (revealActiveKey != key) return
+        // card 是包含头像行、正文气泡与操作栏的整体容器，按相对自身的垂直坐标收集所有文本行的下沿
+        val cardLoc = IntArray(2).also { card.getLocationInWindow(it) }
+        val lineBottoms = mutableListOf<Int>()
+        val stack = ArrayDeque<View>()
+        stack.add(card)
+        while (stack.isNotEmpty()) {
+            val v = stack.removeLast()
+            if (v is TextView && v.text.isNotEmpty() && v.layout != null) {
+                val loc = IntArray(2).also { v.getLocationInWindow(it) }
+                val relTop = loc[1] - cardLoc[1]
+                val layout = v.layout
+                for (l in 0 until layout.lineCount) {
+                    val bottom = relTop + v.totalPaddingTop + layout.getLineBottom(l) + dp(2)
+                    if (bottom > 0) lineBottoms.add(bottom)
+                }
+            } else if (v is android.view.ViewGroup) {
+                for (i in 0 until v.childCount) stack.add(v.getChildAt(i))
+            }
         }
+        val checkpoints = com.cotton1216.agenthub.render.StreamRevealLogic.sortedCheckpoints(lineBottoms, card.height)
+        val startIdx = if (resumeFromHeight != null) {
+            com.cotton1216.agenthub.render.StreamRevealLogic.startIndex(checkpoints, resumeFromHeight)
+        } else {
+            // 新气泡首帧直接展示到前两条行边界（含头像+气泡首行），不留光秃头部细条
+            minOf(2, (checkpoints.size - 1).coerceAtLeast(0))
+        }
+        if (checkpoints.size < 2 || startIdx >= checkpoints.size - 1) {
+            card.clipBounds = null
+            if (revealActiveKey == key) {
+                revealActiveKey = null
+                revealCardView = null
+            }
+            return
+        }
+        card.clipBounds = android.graphics.Rect(0, 0, card.width, checkpoints[startIdx])
+        val animator = android.animation.ValueAnimator.ofFloat(0f, 1f)
+        animator.duration = com.cotton1216.agenthub.render.StreamRevealLogic.durationMsForRemainingLines(checkpoints.size - 1 - startIdx)
+        animator.interpolator = android.view.animation.LinearInterpolator()
+        animator.addUpdateListener { anim ->
+            if (revealActiveKey != key) return@addUpdateListener
+            val h = com.cotton1216.agenthub.render.StreamRevealLogic.clipHeightForProgress(checkpoints, startIdx, anim.animatedValue as Float)
+            if (card.clipBounds?.bottom != h) {
+                card.clipBounds = android.graphics.Rect(0, 0, card.width, h)
+            }
+        }
+        animator.addListener(object : android.animation.AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: android.animation.Animator) {
+                if (revealAnimator === animation) {
+                    revealAnimator = null
+                    revealActiveKey = null
+                    revealCardView = null
+                    card.clipBounds = null
+                }
+            }
+        })
+        revealAnimator = animator
+        revealCardView = card
+        animator.start()
     }
 
     private fun renderMessageItems(list: List<MessageItem>, tools: List<ToolBlockUi> = emptyList(), scrollBottom: Boolean, keepScroll: Boolean) {
@@ -1052,7 +1124,9 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         val oldScrollY = scrollView.scrollY
         val atBottom = !scrollView.canScrollVertically(1) || scrollBottom
 
-        // 新一轮刷新到来时，先把上一轮未播完的打字机立即补全，保证任何时刻都不会残留半截文本
+        // 记录上一轮未播完的揭示位置供同一条回复续播；取消旧动画并解除裁剪即恢复完整文本，不重建 View
+        val inFlightRevealKey = revealActiveKey
+        val inFlightRevealBottom = revealCardView?.clipBounds?.bottom
         finishActiveRevealNow()
 
         val cells = mutableListOf<DetailCell>()
@@ -1089,9 +1163,9 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         val prevTexts = HashMap(renderedFullTexts)
         val presentKeys = prevViews.keys.filter { renderedRowViews[it]?.let { v -> messagesCol.indexOfChild(v) >= 0 } == true }.toSet()
 
-        // 选一条最适合打字机流式揭示的回复（本批最后一条、纯文本/普通 Markdown 且无附件的新回复或前缀续写增长）
+        // 选一条最适合流式揭示的回复（本批最后一条、纯文本/普通 Markdown 且无附件的新回复或前缀续写增长）
         var revealTargetCell: DetailCell? = null
-        var revealStartChars = 0
+        var revealResumeHeight: Int? = null
         if (initialPaintDone) {
             for (c in cells) {
                 val m = c.msg ?: continue
@@ -1106,10 +1180,10 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
                 val isBrandNew = prevViews[c.key] == null && !presentKeys.contains(c.key)
                 if (isContinuation) {
                     revealTargetCell = c
-                    revealStartChars = prevText!!.length
+                    revealResumeHeight = if (inFlightRevealKey == c.key) inFlightRevealBottom else null
                 } else if (isBrandNew && prevText != txt) {
                     revealTargetCell = c
-                    revealStartChars = minOf(txt.length, 12)
+                    revealResumeHeight = null
                 }
             }
         }
@@ -1158,9 +1232,9 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             }
             if (revealTargetCell?.key == c.key) {
-                val startN = revealStartChars.coerceIn(0, m.body.length)
-                if (!fpSame || revealStartChars < m.body.length) {
-                    setSlotChild(slot, com.cotton1216.agenthub.render.MessageCardBuilder.build(this, sessionId, m.copy(body = m.body.take(startN))) {})
+                // 全文一次构建：字号/粗体/行高/气泡宽高第一帧即最终值，流式阶段绝不重解析 Markdown 或重建 View
+                if (!fpSame || slot.childCount == 0) {
+                    setSlotChild(slot, com.cotton1216.agenthub.render.MessageCardBuilder.build(this, sessionId, m) {})
                 }
             } else if (!fpSame) {
                 setSlotChild(slot, com.cotton1216.agenthub.render.MessageCardBuilder.build(this, sessionId, m) {})
@@ -1169,7 +1243,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             newViewsMap[c.key] = slot
             newFps[c.key] = c.fp
             newTexts[c.key] = m.body
-            if (allowAnimate && prevOuter == null) newlyAddedViews.add(slot)
+            if (allowAnimate && prevOuter == null && c.key != revealTargetCell?.key) newlyAddedViews.add(slot)
         }
 
         // 增量 Diff 挂载：只移除消失的行、只移动位置变化的行，已就位的未变化 View 完全不动（不闪图、不打断选中态）
@@ -1207,56 +1281,20 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         initialPaintDone = true
 
         val rc = revealTargetCell
-        if (rc != null && rc.msg != null && revealStartChars < rc.msg.body.length) {
-            revealActiveKey = rc.key
-            revealSlot = renderedRowViews[rc.key] as? FrameLayout
-            revealMsg = rc.msg
-            revealFullText = rc.msg.body
-            revealShown = revealStartChars.coerceIn(0, revealFullText.length)
-            revealStartCount = revealShown
-            // 按约 190 字/秒的节奏匀速揭示（约 1.1s ~ 3.5s），既不生硬弹出也不拖泥带水
-            revealDurationMs = ((revealFullText.length - revealStartCount) / 190.0 * 1000.0).coerceIn(1100.0, 3500.0)
-            revealFollowBottom = atBottom
-            val tick = object : Runnable {
-                override fun run() {
-                    val slot = revealSlot ?: return
-                    if (revealActiveKey == null) return
-                    val targetLen = revealFullText.length
-                    val remain = targetLen - revealShown
-                    if (remain <= 0) {
-                        finishActiveRevealNow()
-                        return
-                    }
-                    val tickMs = 36L
-                    val pace = (revealFullText.length - revealStartCount).coerceAtLeast(20) * tickMs / revealDurationMs
-                    val step = maxOf(3, pace.toInt())
-                    revealShown = minOf(targetLen, revealShown + step)
-                    val fm = revealMsg ?: return
-                    val done = revealShown >= targetLen
-                    val display = if (done) fm else fm.copy(body = revealFullText.take(revealShown))
-                    setSlotChild(slot, com.cotton1216.agenthub.render.MessageCardBuilder.build(this@SessionDetailActivity, sessionId, display) {})
-                    if (revealFollowBottom && !scrollView.isPressed) scrollToBottomNow()
-                    if (!done) {
-                        handler.postDelayed(this, tickMs)
-                    } else {
-                        revealRunnable = null
-                        revealActiveKey = null
-                        revealSlot = null
-                        revealMsg = null
-                    }
-                }
+        if (rc != null) {
+            val card = (renderedRowViews[rc.key] as? FrameLayout)?.getChildAt(0)
+            if (card != null) {
+                revealActiveKey = rc.key
+                revealCardView = card
+                startClipReveal(card, rc.key, revealResumeHeight)
             }
-            revealRunnable = tick
-            handler.postDelayed(tick, 36L)
         }
 
+        // 挂载完成后只做一次贴底：揭示过程高度不变，绝不再每帧追底导致页面上下抖动
         scrollView.post {
-            if (revealRunnable != null) {
-                if (atBottom && !scrollView.isPressed) scrollToBottomNow()
-            } else if (atBottom) {
-                // 被动渲染直接瞬时贴底，不用 smoothScroll 动画去追赶仍在布局变化的列表
+            if (atBottom && !scrollView.isPressed) {
                 scrollToBottomNow()
-            } else if (keepScroll) {
+            } else if (!atBottom && keepScroll) {
                 scrollView.scrollTo(0, oldScrollY)
             }
             updateBackBottomBtn()
