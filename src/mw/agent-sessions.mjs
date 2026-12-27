@@ -410,6 +410,22 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFil
         syncedIds: [],
       };
       const knownForkIds = loadKnownCodexForkIds(forkMapFile || defaultForkMapFile(process.env));
+      if (knownForkIds.size > 0) {
+        // 清理历史上已被旧进程/未归档窗口同步进库的 fork 影子会话残留（连同消息与工具块），保证黑名单收敛
+        const forkExternalIds = [...knownForkIds].map(id => id.toLowerCase());
+        const forkPh = forkExternalIds.map(() => '?').join(',');
+        const staleRows = all(`SELECT id FROM mw_agent_session WHERE provider='codex' AND LOWER(external_id) IN (${forkPh})`, ...forkExternalIds);
+        if (staleRows.length > 0) {
+          const ids = staleRows.map(r => r.id);
+          const idPh = ids.map(() => '?').join(',');
+          tx(() => {
+            write(`DELETE FROM mw_agent_message WHERE session IN (${idPh})`, ...ids);
+            write(`DELETE FROM mw_agent_tool_block WHERE session IN (${idPh})`, ...ids);
+            write(`DELETE FROM mw_agent_session WHERE id IN (${idPh})`, ...ids);
+          });
+          result.forkPurged = (result.forkPurged || 0) + ids.length;
+        }
+      }
       for (const rawGroupFiles of groups.values()) {
         // 超限长会话不再直接丢弃：单文件超上限时读取尾部窗口解析最近消息，保持桌面长会话实时同步到手机
         const groupFiles = rawGroupFiles;

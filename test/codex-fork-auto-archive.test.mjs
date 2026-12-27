@@ -163,19 +163,26 @@ test('同步器过滤影子线程：forkMap 中记录的代跑 forkId 不作为�
   writeRollout(originId, '原会话真实问题', '00');
   writeRollout(forkId, '补充单元测试覆盖 token 过期与异常分支 · 手机分支代跑', '30');
 
-  fs.writeFileSync(mapFile, JSON.stringify({
-    [originId]: { forkId, archived: true, updatedAt: 1 },
-    [KNOWN_FORK_IDS_KEY]: [forkId],
-  }));
-
+  // 先不拉黑：模拟旧行为把 fork 同步进库
+  fs.writeFileSync(mapFile, JSON.stringify({}));
   const db = openMw(path.join(root, 'test.sqlite'), {
     agentSessions: { codexSessionsDir: codexDir, codexHome, forkMapFile: mapFile },
   });
   t.after(() => { try { db.close(); } catch {} fs.rmSync(root, { recursive: true, force: true }); });
 
   db.setAgentSync({ enabled: true });
+  const first = db.syncAgentSessions();
+  assert.equal(first.sessions.length, 2, '未拉黑时原会话与 fork 均入库（模拟历史存量）');
+  assert.ok(first.sessions.some(s => s.external_id === forkId));
+
+  // 再拉黑：后续同步不仅跳过 fork，还应自动清除库内残留的 fork 会话及其消息
+  fs.writeFileSync(mapFile, JSON.stringify({
+    [originId]: { forkId, archived: true, updatedAt: 1 },
+    [KNOWN_FORK_IDS_KEY]: [forkId],
+  }));
   const synced = db.syncAgentSessions();
   assert.equal(synced.sync.synced, 1, '只同步原会话，跳过 fork 影子线程');
+  assert.equal(synced.sync.forkPurged, 1, '自动清除 1 条已入库的 fork 残留会话');
   assert.equal(synced.sessions.length, 1);
   assert.equal(synced.sessions[0].external_id, originId);
   assert.ok(!synced.sessions.some(s => s.external_id === forkId || /手机分支/.test(s.title)));
