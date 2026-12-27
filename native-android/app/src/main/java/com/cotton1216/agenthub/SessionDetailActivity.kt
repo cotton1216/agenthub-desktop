@@ -197,7 +197,24 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             setTextColor(colorRes(R.color.ah_text))
             gravity = Gravity.CENTER_VERTICAL
         }
-        headerView.addView(titleTv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+        // 标题列（垂直）：会话名 + 紧贴下方的工作空间小字路径（无 cwd 时 GONE，标题自然居中）
+        workspaceTv = TextView(this).apply {
+            textSize = 10.5f
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER_VERTICAL
+            setTextColor(colorRes(R.color.ah_muted))
+            setOnClickListener { showWorkspaceDialog() }
+        }
+        val titleCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        titleCol.addView(titleTv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        titleCol.addView(workspaceTv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(1)
+        })
+        headerView.addView(titleCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
             marginStart = dp(4); marginEnd = dp(4)
         })
 
@@ -249,18 +266,6 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
                 loadDetail(scrollBottom = true, quiet = false, sourceRefresh = true, forceSourceRefresh = true)
             }
         }
-        // 工作空间细行（放在头部与状态条之间）：无 cwd 或极小窗时 GONE，不占高度；点击查看/复制完整路径
-        workspaceTv = TextView(this).apply {
-            textSize = 10.5f
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            gravity = Gravity.CENTER_VERTICAL
-            setTextColor(colorRes(R.color.ah_muted))
-            setBackgroundColor(colorRes(R.color.ah_surface))
-            setPadding(dp(14), dp(4), dp(14), dp(4))
-            setOnClickListener { showWorkspaceDialog() }
-        }
-        root.addView(workspaceTv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         renderWorkspaceLabel()
         root.addView(stateBarTv)
 
@@ -808,7 +813,10 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         if (!::workspaceTv.isInitialized) return
         val show = WorkspaceLabel.isShowable(sessionCwd) && !compactTinyMode
         workspaceTv.visibility = if (show) View.VISIBLE else View.GONE
-        if (show) workspaceTv.text = "工作空间 · ${WorkspaceLabel.tailPath(sessionCwd)}"
+        if (show) {
+            workspaceTv.text = WorkspaceLabel.tailPath(sessionCwd)
+            workspaceTv.contentDescription = "工作空间：${WorkspaceLabel.normalize(sessionCwd)}"
+        }
     }
 
     private fun showWorkspaceDialog() {
