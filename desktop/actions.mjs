@@ -171,6 +171,9 @@ export function createDesktopActions({
       mwAgentSessionsSync:()=>agentChat.syncAll(),
       mwAgentSessionOpen:data=>agentChat.openSession(data),
       mwAgentSessionSend:data=>agentChat.sendMessage(data).catch(error=>{if(error?.status===499)return{interrupted:true,...mw.agentSession({id:data?.id})};throw error;}),
+      mwAgentSessionContinue:data=>agentChat.continueConversation(data||{}),
+      mwAgentSendQueue:data=>({ queue: agentChat.listSendQueue({ sessionId: data?.sessionId || data?.id || undefined, limit: data?.limit }), activeTurns: agentChat.runningTurns() }),
+      mwAgentSendQueueCancel:data=>({ item: agentChat.cancelQueuedSend(data||{}) }),
       mwWecomStatus:()=>wecomChannel.status(),
       mwWecomSend:data=>wecomChannel.send(data),
       mwWecomInbox:data=>mw.wecomInbox(data),
@@ -182,6 +185,8 @@ export function createDesktopActions({
       mwAgentHandoffTargets:data=>agentHandoff.targets(data),
       mwAgentHandoffStart:data=>agentHandoff.start(data),
       mwAgentHandoffs:data=>agentHandoff.list(data||{}),
+      mwAgentHandoffWorktree:data=>agentHandoff.worktreeDetail(data||{}),
+      mwAgentHandoffWorktreeCleanup:data=>agentHandoff.cleanupWorktree(data||{}),
       mwAgentHandoffCancel:data=>agentHandoff.cancel(data||{}),
       mwAgentHandoffRetry:data=>agentHandoff.retry(data||{}),
       mwAgentLogo:async data=>{

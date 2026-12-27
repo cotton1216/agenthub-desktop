@@ -62,7 +62,7 @@ function actionLink(text, cls, onClick) {
   return el;
 }
 
-export function renderSessionMessage({ message, session, typeLabel, fmtTime, handoffMap, onOpenSession, onCancelHandoff, onRetryHandoff }) {
+export function renderSessionMessage({ message, session, typeLabel, fmtTime, handoffMap, onOpenSession, onCancelHandoff, onRetryHandoff, onWorktreeDetail }) {
   const kind = message.kind || 'chat';
   const meta = message.meta || {};
   const item = make('li', '', `mw-agent-message is-${message.role} is-kind-${kind}`);
@@ -110,6 +110,11 @@ export function renderSessionMessage({ message, session, typeLabel, fmtTime, han
     metaLine.append(statusBadge(meta.status || 'completed'));
     if (message.at) metaLine.append(make('time', fmtTime(message.at)));
     item.append(metaLine, messageContent(message, session));
+    if (meta.worktree && onWorktreeDetail && meta.handoffId) {
+      const wtFoot = make('div', '', 'mw-agent-handoff-card-foot');
+      wtFoot.append(actionLink('🌿 工作树与变更', 'mw-agent-worktree-btn', () => onWorktreeDetail(meta.handoffId)));
+      el.append(wtFoot);
+    }
     if (meta.handoffId && (meta.status === 'failed' || meta.status === 'canceled') && onRetryHandoff) {
       const foot = make('div', '', 'mw-agent-handoff-card-foot');
       foot.append(actionLink('重试交接', 'mw-agent-retry-handoff-btn', () => onRetryHandoff(meta.handoffId)));

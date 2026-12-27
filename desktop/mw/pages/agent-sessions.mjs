@@ -150,6 +150,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
   let liveRefreshing = false;
   let lastLiveSignature = '';
   let handoffMap = new Map();
+  let sessionQueue = [];
   let refreshingHistory = null;
   let filtering = false;
   let filterSeq = 0;
@@ -467,11 +468,16 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
       const rows = await call('mwAgentHandoffs', { sessionId, limit: 100 });
       handoffMap = new Map((Array.isArray(rows) ? rows : []).map(h => [h.id, h]));
     } catch { handoffMap = new Map(); }
+    try {
+      const q = await call('mwAgentSendQueue', { sessionId });
+      const list = Array.isArray(q?.queue) ? q.queue : [];
+      sessionQueue = selectedId === sessionId ? list.filter(x => x.status === 'queued') : [];
+    } catch { sessionQueue = []; }
   }
 
   function liveSignature() {
     const msgs = (detail?.messages || []).map(m => `${m.seq}:${m.kind}:${m.body.length}:${m.body.slice(-48)}:${m.meta?.status || ''}`).join('|');
-    const hos = [...handoffMap.values()].map(h => `${h.id}:${h.status}`).join('|');
+    const hos = [...handoffMap.values()].map(h => `${h.id}:${h.status}`).join('|') + '|q:' + sessionQueue.map(q => `${q.id}:${q.status}`).join(',');
     const unreadSig = (state?.sessions || []).map(x => `${x.id}:${x.unread || 0}`).join(',');
     return `${selectedId}|${msgs}|${hos}|${errors.get(selectedId || '') || ''}|${unreadSig}`;
   }
@@ -564,12 +570,15 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     errors.delete(sessionId);
     drawBody(true);
     try {
-      const result = await call('mwAgentSessionSend', { id: sessionId, body: text, workdir: app.current?.root });
+      const result = await call('mwAgentSessionSend', { id: sessionId, body: text, workdir: app.current?.root, queue: true });
       try {
         const fresh = await call('mwAgentSessions', filterArgs());
         if (state) state = { ...state, sessions: fresh.sessions, totalSessions: fresh.totalSessions };
       } catch {}
-      if (page.isConnected && selectedId === sessionId) {
+      if (result?.queued) {
+        errors.delete(sessionId);
+        try { const freshDetail = await call('mwAgentSession', { id: sessionId }); detail = freshDetail; } catch {}
+      } else if (page.isConnected && selectedId === sessionId) {
         detail = { session: result.session, messages: result.messages };
         detailWarning = '';
         await loadHandoffs(sessionId);
@@ -631,6 +640,78 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
       errors.set(sessionId, error.message);
       if (page.isConnected) drawBody();
     }
+  }
+
+  function renderQueueBar(session) {
+    const bar = make('div', '', 'mw-agent-send-queue-bar');
+    bar.style.cssText = 'margin:6px 0;padding:8px 12px;border:1px solid rgba(59,130,246,.35);background:rgba(59,130,246,.08);border-radius:10px;font-size:12px;display:flex;flex-direction:column;gap:6px;';
+    bar.append(make('div', `⏳ 排队中 ${sessionQueue.length} 条消息（当前回合完成后将按序自动执行，重启不丢失）`, 'muted'));
+    for (const item of sessionQueue) {
+      const row = make('div', '', '');
+      row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;';
+      row.append(make('span', `#${item.position} · ${String(item.body || '').slice(0, 60)}`, ''));
+      const cancelBtn = btn('取消排队', async () => {
+        try { await call('mwAgentSendQueueCancel', { queueId: item.id }); await loadHandoffs(session.id); drawBody(); }
+        catch (err) { errors.set(session.id, err.message); drawBody(); }
+      });
+      cancelBtn.className = 'mw-btn-sm mw-agent-queue-cancel-btn';
+      row.append(cancelBtn);
+      bar.append(row);
+    }
+    return bar;
+  }
+
+  async function openWorktreeModal(handoffId) {
+    if (!handoffId) return;
+    let data;
+    try { data = await call('mwAgentHandoffWorktree', { id: handoffId }); }
+    catch (err) { window.alert('读取工作树信息失败：' + err.message); return; }
+    if (!data?.info) { window.alert('该交接未启用独立工作树隔离'); return; }
+    const { info, diff, safety } = data;
+    const overlay = make('div', '', 'mw-wt-modal-overlay');
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.42);display:flex;align-items:center;justify-content:center;padding:24px;';
+    const card = make('div', '', 'mw-wt-modal-card');
+    card.style.cssText = 'background:#fff;color:#111827;max-width:860px;width:100%;max-height:86vh;overflow:auto;border-radius:14px;padding:20px 22px;box-shadow:0 20px 60px rgba(0,0,0,.25);';
+    const titleRow = make('div', '', '');
+    titleRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;';
+    titleRow.append(make('strong', '🌿 独立工作树与代码变更验收', ''));
+    titleRow.append(btn('关闭', () => overlay.remove()));
+    card.append(titleRow);
+    const metaPre = make('pre', [
+      `目录：${info.path}${info.removed ? '（已移除）' : ''}`,
+      `分支：${info.branch}（保留不删） · 起点提交：${String(info.baseCommit || '').slice(0, 12)}`,
+      `变更统计：${diff.fileCount || 0} 个文件（+${diff.additions || 0} / -${diff.deletions || 0}）`,
+    ].join('\n'), '');
+    metaPre.style.cssText = 'white-space:pre-wrap;font-size:12px;background:#f3f4f6;padding:10px 12px;border-radius:8px;';
+    card.append(metaPre);
+    if (!safety?.safe && safety?.reasons?.length) card.append(make('p', '安全提示：' + safety.reasons.join('；'), ''));
+    if (Array.isArray(diff.files) && diff.files.length) {
+      const list = make('ul', '', '');
+      list.style.cssText = 'font-size:12px;padding-left:18px;';
+      for (const f of diff.files.slice(0, 50)) list.append(make('li', `[${f.status}] ${f.path}`, ''));
+      card.append(list);
+    }
+    if (diff.patch) {
+      const patchPre = make('pre', diff.patch.slice(0, 40000), '');
+      patchPre.style.cssText = 'font-size:11px;line-height:1.45;background:#0f172a;color:#e2e8f0;padding:12px;border-radius:8px;overflow:auto;max-height:320px;';
+      card.append(patchPre);
+    }
+    const btnRow = make('div', '', '');
+    btnRow.style.cssText = 'display:flex;justify-content:flex-end;gap:10px;margin-top:12px;';
+    if (!info.removed) {
+      btnRow.append(btn('安全清理工作树（保留分支）', async () => {
+        try {
+          const res = await call('mwAgentHandoffWorktreeCleanup', { id: handoffId });
+          window.alert(res.removed ? '已安全移除工作树目录，分支保留。' : ('未移除：' + (res.reasons || []).join('；')));
+          overlay.remove();
+          void openWorktreeModal(handoffId);
+        } catch (err) { window.alert('清理失败：' + err.message); }
+      }));
+    }
+    card.append(btnRow);
+    overlay.append(card);
+    overlay.addEventListener('click', e => { if (e.target === overlay) overlay.remove(); });
+    document.body.append(overlay);
   }
 
   function renderComposer(session) {
@@ -770,6 +851,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
             onOpenSession: targetId => selectSession(targetId),
             onCancelHandoff: cancelHandoff,
             onRetryHandoff: retryHandoff,
+            onWorktreeDetail: openWorktreeModal,
           }));
         } else {
           transcript.append(renderToolBlock(entry.tb));
@@ -790,6 +872,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
           onOpenSession: targetId => selectSession(targetId),
           onCancelHandoff: cancelHandoff,
           onRetryHandoff: retryHandoff,
+          onWorktreeDetail: openWorktreeModal,
         }));
       }
     }
@@ -802,6 +885,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     }
     pane.append(transcript);
     if (detailWarning) pane.append(make('p', detailWarning, 'mw-agent-session-warn notice'));
+    if (sessionQueue.length) pane.append(renderQueueBar(session));
     pane.append(renderComposer(session));
     return pane;
   }

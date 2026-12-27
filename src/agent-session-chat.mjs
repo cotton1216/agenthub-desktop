@@ -4,6 +4,7 @@ import { realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { parse as parsePath, resolve as resolvePath } from 'node:path';
 import { Fault } from './store.mjs';
+import { chatBusy, chatNotRunning } from './chat-errors.mjs';
 import { resolveCli, runCliTurn } from './cli-adapters.mjs';
 import { listDoubaoCliSessions } from './cli-sessions.mjs';
 import { createLiveTurnTracker } from './live-turn-runner.mjs';
@@ -170,6 +171,8 @@ export function createAgentSessionChat({
   onEnabledChanged,
 }) {
   const inFlight = new Set();
+  const sendQueueDraining = new Set();
+  const sendQueueRetryTimers = new Map();
   const runningTurns = new Map();
   const useCodexBus = adapter => adapter === 'codex' && Boolean(codexBus) && env.AGENTHUB_CODEX_TRANSPORT !== 'exec';
   const useDoubaoAcp = adapter => adapter === 'doubao' && Boolean(doubaoBus) && !['exec', 'cli'].includes(String(env.AGENTHUB_DOUBAO_TRANSPORT || '').toLowerCase());
@@ -489,7 +492,7 @@ export function createAgentSessionChat({
     return () => externalSignal.removeEventListener('abort', forward);
   }
 
-  async function sendMessage({ id, body, workdir, signal, userKind, userMeta, attachments, cliSessionOverride } = {}) {
+  async function executeSendTurn({ id, body, workdir, signal, userKind, userMeta, attachments, cliSessionOverride } = {}) {
     const text = typeof body === 'string' ? body.trim() : '';
     const files = Array.isArray(attachments)
       ? attachments.filter(a => a && typeof a.path === 'string' && a.path).slice(0, 9)
@@ -502,16 +505,16 @@ export function createAgentSessionChat({
     if (!SUPPORTED_CHAT_TYPES.has(adapter)) {
       throw new Fault(400, `${AGENT_TYPE_LABELS[adapter] || adapter} 类型会话暂不支持直接 CLI 通信（当前支持 Codex 与豆包）`);
     }
-    if (inFlight.has(session.id)) throw new Fault(409, '该会话上一条消息还在处理中，请稍候');
+    if (inFlight.has(session.id)) { const e = chatBusy('该会话上一条消息还在处理中，请稍候'); e.fromQueueGate = true; throw e; }
     const viaCodexBus = useCodexBus(adapter);
     const viaDoubaoAcp = useDoubaoAcp(adapter);
     const targetCliSession = cliSessionOverride || session.external_id;
     if (viaCodexBus) {
       const busy = codexBus.isThreadBusy(targetCliSession);
-      if (busy) throw codexBus.busyError(targetCliSession, busy);
+      if (busy) { const e = codexBus.busyError(targetCliSession, busy); if (e && !e.code) e.code = 'chat-busy'; throw e; }
     }
     if (viaDoubaoAcp && targetCliSession && targetCliSession !== 'auto' && doubaoBus.isSessionBusy?.(targetCliSession)) {
-      throw new Fault(409, '豆包会话 ' + String(targetCliSession).slice(0, 8) + ' 正在处理上一条消息，请稍候再发送');
+      throw chatBusy('豆包会话 ' + String(targetCliSession).slice(0, 8) + ' 正在处理上一条消息，请稍候再发送');
     }
     const targetDir = validWorkdir([workdir, session.cwd, fallbackWorkdir, homedir()]);
     if (!targetDir) throw new Fault(400, '找不到可用的工作目录来续接该 CLI 会话');
@@ -642,6 +645,7 @@ export function createAgentSessionChat({
       inFlight.delete(session.id);
       if (runningTurns.get(session.id)?.turnId === turnId) runningTurns.delete(session.id);
       emitChanged({ reason: 'chat-done', sessionId: session.id });
+      queueMicrotask(() => { void drainSendQueue(session.id); });
     }
   }
 
@@ -767,7 +771,120 @@ export function createAgentSessionChat({
     return hotSyncInFlight;
   }
 
-  return { syncAll, syncHot, toggleSync, openSession, sendMessage, sendNewSessionTurn, interrupt, isBusy: id => inFlight.has(id), runningTurns: () => [...runningTurns.entries()].map(([id, v]) => ({ sessionId: id, turnId: v.turnId })) };
+
+  function peekExternalBusy(session, targetCliSession) {
+    const adapter = session.agent_type;
+    if (useCodexBus(adapter) && targetCliSession && codexBus.isThreadBusy(targetCliSession)) return true;
+    if (useDoubaoAcp(adapter) && targetCliSession && targetCliSession !== 'auto' && doubaoBus.isSessionBusy?.(targetCliSession)) return true;
+    return false;
+  }
+
+  function scheduleQueueRetry(sessionId, delayMs = 5000) {
+    if (sendQueueRetryTimers.has(sessionId)) return;
+    const t = setTimeout(() => {
+      sendQueueRetryTimers.delete(sessionId);
+      void drainSendQueue(sessionId);
+    }, delayMs);
+    t.unref?.();
+    sendQueueRetryTimers.set(sessionId, t);
+  }
+
+  async function drainSendQueue(sessionId) {
+    if (!sessionId || sendQueueDraining.has(sessionId) || typeof mw.nextQueuedSend !== 'function') return;
+    sendQueueDraining.add(sessionId);
+    let deferToTimer = false;
+    try {
+      while (!inFlight.has(sessionId)) {
+        const next = mw.nextQueuedSend(sessionId);
+        if (!next) break;
+        let detail;
+        try { detail = mw.agentSession({ id: sessionId }); } catch { mw.markSendQueueStatus(next.id, 'failed', '会话不存在'); continue; }
+        // 外部总线占用时不写失败气泡，保持 queued 并 5 秒后重试
+        if (peekExternalBusy(detail.session, detail.session.external_id)) {
+          deferToTimer = true;
+          scheduleQueueRetry(sessionId, 5000);
+          break;
+        }
+        mw.markSendQueueStatus(next.id, 'running');
+        try {
+          await executeSendTurn({
+            id: sessionId, body: next.body, workdir: next.workdir || undefined,
+            attachments: Array.isArray(next.attachments) ? next.attachments : [],
+            userKind: next.user_kind || undefined,
+            userMeta: next.user_meta_json ? (() => { try { return JSON.parse(next.user_meta_json); } catch { return undefined; } })() : undefined,
+          });
+          mw.markSendQueueStatus(next.id, 'done');
+        } catch (err) {
+          if (err?.fromQueueGate) {
+            deferToTimer = true;
+            mw.requeueSendQueueItem(next.id);
+            scheduleQueueRetry(sessionId, 5000);
+            break;
+          }
+          mw.markSendQueueStatus(next.id, 'failed', err?.message || '队列消息执行失败');
+        }
+      }
+    } finally {
+      sendQueueDraining.delete(sessionId);
+      // 若执行失败或外部提前插入了消息，仍有剩余队列且当前无 inFlight 时兜底继续
+      if (!deferToTimer && !inFlight.has(sessionId) && typeof mw.countQueuedAgentSends === 'function' && mw.countQueuedAgentSends(sessionId) > 0) {
+        queueMicrotask(() => { void drainSendQueue(sessionId); });
+      }
+    }
+  }
+
+  async function sendMessage(options = {}) {
+    const { id, body, attachments, queue = false } = options;
+    const text = typeof body === 'string' ? body.trim() : '';
+    const files = Array.isArray(attachments) ? attachments : [];
+    if (!text && files.length === 0) throw new Fault(400, '请输入要发送的消息内容');
+    if (text.length > 20000) throw new Fault(400, '消息内容不能超过 20000 字');
+    let detail;
+    try { detail = mw.agentSession({ id: String(id || '') }); } catch { throw chatNotRunning('会话不存在或尚未建立（chat-not-running），请先新建会话'); }
+    const session = detail.session;
+    if (!SUPPORTED_CHAT_TYPES.has(session.agent_type)) {
+      throw new Fault(400, `${AGENT_TYPE_LABELS[session.agent_type] || session.agent_type} 类型会话暂不支持直接 CLI 通信（当前支持 Codex 与豆包）`);
+    }
+    const targetCliSession = options.cliSessionOverride || session.external_id;
+    if (!targetCliSession) throw chatNotRunning('会话尚未绑定上游 CLI 会话 ID（chat-not-running），请先新建或续接会话后再发送');
+
+    const busyNow = inFlight.has(session.id) || peekExternalBusy(session, targetCliSession);
+    if (busyNow) {
+      if (queue) {
+        if (files.length > 9) throw new Fault(400, '单次排队附件不能超过 9 个');
+        const row = mw.enqueueAgentSend({
+          sessionId: session.id, body: String(body || ''), workdir: options.workdir || session.cwd || '',
+          attachments: files, userKind: options.userKind || null, userMeta: options.userMeta || null,
+        });
+        emitChanged({ reason: 'send-queue-enqueued', sessionId: session.id, queueId: row.id });
+        return { queued: true, queueId: row.id, position: row.position, session };
+      }
+      return executeSendTurn(options); // 走统一 chat-busy 错误文案
+    }
+    return executeSendTurn(options);
+  }
+
+  /** 先起后发契约：幂等确保会话可继续（运行中直接返回不重启，未运行返回续接状态） */
+  async function continueConversation({ id } = {}) {
+    let detail;
+    try { detail = mw.agentSession({ id: String(id || '') }); } catch { throw chatNotRunning('会话不存在（chat-not-running），请先新建会话'); }
+    const session = detail.session;
+    if (!session.external_id && !inFlight.has(session.id)) {
+      throw chatNotRunning('会话尚未绑定上游 CLI 线程 ID（chat-not-running），请先新建会话或打开会话完成续接');
+    }
+    return { running: true, continued: !inFlight.has(session.id), session, queuedCount: typeof mw.countQueuedAgentSends === 'function' ? mw.countQueuedAgentSends(session.id) : 0 };
+  }
+
+  // 启动恢复：上次进程退出时处于 running 的队列项重置为 queued 并自动续跑
+  try {
+    const recoverIds = mw.recoverInterruptedSendQueue?.() || [];
+    if (recoverIds.length) {
+      const t = setTimeout(() => recoverIds.forEach(sid => void drainSendQueue(sid)), 2500);
+      t.unref?.();
+    }
+  } catch {}
+
+  return { syncAll, syncHot, toggleSync, openSession, continueConversation, sendMessage, sendNewSessionTurn, interrupt, listSendQueue: args => mw.listAgentSendQueue(args || {}), cancelQueuedSend: args => mw.cancelAgentSendQueue(String(args?.queueId || '')), isBusy: id => inFlight.has(id), runningTurns: () => [...runningTurns.entries()].map(([id, v]) => ({ sessionId: id, turnId: v.turnId })) };
 }
 
 

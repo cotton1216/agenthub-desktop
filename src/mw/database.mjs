@@ -95,6 +95,13 @@ export function openDatabase(filename) {
       is_error INTEGER NOT NULL DEFAULT 0,at INTEGER,PRIMARY KEY(session,seq)
     );
     CREATE INDEX IF NOT EXISTS mw_agent_tool_block_session ON mw_agent_tool_block(session,at,seq);
+    CREATE TABLE IF NOT EXISTS mw_agent_send_queue(
+      id TEXT PRIMARY KEY,session_id TEXT NOT NULL,body TEXT NOT NULL,workdir TEXT,
+      attachments_json TEXT NOT NULL DEFAULT '[]',user_kind TEXT,user_meta_json TEXT,
+      status TEXT NOT NULL DEFAULT 'queued',error TEXT,
+      created_at INTEGER NOT NULL,started_at INTEGER,finished_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS mw_agent_send_queue_session ON mw_agent_send_queue(session_id,status,created_at);
     CREATE TABLE IF NOT EXISTS mw_handoff(
       id TEXT PRIMARY KEY,from_session TEXT NOT NULL,from_label TEXT NOT NULL,
       target_kind TEXT NOT NULL,target_ref TEXT NOT NULL,target_label TEXT NOT NULL,
