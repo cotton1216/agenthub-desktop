@@ -1001,6 +1001,7 @@ class SessionsFragment : Fragment(), HubClient.Listener {
         intent.putExtra("sessionId", item.id)
         intent.putExtra("title", item.title)
         intent.putExtra("agentType", item.agentType)
+        intent.putExtra("cwd", item.cwd)
         startActivity(intent)
     }
 
@@ -1243,6 +1244,16 @@ class SessionAdapter(
         if (titleParts.branchTag != null) {
             line2.addView(rowTag(ctx, titleParts.branchTag, ctx.colorRes(R.color.ah_tag_branch_bg), ctx.colorRes(R.color.ah_tag_branch_text)))
         }
+        val wsShort = WorkspaceLabel.shortName(item.cwd)
+        if (wsShort.isNotEmpty()) {
+            line2.addView(rowTag(ctx, wsShort, ctx.colorRes(R.color.ah_surface_2), ctx.colorRes(R.color.ah_muted)).apply {
+                maxWidth = ctx.dp(136)
+                ellipsize = TextUtils.TruncateAt.END
+                contentDescription = "工作空间：${WorkspaceLabel.normalize(item.cwd)}"
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = ctx.dp(6)
+            })
+        }
         val cleanSnippet = item.snippet.replace('\n', ' ').replace(Regex("\\s+"), " ").trim()
             .ifEmpty { item.preview.replace('\n', ' ').replace(Regex("\\s+"), " ").trim() }
         if (cleanSnippet.isNotEmpty()) {
@@ -1253,7 +1264,7 @@ class SessionAdapter(
                 ellipsize = TextUtils.TruncateAt.END
                 setTextColor(ctx.colorRes(R.color.ah_muted))
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = if (titleParts.branchTag != null) ctx.dp(6) else 0
+                marginStart = if (titleParts.branchTag != null || wsShort.isNotEmpty()) ctx.dp(6) else 0
             })
         } else {
             line2.addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))

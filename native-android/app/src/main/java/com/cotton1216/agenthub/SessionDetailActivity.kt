@@ -33,6 +33,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.widget.NestedScrollView
+import com.cotton1216.agenthub.ui.WorkspaceLabel
 import com.cotton1216.agenthub.model.MessageItem
 import com.cotton1216.agenthub.net.HubClient
 import com.cotton1216.agenthub.net.HubReconnectLogic
@@ -79,6 +80,8 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
     private lateinit var sendBtn: TextView
     private lateinit var interruptBtn: TextView
     private lateinit var stateBarTv: TextView
+    private lateinit var workspaceTv: TextView
+    private var sessionCwd: String = ""
     private lateinit var pendingBar: HorizontalScrollView
     private lateinit var pendingRow: LinearLayout
     private lateinit var headerView: LinearLayout
@@ -160,6 +163,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         sessionId = intent.getStringExtra("sessionId").orEmpty()
         titleText = intent.getStringExtra("title") ?: "会话详情"
         agentType = intent.getStringExtra("agentType") ?: "agent"
+        sessionCwd = WorkspaceLabel.normalize(intent.getStringExtra("cwd"))
         MessageCardBuilder.setAgentType(sessionId, agentType)
 
         val root = LinearLayout(this).apply {
@@ -245,6 +249,19 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
                 loadDetail(scrollBottom = true, quiet = false, sourceRefresh = true, forceSourceRefresh = true)
             }
         }
+        // 工作空间细行（放在头部与状态条之间）：无 cwd 或极小窗时 GONE，不占高度；点击查看/复制完整路径
+        workspaceTv = TextView(this).apply {
+            textSize = 10.5f
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER_VERTICAL
+            setTextColor(colorRes(R.color.ah_muted))
+            setBackgroundColor(colorRes(R.color.ah_surface))
+            setPadding(dp(14), dp(4), dp(14), dp(4))
+            setOnClickListener { showWorkspaceDialog() }
+        }
+        root.addView(workspaceTv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        renderWorkspaceLabel()
         root.addView(stateBarTv)
 
         // 会话模型与推理强度切换胶囊（Codex 会话）：挂载到输入框正上方，不占用顶部消息区空间
@@ -710,6 +727,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         pinTv.visibility = if (compactHeaderMode) View.GONE else View.VISIBLE
         modelBar.visibility = if (SessionListAndChatLogic.supportsModelSwitch(agentType)) View.VISIBLE else View.GONE
         stateBarTv.visibility = if (compactTinyMode || stateBarTv.text.isNullOrEmpty()) View.GONE else View.VISIBLE
+        renderWorkspaceLabel()
         composerWrap.visibility = if (compactTinyMode) View.GONE else View.VISIBLE
         if (compactTinyMode && !tinyTipShown) {
             tinyTipShown = true
@@ -781,6 +799,38 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         modelBar.visibility = if (SessionListAndChatLogic.supportsModelSwitch(agentType)) View.VISIBLE else View.GONE
         updateModelBar()
         updatePinText()
+        val serverCwd = WorkspaceLabel.normalize(session.optString("cwd"))
+        if (serverCwd.isNotEmpty()) sessionCwd = serverCwd
+        renderWorkspaceLabel()
+    }
+
+    private fun renderWorkspaceLabel() {
+        if (!::workspaceTv.isInitialized) return
+        val show = WorkspaceLabel.isShowable(sessionCwd) && !compactTinyMode
+        workspaceTv.visibility = if (show) View.VISIBLE else View.GONE
+        if (show) workspaceTv.text = "工作空间 · ${WorkspaceLabel.tailPath(sessionCwd)}"
+    }
+
+    private fun showWorkspaceDialog() {
+        val full = WorkspaceLabel.normalize(sessionCwd)
+        if (full.isEmpty()) return
+        val tv = TextView(this).apply {
+            text = full
+            textSize = 13f
+            setTextIsSelectable(true)
+            setPadding(dp(20), dp(10), dp(20), dp(4))
+            setTextColor(colorRes(R.color.ah_text))
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("工作空间路径")
+            .setView(tv)
+            .setPositiveButton("复制路径") { _, _ ->
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("workspace_cwd", full))
+                Toast.makeText(this, "已复制工作空间路径", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("关闭", null)
+            .show()
     }
 
     private fun effortLabel(eff: String): String = when (eff) {
