@@ -87,8 +87,35 @@ test('listDoubaoCliSessions 游标分页合并去重并突破单页 100 条限�
 });
 
 test('parseDoubaoUpdatedAt 修正豆包 UTC 墙上时间被标成 +08:00 的偏差', () => {
-  assert.equal(parseDoubaoUpdatedAt('2026-12-27T10:28:02+08:00'), Date.parse('2026-12-27T10:28:02Z'));
-  assert.equal(parseDoubaoUpdatedAt('2026-12-27 10:28:02'), Date.parse('2026-12-27T10:28:02Z'));
+  const now = Date.parse('2026-12-27T19:00:00+08:00');
+  assert.equal(parseDoubaoUpdatedAt('2026-12-27T10:28:02+08:00', { now }), Date.parse('2026-12-27T10:28:02Z'));
+  assert.equal(parseDoubaoUpdatedAt('2026-12-27 10:28:02', { now }), Date.parse('2026-12-27T10:28:02Z'));
+});
+
+test('parseDoubaoUpdatedAt 区分本地 cwd 会话与云端混杂墙上时间且绝不产生未来时间', () => {
+  // 固定当前时间为 2026-12-27 18:37 CST
+  const now = Date.parse('2026-12-27T18:37:00+08:00');
+  // 本地 CLI 会话（带 cwd）：+08:00 标签正确，不应再加 8 小时
+  assert.equal(parseDoubaoUpdatedAt('2026-12-25T18:49:16+08:00', { isLocal: true, now }), Date.parse('2026-12-25T18:49:16+08:00'));
+  assert.equal(parseDoubaoUpdatedAt('2026-12-26T10:09:22+08:00', { isLocal: true, now }), Date.parse('2026-12-26T10:09:22+08:00'));
+  // 云端会话：UTC 墙上时间 12:01 按 UTC 解会落到未来 20:01，应回退本地 12:01（中午而非未来）
+  assert.equal(parseDoubaoUpdatedAt('2026-12-27T12:01:45+08:00', { now }), Date.parse('2026-12-27T12:01:45+08:00'));
+  assert.equal(parseDoubaoUpdatedAt('2026-12-27T11:40:35+08:00', { now }), Date.parse('2026-12-27T11:40:35+08:00'));
+  // 云端会话正常 UTC 墙上时间 03:11 -> 本地 11:11（非未来则采用 UTC 解释）
+  assert.equal(parseDoubaoUpdatedAt('2026-12-27T03:11:11+08:00', { now }), Date.parse('2026-12-27T03:11:11Z'));
+
+  const page = parseDoubaoSessionListPage(JSON.stringify({
+    type: 'result',
+    result: {
+      sessions: [
+        { session_id: 's-local', title: '本地', cwd: '/Users/binny/work', updated_at: '2026-12-25T18:49:16+08:00' },
+        { session_id: 's-cloud', title: '云端', updated_at: '2026-12-27T12:01:45+08:00' },
+      ],
+      has_more: false,
+    },
+  }));
+  assert.equal(page.items[0].workdir, '/Users/binny/work');
+  assert(page.items.every(i => i.updatedAt <= now), '解析出的 updatedAt 均不在未来');
 });
 
 test('withMonotonicTimes 继承本机直聊真实时间、未知导出时间标记 timeApprox 且顺序严格递增', () => {

@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename as basenamePath, dirname as dirnamePath, parse as parsePath, resolve as resolvePath, sep as pathSep } from 'node:path';
@@ -267,6 +267,7 @@ export function createAgentSessionChat({
               agentType: 'doubao',
               externalId: item.cliSession,
               title: item.title,
+              cwd: item.workdir || undefined,
               updatedAt: item.updatedAt,
             });
             doubaoCount++;
@@ -410,13 +411,21 @@ export function createAgentSessionChat({
       const raw = await runExport({ bin, cliSession: sessionRow.external_id, workdir: cwd, env });
       const cleaned = (Array.isArray(raw) ? raw : []).filter(m => m && (m.role === 'user' || m.role === 'assistant') && String(m.body ?? '').trim());
       const before = mw.agentSession({ id: sessionRow.id });
-      const messages = withMonotonicTimes(cleaned, sessionRow.updated_at, before.messages);
+      const meta = readDoubaoMeta(sessionRow.external_id);
+      const sourceHash = createHash('sha256').update(cleaned.map(m => `${m.role}\0${String(m.body)}`).join('\0')).digest('hex');
+      const sourceUpdatedAt = Number(sessionRow.updated_at) || 0;
+      if (meta?.sourceHash === sourceHash && Number(meta?.sourceUpdatedAt || 0) === sourceUpdatedAt && before.messages.length > 0 && before.messages.length >= Number(meta.count || 0)) {
+        writeDoubaoMeta(sessionRow.external_id, { ...meta, exportedAt: Date.now(), sourceHash, sourceUpdatedAt });
+        return { detail: before, wrote: false };
+      }
+      const messages = withMonotonicTimes(cleaned, sourceUpdatedAt, before.messages);
       if (!messages.length && before.messages.length) {
         return { detail: before, wrote: false };
       }
       const updated = mw.replaceSessionMessages(sessionRow.id, messages);
       writeDoubaoMeta(sessionRow.external_id, {
-        sourceUpdatedAt: Number(sessionRow.updated_at) || 0,
+        sourceUpdatedAt,
+        sourceHash,
         exportedAt: Date.now(),
         count: messages.length,
       });
@@ -956,7 +965,7 @@ export function createAgentSessionChat({
         const list = await listDoubao({ env, maxPages: 1, pageSize: 50 });
         const firstPage = (Array.isArray(list) ? list : []).slice(0, 50);
         for (const item of firstPage) {
-          mw.upsertExternalSession({ agentType: 'doubao', externalId: item.cliSession, title: item.title, updatedAt: item.updatedAt });
+          mw.upsertExternalSession({ agentType: 'doubao', externalId: item.cliSession, title: item.title, cwd: item.workdir || undefined, updatedAt: item.updatedAt });
         }
         stats.doubaoChecked = firstPage.length;
         const rowsById = new Map();

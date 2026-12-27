@@ -101,6 +101,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
     private var detailRpcInFlight = false
     private var pendingDetailReload: Pair<Boolean, Boolean>? = null
     private var forceFullNext = false
+    private var didInitialSourceRefresh = false
     private var restoredCache = false
     private var detailFailCount = 0
     private val detailRetryRunnable = Runnable {
@@ -247,7 +248,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
                 detailFailCount = 0
                 if (!hub.isOnline) hub.reconnect()
                 forceFullNext = cachedRawMessages.isEmpty()
-                loadDetail(scrollBottom = true, quiet = false)
+                loadDetail(scrollBottom = true, quiet = false, sourceRefresh = true, forceSourceRefresh = true)
             }
         }
         root.addView(stateBarTv)
@@ -647,7 +648,8 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         hub.ensureConnected()
         hub.checkAliveOnForeground()
         restoreFromCache()
-        loadDetail(scrollBottom = true, quiet = false)
+        // 进入会话只做一次后台按需源检查（refresh=true，桌面端节流并按需导出）；轮询/事件触发仅读 Hub 本地库（refresh=false）
+        loadDetail(scrollBottom = true, quiet = cachedRawMessages.isNotEmpty(), sourceRefresh = !didInitialSourceRefresh)
         scheduleNextPoll()
     }
 
@@ -713,7 +715,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         updateToolsBtn()
         pinTv.visibility = if (compactHeaderMode) View.GONE else View.VISIBLE
         modelBar.visibility = if (SessionListAndChatLogic.supportsModelSwitch(agentType)) View.VISIBLE else View.GONE
-        stateBarTv.visibility = if (compactTinyMode) View.GONE else View.VISIBLE
+        stateBarTv.visibility = if (compactTinyMode || stateBarTv.text.isNullOrEmpty()) View.GONE else View.VISIBLE
         composerWrap.visibility = if (compactTinyMode) View.GONE else View.VISIBLE
         if (compactTinyMode && !tinyTipShown) {
             tinyTipShown = true
@@ -743,7 +745,8 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
 
     private fun scheduleNextPoll() {
         handler.removeCallbacks(pollRunnable)
-        val active = sending || isSessionRunningNow || lastHubRefreshing
+        // 仅本地正在发送/执行时高频轮询；Hub 后台源数据刷新不驱动 1.3s 高频重拉，避免刷与加载闪烁
+        val active = sending || isSessionRunningNow
         handler.postDelayed(pollRunnable, if (active) 1300 else 4000)
     }
 
@@ -761,7 +764,8 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             renderMessageItems(items, scrollBottom = true, keepScroll = false)
             lastMaxSeqSeen = SessionCacheMerger.maxSeqOf(cachedRawMessages)
             if (HubClient.get(this).isOnline && !freshNetworkArrived) {
-                stateBarTv.text = "已显示本地缓存，同步最新中…"
+                stateBarTv.text = ""
+                stateBarTv.visibility = View.GONE
             } else if (!HubClient.get(this).isOnline) {
                 stateBarTv.text = "离线中 · 显示本地缓存"
             }
@@ -853,7 +857,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         } catch (_: Exception) {}
     }
 
-    private fun loadDetail(scrollBottom: Boolean, quiet: Boolean) {
+    private fun loadDetail(scrollBottom: Boolean, quiet: Boolean, sourceRefresh: Boolean = false, forceSourceRefresh: Boolean = false) {
         val hub = HubClient.get(this)
         if (!hub.isOnline) {
             hub.ensureConnected()
@@ -868,10 +872,12 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             return
         }
         detailRpcInFlight = true
+        if (sourceRefresh || forceSourceRefresh) didInitialSourceRefresh = true
         val useFull = forceFullNext
         forceFullNext = false
         val fromSeq = if (!useFull) SessionCacheMerger.nextFromSeq(cachedRawMessages) else 0L
-        val params = org.json.JSONObject().put("id", sessionId).put("includeTools", showTools).put("refresh", true)
+        val params = org.json.JSONObject().put("id", sessionId).put("includeTools", showTools).put("refresh", sourceRefresh || forceSourceRefresh)
+        if (forceSourceRefresh) params.put("forceRefresh", true)
         if (fromSeq > 0L) {
             params.put("fromSeq", fromSeq)
             // 增量锚点：把本地 seq==fromSeq 那条消息的 external_id 带给 Hub 校验，
@@ -958,6 +964,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
                     running -> "正在执行，可直接点「插话」或输入内容后点「插话」"
                     else -> if (pendingFiles.isNotEmpty()) "已选 ${pendingFiles.size} 个附件，点「发送」发送" else ""
                 }
+                stateBarTv.visibility = if (stateBarTv.text.isNullOrEmpty() || compactTinyMode) View.GONE else View.VISIBLE
             }
             isSessionRunningNow = running
             updateButtons(running)
@@ -1427,7 +1434,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
     override fun onStateChanged(state: com.cotton1216.agenthub.net.ConnState, detail: String) {
         if (state == com.cotton1216.agenthub.net.ConnState.ONLINE) {
             handler.removeCallbacks(detailRetryRunnable)
-            loadDetail(scrollBottom = true, quiet = cachedRawMessages.isNotEmpty())
+            loadDetail(scrollBottom = true, quiet = cachedRawMessages.isNotEmpty(), sourceRefresh = !didInitialSourceRefresh)
         } else if (!sending) {
             stateBarTv.text = when (state) {
                 com.cotton1216.agenthub.net.ConnState.HOST_OFFLINE -> if (cachedRawMessages.isNotEmpty()) "桌面端离线 · 显示本地缓存（自动重连中）" else "桌面端离线，正在自动重连…"

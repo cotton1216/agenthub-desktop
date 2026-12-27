@@ -83,7 +83,7 @@ class SessionLocalCache(context: Context) {
                     put("messages", SessionCacheMerger.toJsonArray(snapshot))
                 }
                 atomicWrite(detailFile(sessionId), root.toString())
-                trim("detail_", 40)
+                trim("detail_", 200)
             } catch (_: Exception) {}
         }
     }

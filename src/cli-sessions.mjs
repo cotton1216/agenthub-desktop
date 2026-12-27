@@ -55,18 +55,27 @@ export function listCodexCliSessions(env = process.env) {
 }
 
 /**
- * 解析豆包 CLI `--list --json` 的 updated_at。
- * 实测 doubao CLI 把 UTC 墙上时间错误标成 `+08:00`（如真实 18:28 CST = 10:28 UTC 输出成 "2026-12-27T10:28:02+08:00"），
- * 直接 Date.parse 会再减 8 小时，导致刚聊完的会话列表时间变成当天上午 10:28。这里统一把日期时间主体按 UTC 解释。
+ * 解析豆包 CLI `--list --json` 的 updated_at（1.3.26 修正混杂时区）：
+ * - 本地 CLI 会话（列表项带非空 `cwd`）：字符串本身就是本地墙上时间且带正确的 `+08:00` 后缀，直接按本地时间解析；
+ * - 云端会话（不带 `cwd`）：CLI 输出的墙上时间多数是 UTC 却误标 `+08:00`，但也有部分云端会话输出的是本地 CST 墙上时间；
+ *   因此对云端会话先按 UTC 解释，若结果晚于当前时间（超过 5 分钟容差）则回退按本地 CST 解释，且绝不返回未来时间。
  */
-export function parseDoubaoUpdatedAt(value) {
+const DOUBAO_TIME_SKEW_MS = 5 * 60 * 1000;
+
+export function parseDoubaoUpdatedAt(value, { isLocal = false, now = Date.now() } = {}) {
   const s = String(value ?? '').trim();
   const m = s.match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?)/);
+  const hasZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(s);
+  const zone = hasZone ? (s.match(/(?:Z|[+-]\d{2}:?\d{2})$/i)?.[0] || '+08:00') : '+08:00';
+  const localMs = m ? Date.parse(`${m[1]}T${m[2]}${zone}`) : Date.parse(s);
+  if (isLocal) return Number.isFinite(localMs) ? Math.min(localMs, now) : 0;
   if (m) {
-    const ms = Date.parse(`${m[1]}T${m[2]}Z`);
-    if (Number.isFinite(ms)) return ms;
+    const utcMs = Date.parse(`${m[1]}T${m[2]}Z`);
+    if (Number.isFinite(utcMs) && utcMs <= now + DOUBAO_TIME_SKEW_MS) return Math.min(utcMs, now);
+    if (Number.isFinite(localMs)) return Math.min(localMs, now);
+    return Number.isFinite(utcMs) ? Math.min(utcMs, now) : 0;
   }
-  return Date.parse(s) || 0;
+  return Number.isFinite(localMs) ? Math.min(localMs, now) : 0;
 }
 
 export function parseDoubaoSessionListPage(stdout) {
@@ -91,8 +100,8 @@ export function parseDoubaoSessionListPage(stdout) {
           adapter: 'doubao',
           cliSession: String(item.session_id),
           title: String(item.title || '豆包会话 ' + String(item.session_id).slice(0, 8)),
-          workdir: '',
-          updatedAt: parseDoubaoUpdatedAt(item.updated_at),
+          workdir: typeof item.cwd === 'string' && item.cwd.trim() ? item.cwd.trim() : '',
+          updatedAt: parseDoubaoUpdatedAt(item.updated_at, { isLocal: Boolean(typeof item.cwd === 'string' && item.cwd.trim()) }),
         }));
       const nextCursor = typeof parsed.result.next_cursor === 'string' ? parsed.result.next_cursor.trim() : '';
       const hasMore = Boolean(parsed.result.has_more) && Boolean(nextCursor);

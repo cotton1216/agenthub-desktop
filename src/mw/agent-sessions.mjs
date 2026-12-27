@@ -703,8 +703,15 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFil
       const now = Date.now();
       const safeTitle = String(title || '').trim().slice(0, 300) || `${agentType} 会话 ${externalId.trim().slice(0, 8)}`;
       const safeCwd = typeof cwd === 'string' && cwd.trim() ? cwd.trim() : null;
+      const cleanUpdatedAt = Math.min(Number(updatedAt) || now, now);
       tx(() => {
         const countRow = one('SELECT COUNT(*) AS count FROM mw_agent_message WHERE session=?', id);
+        const prevRow = one('SELECT updated_at FROM mw_agent_session WHERE id=?', id);
+        const prevUpdated = Number(prevRow?.updated_at || 0);
+        // 豆包历史解析曾把部分会话时间写大成未来时间或整体偏移 +8h：由于 MAX 合并无法回落，这里对这两类污染特征允许下修回正确值
+        const pollutedSkew = agentType === 'doubao' && prevUpdated > 0 && cleanUpdatedAt > 0
+          && (prevUpdated > now + 5 * 60_000 || (prevUpdated - cleanUpdatedAt > 7.5 * 3600_000 && prevUpdated - cleanUpdatedAt < 8.5 * 3600_000));
+        const nextUpdated = pollutedSkew ? cleanUpdatedAt : Math.max(prevUpdated, cleanUpdatedAt);
         write(
           `INSERT INTO mw_agent_session(
             id,agent_type,provider,external_id,title,cwd,model_provider,originator,cli_version,source_path,
@@ -712,9 +719,10 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFil
           ) VALUES (?,?,?,?,?,?,NULL,NULL,NULL,?,?,0,NULL,?,?,?)
           ON CONFLICT(id) DO UPDATE SET
             agent_type=excluded.agent_type,title=excluded.title,cwd=COALESCE(excluded.cwd,mw_agent_session.cwd),source_mtime=excluded.source_mtime,
-            updated_at=MAX(COALESCE(mw_agent_session.updated_at,0),excluded.updated_at),synced_at=excluded.synced_at`,
+            updated_at=?,synced_at=excluded.synced_at`,
           id, agentType, agentType, externalId.trim(), safeTitle, safeCwd, `${agentType}://${externalId.trim()}`,
-          Number(updatedAt) || now, Number(updatedAt) || now, Number(countRow?.count || 0), now,
+          nextUpdated, cleanUpdatedAt, Number(countRow?.count || 0), now,
+          nextUpdated,
         );
       });
       return one(`SELECT ${SESSION_COLUMNS} FROM mw_agent_session WHERE id=?`, id);
