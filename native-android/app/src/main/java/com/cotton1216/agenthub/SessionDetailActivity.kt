@@ -147,7 +147,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
 
         titleTv = TextView(this).apply {
             text = titleText
-            textSize = 13.5f
+            textSize = 15f
             setTypeface(typeface, Typeface.BOLD)
             setSingleLine(true)
             ellipsize = android.text.TextUtils.TruncateAt.END
@@ -168,6 +168,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         updatePinText()
         headerView.addView(pinTv)
         root.addView(headerView)
+        root.addView(View(this).apply { setBackgroundColor(colorRes(R.color.ah_line)) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxOf(1, (resources.displayMetrics.density * 0.5f).toInt())))
 
         stateBarTv = TextView(this).apply {
             textSize = 11.5f
@@ -193,7 +194,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         // 底部：待发送附件预览条 + 微信式输入栏（左语音麦克风、中圆角白底输入框、右发送与「＋」）
         composerWrap = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(colorRes(R.color.ah_surface_2))
+            setBackgroundColor(colorRes(R.color.ah_surface))
         }
         pendingRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -244,7 +245,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             setTextColor(colorRes(R.color.ah_text))
             setHintTextColor(colorRes(R.color.ah_muted))
             setPadding(dp(12), dp(10), dp(12), dp(10))
-            background = roundBg(colorRes(R.color.ah_surface), dp(10).toFloat(), colorRes(R.color.ah_line), dp(1))
+            background = roundBg(colorRes(R.color.ah_surface_2), dp(10).toFloat())
             // 显式夺回焦点并弹键盘，修复后台刷新后偶发点输入框无法打字
             setOnTouchListener { _, ev ->
                 if (ev.action == MotionEvent.ACTION_UP && !inputEt.hasFocus()) inputEt.requestFocus()
@@ -434,7 +435,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
 
     private fun typePillView(): View {
         val (dot, txt) = agentPillColors(agentType)
-        return makePill(agentLabel(agentType), withAlpha(dot, 34), txt).also {
+        return makePill(agentLabel(agentType), colorRes(R.color.ah_surface_2), colorRes(R.color.ah_muted)).also {
             it.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 marginEnd = dp(4)
             }

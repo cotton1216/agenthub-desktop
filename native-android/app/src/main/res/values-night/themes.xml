@@ -3,10 +3,18 @@
     <style name="Theme.AgentHub" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="colorPrimary">@color/ah_accent</item>
         <item name="colorSecondary">@color/ah_accent</item>
+        <item name="colorSurface">@color/ah_surface</item>
         <item name="android:colorBackground">@color/ah_bg</item>
         <item name="android:windowBackground">@color/ah_bg</item>
-        <item name="android:statusBarColor">@color/ah_bg</item>
+        <item name="android:statusBarColor">@color/ah_surface</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:navigationBarColor">@color/ah_surface</item>
+        <item name="itemActiveIndicatorStyle">@style/Widget.AgentHub.BottomNavIndicator</item>
+    </style>
+    <style name="Widget.AgentHub.BottomNavIndicator" parent="Widget.Material3.BottomNavigationView.ActiveIndicator">
+        <item name="android:width">0dp</item>
+        <item name="android:height">0dp</item>
+        <item name="color">@android:color/transparent</item>
+        <item name="marginHorizontal">0dp</item>
     </style>
 </resources>

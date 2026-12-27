@@ -8,7 +8,7 @@
 
 <p align="center">
   <img alt="Desktop" src="https://img.shields.io/badge/桌面端-v0.1.2-3D6FE0?style=flat-square&logo=electron&logoColor=white" />
-  <img alt="Android" src="https://img.shields.io/badge/Android-v1.3.2%20(208)-3DDC84?style=flat-square&logo=android&logoColor=white" />
+  <img alt="Android" src="https://img.shields.io/badge/Android-v1.3.6%20(212)-3DDC84?style=flat-square&logo=android&logoColor=white" />
   <img alt="Node.js" src="https://img.shields.io/badge/Node.js-%3E%3D22.13-339933?style=flat-square&logo=nodedotjs&logoColor=white" />
   <img alt="Platforms" src="https://img.shields.io/badge/平台-macOS%20%7C%20Windows%20%7C%20Android%20%7C%20iOS-6C5CE7?style=flat-square" />
   <a href="#下载与安装"><img alt="下载" src="https://img.shields.io/badge/立即下载-公网直链安装包-FF6B35?style=flat-square" /></a>
@@ -46,7 +46,7 @@ npm run desktop
 
 | 平台 | 下载 / 获取方式 | 要求与说明 |
 | --- | --- | --- |
-| Android（推荐） | [下载 AgentHub-Native-1.3.2.apk](https://ah-relay.kfxh.work/dl/AgentHub-Native-1.3.2.apk) | Android 8.0+（API 26+）；支持 App 内检查更新与覆盖安装保留配对 |
+| Android（推荐） | [下载 AgentHub-Native-1.3.6.apk](https://ah-relay.kfxh.work/dl/AgentHub-Native-1.3.6.apk) | Android 8.0+（API 26+）；支持 App 内检查更新与覆盖安装保留配对 |
 | Windows | 仓库 **Actions** 页手动运行「桌面安装包构建」下载 Artifacts，或推送 `v*` tag 自动发布 | Windows 10/11 x64，NSIS 安装包；Actions 产物保留 30 天 |
 | macOS | 同上：Actions Artifacts 或推送 `v*` tag 自动发布 | macOS 11+（Apple Silicon arm64 / Intel x64 `.dmg`） |
 | iOS（原生） | Xcode 打开 `native-ios/AgentHub.xcodeproj` 编译安装 | iOS 17+，SwiftUI 原生工程；真机签名见 `native-ios/README.md` |
@@ -57,16 +57,16 @@ npm run desktop
 <details>
 <summary>校验 Android 安装包完整性（SHA-256）</summary>
 
-当前公网 `v1.3.2 (208)` 安装包 SHA-256：
+当前公网 `v1.3.6 (212)` 安装包 SHA-256：
 
 ```text
-2821a104d4aa087ae04f2c6130996946a62cdb43a55b33e4b35f72116ec369a9
+b953c92f5870e9c8bbb29c3f53b1e2e44597f0241bd4cab845b6ecf3b1515ef2
 ```
 
 macOS / Linux 校验命令：
 
 ```bash
-shasum -a 256 AgentHub-Native-1.3.2.apk
+shasum -a 256 AgentHub-Native-1.3.6.apk
 ```
 
 </details>
@@ -79,15 +79,15 @@ shasum -a 256 AgentHub-Native-1.3.2.apk
 | :---: | :---: |
 | [![深色主题：Agent 会话与官方 Logo](./docs/assets/readme/desktop-dark.png)](./docs/assets/readme/desktop-dark.png) | [![浅色主题：Agent 会话与官方 Logo](./docs/assets/readme/desktop-light.png)](./docs/assets/readme/desktop-light.png) |
 
-*支持浅色 / 深色 / 跟随系统主题切换，点击上方截图查看原图。会话列表与详情胶囊展示 Codex、豆包、WorkBuddy 等官方真实 Logo，未读会话以红色角标提醒。*
+*浅色纸感（`#f6f6f4` + 品牌靛蓝 `#5b4fe8`）与 Linear 石墨深色双主题（支持跟随系统切换），下划线类型筛选 Tab + 中性类型胶囊配官方 Logo，置顶改为细线性 pin 图标。*
 
-### 原生 Android 移动端（v1.3.2 真实运行截图）
+### 原生 Android 移动端（v1.3.6 模拟器真实运行截图）
 
-| 会话列表（官方 Logo 头像与未读角标） | 聊天详情（微信式气泡与语音输入栏） |
+| 会话列表（下划线 Tab、官方 Logo 与细 pin 图标） | 聊天详情（淡紫用户气泡与语音输入栏） |
 | :---: | :---: |
 | [![Android 原生会话列表](./docs/assets/readme/mobile-sessions.png)](./docs/assets/readme/mobile-sessions.png) | [![Android 原生聊天气泡详情](./docs/assets/readme/mobile-detail.png)](./docs/assets/readme/mobile-detail.png) |
 
-*原生 Kotlin 客户端（非 WebView 套壳）：会话头像与圆标展示 Codex、豆包、WorkBuddy、如意官方真实 Logo；我的消息中「我 + 时间」靠右、浅蓝气泡按内容自适应宽度（wrap_content），智能体消息左侧官方 Logo 头像配白色气泡并支持 Markdown / 代码块复制；底部为「语音麦克风 + 输入框 + 打断/发送 + 附件 ＋」栏。*
+*原生 Kotlin 客户端（非 WebView 套壳）：列表左侧官方 Logo 配品牌靛蓝未读角标，标题行细 pin 图标，第二行仅浅灰中性「手机分支」标签与摘要；筛选栏为下划线 Tab 并支持左右滑动切换；详情助手消息配官方 Logo 与白色气泡、我的消息为淡紫气泡；底栏为线性轮廓图标；H5 手机端与原生 iOS 同步采用同一套品牌视觉。*
 
 ## 核心能力
 
@@ -154,7 +154,7 @@ npm run dist:win   # 生成 dist/AgentHub-Setup-<版本>-win-x64.exe
 
 纯 Kotlin View（不嵌 WebView），包名 `com.cotton1216.agenthub`：
 
-- 公网下载直链：`https://ah-relay.kfxh.work/dl/AgentHub-Native-1.3.2.apk`；覆盖安装保留已配对信息，支持 App 内检查更新（拉取 `native-android-version.json` 比对 `versionCode`、SHA-256 校验后调系统安装器，或「我的 → 检查更新」手动触发）。
+- 公网下载直链：`https://ah-relay.kfxh.work/dl/AgentHub-Native-1.3.6.apk`；覆盖安装保留已配对信息，支持 App 内检查更新（拉取 `native-android-version.json` 比对 `versionCode`、SHA-256 校验后调系统安装器，或「我的 → 检查更新」手动触发）。
 - 界面体验：QQ 风会话列表（圆形官方 Logo、未读红点、置顶高亮）+ 微信式详情聊天气泡（我的消息与时间靠右、气泡 `wrap_content` 自适应宽度；智能体消息靠左、官方 Logo 圆头像）；展开卡片跨刷新保持展开；底部语音输入流式转文字进输入框（不自动发送），支持图片/文档/表格/PDF/PPT 附件。
 - 构建：`cd native-android && ./gradlew testDebugUnitTest assembleRelease`（建议 JDK 17/21，默认用 `android/app/agenthub-dev.keystore` 签名）。详见 `native-android/README.md`。
 
@@ -283,7 +283,7 @@ npm start
 ### 前端与后端代码结构
 
 - `desktop/mw/`：前端模块源码——`main.mjs` 启动，`shell.mjs` 应用壳与导航，`menu-order.mjs` 菜单排序，`pages/` 下按页面拆分（`agent-sessions.mjs` 会话页、`team.mjs` 团队页、`requirements.mjs` 需求页等），`components/` 下复用会话组件（`agent-type-pill.mjs` 类型 Logo 胶囊、`mention-picker.mjs` @ 选择器等）。
-- 主题与样式：`desktop/mw/theme.mjs` + `desktop/theme-init.js` 首帧前设 `html[data-theme]` 防闪烁；`desktop/styles/tokens.css` 维护浅深语义变量，`desktop/styles/orca-skin.css` 是最后加载的独立皮肤覆盖层（移除 `index.html` 中其 `<link>` 即可恢复原皮肤）。
+- 主题与样式：`desktop/mw/theme.mjs` + `desktop/theme-init.js` 首帧前设 `html[data-theme]` 防闪烁；`desktop/styles/tokens.css` 维护浅深语义变量，`desktop/styles/orca-skin.css` 之上最后加载品牌换皮层 `desktop/styles/linear-paper-skin.css`（移除该 `<link>` 即可回到旧皮肤）。App 图标通过 `python3 scripts/apply_brand_icon.py d1` 一键生成全端资源（母版在 `brand/icons/`，可选 `d1/d2/d3/d4`）。
 - 打包产物：`desktop/mw/` 经 esbuild 打包为 `desktop/generated/mw.js`（**不入库**），修改后须运行 `npm run build:app` 或直接 `npm run desktop` 重新生成并重启桌面进程生效。
 - 后端组装：`src/mw.mjs` 的 `openMw` 组装各领域模块（`src/mw/database.mjs` 建表、`spaces.mjs`、`sessions.mjs`、`agent-sessions.mjs`、`threads.mjs`、`bridge.mjs` 等）；`src/codex-sessions.mjs` 负责 Codex 文件解析脱敏，`src/codex-app-server.mjs` / `src/codex-bridge-runner.mjs` 负责 app-server 轮次与写锁释放，`src/agent-session-chat.mjs` 组合会话直聊与同步摘要通知。
 - 烟测结构：`checks/desktop-smoke.mjs` 编排，`checks/smoke/harness.mjs` 管 Electron 与 CDP 隔离环境，`checks/smoke/scenario-*.mjs` 各场景独立验证。

@@ -10,13 +10,13 @@ window.PORTAL_PROJECTS.agenthub = {
     desc: '把散在不同客户端里的 AI 智能体收拢到同一个工作台：只读同步真实会话、文件变更实时上屏、随时直聊或跨智能体 @ 交接。数据保存在你的电脑本地，扫码就能把整套工作台装进口袋。',
     badges: [
       { text: '桌面端 v0.1.2', type: 'blue' },
-      { text: 'Android v1.3.2 (208)', type: 'green' },
+      { text: 'Android v1.3.6 (212)', type: 'green' },
       { text: 'Node.js ≥ 22.13', type: '' },
       { text: '支持 macOS / Windows / Android / iOS', type: 'purple' },
     ],
     banner: 'assets/hero-portal.png',
     ctas: [
-      { text: '下载 Android 安装包', href: 'https://ah-relay.kfxh.work/dl/AgentHub-Native-1.3.5.apk', style: 'light', external: true },
+      { text: '下载 Android 安装包', href: 'https://ah-relay.kfxh.work/dl/AgentHub-Native-1.3.6.apk', style: 'light', external: true },
       { text: '查看使用说明', to: 'guide', style: 'outline-light' },
       { text: 'GitHub 仓库', href: 'https://github.com/cotton1216/agenthub-desktop', style: 'outline-light', external: true },
     ],
@@ -51,25 +51,25 @@ window.PORTAL_PROJECTS.agenthub = {
     {
       id: 'desktop', label: '桌面端（浅色 / 深色）',
       items: [
-        { title: '深色主题', sub: '炭灰细分割线 + 官方真实 Logo 胶囊 + 未读角标', src: 'assets/desktop-dark.png' },
-        { title: '浅色主题', sub: '清爽中性锌灰配色，支持跟随系统自动切换', src: 'assets/desktop-light.png' },
+        { title: '深色主题', sub: 'Linear 石墨深色 + 下划线类型 Tab + 中性类型胶囊', src: 'assets/desktop-dark.png' },
+        { title: '浅色主题', sub: '纸感浅灰画布 + 品牌靛蓝强调 + 官方 Logo 会话列表', src: 'assets/desktop-light.png' },
       ],
     },
     {
       id: 'mobile', label: '原生 Android 移动端',
       items: [
-        { title: '会话列表（v1.3.2 实拍）', sub: '官方真实 Logo 圆形头像、未读角标、类型筛选与搜索', src: 'assets/mobile-sessions.png' },
-        { title: '聊天详情（v1.3.2 实拍）', sub: '右侧「我 + 时间」自适应气泡 + 代码块复制 + 底部语音输入栏', src: 'assets/mobile-detail.png' },
+        { title: '会话列表（v1.3.6 实拍）', sub: '官方 Logo 头像、线性置顶标、下划线 Tab 与左右滑动切换', src: 'assets/mobile-sessions.png' },
+        { title: '聊天详情（v1.3.6 实拍）', sub: '官方 Logo 消息头 + 柔和靛蓝用户气泡 + 底部语音输入栏', src: 'assets/mobile-detail.png' },
       ],
     },
   ],
   downloads: [
     {
-      platform: 'Android（原生 Kotlin）', featured: true, badge: '推荐 · v1.3.2',
-      desc: 'Android 8.0 及以上可用。支持 App 内检查更新、覆盖安装保留配对信息。',
-      link: 'https://ah-relay.kfxh.work/dl/AgentHub-Native-1.3.5.apk',
-      linkLabel: '下载 AgentHub-Native-1.3.5.apk',
-      sha256: '2821a104d4aa087ae04f2c6130996946a62cdb43a55b33e4b35f72116ec369a9',
+      platform: 'Android（原生 Kotlin）', featured: true, badge: '推荐 · v1.3.6',
+      desc: 'Android 8.0 及以上可用。全新 Linear 下划线筛选与品牌图标，支持左右滑切会话类型、App 内检查更新并保留配对信息。',
+      link: 'https://ah-relay.kfxh.work/dl/AgentHub-Native-1.3.6.apk',
+      linkLabel: '下载 AgentHub-Native-1.3.6.apk',
+      sha256: 'b953c92f5870e9c8bbb29c3f53b1e2e44597f0241bd4cab845b6ecf3b1515ef2',
     },
     {
       platform: '桌面端（macOS / Windows）', featured: false, badge: 'v0.1.2',
@@ -107,7 +107,7 @@ window.PORTAL_PROJECTS.agenthub = {
         { type: 'p', text: 'AgentHub 由「桌面端 Hub（Electron）」和「手机原生 App」组成。所有会话与凭据默认保存在电脑用户目录下的 ~/.agenthub（Windows 为 C:\\Users\\<用户>\\.agenthub）。' },
         { type: 'h3', text: '1. 安装 Android 手机端' },
         { type: 'p', text: '直接下载公网安装包并安装到手机（支持 Android 8.0+）：' },
-        { type: 'linkbox', text: '下载 AgentHub-Native-1.3.5.apk（公网直链）', href: 'https://ah-relay.kfxh.work/dl/AgentHub-Native-1.3.5.apk' },
+        { type: 'linkbox', text: '下载 AgentHub-Native-1.3.6.apk（公网直链）', href: 'https://ah-relay.kfxh.work/dl/AgentHub-Native-1.3.6.apk' },
         { type: 'callout', tone: 'success', title: '覆盖安装保留配对', text: '已装过旧版原生 App 的设备可直接覆盖安装 1.3.5（或在 App 内「我的 → 检查更新」直接升级），已配对的信息会保留，无需重新扫码。' },
         { type: 'h3', text: '2. 安装或运行桌面端' },
         { type: 'steps', items: [

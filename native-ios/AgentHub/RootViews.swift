@@ -27,8 +27,9 @@ struct PairView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     HStack {
-                        Text("AH").font(.system(size: 28, weight: .bold)).foregroundColor(.white)
-                            .frame(width: 68, height: 68).background(Color.blue).cornerRadius(16)
+                        Image("AppLogo").resizable().scaledToFit()
+                            .frame(width: 72, height: 72)
+                            .clipShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
                         Spacer()
                     }.padding(.top, 24)
                     Text("连接你的 AgentHub").font(.system(size: 25, weight: .bold))
@@ -37,7 +38,7 @@ struct PairView: View {
                     VStack(alignment: .leading, spacing: 12) {
                         Button { showScanner = true } label: {
                             HStack { Spacer(); Label("扫码配对", systemImage: "qrcode.viewfinder").font(.headline); Spacer() }
-                                .padding(12).background(Color.blue).foregroundColor(.white).cornerRadius(10)
+                                .padding(12).background(Color.ahAccent).foregroundColor(.white).cornerRadius(10)
                         }
 
                         Text("配对链接（推荐）").font(.caption).foregroundColor(.secondary)
@@ -143,11 +144,12 @@ struct MainTabView: View {
     var body: some View {
         TabView {
             SessionsView()
-                .tabItem { Label("会话", systemImage: "bubble.left.and.bubble.right.fill") }
+                .tabItem { Label("会话", systemImage: "bubble.left.and.bubble.right") }
             NoticesView()
-                .tabItem { Label("通知", systemImage: "bell.fill") }
+                .tabItem { Label("通知", systemImage: "bell") }
             ProfileView()
-                .tabItem { Label("我的", systemImage: "person.crop.circle.fill") }
+                .tabItem { Label("我的", systemImage: "person.crop.circle") }
         }
+        .tint(Color.ahAccent)
     }
 }

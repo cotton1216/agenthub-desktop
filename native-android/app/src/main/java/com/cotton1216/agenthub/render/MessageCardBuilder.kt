@@ -172,7 +172,7 @@ object MessageCardBuilder {
 
         val isUser = msg.isUser
         val bubbleBg = if (isUser) {
-            if (ctx.isNight()) Color.parseColor("#223657") else Color.parseColor("#D8E8FF")
+            ctx.colorRes(R.color.ah_user_bubble)
         } else {
             ctx.colorRes(R.color.ah_surface)
         }

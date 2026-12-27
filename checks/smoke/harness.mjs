@@ -262,6 +262,7 @@ if (args[0] === 'exec') {
       AGENTHUB_CODEX_CLI: fakeCli, AGENTHUB_DOUBAO_CLI: fakeCli, AGENTHUB_A2A_PORT: '0',
       AGENTHUB_LOCAL_AGENT_AUTO: '0', AGENTHUB_EXTRA_BIN_DIRS: extraAgentBinDir,
       AGENTHUB_MOBILE_LAN_PORT: '0', AGENTHUB_MOBILE_RELAY: '0', AGENTHUB_SMOKE: '1',
+      AGENTHUB_WORKBUDDY_HOME: join(home, 'empty-workbuddy-home'), AGENTHUB_RUYI_SESSIONS_DIR: join(home, 'empty-ruyi-sessions'),
       AGENTHUB_FAKE_CLI_LOG: bridgeLog, AGENTHUB_FAKE_CLI_FAIL_ONCE: join(home, 'bridge-fail-once'), AGENTHUB_FAKE_CLI_BUSY_FILE: join(home, 'fake-codex-busy'),
     },
     stdio: ['ignore', 'ignore', 'inherit'],

@@ -459,6 +459,8 @@
   });
 
   function init() {
+    const brandMark = document.querySelector('.brand-mark');
+    if (brandMark) brandMark.innerHTML = `<img src="${window.__PORTAL_BASE__}assets/icon.png" alt="AgentHub">`;
     document.getElementById('mobileMenuBtn').addEventListener('click', () => {
       document.getElementById('topNav').classList.toggle('open');
     });

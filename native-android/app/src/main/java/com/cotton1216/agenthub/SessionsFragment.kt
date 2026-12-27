@@ -72,7 +72,7 @@ class SessionsFragment : Fragment(), HubClient.Listener {
             setHintTextColor(colorRes(R.color.ah_muted))
             setPadding(dp(14), 0, dp(14), 0)
             gravity = Gravity.CENTER_VERTICAL
-            background = roundBg(colorRes(R.color.ah_surface_2), dp(18).toFloat())
+            background = roundBg(colorRes(R.color.ah_surface_2), dp(9).toFloat())
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
@@ -94,7 +94,7 @@ class SessionsFragment : Fragment(), HubClient.Listener {
         filterBar = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(6), dp(12), dp(4))
+            setPadding(dp(12), dp(2), dp(12), 0)
         }
         hsv.addView(filterBar)
         val tabSwipeBar = TabSwipeFrameLayout(ctx).apply {
@@ -102,6 +102,7 @@ class SessionsFragment : Fragment(), HubClient.Listener {
             onSwipeTab = { delta -> stepFilterTab(delta) }
         }
         root.addView(tabSwipeBar)
+        root.addView(View(ctx).apply { setBackgroundColor(colorRes(R.color.ah_line)) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxOf(1, (ctx.resources.displayMetrics.density).toInt())))
         renderFilterPills()
 
         summaryTv = TextView(ctx).apply {
@@ -140,16 +141,23 @@ class SessionsFragment : Fragment(), HubClient.Listener {
         val activeIdx = TabSwipeLogic.selectedIndex(filterType, unreadOnly)
         TabSwipeLogic.LABELS.forEachIndexed { idx, label ->
             val selected = idx == activeIdx
-            val tv = TextView(ctx).apply {
-                text = label
-                textSize = 12f
-                if (selected) setTypeface(typeface, Typeface.BOLD)
-                setTextColor(if (selected) Color.WHITE else colorRes(R.color.ah_muted))
-                background = roundBg(if (selected) colorRes(R.color.ah_accent) else colorRes(R.color.ah_surface_2), dp(13).toFloat())
-                setPadding(dp(11), dp(5), dp(11), dp(5))
+            val item = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
                 setOnClickListener { selectTabIndex(idx, 0) }
             }
-            bar.addView(tv, layoutParams().apply { rightMargin = dp(8) })
+            val tv = TextView(ctx).apply {
+                text = label
+                textSize = 12.5f
+                if (selected) setTypeface(typeface, Typeface.BOLD) else setTypeface(typeface, Typeface.NORMAL)
+                setTextColor(if (selected) colorRes(R.color.ah_accent) else colorRes(R.color.ah_muted))
+                setPadding(dp(10), dp(7), dp(10), dp(7))
+            }
+            item.addView(tv)
+            item.addView(View(ctx).apply {
+                setBackgroundColor(if (selected) colorRes(R.color.ah_accent) else Color.TRANSPARENT)
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(2)))
+            bar.addView(item, layoutParams().apply { rightMargin = dp(4) })
         }
         val hsv = filterHsv
         bar.post {
@@ -268,7 +276,7 @@ class SessionAdapter(
                 setPadding(ctx.dp(14), ctx.dp(11), ctx.dp(14), ctx.dp(11))
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             addView(View(ctx), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxOf(1, (ctx.resources.displayMetrics.density * 0.5f).toInt())).apply {
-                marginStart = ctx.dp(78)
+                marginStart = ctx.dp(70)
             })
         }
         return VH(outer)
@@ -277,12 +285,12 @@ class SessionAdapter(
     private fun rowTag(ctx: android.content.Context, text: String, bgColor: Int, textColor: Int): TextView =
         TextView(ctx).apply {
             this.text = text
-            textSize = 10.5f
+            textSize = 10f
             setTextColor(textColor)
-            setTypeface(typeface, Typeface.BOLD)
+            setTypeface(typeface, Typeface.NORMAL)
             setSingleLine(true)
-            background = roundBg(bgColor, ctx.dp(8).toFloat())
-            setPadding(ctx.dp(6), ctx.dp(2), ctx.dp(6), ctx.dp(2))
+            background = roundBg(bgColor, ctx.dp(4).toFloat())
+            setPadding(ctx.dp(5), ctx.dp(2), ctx.dp(5), ctx.dp(2))
         }
 
     override fun getItemCount(): Int = data.size
@@ -294,9 +302,9 @@ class SessionAdapter(
         val divider = holder.outer.getChildAt(1)
         row.removeAllViews()
 
-        val normalBg = if (ctx.isNight()) ctx.colorRes(R.color.ah_bg) else ctx.colorRes(R.color.ah_surface)
-        val pinnedBg = ctx.colorRes(R.color.ah_surface_2)
-        row.setBackgroundColor(if (item.pinned) pinnedBg else normalBg)
+        val normalBg = ctx.colorRes(R.color.ah_surface)
+        val pinnedBg = normalBg
+        row.setBackgroundColor(normalBg)
         divider.setBackgroundColor(ctx.colorRes(R.color.ah_line))
         row.isClickable = true
         row.isFocusable = true
@@ -308,7 +316,7 @@ class SessionAdapter(
         // 左侧：正圆官方 Logo（不叠彩色底圆，避免绿底从 Logo 边缘露出）+ 右上角未读角标
         val logoRes = agentLogoRes(item.agentType)
         val avatarWrap = FrameLayout(ctx)
-        val avatarSize = ctx.dp(48)
+        val avatarSize = ctx.dp(44)
         if (logoRes != 0) {
             avatarWrap.addView(android.widget.ImageView(ctx).apply {
                 setImageResource(logoRes)
@@ -339,11 +347,11 @@ class SessionAdapter(
                 setTextColor(Color.WHITE)
                 gravity = Gravity.CENTER
                 setPadding(ctx.dp(5), ctx.dp(1), ctx.dp(5), ctx.dp(1))
-                background = roundBg(Color.parseColor("#FA5151"), ctx.dp(10).toFloat(), if (item.pinned) pinnedBg else normalBg, ctx.dp(1))
+                background = roundBg(ctx.colorRes(R.color.ah_accent), ctx.dp(10).toFloat(), normalBg, ctx.dp(1))
             }
             avatarWrap.addView(badge, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END))
         }
-        row.addView(avatarWrap, LinearLayout.LayoutParams(ctx.dp(52), ctx.dp(52)))
+        row.addView(avatarWrap, LinearLayout.LayoutParams(ctx.dp(46), ctx.dp(46)))
 
         // 右侧：第一行干净标题+右端时间，第二行类型/置顶/分支胶囊+摘要与消息数
         val titleParts = SessionRowMeta.splitBranchSuffix(item.title)
@@ -354,13 +362,20 @@ class SessionAdapter(
         }
         val titleTv = TextView(ctx).apply {
             text = titleParts.title
-            textSize = 16f
+            textSize = 15f
             setTypeface(typeface, if (item.unread > 0) Typeface.BOLD else Typeface.NORMAL)
             setSingleLine(true)
             ellipsize = TextUtils.TruncateAt.END
             setTextColor(ctx.colorRes(R.color.ah_text))
         }
         line1.addView(titleTv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        if (item.pinned) {
+            line1.addView(android.widget.ImageView(ctx).apply {
+                setImageResource(R.drawable.ic_pin_small)
+                imageTintList = android.content.res.ColorStateList.valueOf(ctx.colorRes(R.color.ah_muted))
+                contentDescription = "已置顶"
+            }, LinearLayout.LayoutParams(ctx.dp(15), ctx.dp(15)).apply { marginEnd = ctx.dp(6) })
+        }
         line1.addView(TextView(ctx).apply {
             text = formatListTime(item.updatedAt)
             textSize = 12f
@@ -374,23 +389,8 @@ class SessionAdapter(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val (typeBg, typeText) = when (item.agentType.lowercase()) {
-            "codex" -> ctx.colorRes(R.color.ah_tag_codex_bg) to ctx.colorRes(R.color.ah_tag_codex_text)
-            "doubao" -> ctx.colorRes(R.color.ah_tag_doubao_bg) to ctx.colorRes(R.color.ah_tag_doubao_text)
-            "workbuddy" -> ctx.colorRes(R.color.ah_tag_workbuddy_bg) to ctx.colorRes(R.color.ah_tag_workbuddy_text)
-            "ruyi", "dsh" -> ctx.colorRes(R.color.ah_tag_ruyi_bg) to ctx.colorRes(R.color.ah_tag_ruyi_text)
-            else -> ctx.colorRes(R.color.ah_surface_2) to ctx.colorRes(R.color.ah_muted)
-        }
-        line2.addView(rowTag(ctx, agentLabel(item.agentType), typeBg, typeText))
-        if (item.pinned) {
-            line2.addView(rowTag(ctx, "置顶", ctx.colorRes(R.color.ah_tag_pin_bg), ctx.colorRes(R.color.ah_tag_pin_text)), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                marginStart = ctx.dp(6)
-            })
-        }
         if (titleParts.branchTag != null) {
-            line2.addView(rowTag(ctx, titleParts.branchTag, ctx.colorRes(R.color.ah_tag_branch_bg), ctx.colorRes(R.color.ah_tag_branch_text)), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                marginStart = ctx.dp(6)
-            })
+            line2.addView(rowTag(ctx, titleParts.branchTag, ctx.colorRes(R.color.ah_tag_branch_bg), ctx.colorRes(R.color.ah_tag_branch_text)))
         }
         val cleanSnippet = item.snippet.replace('\n', ' ').replace(Regex("\\s+"), " ").trim()
         if (cleanSnippet.isNotEmpty()) {
@@ -401,7 +401,7 @@ class SessionAdapter(
                 ellipsize = TextUtils.TruncateAt.END
                 setTextColor(ctx.colorRes(R.color.ah_muted))
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = ctx.dp(8)
+                marginStart = if (titleParts.branchTag != null) ctx.dp(6) else 0
             })
         } else {
             line2.addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))

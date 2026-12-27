@@ -15,47 +15,61 @@ struct SessionsView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        filterPill(label: "全部", active: filterType.isEmpty && !unreadOnly) { filterType = ""; unreadOnly = false; load() }
-                        filterPill(label: "Codex", active: filterType == "codex") { filterType = "codex"; load() }
-                        filterPill(label: "豆包", active: filterType == "doubao") { filterType = "doubao"; load() }
-                        filterPill(label: "WorkBuddy", active: filterType == "workbuddy") { filterType = "workbuddy"; load() }
-                        filterPill(label: "只看未读", active: unreadOnly) { unreadOnly.toggle(); load() }
-                    }.padding(.horizontal, 12).padding(.vertical, 8)
+                    HStack(spacing: 18) {
+                        filterTab(label: "全部", active: filterType.isEmpty && !unreadOnly) { filterType = ""; unreadOnly = false; load() }
+                        filterTab(label: "Codex", active: filterType == "codex") { filterType = "codex"; load() }
+                        filterTab(label: "豆包", active: filterType == "doubao") { filterType = "doubao"; load() }
+                        filterTab(label: "WorkBuddy", active: filterType == "workbuddy") { filterType = "workbuddy"; load() }
+                        filterTab(label: "只看未读", active: unreadOnly) { unreadOnly.toggle(); load() }
+                    }.padding(.horizontal, 14).padding(.top, 8)
                 }
+                .background(Color.ahSurface)
+                Divider()
                 Text("共 \(sessions.count) 个会话 · 未读消息 \(unreadCount)")
                     .font(.caption).foregroundColor(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.bottom, 4)
 
                 List(sessions) { item in
                     NavigationLink(destination: SessionDetailView(sessionId: item.id, initialTitle: item.title, initialType: item.agentType)) {
-                        VStack(alignment: .leading, spacing: 5) {
-                            HStack(spacing: 6) {
-                                Text(MarkdownParser.agentLabel(item.agentType)).font(.system(size: 11, weight: .bold))
-                                    .foregroundColor(typeColor(item.agentType))
-                                    .padding(.horizontal, 6).padding(.vertical, 2)
-                                    .background(typeColor(item.agentType).opacity(0.13)).clipShape(Capsule())
-                                Text(item.title).font(.system(size: 14.5, weight: item.unread > 0 ? .bold : .regular))
-                                    .lineLimit(1)
-                                if item.pinned { Text("📌").font(.caption2) }
-                                Spacer()
-                                if item.unread > 0 {
-                                    Text(item.unread > 99 ? "99+" : "\(item.unread)")
-                                        .font(.system(size: 11, weight: .bold)).foregroundColor(.white)
-                                        .padding(.horizontal, 6).padding(.vertical, 1).background(Color.red).clipShape(Capsule())
+                        HStack(alignment: .top, spacing: 11) {
+                            Group {
+                                if let logoName = logoImageName(item.agentType) {
+                                    Image(logoName).resizable().scaledToFit()
+                                } else {
+                                    Text(MarkdownParser.agentLabel(item.agentType).prefix(1))
+                                        .font(.system(size: 14, weight: .semibold)).foregroundColor(.secondary)
+                                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                        .background(Color.secondary.opacity(0.1))
                                 }
                             }
-                            if !item.snippet.isEmpty {
-                                Text(item.snippet).font(.system(size: 12)).foregroundColor(.secondary).lineLimit(1)
+                            .frame(width: 38, height: 38)
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack(spacing: 5) {
+                                    Text(item.title).font(.system(size: 15, weight: item.unread > 0 ? .semibold : .medium))
+                                        .foregroundColor(.primary).lineLimit(1)
+                                    Spacer(minLength: 4)
+                                    if item.pinned {
+                                        Image(systemName: "pin.fill").font(.system(size: 11)).foregroundColor(.secondary)
+                                    }
+                                    if item.unread > 0 {
+                                        Text(item.unread > 99 ? "99+" : "\(item.unread)")
+                                            .font(.system(size: 10.5, weight: .semibold)).foregroundColor(.white)
+                                            .padding(.horizontal, 6).frame(minHeight: 18)
+                                            .background(Color.ahAccent).clipShape(Capsule())
+                                    }
+                                }
+                                if !item.snippet.isEmpty {
+                                    Text(item.snippet).font(.system(size: 12.5)).foregroundColor(.secondary).lineLimit(1)
+                                }
+                                Text("\(item.messageCount) 条 · \(formatTime(item.updatedAt))").font(.system(size: 11)).foregroundStyle(.tertiary)
                             }
-                            Text("\(item.messageCount) 条消息 · \(formatTime(item.updatedAt))").font(.system(size: 11)).foregroundColor(.secondary)
-                        }.padding(.vertical, 4)
+                        }.padding(.vertical, 5)
                     }
                 }
                 .listStyle(.plain)
                 .refreshable { await refreshAsync() }
             }
-            .navigationTitle("Agent 会话")
+            .navigationTitle("会话")
             .searchable(text: $search, prompt: "搜索会话标题、目录")
             .onChange(of: search) { _ in load() }
             .toolbar {
@@ -69,14 +83,26 @@ struct SessionsView: View {
         }
     }
 
-    private func filterPill(label: String, active: Bool, action: @escaping () -> Void) -> some View {
+    private func filterTab(label: String, active: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(label).font(.system(size: 12.5, weight: active ? .bold : .regular))
-                .foregroundColor(active ? .white : .primary)
-                .padding(.horizontal, 12).padding(.vertical, 6)
-                .background(active ? Color.blue : Color(.secondarySystemGroupedBackground)).cornerRadius(14)
+            VStack(spacing: 5) {
+                Text(label).font(.system(size: 13, weight: active ? .semibold : .regular))
+                    .foregroundColor(active ? Color.ahAccent : Color.secondary)
+                Capsule().fill(active ? Color.ahAccent : Color.clear).frame(height: 2)
+            }
+            .padding(.top, 3)
         }
         .buttonStyle(.plain)
+    }
+
+    private func logoImageName(_ t: String) -> String? {
+        switch t.lowercased() {
+        case "codex": return "LogoCodex"
+        case "doubao": return "LogoDoubao"
+        case "workbuddy": return "LogoWorkbuddy"
+        case "ruyi", "dsh": return "LogoRuyi"
+        default: return nil
+        }
     }
 
     private func load() {
@@ -120,14 +146,7 @@ struct SessionsView: View {
         }
     }
 
-    private func typeColor(_ t: String) -> Color {
-        switch t.lowercased() {
-        case "codex": return .blue
-        case "doubao": return .green
-        case "workbuddy": return .orange
-        default: return .purple
-        }
-    }
+
 
     private func formatTime(_ ts: Double) -> String {
         guard ts > 0 else { return "" }
@@ -169,10 +188,10 @@ struct SessionDetailView: View {
             HStack(spacing: 8) {
                 Button { dismiss() } label: { Image(systemName: "chevron.left").font(.headline) }.foregroundColor(.primary)
                 Text(MarkdownParser.agentLabel(agentType)).font(.system(size: 11, weight: .bold))
-                    .foregroundColor(.blue).padding(.horizontal, 7).padding(.vertical, 3).background(Color.blue.opacity(0.12)).clipShape(Capsule())
+                    .foregroundColor(.secondary).padding(.horizontal, 7).padding(.vertical, 3).background(Color.secondary.opacity(0.12)).clipShape(Capsule())
                 Text(title).font(.system(size: 13, weight: .bold)).lineLimit(1)
                 Spacer(minLength: 4)
-                Button(pinned ? "已置顶" : "置顶") { togglePin() }.font(.system(size: 12)).foregroundColor(.blue)
+                Button(pinned ? "已置顶" : "置顶") { togglePin() }.font(.system(size: 12)).foregroundColor(.ahAccent)
             }
             .padding(.horizontal, 12).padding(.vertical, 10)
             .background(Color(.secondarySystemGroupedBackground))
@@ -209,7 +228,7 @@ struct SessionDetailView: View {
                 }
                 Button(sending ? "…" : "发送") { send() }
                     .font(.system(size: 14, weight: .bold)).foregroundColor(.white)
-                    .padding(.horizontal, 16).padding(.vertical, 11).background(running ? Color.gray : Color.blue).cornerRadius(10)
+                    .padding(.horizontal, 16).padding(.vertical, 11).background(running ? Color.gray : Color.ahAccent).cornerRadius(10)
                     .disabled(running)
             }
             .padding(.horizontal, 10).padding(.vertical, 8)
@@ -367,4 +386,14 @@ struct ProfileView: View {
             .navigationTitle("我的")
         }
     }
+}
+
+
+extension Color {
+    static let ahAccent = Color(red: 0x5B / 255, green: 0x4F / 255, blue: 0xE8 / 255)
+    static let ahSurface = Color(uiColor: UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 0x1C / 255, green: 0x1C / 255, blue: 0x1F / 255, alpha: 1)
+            : UIColor.white
+    })
 }

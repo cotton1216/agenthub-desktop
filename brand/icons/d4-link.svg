@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<defs>
+  <filter id="linkDrop" x="-30%" y="-30%" width="170%" height="170%"><feDropShadow dx="0" dy="22" stdDeviation="26" flood-color="#050614" flood-opacity="0.5"/></filter>
+  <linearGradient id="bg4" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#232840"/><stop offset="1" stop-color="#0F1120"/></linearGradient>
+  <radialGradient id="glow4" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#38BDF8" stop-opacity="0.2"/><stop offset="1" stop-color="#6366F1" stop-opacity="0"/></radialGradient>
+  <linearGradient id="loopCyan" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#A5F3FC"/><stop offset="0.4" stop-color="#38BDF8"/><stop offset="1" stop-color="#2563EB"/></linearGradient>
+  <linearGradient id="loopViolet" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#DDD6FE"/><stop offset="0.4" stop-color="#8B5CF6"/><stop offset="1" stop-color="#4F46E5"/></linearGradient>
+  <clipPath id="underCross">
+    <rect x="560" y="505" width="150" height="150" transform="rotate(-40 635 580)"/>
+  </clipPath>
+</defs>
+<rect width="1024" height="1024" fill="url(#bg4)"/>
+<circle cx="512" cy="512" r="430" fill="url(#glow4)"/>
+<g filter="url(#linkDrop)">
+  <g transform="rotate(-40 424 586)"><rect x="198" y="416" width="452" height="340" rx="170" fill="none" stroke="url(#loopViolet)" stroke-width="72"/></g>
+  <g transform="rotate(-40 600 438)"><rect x="374" y="268" width="452" height="340" rx="170" fill="none" stroke="url(#loopCyan)" stroke-width="72"/></g>
+  <g clip-path="url(#underCross)">
+    <g transform="rotate(-40 424 586)"><rect x="198" y="416" width="452" height="340" rx="170" fill="none" stroke="url(#loopViolet)" stroke-width="72"/></g>
+  </g>
+</g>
+</svg>

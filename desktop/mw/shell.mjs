@@ -27,6 +27,7 @@ const PAGES = [
   ['index', 'Agents 列表', showIndex],
 ];
 const MENU_ORDER_KEY = 'mw.menuOrder';
+if (/Mac/i.test(navigator.platform)) document.documentElement.classList.add('is-macos-titlebar');
 const SIDEBAR_KEY = 'mw.sidebarCollapsed';
 const HEADER_KEY = 'mw.headerCollapsed';
 
@@ -82,7 +83,7 @@ function applyHeaderCollapsed() {
   toggle.setAttribute('aria-label', label);
   toggle.title = label;
   const icon = toggle.querySelector('.app-header-toggle-icon');
-  if (icon) icon.textContent = headerCollapsed ? '▾' : '▴';
+  if (icon) icon.innerHTML = headerCollapsed ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 10 6 6 6-6"/></svg>' : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 14 6-6 6 6"/></svg>';
 }
 
 function setHeaderCollapsed(collapsed) {
@@ -106,7 +107,7 @@ function applySidebarCollapsed() {
   toggle.setAttribute('aria-label', label);
   toggle.title = label;
   const icon = toggle.querySelector('.mw-sidebar-toggle-icon');
-  if (icon) icon.textContent = sidebarCollapsed ? '›' : '‹';
+  if (icon) icon.innerHTML = sidebarCollapsed ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>' : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 6-6 6 6 6"/></svg>';
 }
 
 function setSidebarCollapsed(collapsed) {

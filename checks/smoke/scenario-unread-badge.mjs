@@ -58,7 +58,7 @@ export async function runUnreadBadgeScenario(ctx) {
     const b = document.querySelector('[data-menu-badge="agentSessions"]');
     return b && !b.hidden && Number(b.textContent) >= 3 && r.data.unreadMessages >= 3;
   })`));
-  assert.equal(await run("getComputedStyle(document.querySelector('.mw-menu-unread:not([hidden])')).backgroundColor"), 'rgb(217, 48, 54)', '菜单未读角标使用主题未读红色');
+  assert.equal(await run("getComputedStyle(document.querySelector('.mw-menu-unread:not([hidden])')).backgroundColor"), 'rgb(91, 79, 232)', '菜单未读角标使用品牌靛蓝');
   await run("document.querySelector('#mwAgentTypeTab-all')?.getAttribute('aria-selected') !== 'true' && document.querySelector('#mwAgentTypeTab-all')?.click()");
   await wait(() => run("document.querySelector('#mwAgentTypeTab-all')?.getAttribute('aria-selected') === 'true'"));
   assert.equal(await run(`(() => {
@@ -85,7 +85,7 @@ export async function runUnreadBadgeScenario(ctx) {
       return { unread: row?.dataset.unread, hasPill: Boolean(pill), pillHidden: pill?.hidden, pw: pr?.width, ph: pr?.height, insideRow: pr ? pr.right <= rr.right + 1 : false };
     });
   })()`);
-  assert(pillDiag.every(d => d.unread && d.hasPill && !d.pillHidden && d.pw >= 18 && d.ph >= 16 && d.insideRow), '未读行必须渲染可见且位于行内的红色未读胶囊');
+  assert(pillDiag.every(d => d.unread && d.hasPill && !d.pillHidden && d.pw >= 18 && d.ph >= 16 && d.insideRow), '未读行必须渲染可见且位于行内的品牌色未读胶囊');
   if (screenshot) await screenshot('docs/修复记录/assets/20261225-agent-unread-badge.png');
 
   // 筛选测试放在截图后（只看未读仅过滤列表，不自动打开会话清零）

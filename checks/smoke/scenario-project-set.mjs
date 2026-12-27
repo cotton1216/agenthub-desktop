@@ -239,7 +239,7 @@ async function runAgentSessionsPage(ctx) {
   await wait(() => run("document.querySelector('.mw-agent-sessions-page') !== null"));
   assert.match(await mwText(), /Agent 会话/);
   assert.match(await mwText(), /把本机 Agent 会话同步到 Hub/);
-  assert.deepEqual(await run("[...document.querySelectorAll('.mw-agent-type-tab')].map(b=>b.textContent)"), ['全部', 'Codex', '豆包', 'WorkBuddy']);
+  assert.deepEqual(await run("[...document.querySelectorAll('.mw-agent-type-tab')].map(b=>b.textContent)"), ['全部', 'Codex', '豆包', 'WorkBuddy', '如意']);
   assert.equal(await run("document.querySelector('.mw-agent-type-tab[data-agent-type=all]')?.getAttribute('aria-selected')"), 'true');
   assert.equal(await run("document.querySelector('.mw-agent-session-row') === null"), true, '默认关闭时不同步真实会话');
   assert.match(await run("document.querySelector('.mw-agent-sessions-page .mw-index-stats').innerText"), /同步\s*未开启/);
@@ -251,7 +251,7 @@ async function runAgentSessionsPage(ctx) {
   assert.equal(await run("document.querySelector('#mwMenu > [data-menu-key=team] > button')?.getAttribute('aria-current')"), 'true');
   await mwButton('Agent 会话');
   await wait(() => run("document.querySelector('.mw-agent-sessions-page') !== null"));
-  await run("[...document.querySelectorAll('.mw-agent-sessions-page button')].find(b=>b.textContent==='启用 Codex 同步').click()");
+  await run("[...document.querySelectorAll('.mw-agent-sessions-page button')].find(b=>b.textContent==='启用会话同步').click()");
   await wait(() => run("document.querySelectorAll('.mw-agent-session-row').length === 3"), true);
   assert.equal(await run("document.querySelectorAll('.mw-agent-session-row[data-agent-type=codex]').length"), 1);
   assert.equal(await run("document.querySelectorAll('.mw-agent-session-row[data-agent-type=doubao]').length"), 2);
@@ -577,8 +577,8 @@ async function runAgentSessionsPage(ctx) {
   await wait(() => run("document.querySelectorAll('.mw-agent-session-row').length === 1"));
   await run("document.querySelector('.mw-agent-session-row[data-agent-type=\"codex\"]').click()");
   await wait(() => run("document.querySelector('.mw-agent-session-detail-head .mw-agent-type-pill')?.textContent === 'Codex'"));
-  assert.ok(await run("document.querySelectorAll('.mw-agent-type-tab .mw-agent-logo svg').length >= 4"), '类型标签显示内置智能体 Logo');
-  assert.ok(await run("document.querySelector('.mw-agent-type-pill .mw-agent-logo svg') !== null"), '会话胶囊显示 Logo');
+  assert.ok(await run("document.querySelectorAll('.mw-agent-type-tab .mw-agent-logo > svg, .mw-agent-type-tab .mw-agent-logo > img.mw-agent-logo-img').length >= 4"), '类型标签显示内置智能体 Logo');
+  assert.ok(await run("document.querySelector('.mw-agent-type-pill .mw-agent-logo > svg, .mw-agent-type-pill .mw-agent-logo > img.mw-agent-logo-img') !== null"), '会话胶囊显示 Logo');
 
   // 本机 A2A 服务已在 Electron 主进程启动，添加自身为外部 A2A 智能体验证 Agent Card 拉取与列表缓存
   const selfA2a = await run("window.agentHub.mwA2aStatus().then(r=>r.data)");
