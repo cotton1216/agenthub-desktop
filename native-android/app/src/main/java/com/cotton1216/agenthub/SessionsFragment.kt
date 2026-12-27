@@ -63,6 +63,8 @@ class SessionsFragment : Fragment(), HubClient.Listener {
     private var switchAnimGen = 0
     private var listReqSeq = 0L
     private var latestAppliedReqSeq = 0L
+    private val pinInFlight = HashSet<String>()
+    private val pinOverrides = HashMap<String, Pair<Boolean, Long>>()
     private val timeFmt = SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
 
     private val pollRunnable = object : Runnable {
@@ -164,7 +166,7 @@ class SessionsFragment : Fragment(), HubClient.Listener {
         val rv = RecyclerView(ctx).apply {
             layoutManager = LinearLayoutManager(ctx)
             setBackgroundColor(colorRes(R.color.ah_surface))
-            adapter = SessionAdapter(sessions) { item -> openDetail(item) }
+            adapter = SessionAdapter(sessions, onClick = { item -> openDetail(item) }, onTogglePin = { item -> toggleItemPin(item) })
         }
         sessionRv = rv
         this.adapter = rv.adapter as SessionAdapter
@@ -327,8 +329,19 @@ class SessionsFragment : Fragment(), HubClient.Listener {
         for (i in 0 until arr.length()) {
             arr.optJSONObject(i)?.let { parsed.add(SessionItem.fromJson(it)) }
         }
+        // 置顶乐观覆盖：点击置顶后立即生效，轮询旧响应若尚未反映新状态，在覆盖有效期内不回退
+        val nowMs = System.currentTimeMillis()
+        val merged = parsed.map { item ->
+            val ov = pinOverrides[item.id]
+            when {
+                ov == null -> item
+                ov.first == item.pinned -> { pinOverrides.remove(item.id); item }
+                nowMs - ov.second < 15_000L -> item.copy(pinned = ov.first)
+                else -> { pinOverrides.remove(item.id); item }
+            }
+        }
         // 客户端按当前 Tab 类型兜底过滤，防止缓存/旧响应里混入其它类型会话
-        val list = SessionListAndChatLogic.filterByType(parsed, filterType)
+        val list = SessionListAndChatLogic.filterByType(merged, filterType)
         val sig = buildString {
             append(currentListKey()).append('#').append(list.size)
             for (s in list) append(s.id).append(':').append(s.title).append(':').append(s.unread).append(':').append(s.pinned).append(':').append(s.snippet.hashCode()).append(':').append(s.updatedAt).append(';')
@@ -440,6 +453,68 @@ class SessionsFragment : Fragment(), HubClient.Listener {
         super.onPause()
     }
 
+    private fun sortSessionsInPlace() {
+        val sorted = sessions.sortedWith(
+            compareByDescending<SessionItem> { it.pinned }.thenByDescending { it.updatedAt }.thenByDescending { it.id }
+        )
+        sessions.clear()
+        sessions.addAll(sorted)
+        adapter?.notifyDataSetChanged()
+    }
+
+    private fun rollbackPin(sessionId: String, oldPinned: Boolean) {
+        val idx = sessions.indexOfFirst { it.id == sessionId }
+        if (idx >= 0) {
+            sessions[idx] = sessions[idx].copy(pinned = oldPinned)
+            sortSessionsInPlace()
+        }
+    }
+
+    private fun toggleItemPin(item: SessionItem) {
+        if (item.id in pinInFlight) return
+        val hub = HubClient.get(requireContext())
+        if (!hub.isOnline) {
+            android.widget.Toast.makeText(requireContext(), "离线中，联网后再设置置顶", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        val target = !item.pinned
+        pinInFlight.add(item.id)
+        pinOverrides[item.id] = Pair(target, System.currentTimeMillis())
+
+        // 1) 立即乐观更新列表并排到对应位置
+        val idx = sessions.indexOfFirst { it.id == item.id }
+        if (idx >= 0) {
+            sessions[idx] = sessions[idx].copy(pinned = target)
+            sortSessionsInPlace()
+        }
+        // 2) 同步内存与磁盘列表缓存，切 Tab 再切回不闪回旧状态
+        for ((k, json) in memoryListCache.toList()) {
+            val arr = json.optJSONArray("sessions") ?: continue
+            var touched = false
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                if (o.optString("id") == item.id) { o.put("pinned", if (target) 1 else 0); touched = true }
+            }
+            if (touched) localCache?.saveList(k, json)
+        }
+
+        hub.rpc("mwAgentSessionPin", JSONObject().put("id", item.id).put("pinned", target), timeoutMs = 15_000) { res ->
+            pinInFlight.remove(item.id)
+            if (res.isSuccess) {
+                // 保留 override 直到某次服务端列表返回已包含新状态（applyListData 自动清除），防止并发旧响应覆盖
+                if (isAdded) loadSessions(quiet = true)
+            } else {
+                pinOverrides.remove(item.id)
+                rollbackPin(item.id, !target)
+                if (isAdded) android.widget.Toast.makeText(
+                    requireContext(),
+                    res.exceptionOrNull()?.message?.takeIf { it.isNotBlank() } ?: "置顶设置失败，请重试",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
     private fun openDetail(item: SessionItem) {
         com.cotton1216.agenthub.render.MessageCardBuilder.setAgentType(item.id, item.agentType)
         val intent = Intent(requireContext(), SessionDetailActivity::class.java)
@@ -508,7 +583,8 @@ class SessionsFragment : Fragment(), HubClient.Listener {
 /** QQ 风格通栏会话行：左圆头像 + 右上角未读角标，标题+右时间，摘要+消息数 */
 class SessionAdapter(
     private val data: List<SessionItem>,
-    private val onClick: (SessionItem) -> Unit
+    private val onClick: (SessionItem) -> Unit,
+    private val onTogglePin: (SessionItem) -> Unit
 ) : RecyclerView.Adapter<SessionAdapter.VH>() {
 
     class VH(val outer: LinearLayout) : RecyclerView.ViewHolder(outer)
@@ -617,19 +693,34 @@ class SessionAdapter(
             setTextColor(ctx.colorRes(R.color.ah_text))
         }
         line1.addView(titleTv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        if (item.pinned) {
-            line1.addView(android.widget.ImageView(ctx).apply {
-                setImageResource(R.drawable.ic_pin_small)
-                imageTintList = android.content.res.ColorStateList.valueOf(ctx.colorRes(R.color.ah_accent))
-                contentDescription = "已置顶"
-            }, LinearLayout.LayoutParams(ctx.dp(15), ctx.dp(15)).apply { marginEnd = ctx.dp(6) })
-        }
         line1.addView(TextView(ctx).apply {
             text = formatListTime(item.updatedAt)
             textSize = 12f
             setTextColor(ctx.colorRes(R.color.ah_muted))
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             marginStart = ctx.dp(8)
+        })
+        // 右侧图钉按钮：既是置顶状态标识（已置顶为紫底紫色图钉），也可直接点击切换，不触发整行进详情
+        val pinBtn = FrameLayout(ctx).apply {
+            background = roundBg(
+                if (item.pinned) 0xFFEFEDFF.toInt() else Color.TRANSPARENT,
+                ctx.dp(8).toFloat()
+            )
+            isClickable = true
+            isFocusable = false
+            contentDescription = if (item.pinned) "取消置顶" else "置顶"
+            addView(android.widget.ImageView(ctx).apply {
+                setImageResource(R.drawable.ic_pin_small)
+                imageTintList = android.content.res.ColorStateList.valueOf(
+                    if (item.pinned) ctx.colorRes(R.color.ah_accent) else ctx.colorRes(R.color.ah_muted)
+                )
+                alpha = if (item.pinned) 1f else 0.6f
+            }, FrameLayout.LayoutParams(ctx.dp(17), ctx.dp(17), Gravity.CENTER))
+        }
+        pinBtn.setOnClickListener { onTogglePin(item) }
+        line1.addView(pinBtn, LinearLayout.LayoutParams(ctx.dp(32), ctx.dp(32)).apply {
+            marginStart = ctx.dp(2)
+            marginEnd = ctx.dp(-2)
         })
         content.addView(line1)
 
