@@ -84,6 +84,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
     private lateinit var modelChipTv: TextView
     private lateinit var effortChipTv: TextView
     private var backBottomBtn: TextView? = null
+    private var backBtnVisible = false
     private val localCache by lazy { SessionLocalCache(applicationContext) }
     private var cachedRawMessages: List<org.json.JSONObject> = emptyList()
     private var detailRpcInFlight = false
@@ -260,6 +261,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         })
         root.addView(scrollFrame, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         scrollView.setOnScrollChangeListener { _, _, _, _, _ -> updateBackBottomBtn() }
+        scrollView.viewTreeObserver.addOnScrollChangedListener { updateBackBottomBtn() }
         messagesCol.viewTreeObserver.addOnGlobalLayoutListener { updateBackBottomBtn() }
 
         // 底部：待发送附件预览条 + 微信式输入栏（左语音麦克风、中圆角白底输入框、右发送与「＋」）
@@ -645,30 +647,26 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
 
     private fun distanceToBottomPx(): Int {
         val child = scrollView.getChildAt(0) ?: return 0
-        val range = maxOf(0, child.height - scrollView.height + scrollView.paddingBottom)
-        return (range - scrollView.scrollY).coerceAtLeast(0)
+        val range = maxOf(child.height, scrollView.computeVerticalScrollRange())
+        val offset = scrollView.computeVerticalScrollOffset()
+        return (range - scrollView.height - offset).coerceAtLeast(0)
     }
 
     private fun updateBackBottomBtn() {
         val btn = backBottomBtn ?: return
-        val far = distanceToBottomPx() > dp(360)
-        val show = far || (newBelowCount > 0 && distanceToBottomPx() > dp(110))
-        val targetAlpha = if (show) 1f else 0f
-        if ((btn.visibility == View.VISIBLE) == show) {
-            btn.text = if (newBelowCount > 0) "↓ $newBelowCount 条新消息" else "↓ 回到底部"
-            if (btn.alpha != targetAlpha) btn.animate().alpha(targetAlpha).setDuration(120).start()
-            return
-        }
+        val dist = distanceToBottomPx()
+        val show = dist > dp(360) || (newBelowCount > 0 && dist > dp(110))
+        if (newBelowCount > 0) btn.text = "↓ $newBelowCount 条新消息" else btn.text = "↓ 回到底部"
+        if (show == backBtnVisible) return
+        backBtnVisible = show
+        btn.animate().cancel()
         if (show) {
-            btn.text = if (newBelowCount > 0) "↓ $newBelowCount 条新消息" else "↓ 回到底部"
+            btn.alpha = 1f
+            btn.translationY = 0f
             btn.visibility = View.VISIBLE
-            btn.alpha = 0f
-            btn.translationY = dp(6).toFloat()
-            btn.animate().alpha(1f).translationY(0f).setDuration(160).start()
         } else {
-            btn.animate().alpha(0f).translationY(dp(6).toFloat()).setDuration(120).withEndAction {
-                if (distanceToBottomPx() <= dp(360)) btn.visibility = View.GONE
-            }.start()
+            btn.alpha = 0f
+            btn.visibility = View.GONE
         }
     }
 

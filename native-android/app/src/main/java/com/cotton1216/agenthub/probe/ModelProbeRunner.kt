@@ -48,6 +48,8 @@ class ModelProbeRunner(
         if (!base.startsWith("http://", ignoreCase = true) && !base.startsWith("https://", ignoreCase = true)) return null
         val builder = Request.Builder().url(if (jsonBody != null) ProbeProtocol.endpoint(base, jsonBody.first) else ProbeProtocol.endpoint(base, "models"))
         if (apiKey.isNotBlank()) builder.header("Authorization", "Bearer ${apiKey.trim()}")
+        // 探测只读首包即关闭流，不复用 Keep-Alive 连接，避免网关空闲超时回收连接池引发 unexpected end of stream
+        builder.header("Connection", "close")
         if (jsonBody != null) {
             builder.post(jsonBody.second.toString().toRequestBody(JSON_MEDIA))
             builder.header("Accept", "text/event-stream, application/json")

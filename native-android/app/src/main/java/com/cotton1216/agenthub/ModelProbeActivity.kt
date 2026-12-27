@@ -158,9 +158,11 @@ class ModelProbeActivity : Activity() {
         }
         root.addView(summaryTv)
 
+        val modelRowAdapter = ModelRowAdapter()
+        this@ModelProbeActivity.adapter = modelRowAdapter
         rv = RecyclerView(this).apply {
             layoutManager = LinearLayoutManager(this@ModelProbeActivity)
-            adapter = ModelRowAdapter().also { adapter = it }
+            adapter = modelRowAdapter
         }
         root.addView(rv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
@@ -505,7 +507,7 @@ class ModelProbeActivity : Activity() {
             val rec = checks[m.id]
             val subText = when {
                 checkingIds.contains(m.id) -> "正在发起推理校验…"
-                rec != null -> "${rec.detail.take(54)} · ${rec.latencyMs}ms"
+                rec != null -> "${rec.detail.take(38)} · ${rec.latencyMs}ms"
                 m.ownedBy.isNotEmpty() -> m.ownedBy
                 else -> "点右侧按钮实测推理可用性"
             }
@@ -515,7 +517,7 @@ class ModelProbeActivity : Activity() {
                 setTextColor(colorRes(R.color.ah_muted))
                 maxLines = 1
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(2) })
-            row.addView(info, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(info, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
 
             val isChecking = checkingIds.contains(m.id)
             val statusText = if (isChecking) "校验中" else (rec?.status?.label ?: "未校验")
