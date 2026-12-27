@@ -6,3 +6,4 @@
 | 2026-12-26 | Orca 视觉第二步结构级借鉴 | 待办 | 第 1 步纯 CSS 换皮已在 `feat/orca-skin` 完成并通过测试；工具过程单行折叠、输入框一体化控制条等需改 JS/DOM 的项待用户看效果图后再定 | [详情](Orca视觉第二步结构级借鉴.md) |
 | 2026-12-26 | 移动端原生壳、系统离线推送与手机图片上传（M3） | 部分完成 | M0–M2 已完成；**Android Capacitor 原生壳 APK 第一版已出包**（本机构建 + GitHub Actions `android-v*` 自动发 Release + `ah-relay.kfxh.work/dl/` 公网直链，LAN 本地壳 Origin 放行）；待办剩 iOS 壳与 ATS、APNs/FCM 后台推送、拍照直发 CLI | [详情](移动端原生壳与离线推送.md) |
 | 2026-12-27 | 移动端切换活性（iOS）与系统级离线推送后续项 | 待办 | iOS `host-offline` 主动重连/前台探活待补；Alma 第 4 条 APNs/FCM 锁屏推送待立项（Android 前台探活与切换秒重连已在 1.3.18 完成） | [详情](移动端切换活性与离线推送后续项.md) |
+| 2026-12-27 | 豆包 CLI `--list` 时间字段上游时区标签混杂跟踪 | 待办 | AgentHub 侧已在 1.3.26 做兼容解析与存量自愈；待上游统一输出标准 ISO UTC/epoch 后简化解析 | [详情](豆包CLI时间字段上游时区标签跟踪.md) |
