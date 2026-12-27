@@ -9,4 +9,16 @@
     <color name="ah_accent">#2F6BFF</color>
     <color name="ah_user_bubble">#EAF2FF</color>
     <color name="ah_green">#16A34A</color>
+    <color name="ah_tag_codex_bg">#EAF1FF</color>
+    <color name="ah_tag_codex_text">#1D4ED8</color>
+    <color name="ah_tag_doubao_bg">#FFF0E6</color>
+    <color name="ah_tag_doubao_text">#D14A0E</color>
+    <color name="ah_tag_workbuddy_bg">#F1EBFF</color>
+    <color name="ah_tag_workbuddy_text">#6D28D9</color>
+    <color name="ah_tag_ruyi_bg">#E6F5F3</color>
+    <color name="ah_tag_ruyi_text">#0F766E</color>
+    <color name="ah_tag_pin_bg">#FFF4D9</color>
+    <color name="ah_tag_pin_text">#B45309</color>
+    <color name="ah_tag_branch_bg">#EBF2FF</color>
+    <color name="ah_tag_branch_text">#2F6BFF</color>
 </resources>

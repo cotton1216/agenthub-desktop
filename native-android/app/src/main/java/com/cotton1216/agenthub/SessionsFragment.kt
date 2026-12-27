@@ -40,6 +40,8 @@ class SessionsFragment : Fragment(), HubClient.Listener {
     private var summaryTv: TextView? = null
     private var searchInput: EditText? = null
     private var filterBar: LinearLayout? = null
+    private var filterHsv: HorizontalScrollView? = null
+    private var sessionRv: RecyclerView? = null
     private var filterType = ""
     private var unreadOnly = false
     private var loading = false
@@ -88,13 +90,18 @@ class SessionsFragment : Fragment(), HubClient.Listener {
 
         // 类型筛选胶囊 + 未读筛选
         val hsv = HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false }
+        filterHsv = hsv
         filterBar = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(12), dp(6), dp(12), dp(4))
         }
         hsv.addView(filterBar)
-        root.addView(hsv)
+        val tabSwipeBar = TabSwipeFrameLayout(ctx).apply {
+            addView(hsv)
+            onSwipeTab = { delta -> stepFilterTab(delta) }
+        }
+        root.addView(tabSwipeBar)
         renderFilterPills()
 
         summaryTv = TextView(ctx).apply {
@@ -109,13 +116,18 @@ class SessionsFragment : Fragment(), HubClient.Listener {
             setBackgroundColor(colorRes(R.color.ah_surface))
             adapter = SessionAdapter(sessions) { item -> openDetail(item) }
         }
+        sessionRv = rv
         this.adapter = rv.adapter as SessionAdapter
         val srl = SwipeRefreshLayout(ctx).apply {
             addView(rv)
             setOnRefreshListener { loadSessions(quiet = false) }
         }
         swipeRefresh = srl
-        root.addView(srl, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        val listSwipeWrap = TabSwipeFrameLayout(ctx).apply {
+            addView(srl)
+            onSwipeTab = { delta -> stepFilterTab(delta) }
+        }
+        root.addView(listSwipeWrap, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         return root
     }
 
@@ -125,15 +137,9 @@ class SessionsFragment : Fragment(), HubClient.Listener {
         val ctx = context ?: return
         val bar = filterBar ?: return
         bar.removeAllViews()
-        val items = listOf(
-            Triple("", "全部", false),
-            Triple("codex", "Codex", false),
-            Triple("doubao", "豆包", false),
-            Triple("workbuddy", "WorkBuddy", false),
-            Triple("__unread__", "只看未读", true)
-        )
-        for ((key, label, isUnreadBtn) in items) {
-            val selected = if (isUnreadBtn) unreadOnly else filterType == key
+        val activeIdx = TabSwipeLogic.selectedIndex(filterType, unreadOnly)
+        TabSwipeLogic.LABELS.forEachIndexed { idx, label ->
+            val selected = idx == activeIdx
             val tv = TextView(ctx).apply {
                 text = label
                 textSize = 12f
@@ -141,14 +147,41 @@ class SessionsFragment : Fragment(), HubClient.Listener {
                 setTextColor(if (selected) Color.WHITE else colorRes(R.color.ah_muted))
                 background = roundBg(if (selected) colorRes(R.color.ah_accent) else colorRes(R.color.ah_surface_2), dp(13).toFloat())
                 setPadding(dp(11), dp(5), dp(11), dp(5))
-                setOnClickListener {
-                    if (isUnreadBtn) unreadOnly = !unreadOnly else filterType = key
-                    renderFilterPills()
-                    loadSessions(quiet = false)
-                }
+                setOnClickListener { selectTabIndex(idx, 0) }
             }
             bar.addView(tv, layoutParams().apply { rightMargin = dp(8) })
         }
+        val hsv = filterHsv
+        bar.post {
+            val child = bar.getChildAt(activeIdx) ?: return@post
+            if (hsv == null) return@post
+            val targetX = (child.left + child.width / 2 - hsv.width / 2).coerceAtLeast(0)
+            hsv.smoothScrollTo(targetX, 0)
+        }
+    }
+
+    private fun selectTabIndex(index: Int, direction: Int) {
+        val current = TabSwipeLogic.selectedIndex(filterType, unreadOnly)
+        if (index == current && direction != 0) return
+        val state = TabSwipeLogic.stateForIndex(index)
+        filterType = state.first
+        unreadOnly = state.second
+        renderFilterPills()
+        loadSessions(quiet = false)
+        if (direction != 0) {
+            sessionRv?.let { rv ->
+                rv.animate().cancel()
+                rv.translationX = (-direction * dp(26)).toFloat()
+                rv.alpha = 0.4f
+                rv.animate().translationX(0f).alpha(1f).setDuration(180).start()
+            }
+        }
+    }
+
+    private fun stepFilterTab(delta: Int) {
+        val current = TabSwipeLogic.selectedIndex(filterType, unreadOnly)
+        val next = (current + delta).coerceIn(0, TabSwipeLogic.KEYS.lastIndex)
+        if (next != current) selectTabIndex(next, delta)
     }
 
     override fun onResume() {
@@ -241,6 +274,17 @@ class SessionAdapter(
         return VH(outer)
     }
 
+    private fun rowTag(ctx: android.content.Context, text: String, bgColor: Int, textColor: Int): TextView =
+        TextView(ctx).apply {
+            this.text = text
+            textSize = 10.5f
+            setTextColor(textColor)
+            setTypeface(typeface, Typeface.BOLD)
+            setSingleLine(true)
+            background = roundBg(bgColor, ctx.dp(8).toFloat())
+            setPadding(ctx.dp(6), ctx.dp(2), ctx.dp(6), ctx.dp(2))
+        }
+
     override fun getItemCount(): Int = data.size
 
     override fun onBindViewHolder(holder: VH, position: Int) {
@@ -261,23 +305,32 @@ class SessionAdapter(
         ta.recycle()
         row.foreground = ripple
 
-        // 左侧：正圆头像 + 右上角未读角标（FrameLayout 叠放）
+        // 左侧：正圆官方 Logo（不叠彩色底圆，避免绿底从 Logo 边缘露出）+ 右上角未读角标
+        val logoRes = agentLogoRes(item.agentType)
         val avatarWrap = FrameLayout(ctx)
         val avatarSize = ctx.dp(48)
-        val avatar = TextView(ctx).apply {
-            text = agentAvatarChar(item.agentType)
-            textSize = 18f
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(agentAvatarColor(item.agentType))
-            }
+        if (logoRes != 0) {
+            avatarWrap.addView(android.widget.ImageView(ctx).apply {
+                setImageResource(logoRes)
+                scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            }, FrameLayout.LayoutParams(avatarSize, avatarSize, Gravity.BOTTOM or Gravity.START).apply {
+                bottomMargin = ctx.dp(1); marginStart = ctx.dp(1)
+            })
+        } else {
+            avatarWrap.addView(TextView(ctx).apply {
+                text = agentAvatarChar(item.agentType)
+                textSize = 18f
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(agentAvatarColor(item.agentType))
+                }
+            }, FrameLayout.LayoutParams(avatarSize, avatarSize, Gravity.BOTTOM or Gravity.START).apply {
+                bottomMargin = ctx.dp(1); marginStart = ctx.dp(1)
+            })
         }
-        avatarWrap.addView(avatar, FrameLayout.LayoutParams(avatarSize, avatarSize, Gravity.BOTTOM or Gravity.START).apply {
-            bottomMargin = ctx.dp(1); marginStart = ctx.dp(1)
-        })
         if (item.unread > 0) {
             val badge = TextView(ctx).apply {
                 text = if (item.unread > 99) "99+" else item.unread.toString()
@@ -290,23 +343,17 @@ class SessionAdapter(
             }
             avatarWrap.addView(badge, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END))
         }
-        val logoRes = agentLogoRes(item.agentType)
-        if (logoRes != 0) {
-            avatarWrap.addView(android.widget.ImageView(ctx).apply {
-                setImageResource(logoRes)
-                scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
-            }, FrameLayout.LayoutParams(avatarSize, avatarSize, Gravity.BOTTOM or Gravity.START))
-        }
         row.addView(avatarWrap, LinearLayout.LayoutParams(ctx.dp(52), ctx.dp(52)))
 
-        // 右侧：标题+时间 / 摘要+消息数
+        // 右侧：第一行干净标题+右端时间，第二行类型/置顶/分支胶囊+摘要与消息数
+        val titleParts = SessionRowMeta.splitBranchSuffix(item.title)
         val content = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         val line1 = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
         val titleTv = TextView(ctx).apply {
-            text = item.title
+            text = titleParts.title
             textSize = 16f
             setTypeface(typeface, if (item.unread > 0) Typeface.BOLD else Typeface.NORMAL)
             setSingleLine(true)
@@ -314,21 +361,12 @@ class SessionAdapter(
             setTextColor(ctx.colorRes(R.color.ah_text))
         }
         line1.addView(titleTv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        if (item.pinned) {
-            line1.addView(TextView(ctx).apply {
-                text = "置顶"
-                textSize = 10f
-                setTextColor(ctx.colorRes(R.color.ah_muted))
-                background = roundBg(ctx.colorRes(R.color.ah_line), ctx.dp(4).toFloat())
-                setPadding(ctx.dp(4), ctx.dp(1), ctx.dp(4), ctx.dp(1))
-            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                marginStart = ctx.dp(4); marginEnd = ctx.dp(6)
-            })
-        }
         line1.addView(TextView(ctx).apply {
             text = formatListTime(item.updatedAt)
             textSize = 12f
             setTextColor(ctx.colorRes(R.color.ah_muted))
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            marginStart = ctx.dp(8)
         })
         content.addView(line1)
 
@@ -336,14 +374,38 @@ class SessionAdapter(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
+        val (typeBg, typeText) = when (item.agentType.lowercase()) {
+            "codex" -> ctx.colorRes(R.color.ah_tag_codex_bg) to ctx.colorRes(R.color.ah_tag_codex_text)
+            "doubao" -> ctx.colorRes(R.color.ah_tag_doubao_bg) to ctx.colorRes(R.color.ah_tag_doubao_text)
+            "workbuddy" -> ctx.colorRes(R.color.ah_tag_workbuddy_bg) to ctx.colorRes(R.color.ah_tag_workbuddy_text)
+            "ruyi", "dsh" -> ctx.colorRes(R.color.ah_tag_ruyi_bg) to ctx.colorRes(R.color.ah_tag_ruyi_text)
+            else -> ctx.colorRes(R.color.ah_surface_2) to ctx.colorRes(R.color.ah_muted)
+        }
+        line2.addView(rowTag(ctx, agentLabel(item.agentType), typeBg, typeText))
+        if (item.pinned) {
+            line2.addView(rowTag(ctx, "置顶", ctx.colorRes(R.color.ah_tag_pin_bg), ctx.colorRes(R.color.ah_tag_pin_text)), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = ctx.dp(6)
+            })
+        }
+        if (titleParts.branchTag != null) {
+            line2.addView(rowTag(ctx, titleParts.branchTag, ctx.colorRes(R.color.ah_tag_branch_bg), ctx.colorRes(R.color.ah_tag_branch_text)), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = ctx.dp(6)
+            })
+        }
         val cleanSnippet = item.snippet.replace('\n', ' ').replace(Regex("\\s+"), " ").trim()
-        line2.addView(TextView(ctx).apply {
-            text = cleanSnippet.ifEmpty { "${agentLabel(item.agentType)} 会话" }
-            textSize = 13.5f
-            setSingleLine(true)
-            ellipsize = TextUtils.TruncateAt.END
-            setTextColor(ctx.colorRes(R.color.ah_muted))
-        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        if (cleanSnippet.isNotEmpty()) {
+            line2.addView(TextView(ctx).apply {
+                text = cleanSnippet
+                textSize = 12.5f
+                setSingleLine(true)
+                ellipsize = TextUtils.TruncateAt.END
+                setTextColor(ctx.colorRes(R.color.ah_muted))
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = ctx.dp(8)
+            })
+        } else {
+            line2.addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
+        }
         line2.addView(TextView(ctx).apply {
             text = "${item.messageCount}条"
             textSize = 11.5f
