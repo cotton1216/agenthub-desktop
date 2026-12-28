@@ -691,6 +691,20 @@ async function runAgentSessionsPage(ctx) {
     };
   })()`);
   assert.deepEqual(unifiedCardGeo, { exists: true, sideBySide: true, settingsInsideCard: true, notInlineBelow: true, usesWideCard: true }, '选择智能体与交接设置在同一张左右双栏宽卡片内展示');
+  const innerTwoCols = await run(`(() => {
+    const p = document.querySelector('.mw-handoff-picker');
+    const aCol = p.querySelector('.mw-handoff-agent-col');
+    const sCol = p.querySelector('.mw-handoff-session-col');
+    if (!aCol || !sCol) return { ok: false };
+    const ar = aCol.getBoundingClientRect(), sr = sCol.getBoundingClientRect();
+    const tabs = [...aCol.querySelectorAll('.mw-handoff-agent-tab')].map(el => el.getBoundingClientRect());
+    const verticalStack = tabs.length >= 2 && Math.abs(tabs[0].left - tabs[1].left) < 1 && tabs[1].top >= tabs[0].bottom - 1;
+    return {
+      ok: ar.left < sr.left - 40 && Math.abs(ar.top - sr.top) < 2 && verticalStack,
+      leftHasSessions: sCol.querySelectorAll('.mw-handoff-target-option').length >= 4,
+    };
+  })()`);
+  assert.deepEqual(innerTwoCols, { ok: true, leftHasSessions: true }, '目标区左侧拆为纵向智能体列+右侧会话列，设置栏仍在最右');
   await run("document.querySelector('.mw-handoff-a2a-toggle').click()");
   assert.ok(await run("document.querySelector('.mw-handoff-picker .mw-handoff-a2a-url-input') !== null"), '点击添加外部 A2A 展开地址输入');
   await run("document.querySelector('.mw-handoff-a2a-toggle').click()");
@@ -829,6 +843,12 @@ async function runAgentSessionsPage(ctx) {
 
   await run(`document.querySelector('.mw-handoff-agent-tab[data-tab-key="codex"]')?.click()`);
   await wait(() => run(`document.querySelector('.mw-handoff-agent-tab[data-tab-key="codex"]')?.getAttribute('aria-selected') === 'true'`));
+  await wait(() => run(`(() => {
+    const p = document.querySelector('.mw-handoff-picker');
+    const heads = [...p.querySelectorAll('.mw-handoff-session-col .mw-handoff-group-title')].map(el => el.textContent);
+    return heads.length > 0 && heads.every(t => t.startsWith('Codex'));
+  })()`));
+  assert.ok(await run(`document.querySelector('.mw-handoff-session-col .mw-handoff-subcol-head')?.textContent?.includes('Codex 会话')`), '第二列会话列表标题与过滤内容随第一列所选智能体联动');
   await run(`(() => {
     const other = [...document.querySelectorAll('.mw-handoff-target-option[data-kind="new"]')].find(el => el.dataset.ref !== ${JSON.stringify(sameGroupRefs.fresh)});
     if (other) other.click();

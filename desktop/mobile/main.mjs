@@ -139,18 +139,58 @@ function openHandoffSheet(sessionId) {
     searchEl,
     statusEl,
     chipsHost,
-    listHost,
+    null,
   ]);
   mask.append(card);
   document.body.append(mask);
   let data = { sessions: [], newOptions: [], a2aAgents: [] };
   let searchTimer = null;
+  let activeType = 'all';
+  const agentCol = el('div', { class: 'm-handoff-agent-col' });
+  const sessionTitle = el('div', { class: 'm-handoff-sec-title m-handoff-session-col-title' });
+  const sessionCol = el('div', { class: 'm-handoff-session-col' }, [sessionTitle, listHost]);
+  const splitRow = el('div', { class: 'm-handoff-split' }, [agentCol, sessionCol]);
+  card.replaceChild(splitRow, card.children[card.children.length - 1]);
+
+  const typeOf = t => (t.kind === 'a2a' ? 'a2a' : String(t.agentType || (String(t.ref || '').startsWith('new:') ? String(t.ref).slice(4) : '')));
+  const agentTypeLabel = type => type === 'all' ? '全部' : (type === 'a2a' ? 'A2A' : (type === 'doubao' ? '豆包' : type === 'ruyi' ? '如意' : type === 'workbuddy' ? 'WorkBuddy' : type === 'codex' ? 'Codex' : type));
+
+  const renderAgents = () => {
+    const draft = handoffDraftOf(sessionId);
+    const groups = new Map();
+    const allItems = [...(data.newOptions || []), ...(data.sessions || []), ...(data.a2aAgents || [])];
+    for (const t of allItems) {
+      const k = typeOf(t);
+      if (!k) continue;
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(t);
+    }
+    const keys = ['codex', 'doubao', 'ruyi', 'workbuddy', ...[...groups.keys()].filter(k => !['codex', 'doubao', 'ruyi', 'workbuddy', 'a2a'].includes(k))];
+    if (groups.has('a2a')) keys.push('a2a');
+    const items = [{ key: 'all', label: '全部', count: allItems.length, hasSel: draft.targets.length > 0 }]
+      .concat(keys.filter(k => groups.has(k)).map(k => ({
+        key: k, label: agentTypeLabel(k), count: groups.get(k).length,
+        hasSel: draft.targets.some(t => typeOf(t) === k),
+      })));
+    agentCol.replaceChildren(...items.map(it => el('button', {
+      type: 'button',
+      class: 'm-handoff-agent-item' + (activeType === it.key ? ' is-active' : ''),
+      'aria-pressed': activeType === it.key ? 'true' : 'false',
+      onClick: () => { activeType = it.key; renderAgents(); renderList(); },
+    }, [
+      el('span', { class: 'm-handoff-agent-name', text: it.label }),
+      el('span', { class: 'm-handoff-agent-meta' }, [
+        it.hasSel ? el('span', { class: 'm-handoff-agent-dot', text: '' }) : null,
+        el('span', { class: 'm-handoff-agent-count', text: String(it.count) }),
+      ]),
+    ])));
+  };
 
   const renderChips = () => {
     const draft = handoffDraftOf(sessionId);
     chipsHost.replaceChildren(...(draft.targets.length ? draft.targets.map(t => el('span', { class: 'm-handoff-chip' }, [
       document.createTextNode(t.label || t.ref || '目标'),
-      el('span', { class: 'm-handoff-chip-x', text: '×', onClick: () => { toggleHandoffTarget(sessionId, t); renderChips(); renderList(); } }),
+      el('span', { class: 'm-handoff-chip-x', text: '×', onClick: () => { toggleHandoffTarget(sessionId, t); renderChips(); renderAgents(); renderList(); } }),
     ])) : [el('span', { class: 'm-muted-small', text: '尚未选择目标' })]));
   };
   const renderList = () => {
@@ -159,13 +199,13 @@ function openHandoffSheet(sessionId) {
     const rows = [];
     const addSection = (title, items) => {
       if (!items.length) return;
-      rows.push(el('div', { class: 'm-handoff-sec-title', text: title }));
+      if (title) rows.push(el('div', { class: 'm-handoff-sec-title', text: title }));
       for (const t of items) {
         rows.push(el('button', {
           type: 'button',
           class: 'm-handoff-option' + (isSel(t) ? ' is-sel' : ''),
           'aria-pressed': isSel(t) ? 'true' : 'false',
-          onClick: () => { toggleHandoffTarget(sessionId, t); renderChips(); renderList(); },
+          onClick: () => { toggleHandoffTarget(sessionId, t); renderChips(); renderAgents(); renderList(); },
         }, [
           el('span', { class: 'm-handoff-option-main' }, [
             el('span', { class: 'm-handoff-option-title' }, [
@@ -178,10 +218,18 @@ function openHandoffSheet(sessionId) {
         ]));
       }
     };
-    addSection('本机会话', Array.isArray(data.sessions) ? data.sessions : []);
-    addSection('新建会话', Array.isArray(data.newOptions) ? data.newOptions : []);
-    addSection('外部 A2A 智能体', Array.isArray(data.a2aAgents) ? data.a2aAgents : []);
-    listHost.replaceChildren(...(rows.length ? rows : [el('p', { class: 'm-sheet-status', text: '没有匹配的交接目标' })]));
+    const byType = t => activeType === 'all' || typeOf(t) === activeType;
+    if (activeType === 'all') {
+      addSection('新建会话', (data.newOptions || []).filter(byType));
+      addSection('本机会话', (data.sessions || []).filter(byType));
+      addSection('外部 A2A 智能体', (data.a2aAgents || []).filter(byType));
+      sessionTitle.textContent = '全部会话';
+    } else {
+      sessionTitle.textContent = `${agentTypeLabel(activeType)} · 会话与新建项`;
+      addSection('', [...(data.newOptions || []), ...(data.sessions || [])].filter(byType));
+      if (activeType === 'a2a') addSection('', (data.a2aAgents || []).filter(byType));
+    }
+    listHost.replaceChildren(...(rows.length ? rows : [el('p', { class: 'm-sheet-status', text: '该智能体下暂无匹配的会话，可切换左侧「全部」' })]));
   };
   const load = async () => {
     statusEl.textContent = '正在加载交接目标…';
@@ -199,6 +247,7 @@ function openHandoffSheet(sessionId) {
     searchTimer = setTimeout(load, 220);
   });
   renderChips();
+  renderAgents();
   load();
 
 }

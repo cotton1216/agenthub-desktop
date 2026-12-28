@@ -545,12 +545,14 @@ export function createHandoffController({ onDone, onError, onDraftChange } = {})
     const allGroups = buildAllGroups(cached);
     const activeTab = draft.activeTab || 'all';
 
-    const tabBar = make('div', '', 'mw-handoff-agent-tabs');
-    tabBar.setAttribute('role', 'tablist');
-    tabBar.setAttribute('aria-label', '按智能体分组');
+    // 左内两列：第一列智能体列表（纵向主栏），第二列会话列表（从栏）
+    const agentColList = make('div', '', 'mw-handoff-agent-col-list');
+    agentColList.setAttribute('role', 'tablist');
+    agentColList.setAttribute('aria-orientation', 'vertical');
+    agentColList.setAttribute('aria-label', '智能体列表');
     if (cached) {
       const tabs = [
-        { tabKey: 'all', label: '全部', count: allGroups.reduce((n, g) => n + g.items.length, 0), hasSelected: draft.targets.length > 0 },
+        { tabKey: 'all', label: '全部智能体', count: allGroups.reduce((n, g) => n + g.items.length, 0), hasSelected: draft.targets.length > 0 },
         ...allGroups.map(g => ({
           tabKey: g.tabKey, label: TYPE_TAB_LABELS[g.tabKey] || g.tabKey, count: g.items.length,
           hasSelected: draft.targets.some(t => targetTabKey(t) === g.tabKey),
@@ -568,9 +570,15 @@ export function createHandoffController({ onDone, onError, onDraftChange } = {})
         tabBtn.dataset.tabKey = tb.tabKey;
         tabBtn.setAttribute('role', 'tab');
         tabBtn.setAttribute('aria-selected', String(activeTab === tb.tabKey));
-        tabBtn.append(make('span', tb.label, 'mw-handoff-tab-label'), make('span', String(tb.count), 'mw-handoff-tab-count'));
+        tabBtn.title = tb.tabKey === 'all' ? '显示全部智能体的会话' : `只显示 ${tb.label} 的会话`;
+        const iconWrap = make('span', '', 'mw-handoff-tab-icon');
+        if (tb.tabKey === 'all') { iconWrap.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></svg>'; }
+        else iconWrap.append(agentLogo(tb.tabKey, { size: 18 }));
+        const textCol = make('span', '', 'mw-handoff-tab-text');
+        textCol.append(make('span', tb.label, 'mw-handoff-tab-label'), make('span', String(tb.count), 'mw-handoff-tab-count'));
+        tabBtn.append(iconWrap, textCol);
         if (tb.hasSelected) tabBtn.append(make('span', '', 'mw-handoff-tab-dot'));
-        tabBar.append(tabBtn);
+        agentColList.append(tabBtn);
       }
     }
 
@@ -595,7 +603,17 @@ export function createHandoffController({ onDone, onError, onDraftChange } = {})
         }
         groupsHost.append(groupEl);
       }
-      if (!renderedAny) groupsHost.append(make('p', '没有匹配的交接目标，可尝试清空搜索词或添加外部 A2A 智能体。', 'muted mw-handoff-picker-empty'));
+      if (!renderedAny) {
+        const emptyBox = make('div', '', 'mw-handoff-picker-empty-box');
+        emptyBox.append(make('p', activeTab === 'all' ? '没有匹配的交接目标，可尝试清空搜索词或添加外部 A2A 智能体。' : '该智能体下暂无匹配的会话，可清空搜索词或切换左侧智能体。', 'muted mw-handoff-picker-empty'));
+        if (activeTab !== 'all') {
+          const showAllBtn = btn('查看全部智能体', () => { draft.activeTab = 'all'; draft._activeIndex = 0; refreshPicker(session); });
+          showAllBtn.type = 'button';
+          showAllBtn.className = 'mw-handoff-show-all-btn';
+          emptyBox.append(showAllBtn);
+        }
+        groupsHost.append(emptyBox);
+      }
     } else {
       groupsHost.append(make('p', '正在读取可选智能体与会话…', 'muted mw-handoff-picker-empty'));
     }
@@ -652,7 +670,21 @@ export function createHandoffController({ onDone, onError, onDraftChange } = {})
     a2aToggle.setAttribute('aria-expanded', String(Boolean(draft.a2aEditorOpen)));
     leftFootMain.append(a2aToggle, make('span', '同智能体限选1个 · ↑↓ 移动 · Enter 勾选', 'muted mw-handoff-picker-hint'));
     leftFoot.append(leftFootMain);
-    leftCol.append(toolRow, tabBar, groupsHost, leftFoot);
+    const targetSplit = make('div', '', 'mw-handoff-target-split');
+    const agentCol = make('div', '', 'mw-handoff-agent-col');
+    const agentColHead = make('div', '', 'mw-handoff-subcol-head');
+    agentColHead.append(make('span', '智能体'), make('span', `${allGroups.length}`, 'mw-handoff-subcol-meta'));
+    agentCol.append(agentColHead, agentColList);
+
+    const sessionCol = make('div', '', 'mw-handoff-session-col');
+    const sessionColHead = make('div', '', 'mw-handoff-subcol-head');
+    const activeLabel = activeTab === 'all' ? '全部会话' : `${TYPE_TAB_LABELS[activeTab] || activeTab} 会话`;
+    const pickedInView = activeTab === 'all' ? draft.targets.length : draft.targets.filter(t => targetTabKey(t) === activeTab).length;
+    sessionColHead.append(make('span', activeLabel), make('span', pickedInView > 0 ? `已选 ${pickedInView}` : '点击勾选', `mw-handoff-subcol-meta${pickedInView > 0 ? ' is-picked' : ''}`));
+    sessionCol.append(sessionColHead, groupsHost);
+
+    targetSplit.append(agentCol, sessionCol);
+    leftCol.append(toolRow, targetSplit, leftFoot);
 
     // 右栏：完整交接设置（同一张卡片内展示，消除右侧空白与上下重复面板）
     const settingsBody = make('div', '', 'mw-handoff-picker-settings-body');
@@ -687,7 +719,7 @@ export function createHandoffController({ onDone, onError, onDraftChange } = {})
       const margin = 12;
       const gap = 8;
       const paneW = pane ? pane.clientWidth + 120 : 0;
-      const desired = Math.min(1080, Math.max(880, rect.width || 0, paneW || 880));
+      const desired = Math.min(1120, Math.max(960, rect.width || 0, paneW || 960));
       const maxW = Math.max(320, window.innerWidth - margin * 2);
       const width = Math.max(Math.min(700, maxW), Math.min(desired, maxW));
       const left = Math.max(margin, Math.min(rect.left || margin, window.innerWidth - width - margin));
