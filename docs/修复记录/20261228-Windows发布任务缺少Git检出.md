@@ -38,6 +38,9 @@ Windows 安装包本身没有打包失败，失败的是 tag 发布收尾步骤�
 - GitHub Actions Run `52262721005`（`2e71dd6`）中 Windows job 成功，产物 `agenthub-win` 为 115 MB。
 - 后续 Run `52263622996`（`70d0ad5`）中 Windows job 再次成功，产物 `agenthub-win` 为 117 MB，digest `sha256:3c7657db0fd19ead319beb84c7105e718d0e60856cc4218be2b9ebc404b2c5b1`；下载后校验压缩包 digest 一致，内含 `AgentHub-Setup-0.1.2-win-x64.exe`（122,761,856 字节）。
 - Run `52262721005` 的 macOS 门禁暴露 2 个固定延时型时序测试偶发失败，已由 `70d0ad5` 改为事件/文件轮询等待；本地连续 10 轮与全量 262/262 单测通过。Run `52263622996` 的 macOS job 后续受 GitHub 托管 macOS runner 容量排队影响，排队本身不是打包或测试代码失败；下次 `v*` tag 发布会使用已修复的 Release job 配置。
+- `v0.1.2` tag（commit `63dc307`）触发 Run `52272359945`：Windows job 1m51s 成功，macOS job 重跑/等待 runner 后成功，Release job 于 2026-12-28 18:20（CST）成功创建公开发布页 <https://github.com/cotton1216/agenthub-desktop/releases/tag/v0.1.2>。
+- 最终 Release 包含 5 个安装资产：`Compere-Setup-0.1.2-win-x64.exe`、macOS arm64/x64 DMG 与 ZIP。Windows 资产来自 Run #6 的 `agenthub-win` artifact（ZIP digest `sha256:29672e2fe0839697a18a3c68e9f3ff83c547f42610cf0f7739429a9bda0f5cb8`），解压后 EXE 为 122,768,417 字节，SHA-256 `fc7d81f25704ea5e1f39201865c67a5af90e7fd578b5e317762d57c0a6ce4ef7`；公网下载 Range 请求返回 `206` 且文件头为 Windows PE。
+- 手动补发 Windows 资产时与自动 Release job 并发，最终以同一次 Run #6 artifact 校验后上传的 Windows EXE 为准；macOS 资产由 Release job 自动上传，未手工覆盖。
 
 ![Release 任务缺少 Git 检出导致失败](./assets/20261228-Windows发布任务缺少检出.png)
 
