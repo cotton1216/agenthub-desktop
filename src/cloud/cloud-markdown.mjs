@@ -22,9 +22,13 @@ export function isSafeHref(href) {
   return false;
 }
 
+const CLOUD_BLOB_RE = /^cloud-blob:([a-f0-9]{64})$/;
+const TRANSPARENT_PX = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+
 export function isSafeImageSrc(src) {
   const raw = String(src || '').trim();
   if (!raw) return false;
+  if (CLOUD_BLOB_RE.test(raw)) return true; // 云端私有附件，前端通过带 Bearer 的 fetch 转 blob: objectURL 展示
   const compact = raw.replace(/[\u0000-\u0020]+/g, '');
   if (/^https:\/\//i.test(compact) && !/[<>"]/.test(raw)) return true;
   // 仅允许常见光栅 base64 data URI（明确拒绝 SVG / HTML）
@@ -196,8 +200,14 @@ function createMarkdown() {
   };
 
   function renderImg(src, alt) {
-    if (!isSafeImageSrc(src)) return '<span class="md-image-alt">图片：' + escHtml(alt || src) + '</span>';
-    return '<img class="md-img" src="' + escHtml(src) + '" alt="' + escHtml(alt || '图片') + '" title="' + escHtml(alt || '') + '" loading="lazy" referrerpolicy="no-referrer">';
+    const raw = String(src || '').trim();
+    const blobM = CLOUD_BLOB_RE.exec(raw);
+    if (blobM) {
+      return '<img class="md-img md-blob-img is-blob-loading" data-blob-sha="' + blobM[1] + '" src="' + TRANSPARENT_PX +
+        '" alt="' + escHtml(alt || '云端图片') + '" title="' + escHtml(alt || '') + '" loading="lazy" referrerpolicy="no-referrer">';
+    }
+    if (!isSafeImageSrc(raw)) return '<span class="md-image-alt">图片：' + escHtml(alt || src) + '</span>';
+    return '<img class="md-img" src="' + escHtml(raw) + '" alt="' + escHtml(alt || '图片') + '" title="' + escHtml(alt || '') + '" loading="lazy" referrerpolicy="no-referrer">';
   }
 
   md.renderer.rules.image = (tokens, idx) => {
@@ -211,6 +221,14 @@ function createMarkdown() {
   md.renderer.rules.cloud_img = (tokens, idx) => {
     const t = tokens[idx];
     return renderImg(t.meta?.src || '', t.meta?.alt || '');
+  };
+
+  // 自定义 token：云端附件芯片（点击由网页端 JS 事件委托预览或下载）
+  md.renderer.rules.cloud_file = (tokens, idx) => {
+    const t = tokens[idx];
+    const sha = escHtml(t.meta?.sha || '');
+    const label = escHtml(t.meta?.label || t.content || '云端附件');
+    return '<span class="md-art-link" role="button" tabindex="0" data-blob-sha="' + sha + '" title="点击预览或下载云端附件"><span class="md-art-clip">附件</span>' + label + '</span>';
   };
 
   // 自定义 token：任务清单勾选框（纯 CSS 小方框，无表单控件）
@@ -307,11 +325,19 @@ function createMarkdown() {
           }
           if (closeIdx > i) {
             const innerText = kids.slice(i + 1, closeIdx).map(x => x.content || '').join('').trim();
-            const isLabelImage = /^(?:image|screenshot|photo|picture|图片|截图)$/i.test(innerText);
-            if (isImageLinkSource(href) || (isLabelImage && isSafeImageSrc(href))) {
+            const blobM = CLOUD_BLOB_RE.exec(href);
+            if (blobM) {
+              const fileTok = new state.Token('cloud_file', '', 0);
+              fileTok.meta = { sha: blobM[1], label: innerText || '云端附件' };
+              fileTok.content = innerText || '云端附件';
+              kids.splice(i, closeIdx - i + 1, fileTok);
+            } else if (isImageLinkSource(href) || (/^(?:image|screenshot|photo|picture|图片|截图)$/i.test(innerText) && isSafeImageSrc(href))) {
               const imgTok = new state.Token('cloud_img', '', 0);
               imgTok.meta = { src: href, alt: innerText || '图片' };
               kids.splice(i, closeIdx - i + 1, imgTok);
+            } else if (!isSafeHref(href)) {
+              kids[i].meta = Object.assign({}, kids[i].meta, { badLink: true });
+              kids[closeIdx].meta = Object.assign({}, kids[closeIdx].meta, { badLink: true });
             }
           }
         }

@@ -25,6 +25,11 @@ function likeEscape(s) {
   return String(s || '').replace(/[\\%_]/g, m => '\\' + m);
 }
 
+function cleanArtifactName(raw, fallback = '附件') {
+  const s = String(raw || '').trim().replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 180);
+  return s && s !== '.' && s !== '..' ? s : fallback;
+}
+
 /**
  * 云端会话同步存储（服务端专用）：
  * - 令牌只保存 SHA-256 哈希，账号维度 account_id 严格隔离所有查询与写入；
@@ -100,6 +105,20 @@ export function createCloudServerStore({
       at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_cloud_changes_pull ON cloud_changes(account_id, change_id);
+    CREATE TABLE IF NOT EXISTS cloud_artifacts(
+      account_id TEXT NOT NULL,
+      device_id TEXT NOT NULL,
+      origin_id TEXT NOT NULL,
+      sha256 TEXT NOT NULL,
+      name TEXT NOT NULL,
+      mime TEXT NOT NULL DEFAULT 'application/octet-stream',
+      size INTEGER NOT NULL DEFAULT 0,
+      kind TEXT NOT NULL DEFAULT 'other',
+      seq INTEGER NOT NULL DEFAULT 0,
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY(account_id, device_id, origin_id, sha256)
+    );
+    CREATE INDEX IF NOT EXISTS idx_cloud_artifacts_list ON cloud_artifacts(account_id, updated_at DESC);
     CREATE TABLE IF NOT EXISTS cloud_blobs(
       account_id TEXT NOT NULL,
       sha256 TEXT NOT NULL,
@@ -231,11 +250,24 @@ export function createCloudServerStore({
         const preview = clip(s.preview || '', 1000);
         const title = clip(s.title || '', 300) || `${agentType} 会话`;
         const cwd = s.cwd ? clip(s.cwd, 500) : null;
+        // 产物元数据严格校验，且只接受已在本账号 blob 库真实存在的 sha256，避免指向不存在或越权附件
+        const hasArtifacts = Array.isArray(s.artifacts);
+        const incomingArts = hasArtifacts ? s.artifacts.slice(0, 200).map(a => {
+          const sha = String(a?.sha256 || '').toLowerCase();
+          if (!HEX64.test(sha)) return null;
+          const b = getBlob({ accountId, sha256: sha });
+          if (!b) return null;
+          const kind = ['image', 'markdown', 'doc', 'code', 'other'].includes(a.kind) ? a.kind : 'other';
+          const name = cleanArtifactName(a.name, kind === 'image' ? '图片' : '附件');
+          return { sha256: sha, name, mime: b.mime, size: b.size, kind, seq: Math.max(0, Math.floor(Number(a.seq) || 0)) };
+        }).filter(Boolean) : [];
+        const artSig = hasArtifacts ? sha256Hex(incomingArts.map(a => a.sha256 + ':' + a.name).sort().join(',')) : '';
         const contentSig = sha256Hex(JSON.stringify([
           title, cwd, s.model || '', s.effort || '', s.sourceExternalId || '',
           updatedAt, Number(s.messageCount) || incomingMsgs.length, preview,
           s.pinned ? 1 : 0, Number(s.unread) || 0, Number(s.lastReadSeq) || 0,
-          fullSnapshot ? `full:${maxSeqIncoming}` : `inc:${msgSig}`,
+          fullSnapshot ? `full:${maxSeqIncoming}:${msgSig}` : `inc:${msgSig}`,
+          artSig,
         ]));
 
         const prev = one('SELECT rev,content_sig FROM cloud_sessions WHERE account_id=? AND device_id=? AND origin_id=?', accountId, deviceId, originId);
@@ -263,6 +295,18 @@ export function createCloudServerStore({
             accountId, deviceId, originId, m.seq, m.role, m.kind, m.body, m.at, m.external_id, m.metaJson, m.hash);
             messagesUpserted += 1;
             changed = true;
+          }
+        }
+
+        if (hasArtifacts) {
+          if (fullSnapshot && s.artifactsComplete !== false) {
+            run('DELETE FROM cloud_artifacts WHERE account_id=? AND device_id=? AND origin_id=?', accountId, deviceId, originId);
+          }
+          for (const a of incomingArts) {
+            run(`INSERT INTO cloud_artifacts(account_id,device_id,origin_id,sha256,name,mime,size,kind,seq,updated_at)
+              VALUES(?,?,?,?,?,?,?,?,?,?)
+              ON CONFLICT(account_id,device_id,origin_id,sha256) DO UPDATE SET name=excluded.name,mime=excluded.mime,size=excluded.size,kind=excluded.kind,seq=excluded.seq,updated_at=excluded.updated_at`,
+            accountId, deviceId, originId, a.sha256, a.name, a.mime, a.size, a.kind, a.seq, ts);
           }
         }
 
@@ -311,6 +355,7 @@ export function createCloudServerStore({
       pinned: Boolean(r.pinned),
       unread: Number(r.unread || 0),
       lastReadSeq: Number(r.last_read_seq || 0),
+      artifactCount: Number(r.artifact_count || 0),
       rev: Number(r.rev || 1),
       syncedAt: Number(r.synced_at),
     };
@@ -337,7 +382,7 @@ export function createCloudServerStore({
     }
     const where = conds.join(' AND ');
     const total = Number(one(`SELECT COUNT(*) AS c FROM cloud_sessions WHERE ${where}`, ...args)?.c || 0);
-    const rows = all(`SELECT * FROM cloud_sessions WHERE ${where} ORDER BY pinned DESC, updated_at DESC LIMIT ? OFFSET ?`, ...args, lim, off);
+    const rows = all(`SELECT cloud_sessions.*, (SELECT COUNT(*) FROM cloud_artifacts a WHERE a.account_id=cloud_sessions.account_id AND a.device_id=cloud_sessions.device_id AND a.origin_id=cloud_sessions.origin_id) AS artifact_count FROM cloud_sessions WHERE ${where} ORDER BY pinned DESC, updated_at DESC LIMIT ? OFFSET ?`, ...args, lim, off);
     return { sessions: rows.map(mapSessionRow), total, offset: off, limit: lim, serverTime: now() };
   }
 
@@ -349,7 +394,8 @@ export function createCloudServerStore({
     const rows = all('SELECT * FROM cloud_messages WHERE account_id=? AND device_id=? AND origin_id=? AND seq>=? ORDER BY seq ASC LIMIT ?',
       accountId, sess.device_id, sess.origin_id, from, lim);
     const maxSeq = Number(one('SELECT COALESCE(MAX(seq),0) AS mx FROM cloud_messages WHERE account_id=? AND device_id=? AND origin_id=?', accountId, sess.device_id, sess.origin_id)?.mx || 0);
-    return { session: mapSessionRow(sess), messages: rows.map(mapMessageRow), maxSeq, serverTime: now() };
+    const artCount = Number(one('SELECT COUNT(*) AS c FROM cloud_artifacts WHERE account_id=? AND device_id=? AND origin_id=?', accountId, sess.device_id, sess.origin_id)?.c || 0);
+    return { session: mapSessionRow({ ...sess, artifact_count: artCount }), messages: rows.map(mapMessageRow), maxSeq, serverTime: now() };
   }
 
   function pullChanges({ accountId, since = 0, limit = 200 } = {}) {
@@ -369,16 +415,77 @@ export function createCloudServerStore({
     run('DELETE FROM cloud_changes WHERE at < ?', now() - maxAgeMs);
   }
 
+  function listArtifacts({ accountId, query = '', kind = '', deviceId = '', originId = '', limit = 100, offset = 0 } = {}) {
+    const lim = Math.max(1, Math.min(300, Number(limit) || 100));
+    const off = Math.max(0, Math.floor(Number(offset) || 0));
+    const conds = ['a.account_id=?'];
+    const args = [accountId];
+    if (kind && kind !== 'all') {
+      if (kind === 'doc') conds.push(`a.kind IN ('markdown','doc')`);
+      else { conds.push('a.kind=?'); args.push(clip(kind, 20)); }
+    }
+    if (deviceId) { conds.push('a.device_id=?'); args.push(clip(deviceId, 64)); }
+    if (originId) { conds.push('a.origin_id=?'); args.push(clip(originId, 200)); }
+    const q = clip(query, 200).trim();
+    if (q) {
+      const like = `%${likeEscape(q)}%`;
+      conds.push(`(a.name LIKE ? ESCAPE '\\' OR COALESCE(s.title,'') LIKE ? ESCAPE '\\' OR COALESCE(s.cwd,'') LIKE ? ESCAPE '\\')`);
+      args.push(like, like, like);
+    }
+    const where = conds.join(' AND ');
+    const total = Number(one(`SELECT COUNT(*) AS c FROM cloud_artifacts a LEFT JOIN cloud_sessions s ON s.account_id=a.account_id AND s.device_id=a.device_id AND s.origin_id=a.origin_id WHERE ${where}`, ...args)?.c || 0);
+    const rows = all(`SELECT a.sha256,a.name,a.mime,a.size,a.kind,a.seq,a.updated_at,a.device_id,a.origin_id,
+        s.title AS session_title,s.cwd AS session_cwd,s.agent_type AS agent_type,s.device_name AS device_name
+      FROM cloud_artifacts a LEFT JOIN cloud_sessions s ON s.account_id=a.account_id AND s.device_id=a.device_id AND s.origin_id=a.origin_id
+      WHERE ${where} ORDER BY a.updated_at DESC, a.seq DESC LIMIT ? OFFSET ?`, ...args, lim, off);
+    return {
+      ok: true,
+      total, offset: off, limit: lim, serverTime: now(),
+      artifacts: rows.map(r => ({
+        sha256: r.sha256, name: r.name, mime: r.mime, size: Number(r.size), kind: r.kind, seq: Number(r.seq),
+        updatedAt: Number(r.updated_at), deviceId: r.device_id, originId: r.origin_id,
+        sessionTitle: r.session_title || '（会话未同步标题）', cwd: r.session_cwd || '', agentType: r.agent_type || '', deviceName: r.device_name || '',
+      })),
+    };
+  }
+
+  function getArtifactPreview({ accountId, sha256, renderMarkdown }) {
+    const sha = String(sha256 || '').toLowerCase();
+    if (!HEX64.test(sha)) return null;
+    const blob = getBlob({ accountId, sha256: sha });
+    if (!blob) return null;
+    const maxPreview = 2 * 1024 * 1024;
+    const isText = blob.mime.startsWith('text/') || ['application/json', 'application/javascript', 'application/xml'].includes(blob.mime);
+    if (!isText) return { ok: true, kind: 'binary', size: blob.size, mime: blob.mime };
+    let raw;
+    try {
+      const full = readFileSync(blob.path);
+      raw = full.subarray(0, maxPreview).toString('utf8');
+      if (blob.mime === 'text/markdown') {
+        const html = typeof renderMarkdown === 'function' ? renderMarkdown(raw) : '';
+        return { ok: true, kind: 'markdown', size: blob.size, mime: blob.mime, html, truncated: blob.size > maxPreview };
+      }
+      return { ok: true, kind: 'text', size: blob.size, mime: blob.mime, text: raw, truncated: blob.size > maxPreview };
+    } catch {
+      return { ok: true, kind: 'binary', size: blob.size, mime: blob.mime };
+    }
+  }
+
   function stats({ accountId }) {
     const s = one('SELECT COUNT(*) AS c, COALESCE(MAX(synced_at),0) AS lastSync FROM cloud_sessions WHERE account_id=?', accountId);
     const m = one('SELECT COUNT(*) AS c FROM cloud_messages WHERE account_id=?', accountId);
     const d = one('SELECT COUNT(DISTINCT device_id) AS c FROM cloud_sessions WHERE account_id=?', accountId);
-    return { sessions: Number(s?.c || 0), messages: Number(m?.c || 0), devices: Number(d?.c || 0), lastSyncAt: Number(s?.lastSync || 0) };
+    const a = one('SELECT COUNT(*) AS c FROM cloud_artifacts WHERE account_id=?', accountId);
+    const b = one('SELECT COALESCE(SUM(size),0) AS bytes FROM cloud_blobs WHERE account_id=?', accountId);
+    return {
+      sessions: Number(s?.c || 0), messages: Number(m?.c || 0), devices: Number(d?.c || 0),
+      artifacts: Number(a?.c || 0), blobBytes: Number(b?.bytes || 0), lastSyncAt: Number(s?.lastSync || 0),
+    };
   }
 
   return {
     db, issueToken, authenticate, revokeToken, listTokens,
-    pushSessions, listSessions, getMessages, pullChanges, pruneChanges, stats,
+    pushSessions, listSessions, listArtifacts, getArtifactPreview, getMessages, pullChanges, pruneChanges, stats,
     putBlob, getBlob, close: () => { try { db.close(); } catch {} },
   };
 }

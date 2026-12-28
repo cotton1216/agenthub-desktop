@@ -154,6 +154,29 @@ export function createCloudHttpHandler({
         writeJson(res, 200, { ok: true, ...out, messages });
         return true;
       }
+      if (pathname === '/cloud/v1/artifacts' && method === 'GET') {
+        const out = store.listArtifacts({
+          accountId,
+          query: url.searchParams.get('query') || '',
+          kind: url.searchParams.get('kind') || 'all',
+          deviceId: url.searchParams.get('deviceId') || '',
+          originId: url.searchParams.get('originId') || '',
+          limit: Number(url.searchParams.get('limit') || 100),
+          offset: Number(url.searchParams.get('offset') || 0),
+        });
+        writeJson(res, 200, out);
+        return true;
+      }
+      if (pathname === '/cloud/v1/artifact-preview' && method === 'GET') {
+        const prev = store.getArtifactPreview({
+          accountId,
+          sha256: url.searchParams.get('sha') || '',
+          renderMarkdown: renderCloudMessageHtml,
+        });
+        if (!prev) { writeJson(res, 404, { ok: false, error: '产物附件不存在' }); return true; }
+        writeJson(res, 200, prev);
+        return true;
+      }
       if (pathname === '/cloud/v1/changes' && method === 'GET') {
         const out = store.pullChanges({
           accountId,
