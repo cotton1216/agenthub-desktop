@@ -117,9 +117,9 @@ jobs:
         shell: bash
         run: |
           ls -lh dist-android/*.apk
-          NOTES="AgentHub 手机端 Android APK（versionName=${VER}）。安装后打开 App，粘贴电脑端「手机接入」弹窗中的完整配对链接即可连接（支持公网中继与同一 Wi-Fi 局域网）。"
+          NOTES="Compere 手机端 Android APK（versionName=${VER}）。安装后打开 App，粘贴电脑端「手机接入」弹窗中的完整配对链接即可连接（支持公网中继与同一 Wi-Fi 局域网）。"
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" dist-android/*.apk --clobber --repo "$GITHUB_REPOSITORY"
           else
-            gh release create "$TAG" dist-android/*.apk --repo "$GITHUB_REPOSITORY" --title "AgentHub Android ${VER}" --notes "$NOTES"
+            gh release create "$TAG" dist-android/*.apk --repo "$GITHUB_REPOSITORY" --title "Compere Android ${VER}" --notes "$NOTES"
           fi

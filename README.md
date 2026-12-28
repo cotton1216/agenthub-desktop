@@ -1,6 +1,6 @@
 <div align="center">
 
-# <img src="./build/icon.png" width="42" alt="" align="absmiddle" /> AgentHub
+# <img src="./build/icon.png" width="42" alt="" align="absmiddle" /> Compere
 
 </div>
 
@@ -8,17 +8,17 @@
 
 <p align="center">
   <img alt="Desktop" src="https://img.shields.io/badge/桌面端-v0.1.2-3D6FE0?style=flat-square&logo=electron&logoColor=white" />
-  <img alt="Android" src="https://img.shields.io/badge/Android-v1.3.10%20(216)-3DDC84?style=flat-square&logo=android&logoColor=white" />
+  <img alt="Android" src="https://img.shields.io/badge/Android-v1.3.39%20(245)-3DDC84?style=flat-square&logo=android&logoColor=white" />
   <img alt="Node.js" src="https://img.shields.io/badge/Node.js-%3E%3D22.13-339933?style=flat-square&logo=nodedotjs&logoColor=white" />
   <img alt="Platforms" src="https://img.shields.io/badge/平台-macOS%20%7C%20Windows%20%7C%20Android%20%7C%20iOS-6C5CE7?style=flat-square" />
   <a href="#下载与安装"><img alt="下载" src="https://img.shields.io/badge/立即下载-公网直链安装包-FF6B35?style=flat-square" /></a>
 </p>
 
 <p align="center">
-  <img alt="AgentHub 主视觉" src="./docs/assets/readme/hero.png" width="920" />
+  <img alt="Compere 主视觉" src="./docs/assets/readme/hero.png" width="920" />
 </p>
 
-**AgentHub** 是本机优先的多智能体协作桌面控制台与移动端工作台。它把本机安装的 **Codex、豆包、WorkBuddy、如意（dsh）** 等智能体收拢到同一个会话中枢：自动发现本机 CLI 与桌面应用、只读同步真实历史会话、文件变更实时上屏、随时直聊或跨智能体 `@` 交接，并通过扫码把整套工作台装进口袋。所有会话数据保存在本机 SQLite（`~/.agenthub`），不强制上传云端。
+**Compere** 是本机优先的多智能体协作桌面控制台与移动端工作台。它把本机安装的 **Codex、豆包、WorkBuddy、如意（dsh）** 等智能体收拢到同一个会话中枢：自动发现本机 CLI 与桌面应用、只读同步真实历史会话、文件变更实时上屏、随时直聊或跨智能体 `@` 交接，并通过扫码把整套工作台装进口袋。所有会话数据保存在本机 SQLite（`~/.compere`），不强制上传云端。
 
 - **统一会话视图**：以 Hub 本地会话库为准，官方真实 Logo 标识智能体类型，支持标题/目录/ID/正文全文搜索、类型筛选、置顶与未读角标提醒。
 - **云端会话库与跨机恢复（桌面端 + 网页控制台）**：本地 Agent 会话默认自动增量同步到本机 Hub，云端同步默认每 60 秒自动双向增量推拉（在「云端同步」弹窗状态栏查看自动同步状态，「同步设置」内可暂停/调频与排障推送拉取）。在「Agent 会话」点「云端同步 → 网页查看 ↗」可一键打开线上网页控制台 [https://ah-relay.kfxh.work/cloud/](https://ah-relay.kfxh.work/cloud/)（自动把本机已存 `ahcs_` 令牌复制到剪贴板，网页「账号访问令牌」粘贴登录、「云端服务地址」留空即可；消息以富文本渲染 Markdown/表格/任务清单/代码高亮与复制/图片放大/规划卡片；本机内联图片与正文引用的本地产物文档经脱敏和魔数校验后自动上传至云端附件库并改写为 `cloud-blob:`，网页支持「产物库」按项目目录分组浏览、会话产物面板、Markdown/代码/PDF 在线预览下载，以及支持左右切换、默认完整适应不放大、滚轮缩放与拖拽的图片灯箱），也支持**多用户账号密码登录（scrypt 哈希、管理员创建/停用成员、按账号严格隔离数据）与网页直接发消息**（网页消息进入云端队列，由持有该会话的目标电脑桌面 Hub 每 4 秒自动认领执行，完成后自动刷新网页气泡；WorkBuddy 仅只读），或继续用访问令牌登录；另一台电脑、手机或平板登录同一账号即可浏览检索（源电脑离线也能看），并通过「在此设备恢复」在另一台安装如意/Codex 的电脑新建独立会话、自动注入「早期摘要 + 最近原文 + 目录映射」上下文重放继续干活（不接管源会话、不抢写锁），支持 WorkBuddy 只读历史跨机交接。详见 [云端会话同步与跨机恢复设计方案](./docs/设计方案/云端会话同步与跨机恢复设计方案.md)。
@@ -36,11 +36,11 @@
 
 ## 快速开始
 
-环境要求：**Node.js ≥ 22.13**（使用内置 SQLite）。桌面端数据默认保存在 `~/.agenthub`，不会读取或改动第三方客户端原始会话文件。
+环境要求：**Node.js ≥ 22.13**（使用内置 SQLite）。桌面端数据默认保存在 `~/.compere`，不会读取或改动第三方客户端原始会话文件。
 
 ```bash
-git clone https://github.com/cotton1216/agenthub-desktop.git
-cd agenthub-desktop
+git clone https://github.com/cotton1216/compere-desktop.git
+cd compere-desktop
 npm ci
 npm run desktop
 ```
@@ -61,17 +61,17 @@ npm run desktop
 | Windows | 仓库 **Actions** 页手动运行「桌面安装包构建」下载 Artifacts，或推送 `v*` tag 自动发布 | Windows 10/11 x64，NSIS 安装包；Actions 产物保留 30 天 |
 | macOS | 同上：Actions Artifacts 或推送 `v*` tag 自动发布 | macOS 11+（Apple Silicon arm64 / Intel x64 `.dmg`） |
 | iOS（原生） | Xcode 打开 `native-ios/AgentHub.xcodeproj` 编译安装 | iOS 17+，SwiftUI 原生工程；真机签名见 `native-ios/README.md` |
-| 源码运行 | `npm ci && npm run desktop` | Node.js ≥ 22.13，数据保存在 `~/.agenthub` |
+| 源码运行 | `npm ci && npm run desktop` | Node.js ≥ 22.13，数据保存在 `~/.compere` |
 
 > **Windows / macOS 安装提示：** 默认打包未配置代码签名证书。Windows SmartScreen 可能提示发布者未知，核对下载来源后可点「更多信息」→「仍要运行」；macOS 首次打开如被 Gatekeeper 拦截，可右键选择「打开」或在「系统设置 → 隐私与安全性」点击「仍要打开」。
 
 <details>
 <summary>校验 Android 安装包完整性（SHA-256）</summary>
 
-当前公网 `v1.3.10 (216)` 安装包 SHA-256：
+当前公网 `v1.3.39 (245)` 安装包 SHA-256：
 
 ```text
-db87be3dc39bc40cb464429d83659286ca7188a6ffd4bdfb9f095217fd6c9ced
+878f2a23edbcb768e4c393270d43525855062041c155d278a05d4447b8e69ce1
 ```
 
 macOS / Linux 校验命令：
@@ -131,8 +131,8 @@ docs/                 架构方案、修复记录、备忘录与 README 素材
 
 - **手动触发**：仓库 GitHub 页面 → `Actions` → 「桌面安装包构建」→ `Run workflow`（选择 `main`）。避免每次 push 都消耗私有库 macOS 计费分钟。
 - **打 tag 自动打包并发布 Release**：推送 `v*` 标签（如 `git tag v0.1.2 && git push origin v0.1.2`）自动并行执行：
-  - `macos-latest`：先跑全量 `npm test` 门禁与 `npm run build`，再构建 **Apple Silicon（arm64）+ Intel（x64）** 的 `.dmg` 与 `.zip`（如 `AgentHub-0.1.2-mac-arm64.dmg`）。
-  - `windows-latest`：跑跨平台打包配置门禁并构建 **Windows x64** NSIS 安装包（如 `AgentHub-Setup-0.1.2-win-x64.exe`）。
+  - `macos-latest`：先跑全量 `npm test` 门禁与 `npm run build`，再构建 **Apple Silicon（arm64）+ Intel（x64）** 的 `.dmg` 与 `.zip`（如 `Compere-0.1.2-mac-arm64.dmg`）。
+  - `windows-latest`：跑跨平台打包配置门禁并构建 **Windows x64** NSIS 安装包（如 `Compere-Setup-0.1.2-win-x64.exe`）。
 - **产物获取**：手动触发在 workflow 运行页底部 `Artifacts` 下载（保留 30 天）；打 `v*` tag 触发在全部平台构建成功后自动创建同名 GitHub Release 并上传附件。
 - **未签名说明**：当前默认 `CSC_IDENTITY_AUTO_DISCOVERY=false`、`notarize: false`。后续要免提示分发，可在 Settings → Secrets and variables → Actions 配入 Apple Developer ID 证书（`CSC_LINK`/`CSC_KEY_PASSWORD` 与公证参数）并调整 workflow。
 
@@ -140,12 +140,12 @@ docs/                 架构方案、修复记录、备忘录与 README 素材
 
 ```bash
 npm ci
-npm run dist:mac   # macOS 安装包：dist/AgentHub-<版本>-mac-<架构>.dmg 与 .zip
+npm run dist:mac   # macOS 安装包：dist/Compere-<版本>-mac-<架构>.dmg 与 .zip
 # Windows 安装包请在 Windows 环境执行：
-npm run dist:win   # 生成 dist/AgentHub-Setup-<版本>-win-x64.exe
+npm run dist:win   # 生成 dist/Compere-Setup-<版本>-win-x64.exe
 ```
 
-`dist/` 与 `out/` 已加入 `.gitignore`；打包脚本会先执行 `npm run build` 生成 `desktop/generated/`，确保 `app.asar` 内包含完整前端产物。安装包运行数据写入用户目录 `~/.agenthub`（Windows 为 `C:\Users\<用户>\.agenthub`）。
+`dist/` 与 `out/` 已加入 `.gitignore`；打包脚本会先执行 `npm run build` 生成 `desktop/generated/`，确保 `app.asar` 内包含完整前端产物。安装包运行数据写入用户目录 `~/.compere`（Windows 为 `C:\Users\<用户>\.compere`）。
 
 ## 移动端与公网远程接入
 
@@ -267,7 +267,7 @@ npm start
 - **豆包历史导出**：首次打开本地为空的豆包会话通过只读 `doubao --export` 拉取并缓存；此后切回、刷新只读缓存，需最新记录时点「刷新历史」显式重导（并发首屏共用单飞任务）。
 - **置顶**：Codex 只读同步 `state_*.sqlite` 的 `is_pinned`；任何类型可手动 📌 置顶（`pin_manual=1`），手动选择不被后台同步覆盖，支持恢复跟随 `followSource`。
 - **直聊执行**：Codex 直聊与桥接共享 `src/codex-turn-bus.mjs` 常驻 app-server（桥接直聊同线程互斥锁），豆包共享 `src/doubao-acp-bus.mjs` 常驻 ACP 子进程（权限请求自动应答允许项，`-32901` 会话忙返回 409 不盲目重跑）；如意通过 `src/ruyi-acp-bus.mjs` 共享常驻 dsh `--profile acp` 子进程（注入桌面 `llm-pi-ai` 模型目录补丁，支持 `session/resume` 续接、模型/推理强度切换与实时进度，每轮结束 `session/close` 释放写锁归还桌面；若会话正在如意桌面打开持有写锁则提示关闭该标签页后重发）。执行过程以 `kind=progress` 卡片按 200ms 节流实时更新，前端通过 `mw-agent-sessions-changed` 事件只读本地表重绘，保留输入框焦点与草稿。 当前直聊仅支持 Codex、豆包、如意三类会话，**WorkBuddy 会话不支持直聊发送**。
-- **WorkBuddy 会话仅只读同步（不支持直接发送消息）**：AgentHub 只读同步 `~/.workbuddy/workbuddy.db` 会话元数据与 `~/.workbuddy/projects/` 下 JSONL 正文，支持在桌面端与手机端查看、搜索、置顶 WorkBuddy 历史会话；如需回复请回到 WorkBuddy 桌面端操作（对 WorkBuddy 会话调用发送会返回「WorkBuddy 类型会话暂不支持直接 CLI 通信」提示）。原因：WorkBuddy 桌面端登录凭据经加密隔离存储，内置 CodeBuddy CLI 独立运行无法直接复用桌面登录态，其 `--acp` 模式也绑定桌面内部通道而非对外开放；虽然可通过 CodeBuddy API Key（`CODEBUDDY_API_KEY` + `CODEBUDDY_INTERNET_ENVIRONMENT=internal`）驱动 CLI 无头模式（`-p`）实现后台对话，但官方密钥页（`https://www.codebuddy.cn/profile/keys`）的「创建密钥」仅向 **标准版及以上付费套餐** 开放，个人免费版无法创建。为避免强制付费、破解桌面凭据或模拟操作抢占桌面焦点，本项目保持上游只读边界，暂不接入 WorkBuddy 直聊；后续若官方免费开放 API Key 或开放独立 ACP 接口，可再评估接入。
+- **WorkBuddy 会话仅只读同步（不支持直接发送消息）**：Compere 只读同步 `~/.workbuddy/workbuddy.db` 会话元数据与 `~/.workbuddy/projects/` 下 JSONL 正文，支持在桌面端与手机端查看、搜索、置顶 WorkBuddy 历史会话；如需回复请回到 WorkBuddy 桌面端操作（对 WorkBuddy 会话调用发送会返回「WorkBuddy 类型会话暂不支持直接 CLI 通信」提示）。原因：WorkBuddy 桌面端登录凭据经加密隔离存储，内置 CodeBuddy CLI 独立运行无法直接复用桌面登录态，其 `--acp` 模式也绑定桌面内部通道而非对外开放；虽然可通过 CodeBuddy API Key（`CODEBUDDY_API_KEY` + `CODEBUDDY_INTERNET_ENVIRONMENT=internal`）驱动 CLI 无头模式（`-p`）实现后台对话，但官方密钥页（`https://www.codebuddy.cn/profile/keys`）的「创建密钥」仅向 **标准版及以上付费套餐** 开放，个人免费版无法创建。为避免强制付费、破解桌面凭据或模拟操作抢占桌面焦点，本项目保持上游只读边界，暂不接入 WorkBuddy 直聊；后续若官方免费开放 API Key 或开放独立 ACP 接口，可再评估接入。
 - **超时治理**：豆包 CLI 直聊/交接使用 `stream-json` 实时输出流与 `--permission-mode always_allow`（`AGENTHUB_DOUBAO_PERMISSION_MODE` 可覆盖），默认总超时 30 分钟（`AGENTHUB_CHAT_TIMEOUT_MS`）、5 分钟无输出空闲超时（`AGENTHUB_CHAT_IDLE_TIMEOUT_MS`）。
 - **多段 rollout 合并**：同一 Codex 线程压缩/跨天续接产生的多个分段文件按线程 ID 归组、起始时间升序合并并按消息去重写回，单段路径变化也会扩展整组重算，保证旧段不覆盖新段。
 - **图片安全预览**：Codex `input_image` 附件、正文 Markdown 图片、路径文本图片自动提取缩略图；所有图片经主进程 `mwAgentSessionImage` 校验魔数转 `data:` URL（SVG 先清洗脚本与外链），页面 CSP 严格限制 `img-src data:`。详见 `docs/修复记录/20261225-会话图片同步保留与预览显示.md`。

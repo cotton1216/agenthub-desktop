@@ -8,7 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import electron from 'electron';
 
 export async function createHarness() {
-  const home = await mkdtemp(join(tmpdir(), 'agenthub-desktop-test-'));
+  const home = await mkdtemp(join(tmpdir(), 'compere-desktop-test-'));
   const codexHome = join(home, 'codex-home-fixture');
   const codexSessions = join(codexHome, 'sessions');
   await mkdir(join(codexHome, 'sqlite'), { recursive: true });

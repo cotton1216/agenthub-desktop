@@ -97,5 +97,5 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG_NAME: ${{ github.ref_name }}
         run: |
-          gh release create "$TAG_NAME" release-assets/* --title "AgentHub $TAG_NAME" --generate-notes \
+          gh release create "$TAG_NAME" release-assets/* --title "Compere 桌面端 $TAG_NAME" --generate-notes \
             || gh release upload "$TAG_NAME" release-assets/* --clobber

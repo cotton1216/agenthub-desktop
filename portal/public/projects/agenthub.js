@@ -1,24 +1,24 @@
-// AgentHub 项目介绍、使用指南与版本记录数据
+// Compere（原 AgentHub）项目介绍、使用指南与版本记录数据
 // 数据结构约定见 portal/README.md，新增其他项目时复制本文件修改即可。
 window.PORTAL_PROJECTS = window.PORTAL_PROJECTS || {};
 window.PORTAL_PROJECTS.agenthub = {
   slug: 'agenthub',
-  name: 'AgentHub',
-  repoUrl: 'https://github.com/cotton1216/agenthub-desktop',
+  name: 'Compere',
+  repoUrl: 'https://github.com/cotton1216/compere-desktop',
   hero: {
     slogan: '统一管理 Codex、豆包、WorkBuddy、如意的本机多智能体协作中枢',
     desc: '把散在不同客户端里的 AI 智能体收拢到同一个工作台：只读同步真实会话、文件变更实时上屏、随时直聊或跨智能体 @ 交接。数据保存在你的电脑本地，扫码就能把整套工作台装进口袋。',
     badges: [
       { text: '桌面端 v0.1.2', type: 'blue' },
-      { text: 'Android v1.3.10 (216)', type: 'green' },
+      { text: 'Android v1.3.39 (245)', type: 'green' },
       { text: 'Node.js ≥ 22.13', type: '' },
       { text: '支持 macOS / Windows / Android / iOS', type: 'purple' },
     ],
     banner: 'assets/hero-portal.png',
     ctas: [
-      { text: '下载 Android 安装包', href: 'https://ah-relay.kfxh.work/dl/AgentHub-Native-1.3.10.apk', style: 'light', external: true },
+      { text: '下载 Android 安装包', href: 'https://ah-relay.kfxh.work/dl/AgentHub-Native-1.3.39.apk', style: 'light', external: true },
       { text: '查看使用说明', to: 'guide', style: 'outline-light' },
-      { text: 'GitHub 仓库', href: 'https://github.com/cotton1216/agenthub-desktop', style: 'outline-light', external: true },
+      { text: 'GitHub 仓库', href: 'https://github.com/cotton1216/compere-desktop', style: 'outline-light', external: true },
     ],
   },
   features: [
@@ -67,14 +67,14 @@ window.PORTAL_PROJECTS.agenthub = {
     {
       platform: 'Android（原生 Kotlin）', featured: true, badge: '推荐 · v1.3.10',
       desc: 'Android 8.0 及以上可用。全新 Linear 下划线筛选与品牌图标，支持左右滑切会话类型、App 内检查更新并保留配对信息。',
-      link: 'https://ah-relay.kfxh.work/dl/AgentHub-Native-1.3.10.apk',
+      link: 'https://ah-relay.kfxh.work/dl/AgentHub-Native-1.3.39.apk',
       linkLabel: '下载 AgentHub-Native-1.3.10.apk',
       sha256: 'e541a6190fb1bffbfbbb5ecc09948631a73033f177325eeb99bc93c951526e85',
     },
     {
       platform: '桌面端（macOS / Windows）', featured: false, badge: 'v0.1.2',
       desc: '可在 GitHub 仓库 Actions 页手动运行「桌面安装包构建」下载安装包（保留 30 天），或用源码 npm ci && npm run desktop 直接运行。',
-      link: 'https://github.com/cotton1216/agenthub-desktop/actions',
+      link: 'https://github.com/cotton1216/compere-desktop/actions',
       linkLabel: '前往 GitHub Actions 获取安装包',
     },
   ],
@@ -107,7 +107,7 @@ window.PORTAL_PROJECTS.agenthub = {
         { type: 'p', text: 'AgentHub 由「桌面端 Hub（Electron）」和「手机原生 App」组成。所有会话与凭据默认保存在电脑用户目录下的 ~/.agenthub（Windows 为 C:\\Users\\<用户>\\.agenthub）。' },
         { type: 'h3', text: '1. 安装 Android 手机端' },
         { type: 'p', text: '直接下载公网安装包并安装到手机（支持 Android 8.0+）：' },
-        { type: 'linkbox', text: '下载 AgentHub-Native-1.3.10.apk（公网直链）', href: 'https://ah-relay.kfxh.work/dl/AgentHub-Native-1.3.10.apk' },
+        { type: 'linkbox', text: '下载 AgentHub-Native-1.3.10.apk（公网直链）', href: 'https://ah-relay.kfxh.work/dl/AgentHub-Native-1.3.39.apk' },
         { type: 'callout', tone: 'success', title: '覆盖安装保留配对', text: '已装过旧版原生 App 的设备可直接覆盖安装 1.3.10（或在 App 内「我的 → 检查更新」直接升级），已配对的信息会保留，无需重新扫码。' },
         { type: 'h3', text: '2. 安装或运行桌面端' },
         { type: 'steps', items: [
