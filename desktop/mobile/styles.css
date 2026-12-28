@@ -1,32 +1,38 @@
 :root {
   color-scheme: light;
-  --bg: #f6f6f4;
+  /* Compere 科技风 · 冷白 */
+  --bg: #eef3fa;
   --surface: #ffffff;
-  --surface-2: #f1f1ef;
-  --line: #eaeae8;
-  --text: #1c1c20;
-  --muted: #73737e;
-  --accent: #5b4fe8;
-  --accent-soft: #efedfc;
-  --red: #5b4fe8;
+  --surface-2: #f2f7fd;
+  --line: #d5e2f0;
+  --text: #0b1a2b;
+  --muted: #5a7189;
+  --accent: #0e7490;
+  --accent-soft: #e0f4fa;
+  --red: #d92d3f;
   --green: #16a34a;
-  --code-bg: #f4f4f5;
+  --code-bg: #eef5fb;
+  --tech-glow: rgba(8, 145, 178, .30);
+  --tech-grid: rgba(14, 116, 144, .042);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
     color-scheme: dark;
-    --bg: #141416;
-    --surface: #1c1c1f;
-    --surface-2: #26262b;
-    --line: #2a2a30;
-    --text: #ececef;
-    --muted: #8e8e9b;
-    --accent: #7b72f6;
-    --accent-soft: rgba(123, 114, 246, 0.16);
-    --red: #7b72f6;
-    --green: #22c55e;
-    --code-bg: #262626;
+    /* Compere 科技风 · 深空 HUD */
+    --bg: #05080f;
+    --surface: #0b1220;
+    --surface-2: #0f1828;
+    --line: #1a2b42;
+    --text: #d8e7f6;
+    --muted: #7b91a9;
+    --accent: #22d3ee;
+    --accent-soft: rgba(34, 211, 238, 0.14);
+    --red: #f43f5e;
+    --green: #35c48c;
+    --code-bg: #0d1e2e;
+    --tech-glow: rgba(34, 211, 238, .45);
+    --tech-grid: rgba(255, 255, 255, .03);
   }
 }
 
@@ -122,7 +128,7 @@ button { cursor: pointer; }
 .m-msg-body { font-size: 14.5px; line-height: 1.62; word-wrap: break-word; overflow-wrap: anywhere; }
 .m-msg.is-user { align-items: flex-end; }
 .m-msg.is-user .m-msg-head { flex-direction: row-reverse; }
-.m-msg.is-user .m-msg-body { max-width: 86%; background: var(--accent-soft); border: 1px solid rgba(91,79,232,0.2); border-radius: 14px 14px 4px 14px; padding: 9px 12px; }
+.m-msg.is-user .m-msg-body { max-width: 86%; background: linear-gradient(135deg, var(--accent-soft), rgba(124,92,255,.12)); border: 1px solid rgba(34,211,238,.28); border-radius: 14px 14px 4px 14px; padding: 9px 12px; box-shadow: 0 10px 24px -18px var(--tech-glow); }
 .m-msg.is-assistant .m-msg-body { background: transparent; border: 0; border-radius: 0; padding: 2px 0; }
 .m-msg.is-kind-progress { background: var(--accent-soft); border: 1px dashed rgba(37,99,235,0.35); border-radius: 12px; padding: 9px 10px; }
 .m-msg.is-kind-progress .m-msg-body { background: transparent; border: 0; padding: 0; font-size: 13px; color: var(--muted); }
@@ -295,3 +301,90 @@ button { cursor: pointer; }
 .m-effort-chip.is-sel { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
 .m-sheet-input { width: 100%; box-sizing: border-box; border: 1px solid var(--line); background: var(--bg); color: var(--text); border-radius: 10px; padding: 9px 11px; font-size: 13px; }
 .m-sheet-apply { width: 100%; margin-top: 2px; }
+
+/* ==========================================================================
+ * Compere 科技风质感层（2026-12-28）
+ * 只覆盖背景 / 边框 / 阴影 / 数字特性；不改任何宽高与 flex 约定。
+ * ========================================================================== */
+
+html, body {
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(520px 320px at 12% -6%, rgba(8, 145, 178, .10), transparent 62%),
+    linear-gradient(var(--tech-grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--tech-grid) 1px, transparent 1px);
+  background-size: auto, 32px 32px, 32px 32px;
+  background-attachment: fixed;
+}
+
+.m-topbar {
+  position: relative;
+  background: rgba(255, 255, 255, .9);
+  -webkit-backdrop-filter: blur(16px) saturate(150%);
+  backdrop-filter: blur(16px) saturate(150%);
+}
+
+.m-topbar::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(8, 145, 178, .45) 30%, rgba(91, 79, 232, .35) 72%, transparent);
+}
+
+.m-session-row.is-current {
+  box-shadow: inset 0 0 0 1px rgba(8, 145, 178, .28);
+}
+
+.m-search-input:focus,
+.m-composer-input:focus,
+.m-sheet-input:focus {
+  box-shadow: 0 0 0 2px rgba(8, 145, 178, .14);
+}
+
+.m-msg-time {
+  font-variant-numeric: tabular-nums;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.m-status-dot.is-online {
+  box-shadow: 0 0 7px rgba(22, 163, 74, .65);
+}
+
+@media (prefers-color-scheme: dark) {
+  html, body {
+    background-image:
+      radial-gradient(520px 320px at 12% -6%, rgba(34, 211, 238, .10), transparent 62%),
+      linear-gradient(var(--tech-grid) 1px, transparent 1px),
+      linear-gradient(90deg, var(--tech-grid) 1px, transparent 1px);
+    background-size: auto, 32px 32px, 32px 32px;
+  }
+
+  .m-topbar {
+    background: rgba(11, 18, 32, .86);
+  }
+
+  .m-topbar::after {
+    background: linear-gradient(90deg, transparent, rgba(34, 211, 238, .55) 30%, rgba(124, 92, 255, .45) 72%, transparent);
+  }
+
+  .m-session-row.is-current {
+    box-shadow: inset 0 0 0 1px rgba(34, 211, 238, .30);
+  }
+
+  .m-search-input:focus,
+  .m-composer-input:focus,
+  .m-sheet-input:focus {
+    box-shadow: 0 0 0 2px rgba(34, 211, 238, .18);
+  }
+
+  .m-status-dot.is-online {
+    box-shadow: 0 0 7px rgba(53, 196, 140, .75);
+  }
+
+  /* 亮青主色上用深字，避免白字对比不足 */
+  .m-btn-primary { color: #04121a; }
+}
