@@ -76,7 +76,8 @@ export function createCodexModelCatalog({ env = process.env, cacheDir = '', clie
   }
 
   async function fetchRemote() {
-    const bin = resolveCli('codex', env);
+    // 测试或上层注入 clientFactory 时，CLI 路径由工厂自行负责；不要在无 Codex CLI 的 CI 环境提前解析失败。
+    const bin = clientFactory ? '' : resolveCli('codex', env);
     const client = clientFactory ? clientFactory() : createCodexAppServerClient({ bin, env });
     try {
       const res = await client.call('model/list', { limit: 100, includeHidden: false }, { timeoutMs: 20_000 });

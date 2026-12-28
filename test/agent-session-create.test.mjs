@@ -15,6 +15,8 @@ function setup(t, { ruyiBus, codexBus } = {}) {
     mw,
     codexBus,
     ruyiBus,
+    // 本文件注入总线桩，不依赖 CI 镜像是否安装 Codex/豆包 CLI；真实 CLI 解析由其他集成测试覆盖。
+    resolve: () => '/fake/agent-cli',
     env: {
       AGENTHUB_RUYI_TRANSPORT: ruyiBus ? 'acp' : 'off',
       AGENTHUB_CODEX_TRANSPORT: codexBus ? 'app-server' : 'exec',
