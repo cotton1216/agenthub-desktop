@@ -10,21 +10,24 @@ import { graph } from './pages/team.mjs';
 import { agentSessionsPage } from './pages/agent-sessions.mjs';
 import { board } from './pages/board.mjs';
 import { plan } from './pages/plan.mjs';
-import { showIndex } from './pages/index.mjs';
-import { rulesPage } from './pages/rules.mjs';
+import { showIndex, setIndexTab } from './pages/index.mjs';
 import { noticesPage } from './pages/notices.mjs';
 import { closeThreadDialog } from './thread-dialog.mjs';
 import { DEFAULT_MENU_ORDER, normalizeMenuOrder } from './menu-order.mjs';
 
+// 侧栏仅展示当前定型的核心菜单；其余页面保留路由能力供内部弹窗、旧链接与测试访问
 const PAGES = [
-  ['requests', '需求与交付', requirements],
-  ['team', 'Agent 团队', () => graph()],
   ['agentSessions', 'Agent 会话', () => agentSessionsPage({ title: 'Agent 会话' })],
   ['notices', '消息', noticesPage],
+  ['index', 'Agents 列表', () => showIndex()],
+];
+const ROUTE_PAGES = [
+  ...PAGES,
+  ['requests', '需求与交付', requirements],
+  ['team', 'Agent 团队', () => graph()],
   ['board', '任务看板', board],
   ['plan', 'WBS / WP', plan],
-  ['rules', '规则索引', rulesPage],
-  ['index', 'Agents 列表', showIndex],
+  ['rules', '规则索引', () => showIndex({ tab: 'rules' })],
 ];
 const MENU_ORDER_KEY = 'mw.menuOrder';
 if (/Mac/i.test(navigator.platform)) document.documentElement.classList.add('is-macos-titlebar');
@@ -172,15 +175,28 @@ function createSpace() {
     app.filter = null;
     app.selected = null;
     app.chatThread = null;
-    app.page = 'requests';
+    app.page = 'agentSessions';
     await refresh();
+  });
+}
+
+export function navigateTo(key) {
+  const target = key === 'rules' ? 'index' : (ROUTE_PAGES.some(page => page[0] === key) ? key : 'agentSessions');
+  if (key === 'rules') setIndexTab('rules');
+  else if (key === 'index') setIndexTab('agents');
+  leaveAgents(() => {
+    app.page = target;
+    app.filter = null;
+    app.selected = null;
+    render();
   });
 }
 
 function renderView() {
   const body = $('mwBody');
   const menu = $('mwMenu');
-  if (app.page === 'agent' || app.page === 'conversations') app.page = 'team';
+  if (app.page === 'agent' || app.page === 'conversations') app.page = 'agentSessions';
+  if (!ROUTE_PAGES.some(page => page[0] === app.page)) app.page = 'agentSessions';
   const spaceTitle = $('mwSpaceTitle');
   spaceTitle.textContent = app.current?.name ?? '项目集空间';
   spaceTitle.title = app.current?.name ?? '';
@@ -195,9 +211,11 @@ function renderView() {
   }
   for (const [key, label] of orderedPages()) {
     const openPage = () => leaveAgents(() => {
+      if (key === 'index') setIndexTab('agents');
       app.page = key;
       app.filter = null;
       app.selected = null;
+      try { history.replaceState(null, '', '#' + key); } catch {}
       render();
     });
     const item = make('div', '', 'mw-menu-item');
@@ -217,7 +235,7 @@ function renderView() {
     }
     menu.append(item);
   }
-  body.replaceChildren(PAGES.find(page => page[0] === app.page)[2]());
+  body.replaceChildren((ROUTE_PAGES.find(page => page[0] === app.page) || PAGES[0])[2]());
   refreshNoticesBadge();
   refreshAgentSessionsBadge();
 }
@@ -343,7 +361,7 @@ export function bindShell() {
       const next = await loadSpace(target);
       app.filter = null;
       app.selected = null;
-      app.page = 'requests';
+      app.page = 'agentSessions';
       app.chatThread = null;
       app.current = next;
       select.value = next.id;
@@ -353,4 +371,9 @@ export function bindShell() {
   $('mwNew').onclick = () => leaveAgents(createSpace);
   $('mwThreadDialogClose').onclick = () => closeThreadDialog();
   $('mwThreadDialog').addEventListener('cancel', event => { event.preventDefault(); closeThreadDialog(); });
+  window.addEventListener('hashchange', () => {
+    const key = location.hash.replace(/^#/, '');
+    if (!key || !ROUTE_PAGES.some(page => page[0] === key)) return;
+    navigateTo(key);
+  });
 }

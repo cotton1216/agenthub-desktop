@@ -2,7 +2,7 @@ export const app = {
   current: null,
   filter: null,
   selected: null,
-  page: 'requests',
+  page: 'agentSessions',
   agentSessionType: 'all',
   chatThread: null,
   chatDrafts: new Map(),

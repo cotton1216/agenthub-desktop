@@ -1,4 +1,4 @@
-export const DEFAULT_MENU_ORDER = ['requests', 'team', 'agentSessions', 'notices', 'board', 'plan', 'rules', 'index'];
+export const DEFAULT_MENU_ORDER = ['agentSessions', 'notices', 'index'];
 
 export function normalizeMenuOrder(saved, defaults = DEFAULT_MENU_ORDER) {
   const source = Array.isArray(saved) ? saved : [];
@@ -9,14 +9,10 @@ export function normalizeMenuOrder(saved, defaults = DEFAULT_MENU_ORDER) {
     order.push(key);
   };
   const add = key => {
-    // 旧一级键 agent（Agent 协作）原位展开为两个独立一级菜单
-    if (key === 'agent') {
-      push('team');
+    // 已精简下线的旧一级键（team/board/requests/plan/rules 等）自动丢弃；
+    // 旧版 agent / conversations 键归并到 Agent 会话
+    if (key === 'agent' || key === 'conversations') {
       push('agentSessions');
-      return;
-    }
-    if (key === 'conversations') {
-      push('team');
       return;
     }
     push(key);

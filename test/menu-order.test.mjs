@@ -2,17 +2,20 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULT_MENU_ORDER, normalizeMenuOrder } from '../desktop/mw/menu-order.mjs';
 
-test('一级菜单包含 Agent 团队与 Agent 会话，旧 Agent 协作键原位展开迁移', () => {
-  assert.deepEqual(DEFAULT_MENU_ORDER, ['requests', 'team', 'agentSessions', 'notices', 'board', 'plan', 'rules', 'index']);
+test('侧栏只保留 Agent 会话、消息与 Agents 列表三个一级菜单', () => {
+  assert.deepEqual(DEFAULT_MENU_ORDER, ['agentSessions', 'notices', 'index']);
+});
+
+test('旧 mw.menuOrder 中的已下线菜单键被剔除，缺失默认项补齐且去重', () => {
   assert.deepEqual(
-    normalizeMenuOrder(['rules', 'requests', 'agent', 'board', 'plan', 'index', 'notices']),
-    ['rules', 'requests', 'team', 'agentSessions', 'board', 'plan', 'index', 'notices'],
-    '旧 mw.menuOrder 中的 agent 在最早出现的位置展开为 team 与 agentSessions，其余顺序保持',
+    normalizeMenuOrder(['rules', 'requests', 'team', 'board', 'plan', 'index', 'notices', 'agentSessions']),
+    ['index', 'notices', 'agentSessions'],
+    '保留用户原相对顺序中的有效菜单，追加缺失默认项',
   );
   assert.deepEqual(
-    normalizeMenuOrder(['rules', 'conversations', 'board', 'agentSessions', 'unknown', 'plan', 'team']),
-    ['rules', 'team', 'board', 'agentSessions', 'plan', 'requests', 'notices', 'index'],
-    '旧 conversations 归入 team 且去重，未知键忽略，缺失的默认菜单追加到末尾',
+    normalizeMenuOrder(['rules', 'agent', 'board', 'agentSessions', 'unknown', 'conversations', 'team']),
+    ['agentSessions', 'notices', 'index'],
+    '旧 agent/conversations 归并到 Agent 会话，已隐藏键与未知键忽略',
   );
   assert.deepEqual(normalizeMenuOrder(null), DEFAULT_MENU_ORDER);
 });
