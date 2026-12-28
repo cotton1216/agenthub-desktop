@@ -1,10 +1,10 @@
-# AgentHub Desktop — 项目协作说明
+# Compere Desktop — 项目协作说明
 
-本文件是 AgentHub Desktop 仓库的根目录 `AGENTS.md`，供参与本项目的开发者与 Coding Agent 阅读。它同时会被桌面端「Agents 列表」读取和编辑，请保持为合法 UTF-8 Markdown，不要把凭据、令牌或真实业务数据写进来。
+本文件是 Compere Desktop（原 AgentHub，GitHub 仓库 `cotton1216/compere-desktop`）仓库的根目录 `AGENTS.md`，供参与本项目的开发者与 Coding Agent 阅读。它同时会被桌面端「Agents 列表」读取和编辑，请保持为合法 UTF-8 Markdown，不要把凭据、令牌或真实业务数据写进来。
 
 ## 项目定位
 
-- AgentHub Desktop 是本机协作控制台：Electron 桌面壳 + 原生 HTML/CSS/JS 前端，使用 Node.js 内置 SQLite 做本机持久化，用本机 loopback HTTP 服务承载 Worker / 项目集通信协议。
+- Compere Desktop 是本机协作控制台：Electron 桌面壳 + 原生 HTML/CSS/JS 前端，使用 Node.js 内置 SQLite 做本机持久化，用本机 loopback HTTP 服务承载 Worker / 项目集通信协议。
 - 独立于 ADP，不自动启动或唤醒豆包、Codex、WorkBuddy 等第三方客户端；所有跨客户端流转都需要用户明确触发或对应 Agent 主动调用接口。
 - 入口文档见 `README.md`；本文件只记录开发时必须遵守的结构、流程和约束，功能细节以 `README.md` 为准。
 

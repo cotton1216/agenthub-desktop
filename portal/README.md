@@ -9,8 +9,8 @@
 | 路径 | 内容 |
 | --- | --- |
 | `/portal/` | 门户总览页（展示已注册的全部项目卡片） |
-| `/portal/agenthub` | AgentHub 产品介绍页（Hero、特性、桌面/手机截图画廊、下载、FAQ） |
-| `/portal/agenthub/guide` | AgentHub 使用说明书（安装、扫码配对、智能体同步机制、日常技巧、FAQ） |
+| `/portal/agenthub` | Compere（原 AgentHub）产品介绍页（Hero、特性、桌面/手机截图画廊、下载、FAQ） |
+| `/portal/agenthub/guide` | Compere 使用说明书（安装、扫码配对、智能体同步机制、日常技巧、FAQ） |
 | `/portal/agenthub/releases` | 版本更新记录时间线 |
 
 本地 `node portal/server.mjs` 启动后同时支持根路径（`http://127.0.0.1:5173/agenthub`）与 `/portal/` 前缀（`http://127.0.0.1:5173/portal/agenthub`）。默认端口 5173（遵循本机前端预览固定 5173 规范，若被占用不会抢占，请释放后用默认端口，或 `PORT=xxxx` 临时覆盖）。nginx 侧 `try_files` 回退到 `/portal/index.html`，因此直接刷新多级路径不会 404。
@@ -28,7 +28,7 @@ portal/
 │   ├── assets/         # 图标、官方 Logo、主视觉与桌面/手机实拍截图
 │   └── projects/
 │       ├── manifest.js # 项目注册表（新增项目在此加一项）
-│       └── agenthub.js # AgentHub 项目介绍、使用说明、版本记录数据
+│       └── agenthub.js # Compere 项目介绍、使用说明、版本记录数据
 ```
 
 ## 如何新增下一个项目
