@@ -388,3 +388,233 @@ html, body {
   /* 亮青主色上用深字，避免白字对比不足 */
   .m-btn-primary { color: #04121a; }
 }
+
+/* ==========================================================================
+ * Compere 流光层（H5 / 2026-12-28）
+ * 极光漂移 + 顶栏流光 + 渐变流字 + 按钮扫光 + 呼吸状态点；全部可被 reduced-motion 关闭
+ * ========================================================================== */
+
+@keyframes mAuroraDrift {
+  0%   { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); }
+  33%  { transform: translate3d(2.5%, -2%, 0) rotate(2deg) scale(1.02); }
+  66%  { transform: translate3d(-2%, 2.5%, 0) rotate(-1.5deg) scale(1.01); }
+  100% { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); }
+}
+
+@keyframes mBarFlowH {
+  0%   { background-position: 0% 50%; }
+  100% { background-position: 200% 50%; }
+}
+
+@keyframes mTextFlowH {
+  0%   { background-position: 0% 50%; }
+  100% { background-position: 200% 50%; }
+}
+
+@keyframes mBtnSheenH {
+  0%   { transform: translateX(-140%) skewX(-18deg); }
+  100% { transform: translateX(260%) skewX(-18deg); }
+}
+
+@keyframes mDotPulseH {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(34, 211, 238, .45), 0 0 7px rgba(34, 211, 238, .55); }
+  50%      { box-shadow: 0 0 0 5px rgba(34, 211, 238, 0), 0 0 10px rgba(34, 211, 238, .35); }
+}
+
+/* 底色交给 html，body 透明，极光才能垫在网格与内容之下 */
+html { background-color: var(--bg); }
+body { background-color: transparent; }
+
+body::before {
+  content: "";
+  position: fixed;
+  inset: -16%;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(46% 32% at 16% 10%, rgba(8, 145, 178, .22), transparent 66%),
+    radial-gradient(42% 28% at 90% 2%, rgba(91, 79, 232, .20), transparent 68%),
+    radial-gradient(50% 34% at 60% 98%, rgba(236, 72, 153, .14), transparent 70%);
+  animation: mAuroraDrift 46s ease-in-out infinite;
+}
+
+@media (prefers-color-scheme: dark) {
+  body::before {
+    background:
+      radial-gradient(46% 30% at 14% 8%, rgba(34, 211, 238, .30), transparent 68%),
+      radial-gradient(42% 26% at 92% 0%, rgba(124, 92, 255, .28), transparent 70%),
+      radial-gradient(52% 34% at 58% 99%, rgba(244, 114, 182, .20), transparent 72%);
+  }
+}
+
+/* 顶栏底部流光带缓慢流动 */
+.m-topbar::after {
+  background-size: 200% 100%;
+  animation: mBarFlowH 7s linear infinite;
+}
+
+/* 标题渐变流字 */
+@supports (-webkit-background-clip: text) or (background-clip: text) {
+  .m-topbar-title {
+    background-image: linear-gradient(100deg, var(--text) 0%, #0891b2 26%, var(--text) 52%, #7c5cff 78%, var(--text) 100%);
+    background-size: 220% 100%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    animation: mTextFlowH 11s linear infinite;
+  }
+}
+
+/* 发送/主按钮：扫光 + 深色主题下青紫渐变 */
+.m-btn-send,
+.m-btn-primary {
+  position: relative;
+  overflow: hidden;
+}
+
+.m-btn-send::after,
+.m-btn-primary::after {
+  content: "";
+  position: absolute;
+  top: -40%;
+  bottom: -40%;
+  left: 0;
+  width: 34%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .42), transparent);
+  animation: mBtnSheenH 3.6s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  .m-btn-send,
+  .m-btn-primary {
+    background-image: linear-gradient(135deg, #22d3ee, #7c5cff);
+    color: #04121a;
+  }
+}
+
+/* 会话当前行：左侧青紫流光竖条 */
+.m-session-row { position: relative; }
+
+.m-session-row.is-current::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 9px;
+  bottom: 9px;
+  width: 2px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, #22d3ee, #7c5cff);
+  box-shadow: 0 0 8px rgba(34, 211, 238, .55);
+}
+
+/* 底部 tab 选中发光 */
+.m-tab-item.is-active {
+  text-shadow: 0 0 10px rgba(34, 211, 238, .5);
+}
+
+.m-tab-item.is-active .m-tab-icon {
+  filter: drop-shadow(0 0 6px rgba(34, 211, 238, .6));
+}
+
+/* 在线状态点呼吸 */
+.m-status-dot.is-online {
+  animation: mDotPulseH 2.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body::before,
+  .m-topbar::after,
+  .m-topbar-title,
+  .m-btn-send::after,
+  .m-btn-primary::after,
+  .m-status-dot.is-online {
+    animation: none;
+  }
+  .m-btn-send::after,
+  .m-btn-primary::after { display: none; }
+}
+
+/* ---------------- 流光层·二段：光更强一点 + 关键容器玻璃化 ---------------- */
+body::before {
+  background:
+    radial-gradient(46% 32% at 16% 10%, rgba(8, 145, 178, .30), transparent 64%),
+    radial-gradient(42% 28% at 90% 2%, rgba(91, 79, 232, .26), transparent 66%),
+    radial-gradient(52% 34% at 58% 99%, rgba(236, 72, 153, .18), transparent 70%);
+}
+
+@media (prefers-color-scheme: dark) {
+  body::before {
+    background:
+      radial-gradient(48% 32% at 14% 8%, rgba(34, 211, 238, .36), transparent 66%),
+      radial-gradient(44% 28% at 92% 0%, rgba(124, 92, 255, .34), transparent 68%),
+      radial-gradient(54% 36% at 58% 99%, rgba(244, 114, 182, .24), transparent 70%);
+  }
+}
+
+/* 配对卡、底栏、输入区改玻璃：让极光一层层透进来 */
+.m-auth-card {
+  background: rgba(255, 255, 255, .82);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  backdrop-filter: blur(18px) saturate(140%);
+  box-shadow:
+    0 0 0 1px rgba(8, 145, 178, .10),
+    0 30px 80px -52px rgba(91, 79, 232, .45);
+}
+
+.m-tabbar,
+.m-composer-wrap {
+  background: rgba(255, 255, 255, .88);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  backdrop-filter: blur(16px) saturate(140%);
+}
+
+@media (prefers-color-scheme: dark) {
+  .m-auth-card {
+    background: rgba(11, 18, 32, .66);
+    box-shadow:
+      0 0 0 1px rgba(34, 211, 238, .18),
+      0 34px 90px -52px rgba(124, 92, 255, .85);
+  }
+
+  .m-tabbar,
+  .m-composer-wrap {
+    background: rgba(11, 18, 32, .84);
+  }
+}
+
+/* 浅色：光收在四角，避免大面积色块显脏 */
+@media (prefers-color-scheme: light) {
+  body::before {
+    inset: -10%;
+    background:
+      radial-gradient(34% 22% at 10% 6%, rgba(8, 145, 178, .34), transparent 70%),
+      radial-gradient(32% 20% at 94% 0%, rgba(91, 79, 232, .28), transparent 72%),
+      radial-gradient(38% 24% at 52% 100%, rgba(236, 72, 153, .18), transparent 74%);
+  }
+}
+
+/* 浅色再加一档：亮底需更高 alpha 才看得见光 */
+@media (prefers-color-scheme: light) {
+  body::before {
+    inset: -8%;
+    background:
+      radial-gradient(30% 20% at 8% 4%, rgba(6, 132, 165, .52), transparent 72%),
+      radial-gradient(28% 18% at 95% 0%, rgba(84, 72, 224, .42), transparent 74%),
+      radial-gradient(34% 22% at 50% 100%, rgba(219, 60, 143, .26), transparent 76%);
+  }
+}
+
+/* 极光层改用正向层级：#app 之上、html 背景之上，避免负 z-index 被根背景吞掉 */
+body::before { z-index: 0; }
+#app { position: relative; z-index: 1; }
+
+/* 浅色最后一档收敛，避免左上偏蓝过重 */
+@media (prefers-color-scheme: light) {
+  body::before {
+    background:
+      radial-gradient(30% 20% at 8% 4%, rgba(6, 132, 165, .42), transparent 72%),
+      radial-gradient(28% 18% at 95% 0%, rgba(84, 72, 224, .34), transparent 74%),
+      radial-gradient(34% 22% at 50% 100%, rgba(219, 60, 143, .22), transparent 76%);
+  }
+}
