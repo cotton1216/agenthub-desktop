@@ -12,7 +12,7 @@ class WorkspaceLabelTest {
         val p = "/Users/binny/workspace-sdd/agenthub-desktop"
         assertTrue(WorkspaceLabel.isShowable(p))
         assertEquals("agenthub-desktop", WorkspaceLabel.shortName(p))
-        assertEquals("workspace-sdd/agenthub-desktop", WorkspaceLabel.tailPath(p))
+        assertEquals("/workspace-sdd/agenthub-desktop", WorkspaceLabel.tailPath(p))
         assertEquals("agenthub-desktop", WorkspaceLabel.shortName(p + "/"))
     }
 
@@ -21,14 +21,14 @@ class WorkspaceLabelTest {
         val p = "D:\\work\\agent-hub\\"
         assertTrue(WorkspaceLabel.isShowable(p))
         assertEquals("agent-hub", WorkspaceLabel.shortName(p))
-        assertEquals("work/agent-hub", WorkspaceLabel.tailPath(p))
+        assertEquals("D:\\work\\agent-hub", WorkspaceLabel.tailPath(p))
         assertEquals(p, WorkspaceLabel.normalize(p))
     }
 
     @Test
     fun `home directory uses user folder name`() {
         assertEquals("binny", WorkspaceLabel.shortName("/Users/binny"))
-        assertEquals("Users/binny", WorkspaceLabel.tailPath("/Users/binny"))
+        assertEquals("/Users/binny", WorkspaceLabel.tailPath("/Users/binny"))
     }
 
     @Test

@@ -30,11 +30,26 @@ object WorkspaceLabel {
         return parts.lastOrNull().orEmpty()
     }
 
-    /** 末 maxSegments 段相对路径，如 workspace-sdd/agenthub-desktop，长路径保留更具辨识度的尾部 */
+    /**
+     * 末 maxSegments 段路径，保留绝对路径前导分隔符与原始分隔符风格：
+     * /Users/binny/workspace-sdd/agenthub-desktop -> /workspace-sdd/agenthub-desktop
+     * D:\\work\\agent-hub -> D:\\work\\agent-hub
+     */
     fun tailPath(cwd: String?, maxSegments: Int = 2): String {
         if (!isShowable(cwd)) return ""
+        val raw = normalize(cwd)
+        val hasDrive = raw.length >= 2 && raw[1] == ':'
+        val windows = hasDrive || (!raw.startsWith("/") && raw.contains('\\'))
+        val sep = if (windows) '\\' else '/'
         val n = if (maxSegments <= 0) 2 else maxSegments
-        val parts = normalize(cwd).split('/', '\\').filter { it.isNotBlank() }
-        return parts.takeLast(n).joinToString("/")
+        val parts = raw.split('/', '\\').filter { it.isNotBlank() }
+        val tail = parts.takeLast(n).joinToString(sep.toString())
+        val prefix = when {
+            hasDrive -> raw.substring(0, 2) + sep
+            windows -> ""
+            raw.startsWith("/") -> "/"
+            else -> ""
+        }
+        return prefix + tail
     }
 }
