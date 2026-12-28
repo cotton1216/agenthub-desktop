@@ -129,6 +129,9 @@ button { cursor: pointer; }
 .m-msg.is-running .m-msg-head::after { content: '执行中'; font-size: 10px; color: var(--accent); }
 .m-msg.is-kind-handoff { border-left: 3px solid #eab308; background: var(--surface); border-radius: 0 10px 10px 0; padding: 8px 10px; }
 .m-msg.is-kind-receipt { border-left: 3px solid var(--green); background: var(--surface); border-radius: 0 10px 10px 0; padding: 8px 10px; }
+.m-msg-origin { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); min-width: 0; }
+.m-msg-origin-title { font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.m-msg.is-user.is-kind-handoff-in .m-msg-body { max-width: 100%; }
 
 .m-md p { margin: 0 0 8px; }
 .m-md p:last-child { margin-bottom: 0; }
@@ -151,6 +154,25 @@ button { cursor: pointer; }
 .m-btn-send { border: 0; background: var(--accent); color: #fff; font-weight: 600; border-radius: 9px; padding: 6px 20px; font-size: 14px; }
 .m-btn-interrupt { border: 1px solid rgba(217, 48, 54, 0.45); background: rgba(217, 48, 54, 0.08); color: var(--red); border-radius: 9px; padding: 5px 14px; font-size: 13px; font-weight: 600; }
 .m-composer-tip { margin: 0; font-size: 12px; color: var(--muted); }
+/* 移动端 @ 智能体交接：输入区入口、已选目标胶囊与底部选择面板 */
+.m-handoff-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.m-handoff-entry { border: 1px solid var(--line); background: var(--surface-2); color: var(--text); border-radius: 999px; padding: 4px 10px; font-size: 12px; line-height: 1.4; }
+.m-handoff-entry.is-active { border-color: var(--line-accent, var(--accent)); color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+.m-handoff-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; border: 1px solid var(--line-accent, var(--accent)); background: var(--accent-soft); color: var(--accent); border-radius: 999px; padding: 2px 8px; font-size: 12px; line-height: 1.5; }
+.m-handoff-chip-x { margin-left: 2px; font-weight: 700; cursor: pointer; padding: 0 2px; }
+.m-handoff-sheet { max-height: 86vh; }
+.m-handoff-tip { margin: 0; font-size: 11.5px; color: var(--muted); line-height: 1.45; }
+.m-handoff-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.m-handoff-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding-right: 2px; }
+.m-handoff-sec-title { font-size: 11.5px; font-weight: 600; color: var(--muted); margin: 6px 0 1px; }
+.m-handoff-option { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; text-align: left; border: 1px solid var(--line); background: var(--bg); color: var(--text); border-radius: 11px; padding: 9px 10px; }
+.m-handoff-option.is-sel { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
+.m-handoff-option-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.m-handoff-option-title { display: flex; align-items: center; gap: 6px; font-size: 13.5px; font-weight: 600; min-width: 0; }
+.m-handoff-option-title > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.m-handoff-option-sub { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 78vw; }
+.m-handoff-option-check { color: var(--accent); font-weight: 700; flex: none; }
+.m-btn-send.is-handoff { background: var(--accent); }
 
 /* 通用按钮与提示 */
 .m-btn-small { border: 1px solid var(--line); background: var(--surface-2); border-radius: 8px; padding: 4px 9px; font-size: 12px; color: var(--text); white-space: nowrap; }

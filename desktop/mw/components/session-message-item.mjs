@@ -62,6 +62,15 @@ function actionLink(text, cls, onClick) {
   return el;
 }
 
+function jumpLink(text, cls, onClick) {
+  const el = make('span', text, cls);
+  el.setAttribute('role', 'button');
+  el.setAttribute('tabindex', '0');
+  el.addEventListener('click', event => { event.preventDefault(); event.stopPropagation(); onClick?.(); });
+  el.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); onClick?.(); } });
+  return el;
+}
+
 export function renderSessionMessage({ message, session, typeLabel, fmtTime, handoffMap, onOpenSession, onCancelHandoff, onRetryHandoff, onWorktreeDetail }) {
   const kind = message.kind || 'chat';
   const meta = message.meta || {};
@@ -69,9 +78,52 @@ export function renderSessionMessage({ message, session, typeLabel, fmtTime, han
   item.dataset.messageKind = kind;
   const metaLine = make('div', '', 'mw-agent-message-head');
 
+  if (kind === 'handoff-in') {
+    // 目标会话里收到的交接指令：明确标出「交接自 <来源智能体> · <来源会话>」，可点击跳回来源会话
+    const originAgentType = meta.fromAgentType || '';
+    if (originAgentType) metaLine.append(typePill(originAgentType));
+    else metaLine.append(labelPill('交接', 'handoff'));
+    metaLine.append(make('span', '交接自', 'mw-agent-source-verb'));
+    const fromTitle = meta.fromLabel || '来源会话';
+    const fromSessionId = meta.fromSessionId || '';
+    if (fromSessionId && onOpenSession) {
+      const link = jumpLink(`「${fromTitle}」`, 'mw-agent-source-title is-link', () => onOpenSession(fromSessionId));
+      link.title = `来自会话：${fromTitle}（点击打开来源会话）`;
+      metaLine.append(link);
+    } else {
+      metaLine.append(make('span', `「${fromTitle}」`, 'mw-agent-source-title'));
+    }
+    if (message.at) metaLine.append(make('time', fmtTime(message.at)));
+    const fullText = String(message.body || '').trim();
+    const collapsible = fullText.length > 360;
+    const bodyHost = make('div', '', 'mw-agent-handoff-in-body');
+    let collapsed = collapsible;
+    const renderOriginBody = () => {
+      const text = collapsed
+        ? fullText.slice(0, 320).replace(/\s+\S*$/, '') + ' …'
+        : fullText;
+      bodyHost.replaceChildren(messageContent({ ...message, body: text }, session));
+      bodyHost.classList.toggle('is-collapsed', collapsed);
+    };
+    renderOriginBody();
+    item.append(metaLine, bodyHost);
+    if (collapsible) {
+      const toggle = jumpLink('', 'mw-agent-handoff-in-toggle', () => {
+        collapsed = !collapsed;
+        toggle.textContent = collapsed ? `展开全部（${fullText.length} 字）` : '收起';
+        toggle.setAttribute('aria-expanded', String(!collapsed));
+        renderOriginBody();
+      });
+      toggle.textContent = `展开全部（${fullText.length} 字）`;
+      toggle.setAttribute('aria-expanded', 'false');
+      item.append(toggle);
+    }
+    return item;
+  }
+
   if (kind === 'handoff') {
     item.classList.add('is-card');
-    metaLine.append(labelPill('交接', 'handoff'), make('strong', meta.targetLabel || '目标智能体', 'mw-agent-message-subject'));
+    metaLine.append(labelPill('交接', 'handoff'), make('span', '发送至', 'mw-agent-source-verb'), make('strong', meta.targetLabel || '目标智能体', 'mw-agent-message-subject'));
     metaLine.append(statusBadge(handoffMap?.get(meta.handoffId)?.status || meta.status || 'running'));
     if (message.at) metaLine.append(make('time', fmtTime(message.at)));
     item.append(metaLine, messageContent(message, session));
@@ -109,7 +161,16 @@ export function renderSessionMessage({ message, session, typeLabel, fmtTime, han
 
   if (kind === 'receipt') {
     item.classList.add('is-card');
-    metaLine.append(labelPill('回执', 'receipt'), make('strong', meta.targetLabel || '交接回执', 'mw-agent-message-subject'));
+    metaLine.append(labelPill('回执', 'receipt'), make('span', '来自', 'mw-agent-source-verb'));
+    const receiptTitle = meta.targetLabel || '交接回执';
+    const receiptSessionId = meta.targetSessionId || (meta.targetKind === 'session' ? meta.targetRef : '');
+    if (receiptSessionId && onOpenSession) {
+      const link = jumpLink(`「${receiptTitle}」`, 'mw-agent-message-subject mw-agent-source-title is-link', () => onOpenSession(receiptSessionId));
+      link.title = `回执来自会话：${receiptTitle}（点击打开来源会话）`;
+      metaLine.append(link);
+    } else {
+      metaLine.append(make('strong', `「${receiptTitle}」`, 'mw-agent-message-subject'));
+    }
     metaLine.append(statusBadge(meta.status || 'completed'));
     if (message.at) metaLine.append(make('time', fmtTime(message.at)));
     item.append(metaLine, messageContent(message, session));

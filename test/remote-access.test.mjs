@@ -78,6 +78,35 @@ test('移动端 RPC 白名单拒绝危险操作，mwAgentSessionSend 按 clientM
   assert.equal(sendCalls, 1, '同一 clientMsgId 并发重试只触发一次 CLI 发送');
 });
 
+test('移动端 @ 交接白名单：mwAgentHandoffStart 参数收敛、幂等去重且不向手机开放隔离工作树', async () => {
+  let startCalls = 0;
+  let lastPayload = null;
+  const actions = {
+    mwAgentHandoffStart: clean => { startCalls++; lastPayload = clean; return { handoffs: [{ id: 'h1' }] }; },
+  };
+  const invoke = createMobileRpcInvoker({ actions });
+  const args = {
+    sourceSessionId: 'sess-1',
+    body: '请核对登录方案',
+    targets: [{ kind: 'new', ref: 'new:codex', label: '新建 Codex 会话', agentType: 'codex', evil: 'x' }, { kind: 'a2a', ref: 'http://127.0.0.1:1/a2a' }],
+    isolateWorktree: true,
+    injectCli: true,
+    workdir: '/repo',
+  };
+  const r1 = invoke('mwAgentHandoffStart', { ...args, clientMsgId: 'h-m1' });
+  const r2 = invoke('mwAgentHandoffStart', { ...args, clientMsgId: 'h-m1' });
+  const [a, b] = await Promise.all([r1, r2]);
+  assert.deepEqual(a, { handoffs: [{ id: 'h1' }] });
+  assert.deepEqual(b, a);
+  assert.equal(startCalls, 1, '同一 clientMsgId 重试只发起一次交接');
+  assert.equal(lastPayload.targets.length, 2);
+  assert.equal(lastPayload.targets[0].evil, undefined);
+  assert.equal(lastPayload.isolateWorktree, undefined, '隔离工作树仅桌面端可用');
+  assert.equal(lastPayload.injectCli, true);
+  assert.equal(lastPayload.workdir, '/repo');
+  assert.equal(lastPayload.body, '请核对登录方案');
+});
+
 test('hostBridge：配对后立即可调 RPC、事件广播带 seq 并支持断线按游标补拉', async () => {
   const { dir, cleanup } = tempDir();
   try {

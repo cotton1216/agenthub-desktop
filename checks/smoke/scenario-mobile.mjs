@@ -104,6 +104,21 @@ export async function runMobileScenario(ctx) {
     })()`);
     await lanTarget.wait(async () => lanTarget.run(`[...document.querySelectorAll('.m-msg-body')].some(e => e.textContent.includes('Codex会话内回复：已收到直接消息'))`), '手机端发消息后收到 Codex 回复');
 
+    // H5 移动端 @ 智能体交接：输入区入口 -> 底部选择面板 -> 已选目标胶囊与「派发交接」按钮
+    await lanTarget.run(`document.querySelector('.m-handoff-entry').click()`);
+    await lanTarget.wait(async () => lanTarget.run(`document.querySelectorAll('.m-handoff-option').length >= 2`), '移动端交接目标面板加载');
+    const handoffSheetInfo = await lanTarget.run(`(() => ({
+      options: [...document.querySelectorAll('.m-handoff-option')].map(e => e.textContent),
+      overflow: document.documentElement.scrollWidth > window.innerWidth,
+    }))()`);
+    assert.ok(handoffSheetInfo.options.some(t => t.includes('新建 Codex 会话')), '移动端交接面板应包含新建 Codex 会话');
+    assert.equal(handoffSheetInfo.overflow, false, '交接面板不得横向溢出');
+    await lanTarget.run(`[...document.querySelectorAll('.m-handoff-option')].find(e => e.textContent.includes('新建 Codex 会话')).click()`);
+    await lanTarget.wait(async () => lanTarget.run(`document.querySelectorAll('.m-handoff-chip').length >= 1 && document.querySelector('.m-btn-send')?.textContent === '派发交接'`), '移动端选择交接目标后按钮变为派发交接');
+    await lanTarget.screenshot(join(ASSETS, '20261228-手机端交接入口.png'));
+    await lanTarget.run(`document.querySelector('.m-handoff-sheet .m-sheet-head .m-btn-small')?.click()`);
+    await lanTarget.wait(async () => lanTarget.run(`!document.querySelector('.m-sheet-mask')`), '关闭移动端交接面板');
+
     // 2) 公网中继通道：走 /ws/mobile -> Relay -> 桌面隧道完成配对与拉列表
     const pair2 = await bridgeCall('mwMobileAccessPairCode', {});
     assert.ok(pair2.relayUrl.startsWith(`http://127.0.0.1:${port}/`), '本地测试公网链接应指向测试中继');

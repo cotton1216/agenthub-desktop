@@ -286,7 +286,7 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFil
 
   function autoSyncMs() {
     const raw = setting('agent_sync:auto_interval_ms');
-    if (raw === undefined || raw === null || raw === '') return 60_000;
+    if (raw === undefined || raw === null || raw === '') return 5_000;
     return Number(raw) || 0;
   }
 
@@ -666,7 +666,8 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFil
 
     setAgentAutoSync(data) {
       const ms = Number(data?.intervalMs);
-      if (![0, 60_000, 300_000].includes(ms)) throw new Fault(400, '无效的自动更新间隔');
+      // 自动更新频率支持 5 秒 / 15 秒 / 1 分钟 / 5 分钟 / 暂停（0）
+      if (![0, 5_000, 15_000, 60_000, 300_000].includes(ms)) throw new Fault(400, '无效的自动更新间隔');
       setSetting('agent_sync:auto_interval_ms', ms);
       return state();
     },

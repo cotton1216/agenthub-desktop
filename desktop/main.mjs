@@ -141,8 +141,16 @@ else {
     });
     a2aServer.start().then(()=>notifySessionsChanged('a2a-status')).catch(error=>console.warn('[compere] A2A 服务启动失败：',error?.message||error));
     const envAutoMs=Number(hubEnv('AGENTHUB_AGENT_SYNC_INTERVAL_MS'));
+    // 自动更新可调到 5 秒级：每轮都做 Codex 本地增量扫描，豆包 --list 与 WorkBuddy/如意本机历史等外部读取至少间隔 15 秒，避免高频拉起 CLI
+    let lastExternalSyncAt=0;
+    const EXTERNAL_SYNC_MIN_MS=15_000;
     agentSyncer=createAgentSessionSyncer({
-      runSync:()=>agentChat.syncAll({includeDoubao:true,notifySummary:false}).then(r=>{notifySessionsChanged('autosync');return r;}),
+      runSync:()=>{
+        const now=Date.now();
+        const includeExternal=!lastExternalSyncAt||now-lastExternalSyncAt>=EXTERNAL_SYNC_MIN_MS;
+        if(includeExternal) lastExternalSyncAt=now;
+        return agentChat.syncAll({includeDoubao:includeExternal,notifySummary:false}).then(r=>{notifySessionsChanged('autosync');return r;});
+      },
       shouldRun:()=>{const st=mw.agentSessions();return st.enabled&&st.autoSyncMs>0;},
       getIntervalMs:()=>envAutoMs>0?envAutoMs:mw.agentSessions().autoSyncMs,
       onError:error=>{try{mw.addNotice({kind:'warn',source:'sync',title:'后台自动更新会话失败',body:error?.message||'同步失败'});}catch{}},

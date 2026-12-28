@@ -34,6 +34,7 @@ const state = {
   pairingUrlError: '',
   draft: '',
   draftById: {},
+  handoffSending: false,
 };
 
 const imageCache = new Map(); // key -> dataUrl string | Promise
@@ -96,6 +97,110 @@ function toast(msg) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { state.toast = ''; drawToast(); }, 3600);
   drawToast();
+}
+
+// ---------------- 移动端 @ 智能体交接 ----------------
+const handoffDrafts = new Map(); // sessionId -> { targets: [{kind, ref, sessionId?, label, agentType}] }
+function handoffDraftOf(sessionId) {
+  if (!handoffDrafts.has(sessionId)) handoffDrafts.set(sessionId, { targets: [] });
+  return handoffDrafts.get(sessionId);
+}
+function handoffTargetGroup(t) {
+  if (t.kind === 'a2a') return 'a2a:' + String(t.ref || t.url || '').trim().toLowerCase();
+  const type = String(t.agentType || (t.kind === 'new' ? String(t.ref || '').replace(/^new:/, '') : 'codex')).trim();
+  return type ? 'type:' + type : '';
+}
+function toggleHandoffTarget(sessionId, target) {
+  const draft = handoffDraftOf(sessionId);
+  const key = handoffTargetGroup(target);
+  const idx = key ? draft.targets.findIndex(t => handoffTargetGroup(t) === key) : -1;
+  if (idx >= 0) {
+    if (draft.targets[idx].kind === target.kind && draft.targets[idx].ref === target.ref) draft.targets.splice(idx, 1);
+    else draft.targets.splice(idx, 1, target);
+  } else if (draft.targets.length >= 5) {
+    toast('单次最多同时交接给 5 个不同智能体');
+    return;
+  } else {
+    draft.targets.push(target);
+  }
+  drawComposer();
+}
+
+function openHandoffSheet(sessionId) {
+  const mask = el('div', { class: 'm-sheet-mask', onClick: e => { if (e.target === e.currentTarget) mask.remove(); } });
+  const statusEl = el('p', { class: 'm-sheet-status', text: '正在加载交接目标…' });
+  const searchEl = el('input', { class: 'm-sheet-input m-handoff-search', type: 'search', placeholder: '搜索会话标题或智能体…', value: '' });
+  const chipsHost = el('div', { class: 'm-handoff-chips' });
+  const listHost = el('div', { class: 'm-handoff-list' });
+  const closeBtn = el('button', { type: 'button', class: 'm-btn-small', text: '完成', onClick: () => mask.remove() });
+  const card = el('div', { class: 'm-sheet-card m-handoff-sheet', onClick: e => e.stopPropagation() }, [
+    el('div', { class: 'm-sheet-head' }, [el('strong', { text: '＠ 交接给智能体' }), closeBtn]),
+    el('p', { class: 'm-handoff-tip', text: '选择要交接的目标（同一智能体一次选一个，最多 5 个），回输入框写任务后点「派发交接」。' }),
+    searchEl,
+    statusEl,
+    chipsHost,
+    listHost,
+  ]);
+  mask.append(card);
+  document.body.append(mask);
+  let data = { sessions: [], newOptions: [], a2aAgents: [] };
+  let searchTimer = null;
+
+  const renderChips = () => {
+    const draft = handoffDraftOf(sessionId);
+    chipsHost.replaceChildren(...(draft.targets.length ? draft.targets.map(t => el('span', { class: 'm-handoff-chip' }, [
+      document.createTextNode(t.label || t.ref || '目标'),
+      el('span', { class: 'm-handoff-chip-x', text: '×', onClick: () => { toggleHandoffTarget(sessionId, t); renderChips(); renderList(); } }),
+    ])) : [el('span', { class: 'm-muted-small', text: '尚未选择目标' })]));
+  };
+  const renderList = () => {
+    const draft = handoffDraftOf(sessionId);
+    const isSel = t => draft.targets.some(x => x.kind === t.kind && x.ref === t.ref);
+    const rows = [];
+    const addSection = (title, items) => {
+      if (!items.length) return;
+      rows.push(el('div', { class: 'm-handoff-sec-title', text: title }));
+      for (const t of items) {
+        rows.push(el('button', {
+          type: 'button',
+          class: 'm-handoff-option' + (isSel(t) ? ' is-sel' : ''),
+          'aria-pressed': isSel(t) ? 'true' : 'false',
+          onClick: () => { toggleHandoffTarget(sessionId, t); renderChips(); renderList(); },
+        }, [
+          el('span', { class: 'm-handoff-option-main' }, [
+            el('span', { class: 'm-handoff-option-title' }, [
+              el('span', { html: t.agentType && t.kind !== 'a2a' ? pillHtml(t.agentType) : '<span class="m-pill is-handoff">A2A</span>' }),
+              el('span', { text: t.label || t.ref || '' }),
+            ]),
+            t.subtitle ? el('span', { class: 'm-handoff-option-sub', text: t.subtitle }) : null,
+          ]),
+          el('span', { class: 'm-handoff-option-check', text: isSel(t) ? '✓' : '' }),
+        ]));
+      }
+    };
+    addSection('本机会话', Array.isArray(data.sessions) ? data.sessions : []);
+    addSection('新建会话', Array.isArray(data.newOptions) ? data.newOptions : []);
+    addSection('外部 A2A 智能体', Array.isArray(data.a2aAgents) ? data.a2aAgents : []);
+    listHost.replaceChildren(...(rows.length ? rows : [el('p', { class: 'm-sheet-status', text: '没有匹配的交接目标' })]));
+  };
+  const load = async () => {
+    statusEl.textContent = '正在加载交接目标…';
+    try {
+      const q = searchEl.value.trim();
+      data = await transport.call('mwAgentHandoffTargets', { sourceSessionId: sessionId, query: q });
+      statusEl.textContent = '';
+      renderList();
+    } catch (err) {
+      statusEl.textContent = err?.message || '加载交接目标失败';
+    }
+  };
+  searchEl.addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(load, 220);
+  });
+  renderChips();
+  load();
+
 }
 
 function fmtTime(ts) {
@@ -1219,11 +1324,13 @@ function drawDetailMessages(force = false, scrollBottom = false) {
 function messageNode(m) {
   const isUser = m.role === 'user';
   const kind = m.kind || 'chat';
-  const rolePill = isUser
-    ? '<span class="m-pill is-user">用户</span>'
-    : kind === 'handoff' ? '<span class="m-pill is-handoff">交接</span>'
-      : kind === 'receipt' ? '<span class="m-pill is-receipt">回执</span>'
-        : pillHtml(state.detail?.session?.agent_type || 'codex');
+  const rolePill = kind === 'handoff-in'
+    ? '<span class="m-pill is-handoff">交接</span>'
+    : isUser
+      ? '<span class="m-pill is-user">用户</span>'
+      : kind === 'handoff' ? '<span class="m-pill is-handoff">交接</span>'
+        : kind === 'receipt' ? '<span class="m-pill is-receipt">回执</span>'
+          : pillHtml(state.detail?.session?.agent_type || 'codex');
 
   const cls = [
     'm-msg',
@@ -1238,7 +1345,20 @@ function messageNode(m) {
     el('time', { class: 'm-msg-time', text: m.meta?.timeApprox ? '' : fmtFullTime(m.at) }),
   ]);
   const body = el('div', { class: 'm-msg-body m-md' + (isAutomationMessage(m.body) ? ' is-automation' : ''), html: renderMessageHtml(m.body || '') });
-  const node = el('article', { class: cls }, [head, body]);
+  const originInfo = kind === 'handoff-in'
+    ? { type: m.meta?.fromAgentType || 'codex', text: `交接自「${m.meta?.fromLabel || '来源会话'}」` }
+    : kind === 'handoff'
+      ? { type: '', text: `发送至「${m.meta?.targetLabel || '目标智能体'}」` }
+      : kind === 'receipt'
+        ? { type: '', text: `来自「${m.meta?.targetLabel || '交接回执'}」` }
+        : null;
+  const origin = originInfo
+    ? el('div', { class: 'm-msg-origin' }, [
+        ...(originInfo.type ? [el('span', { html: pillHtml(originInfo.type) })] : []),
+        el('span', { class: 'm-msg-origin-title', text: originInfo.text }),
+      ])
+    : null;
+  const node = el('article', { class: cls }, [head, ...(origin ? [origin] : []), body]);
 
   // meta.images 内联图片画廊
   const gallery = Array.isArray(m.meta?.images) ? m.meta.images.filter(x => /^data:image\/(?:png|jpeg|webp|gif);base64,/.test(x?.src || '')) : [];
@@ -1316,11 +1436,24 @@ function drawComposer() {
     wrap.replaceChildren(el('p', { class: 'm-composer-tip', text: '该智能体类型暂不支持直接对话（支持 Codex / 豆包 / 如意）。' }));
     return;
   }
+  const draft = handoffDraftOf(sess.id);
+  const handoffBar = el('div', { class: 'm-handoff-bar' }, [
+    el('button', {
+      type: 'button',
+      class: 'm-handoff-entry' + (draft.targets.length ? ' is-active' : ''),
+      text: '＠ 智能体交接' + (draft.targets.length ? `（${draft.targets.length}）` : ''),
+      onClick: () => openHandoffSheet(sess.id),
+    }),
+    ...(draft.targets.length ? draft.targets.map(t => el('span', { class: 'm-handoff-chip' }, [
+      document.createTextNode(t.label || t.ref || '目标'),
+      el('span', { class: 'm-handoff-chip-x', text: '×', onClick: () => toggleHandoffTarget(sess.id, t) }),
+    ])) : []),
+  ]);
   const ta = el('textarea', {
     id: 'mComposerInput',
     class: 'm-composer-input',
     rows: 1,
-    placeholder: running ? '正在执行，可在上方打断…' : `给这个 ${typeLabel(sess.agent_type)} 会话发消息…`,
+    placeholder: running ? '正在执行，可在上方打断…' : (draft.targets.length ? '输入要交接给所选智能体的任务内容…' : `给这个 ${typeLabel(sess.agent_type)} 会话发消息…`),
     value: state.draft,
     disabled: running,
     oninput: e => {
@@ -1332,7 +1465,8 @@ function drawComposer() {
     onkeydown: e => {
       if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !running) {
         e.preventDefault();
-        sendMessage();
+        if (draft.targets.length) dispatchHandoff();
+        else sendMessage();
       }
     },
   });
@@ -1348,9 +1482,50 @@ function drawComposer() {
           setTimeout(() => refreshDetailQuiet(), 500);
         },
       })
-      : el('button', { type: 'button', class: 'm-btn-send', text: '发送', onClick: sendMessage }),
+      : el('button', {
+        type: 'button',
+        class: 'm-btn-send' + (draft.targets.length ? ' is-handoff' : ''),
+        text: state.handoffSending ? '派发中…' : (draft.targets.length ? '派发交接' : '发送'),
+        onClick: () => { if (draft.targets.length) dispatchHandoff(); else sendMessage(); },
+      }),
   ]);
-  wrap.replaceChildren(ta, controls);
+  wrap.replaceChildren(handoffBar, ta, controls);
+}
+
+async function dispatchHandoff() {
+  const input = document.getElementById('mComposerInput');
+  const text = (input ? input.value : state.draft).trim();
+  const sess = state.detail?.session;
+  if (!sess || !state.detailId) return;
+  const draft = handoffDraftOf(sess.id);
+  if (!draft.targets.length) { toast('请先通过「＠ 智能体交接」选择目标'); return; }
+  if (!text) { toast('请输入要交接的任务内容'); return; }
+  if (state.handoffSending) return;
+  state.handoffSending = true;
+  drawComposer();
+  const clientMsgId = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + '-' + Math.random().toString(36).slice(2));
+  try {
+    await transport.call('mwAgentHandoffStart', {
+      sourceSessionId: sess.id,
+      body: text,
+      targets: draft.targets.map(t => ({ kind: t.kind, ref: t.ref, sessionId: t.sessionId || undefined, label: t.label, agentType: t.agentType || undefined })),
+      clientMsgId,
+    });
+    draft.targets = [];
+    state.draft = '';
+    state.draftById[sess.id] = '';
+    if (input) input.value = '';
+    toast('已派发交接，完成后回执会写回当前会话');
+  } catch (err) {
+    toast(err?.message || '交接失败');
+  } finally {
+    state.handoffSending = false;
+    if (state.screen === 'detail' && state.detailId === sess.id && transport?.connected) {
+      try { await fetchDetailIncremental({ scrollBottom: true }); drawDetailHead(); } catch {}
+      refreshListQuiet();
+    }
+    if (state.screen === 'detail') drawComposer();
+  }
 }
 
 async function sendMessage() {

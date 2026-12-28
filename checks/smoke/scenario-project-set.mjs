@@ -394,11 +394,13 @@ async function runAgentSessionsPage(ctx) {
   assert.equal(await run("document.querySelectorAll('.mw-agent-message textarea, .mw-agent-message input, .mw-agent-message button, .mw-agent-message [contenteditable]').length"), 0, '会话详情只读');
   assert.equal(await run(`(()=>{
     const list=document.querySelector('.mw-agent-session-list-pane');
+    const scroll=document.querySelector('.mw-agent-session-list-scroll');
+    const header=document.querySelector('.mw-agent-session-list-header');
     const detail=document.querySelector('.mw-agent-session-detail-pane');
     const top=document.querySelector('.mw-agent-session-topbar');
     const head=top?.querySelector('.mw-agents-head');
     const tabs=document.querySelector('.mw-agent-type-tabs');
-    return getComputedStyle(list).overflowY==='auto' && getComputedStyle(detail).overflowY==='auto' && !list.contains(head) && list.contains(tabs) && !top.contains(tabs);
+    return getComputedStyle(list).overflowY==='hidden' && getComputedStyle(scroll).overflowY==='auto' && getComputedStyle(detail).overflowY==='auto' && !list.contains(head) && header && !header.contains(scroll) && list.contains(tabs) && !scroll.contains(tabs) && !top.contains(tabs);
   })()`), true, '类型筛选移入左侧会话列表，同步操作留在顶部工具栏，列表与详情独立滚动');
   assert.equal(await run(`(() => {
     const list=document.querySelector('.mw-agent-session-list-pane');
@@ -613,7 +615,9 @@ async function runAgentSessionsPage(ctx) {
   assert.equal(await countExternalCalls('list'), listCallsBeforeReenter, '切换一级菜单回来与刷新只读本地表，不触发 --list');
   assert.equal(await countExternalCalls('export'), exportCallsBeforeReenter, '切换一级菜单回来不重复 --export 已缓存豆包历史');
 
-  // 自动更新频率设置持久化
+  // 自动更新频率设置持久化：默认每 5 秒轮询，支持 5 秒 / 15 秒 / 1 分钟 / 5 分钟 / 暂停
+  await wait(() => run("window.agentHub.mwAgentSessions({}).then(r=>r.data.autoSyncMs === 5000)"), true);
+  assert.equal(await run("document.querySelector('.mw-agent-session-autosync option[value=\"5000\"]')?.textContent || ''"), '自动更新：每 5 秒', '自动更新下拉提供 5 秒档位');
   await run("(() => { const s=document.querySelector('.mw-agent-session-autosync'); s.value='0'; s.dispatchEvent(new Event('change')); })()");
   await wait(() => run("window.agentHub.mwAgentSessions({}).then(r=>r.data.autoSyncMs === 0)"), true);
   await run("(() => { const s=document.querySelector('.mw-agent-session-autosync'); s.value='60000'; s.dispatchEvent(new Event('change')); })()");
@@ -853,6 +857,29 @@ async function runAgentSessionsPage(ctx) {
   const handoffSourceMsgs = await run(`window.agentHub.mwAgentSession({ id: ${JSON.stringify(sourceSessionId)} }).then(r=>r.data.messages)`);
   assert.ok(handoffSourceMsgs.some(m => m.kind === 'handoff'), '来源会话持久化交接卡');
   assert.ok(handoffSourceMsgs.some(m => m.kind === 'receipt' && m.meta?.status === 'completed' && m.body.includes('目标已完成登录方案核对')), '回执准确写回原会话');
+  {
+    const smokeHandoffs = await run(`window.agentHub.mwAgentHandoffs({ sessionId: ${JSON.stringify(sourceSessionId)}, limit: 30 }).then(r => Array.isArray(r.data) ? r.data : (r.data?.handoffs || []))`);
+    const smokeTarget = smokeHandoffs.find(h => h.status === 'completed' && h.target_session && h.body.includes('HANDOFF_SMOKE'));
+    assert.ok(smokeTarget?.target_session, '找到本次交接创建的目标会话');
+    const targetMsgs = await run(`window.agentHub.mwAgentSession({ id: ${JSON.stringify(smokeTarget.target_session)} }).then(r => r.data.messages)`);
+    const incoming = targetMsgs.find(m => m.kind === 'handoff-in');
+    assert.ok(incoming && incoming.meta?.fromSessionId === sourceSessionId && incoming.meta?.fromLabel && incoming.meta?.fromAgentType === 'codex', '目标会话消息带交接来源 meta（来源会话 ID/标题/类型）');
+
+    // 目标会话 UI：交接指令顶部展示「Codex 交接自「来源会话标题」」来源行，可点击跳回来源会话
+    await run(`([...document.querySelectorAll('[data-message-kind="handoff"]')].find(el => el.innerText.includes('HANDOFF_SMOKE'))?.querySelector('.mw-agent-jump-target-btn'))?.click()`);
+    await wait(() => run("document.querySelector('.mw-agent-message.is-kind-handoff-in .mw-agent-source-title.is-link') !== null"), true);
+    const incomingUi = await run(`(() => { const m=document.querySelector('.mw-agent-message.is-kind-handoff-in'); return { verb: m?.querySelector('.mw-agent-source-verb')?.textContent || '', title: m?.querySelector('.mw-agent-source-title')?.textContent || '', pill: m?.querySelector('.mw-agent-type-pill')?.textContent || '', hasToggle: !!m?.querySelector('.mw-agent-handoff-in-toggle') }; })()`);
+    assert.equal(incomingUi.verb, '交接自', '目标会话消息头显示「交接自」');
+    assert.equal(incomingUi.pill, 'Codex', '来源智能体类型胶囊标出发起来源');
+    assert.ok(incomingUi.title.includes(incoming.meta.fromLabel), '来源行展示来源会话标题');
+    assert.equal(incomingUi.hasToggle, true, '超长交接指令默认折叠并提供展开/收起');
+    if (ctx.screenshot) {
+      await run("document.querySelector('.mw-agent-message.is-kind-handoff-in')?.scrollIntoView({ block: 'center' })");
+      await ctx.screenshot('docs/修复记录/assets/20261228-交接来源标识.png');
+    }
+    await run("document.querySelector('.mw-agent-message.is-kind-handoff-in .mw-agent-source-title.is-link').click()");
+    await wait(() => run("document.querySelector('[data-message-kind=\"handoff\"]') !== null && document.querySelector('.mw-agent-message.is-kind-handoff-in') === null"), true);
+  }
 
   // 交接写锁失败：回执文案场景化且带「重试交接」按钮，清除桌面写锁后一键重试成功；运行中交接支持「取消交接」
   {

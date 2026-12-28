@@ -28,6 +28,7 @@ export const MOBILE_RPC_METHODS = new Set([
   'mwAgentSessionsSync',
   'mwAgentSessionsToggle',
   'mwAgentHandoffTargets',
+  'mwAgentHandoffStart',
   'mwAgentHandoffs',
   'mwAgentLogo',
   'mwAgentSessionImage',
@@ -93,6 +94,24 @@ const ARG_SANITIZERS = {
   mwAgentSendQueue: arg => ({ ...(arg?.sessionId || arg?.id ? { sessionId: String(arg?.sessionId || arg?.id) } : {}) }),
   mwAgentSendQueueCancel: arg => ({ queueId: String(arg?.queueId || '') }),
   mwAgentHandoffWorktree: arg => ({ id: String(arg?.id || '') }),
+  // 移动端 @ 智能体交接：目标最多 5 个、任务正文 8000 字上限；隔离工作树仅桌面端可用，不向手机开放
+  mwAgentHandoffStart: arg => ({
+    sourceSessionId: String(arg?.sourceSessionId || '').slice(0, 200),
+    body: String(arg?.body ?? '').slice(0, 8000),
+    targets: (Array.isArray(arg?.targets) ? arg.targets : []).slice(0, 5).map(t => ({
+      kind: String(t?.kind || '').slice(0, 16),
+      ref: String(t?.ref || '').slice(0, 500),
+      ...(t?.sessionId ? { sessionId: String(t.sessionId).slice(0, 200) } : {}),
+      ...(t?.label ? { label: String(t.label).slice(0, 200) } : {}),
+      ...(t?.agentType ? { agentType: String(t.agentType).slice(0, 32) } : {}),
+    })),
+    ...(arg?.workdir ? { workdir: String(arg.workdir).slice(0, 500) } : {}),
+    ...(Array.isArray(arg?.docPaths) ? { docPaths: arg.docPaths.slice(0, 20).map(x => String(x).slice(0, 500)) } : {}),
+    ...(arg?.includeContext !== undefined ? { includeContext: Boolean(arg.includeContext) } : {}),
+    ...(arg?.needReceipt !== undefined ? { needReceipt: Boolean(arg.needReceipt) } : {}),
+    ...(arg?.injectCli !== undefined ? { injectCli: Boolean(arg.injectCli) } : {}),
+    ...(arg?.acceptTask !== undefined ? { acceptTask: Boolean(arg.acceptTask) } : {}),
+  }),
   mwAgentSessionOpen: arg => ({ id: String(arg?.id || ''), refresh: Boolean(arg?.refresh), ...(arg?.includeTools ? { includeTools: true } : {}) }),
   mwAgentBrowseWorkdir: arg => ({ path: String(arg?.path || '').slice(0, 500) }),
   mwAgentCreateWorkdir: arg => ({ parent: String(arg?.parent || '').slice(0, 500), name: String(arg?.name || '').slice(0, 120) }),
@@ -165,21 +184,18 @@ export function createMobileRpcInvoker({ actions, dataDir, dedupeLimit = 200, no
     }
     const clean = (ARG_SANITIZERS[method] || (x => (x && typeof x === 'object' ? x : {})))(params);
     if (method === 'mwAgentUploadChunk') return uploadManager.handleChunk(clean, meta);
-    if (method === 'mwAgentSessionSend') {
-      if (clean.attachments?.length) {
+    if (method === 'mwAgentSessionSend' || method === 'mwAgentHandoffStart') {
+      if (method === 'mwAgentSessionSend' && clean.attachments?.length) {
         clean.attachments = resolveVerifiedAttachments(clean.attachments, uploadManager?.rootDir);
       }
       const clientMsgId = String(params?.clientMsgId || '').slice(0, 80) || `srv-${Date.now()}`;
-      const cached = sentCache.get(clientMsgId);
+      const cacheKey = `${method}:${clientMsgId}`;
+      const cached = sentCache.get(cacheKey);
       if (cached) return cached.promise;
-      const promise = Promise.resolve().then(() => actions.mwAgentSessionSend(clean));
-      sentCache.set(clientMsgId, { at: now(), promise });
+      const promise = Promise.resolve().then(() => actions[method](clean));
+      sentCache.set(cacheKey, { at: now(), promise });
       while (sentCache.size > dedupeLimit) sentCache.delete(sentCache.keys().next().value);
-      try {
-        return await promise;
-      } catch (error) {
-        throw error;
-      }
+      return await promise;
     }
     return actions[method](clean, meta);
   };

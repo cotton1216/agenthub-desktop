@@ -276,6 +276,8 @@ struct SessionDetailView: View {
     @State private var sessionModel = ""
     @State private var sessionEffort = ""
     @State private var showModelSheet = false
+    @State private var showHandoffSheet = false
+    @State private var handoffTargets: [HandoffTarget] = []
     @State private var isNearBottom = true
     @State private var newBelowCount = 0
     @State private var pendingScrollBottom = true
@@ -391,8 +393,33 @@ struct SessionDetailView: View {
                 }
             }
 
+            if !handoffTargets.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        Text("＠ 交接自：").font(.system(size: 11, weight: .semibold)).foregroundColor(.secondary)
+                        ForEach(handoffTargets) { t in
+                            Button {
+                                handoffTargets.removeAll { $0.groupKey == t.groupKey && !t.groupKey.isEmpty || $0.id == t.id }
+                            } label: {
+                                Text("\(t.label)  ×").font(.system(size: 11, weight: .semibold)).foregroundColor(.ahAccent)
+                                    .lineLimit(1).padding(.horizontal, 8).padding(.vertical, 4)
+                                    .background(Color.ahAccent.opacity(0.1)).clipShape(Capsule())
+                            }.buttonStyle(.plain)
+                        }
+                    }.padding(.horizontal, 10).padding(.top, 6)
+                }
+            }
             HStack(alignment: .bottom, spacing: 8) {
-                TextField("给这个 \(MarkdownParser.agentLabel(agentType)) 会话发消息…", text: $draft, axis: .vertical)
+                Button {
+                    showHandoffSheet = true
+                } label: {
+                    Text("＠ 交接").font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(handoffTargets.isEmpty ? .primary : .ahAccent)
+                        .padding(.horizontal, 9).padding(.vertical, 10)
+                        .background(Color(.secondarySystemGroupedBackground)).cornerRadius(10)
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(handoffTargets.isEmpty ? Color.primary.opacity(0.08) : Color.ahAccent.opacity(0.5), lineWidth: 0.8))
+                }.buttonStyle(.plain)
+                TextField(handoffTargets.isEmpty ? "给这个 \(MarkdownParser.agentLabel(agentType)) 会话发消息…" : "输入要交接给所选智能体的任务内容…", text: $draft, axis: .vertical)
                     .lineLimit(1...4)
                     .padding(10).background(Color(.secondarySystemGroupedBackground)).cornerRadius(10)
                 let running = sending || messages.contains { $0.isRunningProgress }
@@ -401,7 +428,9 @@ struct SessionDetailView: View {
                         .font(.system(size: 14, weight: .bold)).foregroundColor(.white)
                         .padding(.horizontal, 12).padding(.vertical, 11).background(Color.red).cornerRadius(10)
                 }
-                Button(sending ? "…" : "发送") { send() }
+                Button(sending ? "…" : (handoffTargets.isEmpty ? "发送" : "派发")) {
+                    if handoffTargets.isEmpty { send() } else { dispatchHandoff() }
+                }
                     .font(.system(size: 14, weight: .bold)).foregroundColor(.white)
                     .padding(.horizontal, 16).padding(.vertical, 11).background(running ? Color.gray : Color.ahAccent).cornerRadius(10)
                     .disabled(running)
@@ -415,6 +444,9 @@ struct SessionDetailView: View {
                     SessionLocalCache.shared.saveDetail(id: sessionId, session: m["session"] as? [String: Any], messages: cachedRaw)
                 }
             }.environmentObject(hub)
+        }
+        .sheet(isPresented: $showHandoffSheet) {
+            HandoffTargetSheet(sessionId: sessionId, selected: $handoffTargets).environmentObject(hub)
         }
         .onAppear { restoreFromCache(); load(scrollBottom: true) }
         .onReceive(timer) { _ in
@@ -530,6 +562,35 @@ struct SessionDetailView: View {
                 self.stateText = ""
                 if case .failure(let err) = res {
                     self.stateText = "发送失败：\(err.localizedDescription)"
+                }
+                self.forceFullNext = true
+                self.load(scrollBottom: true, quiet: true)
+            }
+        }
+    }
+
+    private func dispatchHandoff() {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !handoffTargets.isEmpty, !sending, hub.state == .online else { return }
+        sending = true
+        pendingScrollBottom = true
+        stateText = "正在派发交接…"
+        let targets: [[String: String]] = handoffTargets.map { t in
+            var one = ["kind": t.kind, "ref": t.ref, "label": t.label, "agentType": t.agentType]
+            if !t.sessionId.isEmpty { one["sessionId"] = t.sessionId }
+            return one
+        }
+        hub.rpc("mwAgentHandoffStart", params: [
+            "sourceSessionId": sessionId, "body": text, "targets": targets, "clientMsgId": UUID().uuidString
+        ], timeout: 120) { res in
+            DispatchQueue.main.async {
+                self.sending = false
+                if case .failure(let err) = res {
+                    self.stateText = "交接失败：\(err.localizedDescription)"
+                } else {
+                    self.draft = ""
+                    self.handoffTargets = []
+                    self.stateText = "已派发交接，完成后回执会写回当前会话"
                 }
                 self.forceFullNext = true
                 self.load(scrollBottom: true, quiet: true)
@@ -826,6 +887,151 @@ func sessionEffortLabel(_ v: String) -> String {
     case "xhigh": return "极高"
     case "max": return "最高"
     default: return v
+    }
+}
+
+struct HandoffTarget: Identifiable, Decodable, Equatable {
+    let kind: String
+    let ref: String
+    let label: String
+    let agentType: String
+    let subtitle: String
+    let sessionId: String?
+
+    var id: String { kind + ":" + ref }
+    var groupKey: String {
+        if kind == "a2a" { return "a2a:" + ref.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        let type = agentType.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? (kind == "new" && ref.hasPrefix("new:") ? String(ref.dropFirst(4)) : "")
+            : agentType
+        return type.isEmpty ? "" : "type:" + type
+    }
+
+    enum CodingKeys: String, CodingKey { case kind, ref, label, agentType, subtitle, sessionId }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        kind = (try? c.decode(String.self, forKey: .kind)) ?? ""
+        ref = (try? c.decode(String.self, forKey: .ref)) ?? ""
+        label = (try? c.decode(String.self, forKey: .label)) ?? ref
+        agentType = (try? c.decode(String.self, forKey: .agentType)) ?? ""
+        subtitle = (try? c.decode(String.self, forKey: .subtitle)) ?? ""
+        sessionId = try? c.decode(String.self, forKey: .sessionId)
+    }
+    init(kind: String, ref: String, label: String, agentType: String, subtitle: String, sessionId: String? = nil) {
+        self.kind = kind; self.ref = ref; self.label = label; self.agentType = agentType; self.subtitle = subtitle; self.sessionId = sessionId
+    }
+}
+
+private struct HandoffTargetsResponse: Decodable {
+    let sessions: [HandoffTarget]?
+    let newOptions: [HandoffTarget]?
+    let a2aAgents: [HandoffTarget]?
+}
+
+struct HandoffTargetSheet: View {
+    let sessionId: String
+    @Binding var selected: [HandoffTarget]
+    @EnvironmentObject var hub: HubClient
+    @Environment(\.dismiss) private var dismiss
+    @State private var sessions: [HandoffTarget] = []
+    @State private var newOptions: [HandoffTarget] = []
+    @State private var a2aAgents: [HandoffTarget] = []
+    @State private var loading = true
+    @State private var statusText = "正在加载交接目标…"
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if loading {
+                    Text(statusText).font(.caption).foregroundColor(.secondary)
+                } else if sessions.isEmpty && newOptions.isEmpty && a2aAgents.isEmpty {
+                    Text("没有匹配的交接目标").font(.caption).foregroundColor(.secondary)
+                }
+                if !sessions.isEmpty {
+                    Section("本机会话") {
+                        ForEach(sessions) { row($0) }
+                    }
+                }
+                if !newOptions.isEmpty {
+                    Section("新建会话") {
+                        ForEach(newOptions) { row($0) }
+                    }
+                }
+                if !a2aAgents.isEmpty {
+                    Section("外部 A2A 智能体") {
+                        ForEach(a2aAgents) { row($0) }
+                    }
+                }
+                if !selected.isEmpty {
+                    Section("已选（同一智能体选一个，最多 5 个）") {
+                        ForEach(selected) { t in
+                            Text(t.label).font(.system(size: 13))
+                        }
+                    }
+                }
+            }
+            .navigationTitle("＠ 交接给智能体")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
+            }
+        }
+        .onAppear { loadTargets() }
+    }
+
+    private func isSelected(_ t: HandoffTarget) -> Bool {
+        selected.contains { $0.kind == t.kind && $0.ref == t.ref }
+    }
+
+    private func toggle(_ t: HandoffTarget) {
+        if isSelected(t) {
+            selected.removeAll { $0.kind == t.kind && $0.ref == t.ref }
+            return
+        }
+        if !t.groupKey.isEmpty { selected.removeAll { $0.groupKey == t.groupKey } }
+        if selected.count >= 5 {
+            statusText = "单次最多同时交接给 5 个不同智能体"
+            return
+        }
+        selected.append(t)
+    }
+
+    private func row(_ t: HandoffTarget) -> some View {
+        Button { toggle(t) } label: {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                        Text(t.kind == "a2a" ? "A2A" : MarkdownParser.agentLabel(t.agentType.isEmpty ? (t.kind == "new" ? String(t.ref.dropFirst(4)) : "codex") : t.agentType))
+                            .font(.system(size: 10, weight: .bold)).foregroundColor(.secondary)
+                            .padding(.horizontal, 5).padding(.vertical, 1).background(Color.secondary.opacity(0.12)).clipShape(Capsule())
+                        Text(t.label).font(.system(size: 14, weight: .medium)).foregroundColor(.primary).lineLimit(1)
+                    }
+                    if !t.subtitle.isEmpty {
+                        Text(t.subtitle).font(.caption2).foregroundColor(.secondary).lineLimit(1)
+                    }
+                }
+                Spacer()
+                if isSelected(t) { Image(systemName: "checkmark").foregroundColor(.ahAccent) }
+            }
+        }
+    }
+
+    private func loadTargets() {
+        loading = true
+        hub.rpcDecode(HandoffTargetsResponse.self, "mwAgentHandoffTargets", params: ["sourceSessionId": sessionId], timeout: 20) { res in
+            DispatchQueue.main.async {
+                loading = false
+                switch res {
+                case .success(let r):
+                    sessions = r.sessions ?? []
+                    newOptions = r.newOptions ?? []
+                    a2aAgents = r.a2aAgents ?? []
+                    statusText = ""
+                case .failure(let err):
+                    statusText = "加载失败：\(err.localizedDescription)"
+                }
+            }
+        }
     }
 }
 

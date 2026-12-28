@@ -250,7 +250,8 @@ test('本地会话搜索与筛选查询只读 SQLite，支持正文摘要与特�
     assert.equal(db.agentSessions({ query: '不存在的词xyz' }).sessions.length, 0);
 
     const defAuto = db.agentSessions().autoSyncMs;
-    assert.equal(defAuto, 60000, '默认每分钟自动更新');
+    assert.equal(defAuto, 5000, '默认每 5 秒自动更新');
+    assert.equal(db.setAgentAutoSync({ intervalMs: 15000 }).autoSyncMs, 15000);
     assert.equal(db.setAgentAutoSync({ intervalMs: 300000 }).autoSyncMs, 300000);
     assert.equal(db.setAgentAutoSync({ intervalMs: 0 }).autoSyncMs, 0);
     assert.throws(() => db.setAgentAutoSync({ intervalMs: 12345 }), /无效的自动更新间隔/);

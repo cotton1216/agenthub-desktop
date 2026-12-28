@@ -109,7 +109,18 @@ test('并发多路交接乱序完成时，回执仍准确回到各自 from_sessi
   assert.equal(receiptsA[0].meta.status, 'completed');
   assert.equal(receiptsA[0].meta.targetLabel, b.title);
   assert.ok(!msgsA.some(m => String(m.body).includes('D 的快回执内容') && m.kind === 'receipt'));
-  assert.ok(msgsA.some(m => m.kind === 'handoff' && m.meta.targetLabel === b.title));
+  const handoffCardA = msgsA.find(m => m.kind === 'handoff' && m.meta.targetLabel === b.title);
+  assert.ok(handoffCardA);
+  assert.equal(handoffCardA.meta.fromSessionId, srcA.id);
+  // 目标会话收到的交接指令带「来自哪个会话」的来源标识，可点击跳回来源会话
+  const targetMsgsB = mw.agentSession({ id: b.id }).messages;
+  const incomingA = targetMsgsB.find(m => m.kind === 'handoff-in');
+  assert.ok(incomingA, '目标会话写入 kind=handoff-in 的交接来源消息');
+  assert.equal(incomingA.meta.fromSessionId, srcA.id);
+  assert.equal(incomingA.meta.fromLabel, srcA.title);
+  assert.equal(incomingA.meta.fromAgentType, 'codex');
+  assert.equal(incomingA.meta.handoffId, handoffCardA.meta.handoffId);
+  assert.equal(receiptsA[0].meta.targetSessionId, b.id);
 
   const msgsC = mw.agentSession({ id: c.id }).messages;
   const receiptsC = msgsC.filter(m => m.kind === 'receipt');
@@ -142,7 +153,13 @@ test('交接目标支持新建会话、失败回执、injectCli 唤醒原会话�
   const list1 = mw.listHandoffs({ sessionId: srcA.id });
   assert.equal(list1[0].status, 'completed');
   assert.match(list1[0].target_session, /^codex:new-cli-/);
-  assert.ok(mw.agentSession({ id: list1[0].target_session }).messages.length >= 2);
+  const newSessionMsgs = mw.agentSession({ id: list1[0].target_session }).messages;
+  assert.ok(newSessionMsgs.length >= 2);
+  const newHandoffIn = newSessionMsgs.find(m => m.kind === 'handoff-in' && m.role === 'user');
+  assert.ok(newHandoffIn, '新建会话首条消息同样带交接来源标识');
+  assert.equal(newHandoffIn.meta.fromLabel, srcA.title);
+  assert.equal(newHandoffIn.meta.fromSessionId, srcA.id);
+  assert.equal(newHandoffIn.meta.fromAgentType, 'codex');
 
   // injectCli：回执同时作为 userKind='receipt' 发给原会话 CLI，原模型继续作答
   await handoff.start({
@@ -162,7 +179,10 @@ test('交接目标支持新建会话、失败回执、injectCli 唤醒原会话�
   });
   const failedHandoff = mw.listHandoffs({ sessionId: srcA.id })[0];
   assert.equal(failedHandoff.status, 'failed');
-  assert.equal(mw.agentSession({ id: srcA.id }).messages.filter(m => m.kind === 'receipt' && m.meta?.status === 'failed').length, 1);
+  const failedReceipts = mw.agentSession({ id: srcA.id }).messages.filter(m => m.kind === 'receipt' && m.meta?.status === 'failed');
+  assert.equal(failedReceipts.length, 1);
+  assert.equal(failedReceipts[0].meta.targetKind, 'new');
+  assert.equal(failedReceipts[0].meta.targetLabel, '新建 Codex 会话');
 
   // 重新同步 rollout 文件后，本地交接卡与回执卡（kind/meta）不丢失
   appendFileSync(docFile, '\n' + line('2026-12-25T10:05:00.000Z', { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '文件新增回复' }] }) + '\n');

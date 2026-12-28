@@ -34,6 +34,17 @@
   border-radius: 10px;
 }
 .mw-agent-session-list-pane {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+/* 列表头部固定，列表内容区独立滚动：滚动条从头部下方开始，不侵入头部 */
+.mw-agent-session-list-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 0 6px 6px;
   scrollbar-gutter: stable;
 }
@@ -1166,6 +1177,15 @@
 }
 
 /* 交接与回执卡片、进度与打断 */
+/* 消息来源标识（跨会话交接与回执）：交接自 <来源智能体/会话>、来自 <目标会话> 的回执 */
+.mw-agent-source-verb { color: var(--muted); font-weight: 500; }
+.mw-agent-source-title { font-weight: 600; color: var(--text-strong); min-width: 0; overflow-wrap: anywhere; }
+.mw-agent-source-title.is-link { color: var(--link); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.mw-agent-source-title.is-link:hover { color: var(--blue-solid); }
+.mw-agent-message.is-user.is-handoff-in { max-width: min(88%, 860px); }
+.mw-agent-handoff-in-body.is-collapsed { margin-bottom: 2px; }
+.mw-agent-handoff-in-toggle { display: inline-block; margin-top: 4px; font-size: 11px; font-weight: 600; color: var(--muted); cursor: pointer; user-select: none; }
+.mw-agent-handoff-in-toggle:hover { color: var(--text-strong); }
 .mw-agent-message.is-kind-handoff { background: var(--surface-accent-soft); border-left: 3px solid var(--blue); }
 .mw-agent-message.is-kind-receipt { background: var(--message-assistant-bg); border-left: 3px solid var(--success-text); }
 .mw-agent-message.is-progress { border-style: dashed; border-color: var(--line-focus); }
@@ -1258,10 +1278,10 @@ dialog.mw-image-lightbox::backdrop { background: var(--backdrop); }
   margin-left: auto;
 }
 .mw-agent-session-list-header {
-  position: sticky;
-  top: 0;
+  flex: 0 0 auto;
+  position: relative;
   z-index: 1;
-  margin: 0 -6px;
+  margin: 0;
   padding: 0 6px;
   background: var(--surface);
 }

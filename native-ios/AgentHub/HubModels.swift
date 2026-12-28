@@ -58,14 +58,20 @@ struct MessageMeta: Decodable {
     let forked: Bool
     let steps: [JSONValue]?
     let images: [ImageItem]?
+    let fromLabel: String
+    let fromAgentType: String
+    let targetLabel: String
 
-    enum CodingKeys: String, CodingKey { case status, forked, steps, images }
+    enum CodingKeys: String, CodingKey { case status, forked, steps, images, fromLabel, fromAgentType, targetLabel }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         status = (try? c.decode(String.self, forKey: .status)) ?? ""
         forked = (try? c.decode(Bool.self, forKey: .forked)) ?? false
         steps = try? c.decode([JSONValue].self, forKey: .steps)
         images = try? c.decode([ImageItem].self, forKey: .images)
+        fromLabel = (try? c.decode(String.self, forKey: .fromLabel)) ?? ""
+        fromAgentType = (try? c.decode(String.self, forKey: .fromAgentType)) ?? ""
+        targetLabel = (try? c.decode(String.self, forKey: .targetLabel)) ?? ""
     }
 }
 

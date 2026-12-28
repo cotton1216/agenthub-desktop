@@ -10,7 +10,7 @@ export function createAgentSessionSyncer({
   setTimer = setTimeout,
   clearTimer = clearTimeout,
 }) {
-  const DEFAULT_DELAY = 60_000;
+  const DEFAULT_DELAY = 5_000;
   let timer = null;
   let stopped = true;
   let running = false;

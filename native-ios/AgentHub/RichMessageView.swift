@@ -212,6 +212,9 @@ struct MessageCardView: View {
                     Spacer()
                     Text(formatTime(msg.at)).font(.system(size: 11)).foregroundColor(.secondary)
                 }
+                if !originText.isEmpty {
+                    Text(originText).font(.system(size: 11, weight: .bold)).foregroundColor(.ahAccent)
+                }
                 if msg.isProgress {
                     let running = msg.status == "running"
                     Button { expanded.toggle() } label: {
@@ -236,6 +239,19 @@ struct MessageCardView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 3)
+    }
+
+    private var originText: String {
+        let from = (msg.meta?.fromLabel ?? "").isEmpty ? "来源会话" : (msg.meta?.fromLabel ?? "")
+        let target = (msg.meta?.targetLabel ?? "").isEmpty ? "交接目标" : (msg.meta?.targetLabel ?? "")
+        switch msg.kind {
+        case "handoff-in":
+            let srcType = msg.meta?.fromAgentType ?? ""
+            return (srcType.isEmpty ? "" : MarkdownParser.agentLabel(srcType) + " · ") + "交接自「\(from)」"
+        case "handoff": return "发送至「\(target)」"
+        case "receipt": return "来自「\(target)」"
+        default: return ""
+        }
     }
 
     private var typeColor: Color {

@@ -87,6 +87,10 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
     private var sessionCwd: String = ""
     private lateinit var pendingBar: HorizontalScrollView
     private lateinit var pendingRow: LinearLayout
+    private lateinit var handoffBar: HorizontalScrollView
+    private lateinit var handoffRow: LinearLayout
+    /** 移动端 @ 智能体交接已选目标（每个智能体分组只保留一个，最多 5 个） */
+    private val handoffTargets = mutableListOf<JSONObject>()
     private lateinit var headerView: LinearLayout
     private lateinit var composerWrap: LinearLayout
     private var lastListFingerprint: String = ""
@@ -354,6 +358,17 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             addView(pendingRow)
         }
         composerWrap.addView(pendingBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        handoffRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(6), dp(10), 0)
+        }
+        handoffBar = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(handoffRow)
+        }
+        composerWrap.addView(handoffBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        renderHandoffBar()
 
         val composer = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -450,6 +465,159 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             insets
         }
         ViewCompat.requestApplyInsets(root)
+    }
+
+    private fun handoffGroupKey(o: JSONObject): String {
+        val kind = o.optString("kind")
+        val ref = o.optString("ref")
+        if (kind == "a2a") return "a2a:" + ref.trim().lowercase()
+        val type = o.optString("agentType").trim().ifEmpty { if (kind == "new" && ref.startsWith("new:")) ref.removePrefix("new:") else "" }
+        return if (type.isNotEmpty()) "type:$type" else ""
+    }
+
+    private fun applyHandoffSelection(chosen: List<JSONObject>) {
+        val next = mutableListOf<JSONObject>()
+        for (t in chosen) {
+            val key = handoffGroupKey(t)
+            if (key.isNotEmpty()) {
+                val oldIdx = next.indexOfFirst { handoffGroupKey(it) == key }
+                if (oldIdx >= 0) next.removeAt(oldIdx)
+            }
+            next.add(t)
+        }
+        handoffTargets.clear()
+        handoffTargets.addAll(next.take(5))
+        if (next.size > 5) Toast.makeText(this, "单次最多同时交接给 5 个目标", Toast.LENGTH_SHORT).show()
+        renderHandoffBar()
+    }
+
+    private fun renderHandoffBar() {
+        if (!::handoffRow.isInitialized) return
+        handoffRow.removeAllViews()
+        val entry = TextView(this).apply {
+            text = if (handoffTargets.isEmpty()) "＠ 交接" else "＠ 交接（${handoffTargets.size}）"
+            textSize = 12f
+            setTextColor(if (handoffTargets.isEmpty()) colorRes(R.color.ah_text) else colorRes(R.color.ah_accent))
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            background = roundBg(
+                if (handoffTargets.isEmpty()) colorRes(R.color.ah_surface_2) else colorRes(R.color.ah_surface_2),
+                dp(12).toFloat(),
+                if (handoffTargets.isEmpty()) colorRes(R.color.ah_line) else colorRes(R.color.ah_accent),
+                dp(1)
+            )
+            setOnClickListener { showHandoffPicker() }
+        }
+        handoffRow.addView(entry, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) })
+        for (t in handoffTargets.toList()) {
+            val label = t.optString("label").ifEmpty { t.optString("ref").ifEmpty { "目标" } }
+            val chip = TextView(this).apply {
+                text = "$label  ×"
+                textSize = 12f
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                maxWidth = dp(180)
+                setTextColor(colorRes(R.color.ah_accent))
+                setPadding(dp(9), dp(4), dp(9), dp(4))
+                background = roundBg(colorRes(R.color.ah_surface_2), dp(12).toFloat(), colorRes(R.color.ah_accent), dp(1))
+                setOnClickListener {
+                    val key = handoffGroupKey(t)
+                    handoffTargets.removeAll { handoffGroupKey(it) == key && key.isNotEmpty() || it === t }
+                    renderHandoffBar()
+                }
+            }
+            handoffRow.addView(chip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) })
+        }
+        if (::sendBtn.isInitialized) sendBtn.text = if (handoffTargets.isNotEmpty()) "派发" else "发送"
+        if (::inputEt.isInitialized) inputEt.hint = if (handoffTargets.isNotEmpty()) "输入要交接给所选智能体的任务内容…" else "发消息…"
+    }
+
+    private fun showHandoffPicker() {
+        val hub = HubClient.get(this)
+        if (!hub.isOnline) { Toast.makeText(this, "连接未就绪，请稍候重试", Toast.LENGTH_SHORT).show(); return }
+        Toast.makeText(this, "正在加载交接目标…", Toast.LENGTH_SHORT).show()
+        hub.rpc("mwAgentHandoffTargets", JSONObject().put("sourceSessionId", sessionId), timeoutMs = 20_000) { res ->
+            runOnUiThread {
+                val obj = res.getOrNull()
+                if (obj == null) {
+                    Toast.makeText(this, "加载交接目标失败：${res.exceptionOrNull()?.message ?: "网络错误"}", Toast.LENGTH_LONG).show()
+                    return@runOnUiThread
+                }
+                val targets = mutableListOf<JSONObject>()
+                fun takeArr(name: String, kind: String) {
+                    val arr = obj.optJSONArray(name) ?: return
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val ref = o.optString("ref").ifEmpty { o.optString("sessionId").ifEmpty { o.optString("url") } }
+                        if (ref.isEmpty()) continue
+                        targets.add(JSONObject()
+                            .put("kind", o.optString("kind").ifEmpty { kind })
+                            .put("ref", ref)
+                            .put("label", o.optString("label").ifEmpty { ref })
+                            .put("agentType", o.optString("agentType"))
+                            .put("subtitle", o.optString("subtitle")))
+                    }
+                }
+                takeArr("sessions", "session"); takeArr("newOptions", "new"); takeArr("a2aAgents", "a2a")
+                if (targets.isEmpty()) {
+                    Toast.makeText(this, "当前没有可交接的目标", Toast.LENGTH_SHORT).show()
+                    return@runOnUiThread
+                }
+                val checked = BooleanArray(targets.size) { i ->
+                    handoffTargets.any { it.optString("kind") == targets[i].optString("kind") && it.optString("ref") == targets[i].optString("ref") }
+                }
+                val labels = targets.map { t ->
+                    val type = t.optString("agentType").ifEmpty { "a2a" }.let { agentLabel(it) }
+                    val sub = t.optString("subtitle").takeIf { it.isNotEmpty() }?.let { " · ${it.take(36)}" }.orEmpty()
+                    "[$type] ${t.optString("label")}$sub"
+                }.toTypedArray()
+                AlertDialog.Builder(this)
+                    .setTitle("＠ 交接给智能体（同一智能体选一个，最多 5 个）")
+                    .setMultiChoiceItems(labels, checked) { _, which, isChecked -> checked[which] = isChecked }
+                    .setPositiveButton("确定") { _, _ ->
+                        applyHandoffSelection(targets.filterIndexed { i, _ -> checked[i] })
+                    }
+                    .setNegativeButton("取消", null)
+                    .show()
+            }
+        }
+    }
+
+    private fun dispatchHandoff(body: String, hub: HubClient) {
+        if (pendingFiles.isNotEmpty()) { Toast.makeText(this, "交接暂不支持附带附件，请先移除附件或直接发送", Toast.LENGTH_LONG).show(); return }
+        if (handoffTargets.isEmpty()) return
+        if (sending) return
+        sending = true
+        updateButtons(false)
+        scheduleNextPoll()
+        val arr = JSONArray()
+        for (t in handoffTargets) {
+            val one = JSONObject().put("kind", t.optString("kind")).put("ref", t.optString("ref"))
+            val label = t.optString("label"); if (label.isNotEmpty()) one.put("label", label)
+            val at = t.optString("agentType"); if (at.isNotEmpty()) one.put("agentType", at)
+            val sid = t.optString("sessionId"); if (sid.isNotEmpty()) one.put("sessionId", sid)
+            arr.put(one)
+        }
+        val params = JSONObject()
+            .put("sourceSessionId", sessionId)
+            .put("body", body)
+            .put("targets", arr)
+            .put("clientMsgId", UUID.randomUUID().toString())
+        hub.rpc("mwAgentHandoffStart", params, timeoutMs = 30_000) { res ->
+            sending = false
+            updateButtons(false)
+            scheduleNextPoll()
+            res.onSuccess {
+                inputEt.setText("")
+                handoffTargets.clear()
+                renderHandoffBar()
+                stateBarTv.text = "已派发交接，完成后回执会写回当前会话"
+                Toast.makeText(this, "已派发交接", Toast.LENGTH_SHORT).show()
+                loadDetail(scrollBottom = true, quiet = true)
+            }
+            res.onFailure {
+                Toast.makeText(this, "交接失败：${it.message ?: "未知错误"}", Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     private fun showAttachMenu() {
@@ -1533,6 +1701,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             Toast.makeText(this, "连接未就绪，请稍候重试", Toast.LENGTH_SHORT).show()
             return
         }
+        if (handoffTargets.isNotEmpty()) { dispatchHandoff(body, hub); return }
         val filesToSend = pendingFiles.toList()
         sending = true
         if (filesToSend.isNotEmpty()) uploading = true

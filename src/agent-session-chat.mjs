@@ -979,7 +979,7 @@ export function createAgentSessionChat({
     return mw.agentSession({ id: row.id });
   }
 
-  async function sendNewSessionTurn({ agentType = 'codex', title, body, workdir, signal } = {}) {
+  async function sendNewSessionTurn({ agentType = 'codex', title, body, workdir, signal, userKind, userMeta } = {}) {
     const adapter = agentType === 'doubao' ? 'doubao' : 'codex';
     const text = typeof body === 'string' ? body.trim() : '';
     if (!text) throw new Fault(400, '请输入要发送的消息内容');
@@ -1016,7 +1016,7 @@ export function createAgentSessionChat({
       const finishedAt = Math.max(startedAt + 1, Date.now());
       const turnTag = `n${startedAt.toString(36)}`;
       mw.appendSessionMessages(row.id, [
-        { role: 'user', body: text, at: startedAt, externalId: `local:turn-user-${turnTag}`, meta: { timeApprox: false } },
+        { role: 'user', body: text, at: startedAt, externalId: `local:turn-user-${turnTag}`, ...(userKind ? { kind: userKind } : {}), meta: { timeApprox: false, ...(userMeta && typeof userMeta === 'object' ? userMeta : {}) } },
         { role: 'assistant', body: reply, at: finishedAt, externalId: `local:turn-live-${turnTag}`, meta: { steps: tracker.state.steps.slice(-40), durationMs: finishedAt - startedAt, status: 'completed', timeApprox: false } },
       ]);
       emitChanged({ reason: 'chat', sessionId: row.id });

@@ -216,6 +216,24 @@ object MessageCardBuilder {
             background = bubbleDrawable(ctx, bubbleBg, isUser)
         }
 
+        val originText = when (msg.kind) {
+            "handoff-in" -> "交接自「${msg.fromLabel.ifEmpty { "来源会话" }}」"
+            "handoff" -> "发送至「${msg.targetLabel.ifEmpty { "目标智能体" }}」"
+            "receipt" -> "来自「${msg.targetLabel.ifEmpty { "交接回执" }}」"
+            else -> ""
+        }
+        if (originText.isNotEmpty()) {
+            val originSource = if (msg.kind == "handoff-in" && msg.fromAgentType.isNotEmpty()) agentLabel(msg.fromAgentType) + " · " else ""
+            val originTv = TextView(ctx).apply {
+                text = originSource + originText
+                textSize = 11.5f
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(ctx.colorRes(R.color.ah_accent))
+                setPadding(0, 0, 0, ctx.dp(4))
+            }
+            card.addView(originTv, wrapWrap(bottom = ctx.dp(2)))
+        }
+
         if (msg.forked) {
             val forkTag = TextView(ctx).apply {
                 text = "分支执行 · 桌面可见"

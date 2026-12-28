@@ -216,7 +216,7 @@ export function createAgentHandoff({
     const targetSessionId = handoff.target_session || null;
     const meta = {
       handoffId: handoff.id, targetKind: handoff.target_kind, targetLabel: handoff.target_label,
-      targetSessionId, status, docPath: handoff.doc_path || undefined,
+      targetSessionId, targetAgentType: handoff.target_agent_type || undefined, status, docPath: handoff.doc_path || undefined,
     };
     const body = receiptCardBody(handoff, reply.slice(0, 18000), error, status);
     // 回执一律写回交接创建时固定的 from_session，与当前前端选中会话无关
@@ -245,11 +245,26 @@ export function createAgentHandoff({
     controllers.set(handoff.id, controller);
     let reply = '';
     let targetSessionId = handoff.target_session || null;
+    // 目标会话里的用户消息标记为「交接来源」，带上发起会话 ID / 标题 / 智能体类型，前端据此展示「交接自 <来源会话>」
+    let sourceOrigin = { fromSessionId: handoff.from_session, fromLabel: handoff.from_label || '', fromAgentType: '' };
+    try {
+      const src = mw.agentSession({ id: handoff.from_session })?.session;
+      if (src) {
+        sourceOrigin.fromAgentType = src.agent_type || '';
+        if (!sourceOrigin.fromLabel) sourceOrigin.fromLabel = src.title || '';
+      }
+    } catch {}
+    const originMeta = {
+      handoff: true, handoffId: handoff.id,
+      fromSessionId: sourceOrigin.fromSessionId, fromLabel: sourceOrigin.fromLabel, fromAgentType: sourceOrigin.fromAgentType,
+      ...(handoff.doc_path ? { docPath: handoff.doc_path } : {}),
+    };
     try {
       if (handoff.target_kind === 'session') {
         const res = await agentChat.sendMessage({
           id: targetSessionId || handoff.target_ref, body: promptParts.prompt,
           workdir: handoff.workdir || undefined, signal: controller.signal,
+          userKind: 'handoff-in', userMeta: originMeta,
         });
         reply = res.reply;
         targetSessionId = targetSessionId || handoff.target_ref;
@@ -258,6 +273,7 @@ export function createAgentHandoff({
           agentType: handoff.target_agent_type === 'doubao' ? 'doubao' : 'codex',
           title: `${handoff.target_label.replace(/^新建/, '').trim() || '交接任务'} · ${compact(handoff.body, 24)}`,
           body: promptParts.prompt, workdir: handoff.workdir || undefined, signal: controller.signal,
+          userKind: 'handoff-in', userMeta: originMeta,
         });
         reply = res.reply;
         targetSessionId = res.sessionId;
@@ -299,7 +315,11 @@ export function createAgentHandoff({
         mw.appendSessionMessages(handoff.from_session, [{
           role: 'assistant', body: receiptCardBody(handoff, '', message, status), kind: 'receipt',
           externalId: `local:receipt-${handoff.id}`,
-          meta: { handoffId: handoff.id, targetLabel: handoff.target_label, status, error: message },
+          meta: {
+            handoffId: handoff.id, targetKind: handoff.target_kind, targetLabel: handoff.target_label,
+            targetSessionId: targetSessionId || undefined, targetAgentType: handoff.target_agent_type || undefined,
+            status, error: message,
+          },
         }]);
       }
     } finally {
@@ -417,7 +437,7 @@ export function createAgentHandoff({
       mw.appendSessionMessages(sourceSession.id, [{
         role: 'user', body: text, kind: 'handoff',
         externalId: `local:handoff-card-${handoff.id}`,
-        meta: { handoffId: handoff.id, targetKind, targetRef, targetLabel, targetAgentType, workdir: handoff.workdir || workdir, ...(wtInfo ? { worktree: wtInfo } : {}), docPaths, needReceipt, acceptTask, status: 'running' },
+        meta: { handoffId: handoff.id, targetKind, targetRef, targetLabel, targetAgentType, fromSessionId: sourceSession.id, fromLabel: sourceSession.title, fromAgentType: sourceSession.agent_type, workdir: handoff.workdir || workdir, ...(wtInfo ? { worktree: wtInfo } : {}), docPaths, needReceipt, acceptTask, status: 'running' },
       }]);
       createdRows.push(mw.getHandoff(handoff.id));
       jobs.push(executeOne(mw.getHandoff(handoff.id), { prompt: boundedPrompt, docMarkdown }));

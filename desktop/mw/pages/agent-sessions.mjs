@@ -112,7 +112,7 @@ function onboarding(state, onEnable) {
     '在会话详情底部输入消息，可通过本机 CLI 续接对应 Codex / 豆包会话',
     '同步摘要、桥接事件和失败提醒统一收进左侧「消息」列表',
     '置顶会话排在最前：Codex 自动同步 is_pinned，所有类型也可手动置顶（手动设置不被同步覆盖）',
-    '默认自动维护一份本地会话表持续增量更新（默认每 1 分钟）；进入页面、刷新和搜索只查本地表，后台自动同步源数据',
+    '默认自动维护一份本地会话表持续增量更新（默认每 5 秒轮询本地增量，外部 CLI 列表至少间隔 15 秒读取）；进入页面、刷新和搜索只查本地表，后台自动同步源数据',
     `最多读取最近 ${state.maxFiles} 个会话文件（单文件不超过 ${Math.round(state.maxFileBytes / 1024 / 1024)} MB）`,
   ]) list.append(make('li', text));
   card.append(list);
@@ -177,7 +177,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
 
   const autoSyncSelect = make('select', '', 'mw-agent-session-autosync');
   autoSyncSelect.setAttribute('aria-label', '本地会话表自动更新频率');
-  for (const [value, label] of [[60000, '自动更新：每 1 分钟'], [300000, '自动更新：每 5 分钟'], [0, '自动更新：已暂停']]) {
+  for (const [value, label] of [[5000, '自动更新：每 5 秒'], [15000, '自动更新：每 15 秒'], [60000, '自动更新：每 1 分钟'], [300000, '自动更新：每 5 分钟'], [0, '自动更新：已暂停']]) {
     const opt = make('option', label);
     opt.value = String(value);
     autoSyncSelect.append(opt);
@@ -972,7 +972,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     const focusRestore = activeEl && body.contains(activeEl) && (activeEl.tagName === 'TEXTAREA' || activeEl.tagName === 'INPUT')
       ? { cls: activeEl.className, aria: activeEl.getAttribute('aria-label') || '', start: activeEl.selectionStart, end: activeEl.selectionEnd, placeholder: activeEl.getAttribute('placeholder') }
       : null;
-    const oldList = body.querySelector('.mw-agent-session-list-pane');
+    const oldList = body.querySelector('.mw-agent-session-list-scroll');
     const oldDetail = body.querySelector('.mw-agent-session-detail-pane');
     const oldDetailTop = oldDetail?.scrollTop ?? 0;
     const oldNearBottom = !oldDetail || (oldDetail.scrollHeight - oldDetail.clientHeight - oldDetailTop < 32);
@@ -980,7 +980,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     body.replaceChildren();
     noteHost.hidden = true;
     if (!state) return;
-    autoSyncSelect.value = String(state.autoSyncMs ?? 60000);
+    autoSyncSelect.value = String(state.autoSyncMs ?? 5000);
     const noteParts = [state.enabled ? 'Codex 同步已开启' : 'Codex 同步已关闭', `本地会话表 ${state.totalSessions} 条`];
     if (state.lastAutoSyncAt) noteParts.push('最近更新：' + fmtShort(state.lastAutoSyncAt));
     const dirMissing = state.enabled && !state.directoryExists;
@@ -1048,20 +1048,22 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     }
     const listHeader = make('div', '', 'mw-agent-session-list-header');
     listHeader.append(listTitle, listFilters);
-    listPane.append(listHeader);
+    // 固定头部 + 独立滚动列表：滚动条从列表内容区（统计/筛选栏下方）起算，不覆盖头部
+    const listScroll = make('div', '', 'mw-agent-session-list-scroll');
+    listPane.append(listHeader, listScroll);
     if (isOnboarding) {
-      listPane.append(make('p', '启用同步后在此展示 Codex、豆包、WorkBuddy、如意的本地历史会话。', 'muted mw-agent-session-empty'));
+      listScroll.append(make('p', '启用同步后在此展示 Codex、豆包、WorkBuddy、如意的本地历史会话。', 'muted mw-agent-session-empty'));
     } else if (visible.length) {
       const list = make('div', '', 'mw-agent-session-list');
       for (const session of visible) list.append(sessionRow(session, session.id === selectedId, selectSession, togglePin));
-      listPane.append(list);
+      listScroll.append(list);
     } else {
       const empty = query || pinnedOnly || unreadOnly
         ? `没有匹配当前搜索/筛选条件的会话（本地会话表共 ${state.totalSessions} 条；未读筛选${unreadOnly ? '已开启' : '未开启'}）。`
         : activeType !== 'all'
         ? `暂无 ${typeLabel(activeType)} 类型的会话记录。`
         : (!state.directoryExists && !list.length ? '未找到 Codex 目录；若已安装豆包 / WorkBuddy / 如意，同步仍会自动收录其本地历史。' : '还没有可展示的会话，后台自动同步持续增量读取本机记录，可稍候自动收录或点右上角「刷新」查看。');
-      listPane.append(make('p', empty, 'muted mw-agent-session-empty'));
+      listScroll.append(make('p', empty, 'muted mw-agent-session-empty'));
     }
 
     const detailPane = make('div', '', 'mw-agent-session-detail-pane');
@@ -1071,7 +1073,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
 
     layout.append(listPane, detailPane);
     body.append(layout);
-    listPane.scrollTop = scrollTop;
+    listScroll.scrollTop = scrollTop;
     if (selectedId) {
       if (forceBottom || pinnedDetailId !== selectedId) {
         if (detail || forceBottom) {
@@ -1105,7 +1107,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     actions.at(-1).title = '云端已开启后台自动同步（每 60 秒自动双向同步）；点击查看云端会话、自动同步状态或打开网页控制台';
     actions.push(btn('刷新', refreshNow));
     const visible = visibleSessions();
-    const autoRunning = state.enabled && Number(state.autoSyncMs ?? 60000) > 0;
+    const autoRunning = state.enabled && Number(state.autoSyncMs ?? 5000) > 0;
     const stats = indexStats([
       ['同步', autoRunning ? '自动' : '暂停', autoRunning ? 'is-ok' : 'is-empty'],
     ]);

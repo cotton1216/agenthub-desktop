@@ -60,7 +60,10 @@ data class MessageItem(
     val runningTool: String = "",
     val steps: List<ProgressStep> = emptyList(),
     val reasoning: String = "",
-    val timeApprox: Boolean = false
+    val timeApprox: Boolean = false,
+    val fromLabel: String = "",
+    val fromAgentType: String = "",
+    val targetLabel: String = ""
 ) {
     val isUser: Boolean get() = role == "user"
     val isRunningProgress: Boolean get() = kind == "progress" && status == "running"
@@ -134,7 +137,10 @@ data class MessageItem(
                     out
                 },
                 reasoning = reasoningText,
-                timeApprox = meta?.optBoolean("timeApprox", false) == true
+                timeApprox = meta?.optBoolean("timeApprox", false) == true,
+                fromLabel = meta?.optString("fromLabel").orEmpty(),
+                fromAgentType = meta?.optString("fromAgentType").orEmpty(),
+                targetLabel = meta?.optString("targetLabel").orEmpty()
             )
         }
     }
