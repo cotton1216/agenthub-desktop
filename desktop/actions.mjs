@@ -241,6 +241,19 @@ export function createDesktopActions({
       mwWecomMessage:id=>mw.wecomMessage(id),
       mwAgentSessionInterrupt:data=>agentChat.interrupt(data),
       mwAgentSessionPin:data=>mw.setAgentSessionPin(data),
+      mwAgentSessionRename:data=>{
+        const r=mw.renameAgentSession(data||{});
+        notifySessionsChanged?.('session-rename');
+        // 改名后异步补推一次云端，让网页端与其他设备也看到新名字（失败不影响本地改名）
+        if(cloudSyncService) cloudSyncService.syncNow({direction:'push',maxSessions:5}).catch(()=>{});
+        return r;
+      },
+      mwAgentSessionFollowSourceTitle:data=>{
+        const r=mw.followSourceTitle(data||{});
+        notifySessionsChanged?.('session-title-follow');
+        if(cloudSyncService) cloudSyncService.syncNow({direction:'push',maxSessions:5}).catch(()=>{});
+        return r;
+      },
       mwAgentSessionOrderGet:()=>mw.getAgentSessionOrder(),
       mwAgentSessionOrderSave:data=>mw.setAgentSessionOrder(data),
       mwAgentSessionMarkRead:data=>mw.markAgentSessionRead(data),

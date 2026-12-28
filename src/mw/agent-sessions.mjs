@@ -169,7 +169,26 @@ function signatureOfFiles(files) {
     .map(f => `${resolve(f.path)}:${f.mtime}:${f.size}`)
     .join('|');
 }
-const SESSION_COLUMNS = 'id,agent_type,provider,external_id,title,cwd,model_provider,originator,cli_version,started_at,updated_at,message_count,synced_at,pinned,pin_manual,source_pinned,last_read_seq';
+const SESSION_COLUMNS = 'id,agent_type,provider,external_id,title,cwd,model_provider,originator,cli_version,started_at,updated_at,message_count,synced_at,pinned,pin_manual,source_pinned,last_read_seq,title_manual,title_source';
+
+/**
+ * 会话名的双向覆盖判定（谁最后改谁生效）：
+ * - 上游没给名字（如本地直聊会话、Codex 标题索引缺失）→ 完全保留本地标题
+ * - 当前标题为空 → 直接用上游名
+ * - 上游名与「上次见到的上游名」不同 → 上游改过名，覆盖本地并清掉手动标记
+ * - 上游名没变 → 保留本地（包括用户在本机手动改过的名字）
+ */
+function resolveTitleState({ incomingTitle, rowTitle = '', rowSource = '', rowManual = 0 }) {
+  const incoming = String(incomingTitle || '').trim();
+  const source = String(rowSource || '');
+  const manual = Number(rowManual) ? 1 : 0;
+  const current = String(rowTitle || '');
+  if (!incoming) return { title: current, source, manual };
+  if (!current) return { title: incoming, source: incoming, manual: 0 };
+  if (incoming !== source) return { title: incoming, source: incoming, manual: 0 };
+  return { title: current, source, manual };
+}
+export const __resolveTitleState = resolveTitleState;
 const UNREAD_SUBQUERY = '(SELECT COUNT(*) FROM mw_agent_message m WHERE m.session=mw_agent_session.id AND m.role=\'assistant\' AND m.seq>mw_agent_session.last_read_seq)';
 
 function toMessage(row) {
@@ -566,8 +585,8 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFil
           (f.mtime > best.mtime || (f.mtime === best.mtime && f.path > best.path)) ? f : best
         ), groupFiles[0]);
         const existing = keyUuid
-          ? one('SELECT id,external_id,title,source_signature,pinned,pin_manual,source_pinned FROM mw_agent_session WHERE provider=? AND external_id=?', PROVIDER, keyUuid)
-          : one('SELECT id,external_id,title,source_signature,pinned,pin_manual,source_pinned FROM mw_agent_session WHERE provider=? AND source_path=?', PROVIDER, latestFile.path);
+          ? one('SELECT id,external_id,title,title_source,title_manual,source_signature,pinned,pin_manual,source_pinned FROM mw_agent_session WHERE provider=? AND external_id=?', PROVIDER, keyUuid)
+          : one('SELECT id,external_id,title,title_source,title_manual,source_signature,pinned,pin_manual,source_pinned FROM mw_agent_session WHERE provider=? AND source_path=?', PROVIDER, latestFile.path);
         let codexTitle = '';
         if (keyUuid && titleIndex.byId.has(keyUuid)) codexTitle = titleIndex.byId.get(keyUuid);
         if (!codexTitle) {
@@ -578,10 +597,19 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFil
         }
         if (existing && !parserStale && existing.source_signature === signature) {
           let changed = false;
-          if (codexTitle && codexTitle !== existing.title) {
-            write('UPDATE mw_agent_session SET title=?,synced_at=? WHERE id=?', codexTitle, now, existing.id);
-            result.renamed++;
-            changed = true;
+          if (codexTitle) {
+            const next = resolveTitleState({
+              incomingTitle: codexTitle,
+              rowTitle: existing.title,
+              rowSource: existing.title_source,
+              rowManual: existing.title_manual,
+            });
+            if (next.title !== existing.title || next.source !== (existing.title_source || '') || next.manual !== Number(existing.title_manual || 0)) {
+              write('UPDATE mw_agent_session SET title=?,title_source=?,title_manual=?,synced_at=? WHERE id=?',
+                next.title, next.source, next.manual, now, existing.id);
+              if (next.title !== existing.title) result.renamed++;
+              changed = true;
+            }
           }
           if (applyPinToRow(existing, existing.external_id)) {
             result.pinUpdated++;
@@ -614,7 +642,15 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFil
         const id = `${PROVIDER}:${parsed.externalId}`;
         if (!codexTitle && titleIndex.byId.has(parsed.externalId)) codexTitle = titleIndex.byId.get(parsed.externalId);
         const localRows = all(`SELECT role,body,at,external_id,kind,meta FROM mw_agent_message WHERE session=? AND external_id LIKE ? ORDER BY seq`, id, LOCAL_EXTERNAL_PREFIX + '%');
-        const title = codexTitle || parsed.title;
+        const incomingTitle = codexTitle || parsed.title;
+        const prevRow = one('SELECT title,title_source,title_manual FROM mw_agent_session WHERE id=?', `${PROVIDER}:${parsed.externalId}`);
+        const titleState = resolveTitleState({
+          incomingTitle,
+          rowTitle: prevRow?.title,
+          rowSource: prevRow?.title_source,
+          rowManual: prevRow?.title_manual,
+        });
+        const title = titleState.title;
         const sourcePinned = codexPins.get(parsed.externalId) ? 1 : 0;
         const keptLocal = localRemainder(localRows, parsed.messages, { now });
         const totalSeq = parsed.messages.length + keptLocal.length;
@@ -631,10 +667,11 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFil
           write(
             `INSERT INTO mw_agent_session(
               id,agent_type,provider,external_id,title,cwd,model_provider,originator,cli_version,source_path,
-              source_mtime,source_size,started_at,updated_at,message_count,synced_at,pinned,pin_manual,source_pinned,last_read_seq,source_signature
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+              source_mtime,source_size,started_at,updated_at,message_count,synced_at,pinned,pin_manual,source_pinned,last_read_seq,source_signature,title_manual,title_source
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             ON CONFLICT(id) DO UPDATE SET
               agent_type=excluded.agent_type,provider=excluded.provider,external_id=excluded.external_id,title=excluded.title,cwd=excluded.cwd,
+              title_manual=excluded.title_manual,title_source=excluded.title_source,
               model_provider=excluded.model_provider,originator=excluded.originator,cli_version=excluded.cli_version,
               source_path=excluded.source_path,source_mtime=excluded.source_mtime,source_size=excluded.source_size,
               source_signature=excluded.source_signature,
@@ -644,6 +681,7 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFil
             id, PROVIDER, PROVIDER, parsed.externalId, title, parsed.cwd, parsed.modelProvider, parsed.originator,
             parsed.cliVersion, latestFile.path, latestMtime, totalSize, parsed.startedAt, parsed.updatedAt,
             parsed.messages.length, now, sourcePinned, 0, sourcePinned, initialReadSeq ?? 0, signature,
+            titleState.manual, titleState.source,
           );
           write('DELETE FROM mw_agent_message WHERE session=?', id);
           let seq = 0;
@@ -683,6 +721,34 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFil
         write('UPDATE mw_agent_session SET pinned=?,pin_manual=1 WHERE id=?', data.pinned ? 1 : 0, id);
       }
       return state();
+    },
+
+    /**
+     * 手动改名（桌面/手机/网页共用同一 RPC）：写本地标题并记 title_manual=1。
+     * 与置顶不同的是，这里不锁死标题——上游一旦改名（title_source 变化），同步会按「谁后改谁生效」覆盖回来。
+     */
+    renameAgentSession(data) {
+      const id = typeof data?.id === 'string' ? data.id : '';
+      if (!id || id.length > 300) throw new Fault(400, '无效的会话 ID');
+      const session = one('SELECT id,title FROM mw_agent_session WHERE id=?', id);
+      if (!session) throw new Fault(404, 'Agent 会话不存在或已清空');
+      const raw = String(data?.title ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
+      const title = raw.slice(0, 120);
+      if (!title) throw new Fault(400, '会话名不能为空');
+      write('UPDATE mw_agent_session SET title=?,title_manual=1 WHERE id=?', title, id);
+      return { ...state(), renamed: { id, title, previous: session.title } };
+    },
+
+    /** 放弃本地手动改名，恢复跟随上游名（下次同步或立即取回 title_source） */
+    followSourceTitle(data) {
+      const id = typeof data?.id === 'string' ? data.id : '';
+      if (!id || id.length > 300) throw new Fault(400, '无效的会话 ID');
+      const session = one('SELECT id,title,title_source FROM mw_agent_session WHERE id=?', id);
+      if (!session) throw new Fault(404, 'Agent 会话不存在或已清空');
+      const source = String(session.title_source || '').trim();
+      if (source) write('UPDATE mw_agent_session SET title=?,title_manual=0 WHERE id=?', source, id);
+      else write('UPDATE mw_agent_session SET title_manual=0 WHERE id=?', id);
+      return { ...state(), renamed: { id, title: source || session.title, previous: session.title, followSource: true } };
     },
 
     /** 移动端会话手动排序：按 scope 存储有序会话 ID 数组到 mw_setting，空数组表示清除（恢复默认） */
@@ -803,8 +869,14 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFil
       const cleanUpdatedAt = Math.min(Number(updatedAt) || now, now);
       tx(() => {
         const countRow = one('SELECT COUNT(*) AS count FROM mw_agent_message WHERE session=?', id);
-        const prevRow = one('SELECT updated_at FROM mw_agent_session WHERE id=?', id);
+        const prevRow = one('SELECT updated_at,title,title_source,title_manual FROM mw_agent_session WHERE id=?', id);
         const prevUpdated = Number(prevRow?.updated_at || 0);
+        const titleState = resolveTitleState({
+          incomingTitle: safeTitle,
+          rowTitle: prevRow?.title,
+          rowSource: prevRow?.title_source,
+          rowManual: prevRow?.title_manual,
+        });
         // 正常会话只允许向上游推进的 MAX 合并（保留已确认的新增内容活跃时间，不被停滞的上游时间拉回）；
         // 仅对超出当前时刻 5 分钟以上的异常未来时间允许回落，历史 +8h 偏移由 timeVersion=3 导出清洗负责下修。
         const futureSkew = prevUpdated > now + 5 * 60_000 && cleanUpdatedAt > 0 && cleanUpdatedAt <= now;
@@ -812,13 +884,15 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFil
         write(
           `INSERT INTO mw_agent_session(
             id,agent_type,provider,external_id,title,cwd,model_provider,originator,cli_version,source_path,
-            source_mtime,source_size,started_at,updated_at,message_count,synced_at
-          ) VALUES (?,?,?,?,?,?,NULL,NULL,NULL,?,?,0,NULL,?,?,?)
+            source_mtime,source_size,started_at,updated_at,message_count,synced_at,title_manual,title_source
+          ) VALUES (?,?,?,?,?,?,NULL,NULL,NULL,?,?,0,NULL,?,?,?,?,?)
           ON CONFLICT(id) DO UPDATE SET
-            agent_type=excluded.agent_type,title=excluded.title,cwd=COALESCE(excluded.cwd,mw_agent_session.cwd),source_mtime=excluded.source_mtime,
+            agent_type=excluded.agent_type,title=excluded.title,title_manual=excluded.title_manual,title_source=excluded.title_source,
+            cwd=COALESCE(excluded.cwd,mw_agent_session.cwd),source_mtime=excluded.source_mtime,
             updated_at=?,synced_at=excluded.synced_at`,
-          id, agentType, agentType, externalId.trim(), safeTitle, safeCwd, `${agentType}://${externalId.trim()}`,
+          id, agentType, agentType, externalId.trim(), titleState.title, safeCwd, `${agentType}://${externalId.trim()}`,
           nextUpdated, cleanUpdatedAt, Number(countRow?.count || 0), now,
+          titleState.manual, titleState.source,
           nextUpdated,
         );
       });
@@ -842,13 +916,19 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFil
       // v5 起解析器会额外产出 meta.blocks 与工具块旁表，前缀升级让旧签名自动平滑重导一次
       const signature = 'v5:' + String(entry.signature || `${sourceMtime}:${sourceSize}:${safeTitle}`);
       const sourcePinned = entry.sourcePinned ? 1 : 0;
-      const existing = one('SELECT id, source_signature, last_read_seq, message_count, pin_manual, pinned, title FROM mw_agent_session WHERE id=?', id);
+      const existing = one('SELECT id, source_signature, last_read_seq, message_count, pin_manual, pinned, title, title_source, title_manual FROM mw_agent_session WHERE id=?', id);
+      const titleState = resolveTitleState({
+        incomingTitle: safeTitle,
+        rowTitle: existing?.title,
+        rowSource: existing?.title_source,
+        rowManual: existing?.title_manual,
+      });
       if (existing && existing.source_signature === signature && !force) {
-        const titleChanged = existing.title !== safeTitle;
+        const titleChanged = existing.title !== titleState.title;
         write(
-          `UPDATE mw_agent_session SET title=?, cwd=COALESCE(?,cwd), source_path=?, source_mtime=?, source_size=?, updated_at=MAX(COALESCE(updated_at,0),?), synced_at=?
+          `UPDATE mw_agent_session SET title=?, title_source=?, title_manual=?, cwd=COALESCE(?,cwd), source_path=?, source_mtime=?, source_size=?, updated_at=MAX(COALESCE(updated_at,0),?), synced_at=?
            WHERE id=?`,
-          safeTitle, safeCwd, sourcePath, sourceMtime, sourceSize, updatedAt, now, id,
+          titleState.title, titleState.source, titleState.manual, safeCwd, sourcePath, sourceMtime, sourceSize, updatedAt, now, id,
         );
         if (sourcePinned && !existing.pin_manual && !existing.pinned) write('UPDATE mw_agent_session SET pinned=1 WHERE id=?', id);
         return { id, changed: false, titleChanged, messageCount: Number(existing.message_count || 0) };
@@ -878,17 +958,18 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFil
         write(
           `INSERT INTO mw_agent_session(
             id,agent_type,provider,external_id,title,cwd,model_provider,originator,cli_version,source_path,
-            source_mtime,source_size,started_at,updated_at,message_count,synced_at,pinned,pin_manual,source_pinned,last_read_seq,source_signature
-          ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            source_mtime,source_size,started_at,updated_at,message_count,synced_at,pinned,pin_manual,source_pinned,last_read_seq,source_signature,title_manual,title_source
+          ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
           ON CONFLICT(id) DO UPDATE SET
             agent_type=excluded.agent_type,provider=excluded.provider,title=excluded.title,cwd=COALESCE(excluded.cwd,mw_agent_session.cwd),
+            title_manual=excluded.title_manual,title_source=excluded.title_source,
             source_path=excluded.source_path,source_mtime=excluded.source_mtime,source_size=excluded.source_size,
             started_at=COALESCE(mw_agent_session.started_at,excluded.started_at),updated_at=MAX(COALESCE(mw_agent_session.updated_at,0),excluded.updated_at),
             message_count=excluded.message_count,synced_at=excluded.synced_at,
             pinned=CASE WHEN mw_agent_session.pin_manual=1 THEN mw_agent_session.pinned ELSE excluded.pinned END,
             source_pinned=excluded.source_pinned,source_signature=excluded.source_signature`,
-          id, agentType, agentType, cleanId, safeTitle, safeCwd, null, null, null, sourcePath, sourceMtime, sourceSize, startedAt, updatedAt,
-          cleanMessages.length, now, sourcePinned, 0, sourcePinned, initialReadSeq, signature,
+          id, agentType, agentType, cleanId, titleState.title, safeCwd, null, null, null, sourcePath, sourceMtime, sourceSize, startedAt, updatedAt,
+          cleanMessages.length, now, sourcePinned, 0, sourcePinned, initialReadSeq, signature, titleState.manual, titleState.source,
         );
         write('DELETE FROM mw_agent_message WHERE session=?', id);
         let seq = 0;
@@ -902,7 +983,7 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFil
         writeToolBlocks(id, toolEvents);
         write('UPDATE mw_agent_session SET message_count=?,updated_at=MAX(COALESCE(updated_at,0),?) WHERE id=?', totalSeq, updatedAt, id);
       });
-      return { id, changed: true, titleChanged: !existing || existing.title !== safeTitle, messageCount: totalSeq };
+      return { id, changed: true, titleChanged: !existing || existing.title !== titleState.title, messageCount: totalSeq };
     },
 
     removeExternalSessions(agentType, externalIds) {

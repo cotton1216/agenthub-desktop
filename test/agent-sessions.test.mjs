@@ -447,3 +447,130 @@ test('upsertExternalSession 自愈豆包异常未来 updated_at 且正常 MAX �
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('会话名双向覆盖：本地改名不被上游未变的同步冲掉，上游改名则覆盖本地', t => {
+  const { codexHome, codexDir, db } = setup(t);
+  // Codex 线程 ID 必须落在 rollout 文件名里才能被标题索引按 ID 命中
+  const uuid = '11111111-2222-3333-4444-555555555555';
+  const day = join(codexDir, '2026', '12', '25');
+  mkdirSync(day, { recursive: true });
+  const path = join(day, `rollout-2026-12-25T10-00-00-${uuid}.jsonl`);
+  const writeRollout = assistant => writeFileSync(path, [
+    line('2026-12-25T10:00:00.000Z', { id: uuid, session_id: uuid, timestamp: '2026-12-25T10:00:00.000Z', cwd: '/tmp/fake-project', originator: 'codex_cli_rs', cli_version: '0.1.0', model_provider: 'openai' }, 'session_meta'),
+    line('2026-12-25T10:00:02.000Z', { type: 'message', role: 'user', content: [{ type: 'input_text', text: '请帮我核对虚构记录' }] }),
+    line('2026-12-25T10:00:03.000Z', { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: assistant }] }),
+  ].join('\n') + '\n');
+  writeRollout('已完成核对。');
+  const first = db.syncAgentSessions();
+  const id = `codex:${uuid}`;
+  assert.equal(first.sessions[0].id, id);
+  assert.equal(first.sessions[0].title, '请帮我核对虚构记录', '首次入库标题来自首条用户消息');
+
+  // 上游（Codex 侧边栏）给出名字：视为上游改名，覆盖本地并记录水位
+  writeStateNames(codexHome, [[uuid, path, '上游会话名 A']]);
+  const renamedBySource = db.syncAgentSessions();
+  assert.equal(renamedBySource.sync.renamed, 1);
+  let row = db.agentSession({ id }).session;
+  assert.equal(row.title, '上游会话名 A');
+  assert.equal(row.title_source, '上游会话名 A');
+  assert.equal(Number(row.title_manual), 0);
+
+  // 本机手动改名
+  db.renameAgentSession({ id, title: '本机改的名字' });
+  row = db.agentSession({ id }).session;
+  assert.equal(row.title, '本机改的名字');
+  assert.equal(Number(row.title_manual), 1);
+
+  // 上游没改名 → 同步不得冲掉本地名（签名未变走快速分支）
+  const kept = db.syncAgentSessions();
+  assert.equal(kept.sync.renamed, 0);
+  row = db.agentSession({ id }).session;
+  assert.equal(row.title, '本机改的名字', '上游未改名时保留本地标题');
+
+  // 上游改名 → 覆盖本地名并清掉手动标记
+  writeStateNames(codexHome, [[uuid, path, '上游会话名 B']]);
+  db.syncAgentSessions();
+  row = db.agentSession({ id }).session;
+  assert.equal(row.title, '上游会话名 B', '上游改名后覆盖本地');
+  assert.equal(Number(row.title_manual), 0);
+
+  // 再次本机改名后，源文件内容变化走全量重解析分支，同样保留本地名
+  db.renameAgentSession({ id, title: '本机改的名字 2' });
+  writeRollout('已完成核对，并补充了一条。');
+  db.syncAgentSessions();
+  row = db.agentSession({ id }).session;
+  assert.equal(row.title, '本机改的名字 2', '全量重解析分支也不冲掉本地名');
+
+  // 全量分支下上游改名同样覆盖
+  writeStateNames(codexHome, [[uuid, path, '上游会话名 C']]);
+  writeRollout('已完成核对，并补充了两条。');
+  db.syncAgentSessions();
+  row = db.agentSession({ id }).session;
+  assert.equal(row.title, '上游会话名 C');
+  assert.equal(Number(row.title_manual), 0);
+
+  // 恢复跟随上游（followSourceTitle）与非法输入校验
+  db.renameAgentSession({ id, title: '本机改的名字 3' });
+  db.followSourceTitle({ id });
+  row = db.agentSession({ id }).session;
+  assert.equal(row.title, '上游会话名 C');
+  assert.equal(Number(row.title_manual), 0);
+  assert.throws(() => db.renameAgentSession({ id, title: '   ' }), /不能为空/);
+  assert.throws(() => db.renameAgentSession({ id: 'codex:not-exist', title: 'x' }), /不存在/);
+});
+
+test('豆包等外部会话名同样双向覆盖：上游改名覆盖，未改名保留本地', () => {
+  const root = mkdtempSync(join(tmpdir(), 'hub-title-bidi-'));
+  const db = openMw(join(root, 'test.sqlite'));
+  try {
+    const ext = 'title-bidi-doubao-1';
+    const id = `doubao:${ext}`;
+    const now = Date.now();
+    db.upsertExternalSession({ agentType: 'doubao', externalId: ext, title: '豆包上游名 A', updatedAt: now - 60_000 });
+    db.renameAgentSession({ id, title: '我改的豆包会话' });
+    // 上游没改名，只是又同步了一次
+    db.upsertExternalSession({ agentType: 'doubao', externalId: ext, title: '豆包上游名 A', updatedAt: now - 30_000 });
+    assert.equal(db.agentSession({ id }).session.title, '我改的豆包会话');
+    // 上游改名
+    db.upsertExternalSession({ agentType: 'doubao', externalId: ext, title: '豆包上游名 B', updatedAt: now });
+    const row = db.agentSession({ id }).session;
+    assert.equal(row.title, '豆包上游名 B');
+    assert.equal(Number(row.title_manual), 0);
+  } finally {
+    try { db.close(); } catch {}
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('旧库缺少 title_manual/title_source 列时自动迁移并把存量标题记为上游水位', () => {
+  const root = mkdtempSync(join(tmpdir(), 'hub-title-migrate-'));
+  const file = join(root, 'test.sqlite');
+  try {
+    const legacy = new DatabaseSync(file);
+    legacy.exec(`CREATE TABLE mw_agent_session(
+      id TEXT PRIMARY KEY,provider TEXT NOT NULL,external_id TEXT NOT NULL,title TEXT NOT NULL,cwd TEXT,
+      model_provider TEXT,originator TEXT,cli_version TEXT,source_path TEXT NOT NULL,
+      source_mtime INTEGER NOT NULL,source_size INTEGER NOT NULL,started_at INTEGER,updated_at INTEGER,
+      message_count INTEGER NOT NULL DEFAULT 0,synced_at INTEGER NOT NULL,
+      pinned INTEGER NOT NULL DEFAULT 0,pin_manual INTEGER NOT NULL DEFAULT 0,source_pinned INTEGER NOT NULL DEFAULT 0,
+      last_read_seq INTEGER NOT NULL DEFAULT 0,source_signature TEXT NOT NULL DEFAULT '',
+      UNIQUE(provider,external_id))`);
+    legacy.prepare('INSERT INTO mw_agent_session(id,provider,external_id,title,source_path,source_mtime,source_size,synced_at) VALUES(?,?,?,?,?,?,?,?)')
+      .run('codex:legacy-1', 'codex', 'legacy-1', '存量会话名', '/tmp/x.jsonl', 0, 0, Date.now());
+    legacy.close();
+
+    const db = openMw(file);
+    const raw = new DatabaseSync(file);
+    const cols = raw.prepare('PRAGMA table_info(mw_agent_session)').all().map(c => c.name);
+    assert.ok(cols.includes('title_manual'));
+    assert.ok(cols.includes('title_source'));
+    const row = raw.prepare('SELECT title,title_source,title_manual FROM mw_agent_session WHERE id=?').get('codex:legacy-1');
+    assert.equal(row.title, '存量会话名');
+    assert.equal(row.title_source, '存量会话名', '存量标题记为已见到的上游名，避免迁移后被判为上游改名');
+    assert.equal(Number(row.title_manual), 0);
+    raw.close();
+    db.close();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

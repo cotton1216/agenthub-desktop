@@ -77,6 +77,7 @@ export function openDatabase(filename) {
       message_count INTEGER NOT NULL DEFAULT 0,synced_at INTEGER NOT NULL,
       pinned INTEGER NOT NULL DEFAULT 0,pin_manual INTEGER NOT NULL DEFAULT 0,source_pinned INTEGER NOT NULL DEFAULT 0,
       last_read_seq INTEGER NOT NULL DEFAULT 0,source_signature TEXT NOT NULL DEFAULT '',
+      title_manual INTEGER NOT NULL DEFAULT 0,title_source TEXT NOT NULL DEFAULT '',
       UNIQUE(provider,external_id)
     );
     CREATE TABLE IF NOT EXISTS mw_notice(
@@ -236,6 +237,15 @@ function migrate(db) {
   }
   if (!agentSessionColumns.some(column => column.name === 'source_signature')) {
     db.exec("ALTER TABLE mw_agent_session ADD COLUMN source_signature TEXT NOT NULL DEFAULT ''");
+  }
+  // 会话名双向同步：title_manual=1 表示本机手动改过名，title_source=最近一次读到的上游名（用于判断上游是否改过名）
+  if (!agentSessionColumns.some(column => column.name === 'title_manual')) {
+    db.exec('ALTER TABLE mw_agent_session ADD COLUMN title_manual INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!agentSessionColumns.some(column => column.name === 'title_source')) {
+    db.exec("ALTER TABLE mw_agent_session ADD COLUMN title_source TEXT NOT NULL DEFAULT ''");
+    // 升级前的存量行：把当前标题记为已见到的上游名，避免首次同步就把既有标题判定为「上游改名」
+    db.exec("UPDATE mw_agent_session SET title_source=title WHERE title != ''");
   }
   const agentMessageColumns = db.prepare('PRAGMA table_info(mw_agent_message)').all();
   if (!agentMessageColumns.some(column => column.name === 'kind')) {

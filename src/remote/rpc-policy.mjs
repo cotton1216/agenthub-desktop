@@ -22,6 +22,8 @@ export const MOBILE_RPC_METHODS = new Set([
   'mwAgentUploadChunk',
   'mwAgentSessionInterrupt',
   'mwAgentSessionPin',
+  'mwAgentSessionRename',
+  'mwAgentSessionFollowSourceTitle',
   'mwAgentSessionOrderGet',
   'mwAgentSessionOrderSave',
   'mwAgentSessionMarkRead',
