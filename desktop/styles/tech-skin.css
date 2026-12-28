@@ -1,0 +1,495 @@
+/* ==========================================================================
+ * Compere Tech Skin —— 三端统一「深空 HUD × 冷白科技」视觉层
+ * 位置：在 linear-paper-skin.css 之后最后加载。
+ * 原则：只覆盖颜色令牌、背景、边框、阴影、字体数字特性与极少量装饰伪元素；
+ *       绝不改任何宽高/间距/栅格/断点（侧栏 230/62、顶栏 <=48、面板宽度等契约保持）。
+ * 回滚：移除 desktop/index.html 中本文件的 <link> 一行即可，不触发构建逻辑变更。
+ * ========================================================================== */
+
+/* ---------------- 1. 浅色：冷白科技 ---------------- */
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --bg: #eef3fa;
+  --surface: #ffffff;
+  --surface-2: #f3f7fd;
+  --surface-3: #f8fbff;
+  --surface-subtle: #f4f8fe;
+  --surface-tint: #eef3fa;
+  --surface-hover: #e4f0fa;
+  --surface-hover-soft: #edf5fd;
+  --surface-drag: #dfebf7;
+  --surface-active: #dcedfa;
+  --surface-active-strong: #cce2f7;
+  --surface-accent-soft: #e2f5fb;
+  --surface-accent-softer: #f0fbfe;
+  --surface-tabs: #e8f0f9;
+
+  --line: #d3e2f0;
+  --line-soft: #dfeaf5;
+  --line-strong: #b4cbdd;
+  --line-accent: #b6e1ee;
+  --line-accent-soft: #c6e9f3;
+  --line-accent-hover: #9bd6e7;
+  --line-accent-strong: #a4dbeb;
+  --line-focus: #0e7490;
+  --line-tab: #cde0ef;
+
+  --blue: #0e7490;
+  --blue-solid: #0891b2;
+  --blue-solid-hover: #0e7490;
+  --link: #0e7490;
+  --on-accent: #ffffff;
+
+  --text: #0b1a2b;
+  --text-strong: #04121f;
+  --text-2: #233a50;
+  --text-3: #33506c;
+  --muted: #587189;
+  --muted-2: #698098;
+  --subtle: #8ea2b7;
+  --drag: #a7b9cc;
+
+  --notice-bg: #e4f6fc;
+  --notice-border: #a4d5e4;
+  --badge-bg: #dceff9;
+  --badge-text: #0a566c;
+
+  --warn-bg: #fff8e8;
+  --warn-bg-strong: #fff2d6;
+  --warn-border: #ecd39c;
+  --warn-border-strong: #d09a2c;
+  --warn-text: #855100;
+  --warn-text-strong: #82480b;
+  --warn-surface: #fff6e6;
+  --warn-surface-soft: #fff1e4;
+
+  --success-bg: #e8f8f1;
+  --success-border: #bde8d3;
+  --success-text: #1c6244;
+  --success-text-strong: #176b3f;
+  --bridge-active-bg: #dcf5e8;
+  --bridge-active-text: #10603c;
+
+  --code-bg: #e9f2fa;
+  --code-text: #0d3f5e;
+  --pre-bg: #f0f7fd;
+  --pre-border: #d4e4f2;
+  --pre-text: #10293f;
+  --table-head-bg: #ecf5fd;
+  --blockquote-bg: #ecf7fd;
+  --blockquote-border: #a6d8e9;
+  --blockquote-text: #33506c;
+  --editor-pre-bg: #eef5fb;
+
+  --gradient-start: #e6f3fc;
+  --gradient-end: #f7fbff;
+  --onboarding-start: #f2f9ff;
+  --onboarding-end: #ffffff;
+
+  --command-border: #a8d9e9;
+  --card-border-accent: #b6e1ee;
+  --node-bg: #f0f8fe;
+  --dispatcher-node-bg: #ffffff;
+  --dispatcher-session-bg: #d9ecfb;
+
+  --message-bg: #f6fafd;
+  --message-user-bg: #e0f5fb;
+  --message-user-border: #b0e0ed;
+  --message-assistant-bg: #f7fbfe;
+  --badge-neutral-bg: #ecf2f9;
+  --badge-neutral-text: #405772;
+  --bridge-receipt-bg: #e3f4fb;
+  --bridge-receipt-text: #0a566c;
+  --history-bg: #f4f9fe;
+  --tag-bg: #eef4fa;
+
+  --backdrop: #071a2b80;
+  --danger-text: #c02c3a;
+  --error-bg: #fdebec;
+  --error-text: #c02c3a;
+  --unread-dot-bg: #e11d48;
+  --unread-dot-text: #ffffff;
+
+  --notice-accent: #6b96c8;
+  --notice-accent-warn: #d08c17;
+  --notice-accent-error: #d93036;
+  --notice-accent-success: #1a8a63;
+
+  --shadow-dialog: rgba(6, 24, 40, .22);
+  --shadow: rgba(9, 30, 48, .06);
+  --shadow-soft: rgba(9, 30, 48, .08);
+
+  --pill-codex-bg: #e3f2fd;
+  --pill-codex-text: #0d5c8a;
+  --pill-codex-border: #bcdff4;
+  --pill-doubao-bg: #fdeee8;
+  --pill-doubao-text: #a83a12;
+  --pill-doubao-border: #f7d4c6;
+  --pill-workbuddy-bg: #eeeaff;
+  --pill-workbuddy-text: #5b3bc4;
+  --pill-workbuddy-border: #d9d1fb;
+  --pill-other-bg: #e2f7ee;
+  --pill-other-text: #14725a;
+  --pill-other-border: #bceadb;
+  --pill-a2a-bg: #e0f6f5;
+  --pill-a2a-text: #0d7570;
+  --pill-a2a-border: #b2e8e5;
+}
+
+/* ---------------- 2. 深色：深空 HUD ---------------- */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg: #05080f;
+  --surface: #0b1220;
+  --surface-2: #0f1828;
+  --surface-3: #0c1524;
+  --surface-subtle: #08101c;
+  --surface-tint: #0a1220;
+  --surface-hover: #14243a;
+  --surface-hover-soft: #101c2e;
+  --surface-drag: #132338;
+  --surface-active: #17304d;
+  --surface-active-strong: #1d3d60;
+  --surface-accent-soft: #0f2c40;
+  --surface-accent-softer: #0a1e2e;
+  --surface-tabs: #0c1726;
+
+  --line: #1a2b42;
+  --line-soft: #20344e;
+  --line-strong: #2c4564;
+  --line-accent: #1d4b5f;
+  --line-accent-soft: #23596f;
+  --line-accent-hover: #2a7893;
+  --line-accent-strong: #2d88a6;
+  --line-focus: #22d3ee;
+  --line-tab: #1d4a5e;
+
+  --blue: #22d3ee;
+  --blue-solid: #0891b2;
+  --blue-solid-hover: #06b6d4;
+  --link: #67e8f9;
+  --on-accent: #04121a;
+
+  --text: #d8e7f6;
+  --text-strong: #f1f9ff;
+  --text-2: #a6bfd6;
+  --text-3: #90abc3;
+  --muted: #7b91a9;
+  --muted-2: #6b8199;
+  --subtle: #53687f;
+  --drag: #495e74;
+
+  --notice-bg: #082231;
+  --notice-border: #1a5b6d;
+  --badge-bg: #0c2c3c;
+  --badge-text: #7fe4f5;
+
+  --warn-bg: #241c10;
+  --warn-bg-strong: #322612;
+  --warn-border: #533f1d;
+  --warn-border-strong: #8c6c28;
+  --warn-text: #f3cc84;
+  --warn-text-strong: #e9bb6c;
+  --warn-surface: #281f11;
+  --warn-surface-soft: #2e1d10;
+
+  --success-bg: #0c241c;
+  --success-border: #1c4a38;
+  --success-text: #86e0b0;
+  --success-text-strong: #9beac1;
+  --bridge-active-bg: #0e2b20;
+  --bridge-active-text: #8fe3b2;
+
+  --code-bg: #0d1e2e;
+  --code-text: #a8e4f7;
+  --pre-bg: #061019;
+  --pre-border: #1a3047;
+  --pre-text: #cfe6f5;
+  --table-head-bg: #0e1c2b;
+  --blockquote-bg: #081a26;
+  --blockquote-border: #1e5468;
+  --blockquote-text: #a3bed3;
+  --editor-pre-bg: #061019;
+
+  --gradient-start: #08182a;
+  --gradient-end: #0a1320;
+  --onboarding-start: #0a1522;
+  --onboarding-end: #0b1220;
+
+  --command-border: #1c4f63;
+  --card-border-accent: #235a6e;
+  --node-bg: #0a1a26;
+  --dispatcher-node-bg: #0d1a28;
+  --dispatcher-session-bg: #12354c;
+
+  --message-bg: #0a1421;
+  --message-user-bg: #0d2c3d;
+  --message-user-border: #1e6a80;
+  --message-assistant-bg: #0c1626;
+  --badge-neutral-bg: #14202f;
+  --badge-neutral-text: #9fb3c8;
+  --bridge-receipt-bg: #0c2838;
+  --bridge-receipt-text: #7fe4f5;
+  --history-bg: #061019;
+  --tag-bg: #0f1a28;
+
+  --backdrop: #010409e6;
+  --danger-text: #ff9aa2;
+  --error-bg: #2c1218;
+  --error-text: #ff9aa2;
+  --unread-dot-bg: #f43f5e;
+  --unread-dot-text: #ffffff;
+
+  --notice-accent: #2f7d95;
+  --notice-accent-warn: #d9a04a;
+  --notice-accent-error: #f0506a;
+  --notice-accent-success: #35c48c;
+
+  --shadow-dialog: rgba(0, 0, 0, .62);
+  --shadow: rgba(0, 0, 0, .44);
+  --shadow-soft: rgba(0, 0, 0, .34);
+
+  --pill-codex-bg: #0c2740;
+  --pill-codex-text: #7cc7ff;
+  --pill-codex-border: #1b4f74;
+  --pill-doubao-bg: #32200f;
+  --pill-doubao-text: #f6a77c;
+  --pill-doubao-border: #5f3b24;
+  --pill-workbuddy-bg: #221a40;
+  --pill-workbuddy-text: #c3aaff;
+  --pill-workbuddy-border: #43346e;
+  --pill-other-bg: #0f2e24;
+  --pill-other-text: #86e5b6;
+  --pill-other-border: #235640;
+  --pill-a2a-bg: #0b2e2c;
+  --pill-a2a-text: #7ceee4;
+  --pill-a2a-border: #1f5b57;
+}
+
+/* ---------------- 3. 外壳质感：深空光晕 + 细网格 ---------------- */
+body {
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(1100px 640px at 14% -12%, rgba(34, 211, 238, .09), transparent 62%),
+    radial-gradient(900px 540px at 88% -4%, rgba(124, 92, 255, .09), transparent 66%),
+    linear-gradient(rgba(255, 255, 255, .028) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, .028) 1px, transparent 1px);
+  background-size: auto, auto, 44px 44px, 44px 44px;
+  background-attachment: fixed;
+}
+
+:root[data-theme="light"] body {
+  background-image:
+    radial-gradient(1100px 640px at 14% -12%, rgba(8, 145, 178, .10), transparent 62%),
+    radial-gradient(900px 540px at 88% -4%, rgba(91, 79, 232, .07), transparent 66%),
+    linear-gradient(rgba(14, 116, 144, .042) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(14, 116, 144, .042) 1px, transparent 1px);
+  background-size: auto, auto, 44px 44px, 44px 44px;
+}
+
+/* 顶栏：半透明玻璃 + 底部渐变发光线
+ * 注意：linear-paper-skin 里有 `:root[data-theme="dark"] .app-header { background: #1c1c1f }`
+ * 优先级为 0,3,0，因此这里必须同样带主题前缀才能覆盖。 */
+:root[data-theme="dark"] .app-header {
+  background: linear-gradient(180deg, rgba(12, 19, 31, .88), rgba(8, 13, 22, .84));
+}
+
+:root[data-theme="light"] .app-header {
+  background: linear-gradient(180deg, rgba(255, 255, 255, .92), rgba(243, 249, 255, .88));
+}
+
+.app-header {
+  position: relative;
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  backdrop-filter: blur(18px) saturate(150%);
+}
+
+.app-header::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent 0%, rgba(34, 211, 238, .60) 18%, rgba(124, 92, 255, .55) 74%, transparent 100%);
+}
+
+:root[data-theme="light"] .app-header::after {
+  background: linear-gradient(90deg, transparent 0%, rgba(8, 145, 178, .50) 18%, rgba(91, 79, 232, .45) 74%, transparent 100%);
+}
+
+/* 侧栏：半透明玻璃 + 右侧微光边界 */
+#mwLayout > aside {
+  background: linear-gradient(180deg, rgba(12, 19, 31, .92), rgba(6, 10, 18, .96));
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  backdrop-filter: blur(14px) saturate(140%);
+  border-right: 1px solid var(--line);
+}
+
+:root[data-theme="light"] #mwLayout > aside {
+  background: linear-gradient(180deg, rgba(255, 255, 255, .93), rgba(239, 246, 253, .95));
+}
+
+/* 品牌标：外发光描边 */
+.app-logo-mark {
+  box-shadow: 0 0 0 1px rgba(34, 211, 238, .38), 0 0 20px -7px rgba(34, 211, 238, .80);
+}
+
+:root[data-theme="light"] .app-logo-mark {
+  box-shadow: 0 0 0 1px rgba(8, 145, 178, .32), 0 0 18px -8px rgba(8, 145, 178, .60);
+}
+
+.app-brand strong {
+  letter-spacing: .045em;
+}
+
+/* ---------------- 4. 选中与激活：霓虹条 + 内描边 ---------------- */
+.mw-menu-item > button[aria-current="true"] {
+  position: relative;
+  box-shadow: inset 0 0 0 1px rgba(34, 211, 238, .30), 0 0 24px -9px rgba(34, 211, 238, .60);
+}
+
+.mw-menu-item > button[aria-current="true"]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 2px;
+  border-radius: 2px;
+  pointer-events: none;
+  background: linear-gradient(180deg, #22d3ee, #7c5cff);
+  box-shadow: 0 0 10px rgba(34, 211, 238, .85);
+}
+
+:root[data-theme="light"] .mw-menu-item > button[aria-current="true"] {
+  box-shadow: inset 0 0 0 1px rgba(8, 145, 178, .26), 0 0 22px -10px rgba(8, 145, 178, .45);
+}
+
+:root[data-theme="light"] .mw-menu-item > button[aria-current="true"]::before {
+  background: linear-gradient(180deg, #0891b2, #5b4fe8);
+  box-shadow: 0 0 8px rgba(8, 145, 178, .6);
+}
+
+.mw-agent-session-row[aria-current="true"],
+.mw-agent-session-row.is-active {
+  box-shadow: inset 0 0 0 1px rgba(34, 211, 238, .24), 0 0 22px -12px rgba(34, 211, 238, .50);
+}
+
+:root[data-theme="light"] .mw-agent-session-row[aria-current="true"],
+:root[data-theme="light"] .mw-agent-session-row.is-active {
+  box-shadow: inset 0 0 0 1px rgba(8, 145, 178, .22), 0 0 20px -13px rgba(8, 145, 178, .38);
+}
+
+/* 主操按钮：顶部高光 + 青色投影 */
+button[type=submit],
+#copy,
+#dispatchConfirm,
+#autoDispatch,
+.mw-agent-primary,
+#agentsSave,
+.mw-handoff-picker button.mw-handoff-picker-cancel {
+  background-image: linear-gradient(135deg, rgba(255, 255, 255, .16), rgba(255, 255, 255, 0) 48%);
+  box-shadow: 0 10px 24px -14px rgba(34, 211, 238, .80), inset 0 1px 0 rgba(255, 255, 255, .18);
+}
+
+:root[data-theme="light"] button[type=submit],
+:root[data-theme="light"] #copy,
+:root[data-theme="light"] #dispatchConfirm,
+:root[data-theme="light"] #autoDispatch,
+:root[data-theme="light"] .mw-agent-primary,
+:root[data-theme="light"] #agentsSave {
+  box-shadow: 0 10px 24px -14px rgba(8, 145, 178, .55), inset 0 1px 0 rgba(255, 255, 255, .30);
+}
+
+:root[data-theme="dark"] button[type="submit"],
+:root[data-theme="dark"] #copy,
+:root[data-theme="dark"] #dispatchConfirm,
+:root[data-theme="dark"] #autoDispatch,
+:root[data-theme="dark"] .mw-agent-primary,
+:root[data-theme="dark"] #agentsSave,
+:root[data-theme="dark"] .mw-handoff-picker button.mw-handoff-picker-cancel {
+  color: var(--on-accent);
+}
+
+/* 输入与搜索聚焦：青色光圈 */
+input:focus,
+textarea:focus,
+select:focus {
+  border-color: var(--line-focus);
+  box-shadow: 0 0 0 2px rgba(34, 211, 238, .16), 0 0 26px -10px rgba(34, 211, 238, .65);
+}
+
+:root[data-theme="light"] input:focus,
+:root[data-theme="light"] textarea:focus,
+:root[data-theme="light"] select:focus {
+  box-shadow: 0 0 0 2px rgba(8, 145, 178, .14), 0 0 24px -11px rgba(8, 145, 178, .50);
+}
+
+/* 用户气泡：青紫薄渐变 + 冷光描边 */
+.mw-agent-message.is-user {
+  background-image: linear-gradient(135deg, rgba(8, 145, 178, .22), rgba(124, 92, 255, .18));
+  border-color: rgba(34, 211, 238, .30);
+  box-shadow: 0 12px 28px -20px rgba(34, 211, 238, .70);
+}
+
+:root[data-theme="light"] .mw-agent-message.is-user {
+  background-image: linear-gradient(135deg, rgba(8, 145, 178, .10), rgba(91, 79, 232, .08));
+  border-color: rgba(8, 145, 178, .24);
+  box-shadow: 0 10px 24px -18px rgba(8, 145, 178, .38);
+}
+
+/* 面板与弹窗：冷光边 */
+.mw-agent-session-list-pane,
+.mw-agent-session-detail,
+dialog,
+[role="dialog"] {
+  border-color: var(--line);
+}
+
+/* ---------------- 5. 数字与滚动条：等宽 + 霓虹 ---------------- */
+.mw-agent-session-time,
+.mw-agent-list-stats strong,
+.badge,
+.mw-agent-session-detail-title h3 {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+.mw-agent-session-time {
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  letter-spacing: -.01em;
+}
+
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 99px;
+  background: linear-gradient(180deg, rgba(34, 211, 238, .45), rgba(124, 92, 255, .42));
+  background-clip: padding-box;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, rgba(34, 211, 238, .72), rgba(124, 92, 255, .66));
+  background-clip: padding-box;
+}
+
+/* 小屏与深色下降低发光强度，避免糊字 */
+@media (max-width: 760px) {
+  .app-header::after { opacity: .55; }
+  :root[data-theme="dark"] .mw-menu-item > button[aria-current="true"] {
+    box-shadow: inset 0 0 0 1px rgba(34, 211, 238, .24);
+  }
+}
