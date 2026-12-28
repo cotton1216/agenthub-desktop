@@ -111,15 +111,105 @@ export function classifyWorktree(item, { now = Date.now(), activeMs = ACTIVE_MS,
   return { lane: 'idle', reasons: [] };
 }
 
-const GIT_PROBE = `
-cd "$1" 2>/dev/null || { printf '{"error":"目录不可访问"}'; exit 0; }
+/* ---------------------------------------------------------------------------
+ * 人的视角：项目管理阶段（在做 / 待合并 / 已完成 / 停滞）
+ * 判定不看「目录里最后一次提交是什么时候」（新建工作树会继承主干提交，虚高），
+ * 只看这个工作树相对主干有没有自己的工作量：own(独占提交) / dirty(未提交) / 未推送。
+ * ------------------------------------------------------------------------- */
+
+export const STAGES = ['doing', 'review', 'done', 'stuck'];
+
+export const STAGE_TITLES = {
+  doing: '在做',
+  review: '待合并',
+  done: '已完成',
+  stuck: '停滞',
+};
+
+export const STAGE_HINTS = {
+  doing: '手上还在改',
+  review: '改完了，等合并',
+  done: '已并入主干',
+  stuck: '久未推进，可收尾',
+};
+
+const DONE_WINDOW_DAYS = 7;
+const STUCK_DAYS = 14;
+
+/** 提交前缀 -> 人认识的类型 */
+const KIND_RULES = [
+  ['fix', /^(fix|hotfix|bugfix)(\(|:|：|\s)/i, /^(修复|修正|修好|bug)/],
+  ['feat', /^(feat|feature)(\(|:|：|\s)/i, /^(新增|新功能|功能|支持|实现)/],
+  ['docs', /^(docs?|chore|refactor|test|ci|build|style|perf|release)(\(|:|：|\s)/i, /^(文档|重构|测试|构建|发布|优化构建)/],
+];
+
+export function subjectKind(subject) {
+  const text = String(subject || '').trim();
+  if (!text) return 'other';
+  for (const [kind, en, zh] of KIND_RULES) {
+    if (en.test(text) || zh.test(text)) return kind;
+  }
+  return 'other';
+}
+
+export const KIND_TITLES = { feat: '需求', fix: '缺陷', docs: '维护', other: '事项' };
+
+/** 英文 feature 名 -> 可读词组：ci-flaky-tests -> CI flaky tests */
+const ACRONYMS = new Set(['ci', 'cd', 'api', 'ui', 'ux', 'io', 'id', 'pr', 'mr', 'db', 'sql', 'md', 'h5', 'ios', 'ai', 'cli', 'sdk', 'url', 'jwt', 'ws', 'ota', 'apk', 'gpu', 'cpu', 'mcp', 'acp', 'wbs', 'adp', 'dsh', 'cos', 'cdn', 'sso', 'rbac']);
+
+export function prettyFeature(feature) {
+  const raw = String(feature || '').trim();
+  if (!raw) return '';
+  if (/[\u4e00-\u9fa5]/.test(raw)) return raw;
+  const words = raw.split(/[-_]+/).filter(Boolean);
+  return words.map(word => {
+    const lower = word.toLowerCase();
+    if (ACRONYMS.has(lower)) return lower.toUpperCase();
+    if (lower === 'ixd' || lower === 'iphone') return word;
+    return lower.charAt(0).toUpperCase() + lower.slice(1);
+  }).join(' ').replace(/\bCi\b/g, 'CI').replace(/\bApi\b/g, 'API').replace(/\bUi\b/g, 'UI');
+}
+
+/**
+ * 阶段判定。返回 { stage, reason }，reason 是一句人话，直接可以显示在卡片上。
+ */
+export function classifyStage(item, { now = Date.now(), doneDays = DONE_WINDOW_DAYS, stuckDays = STUCK_DAYS } = {}) {
+  if (item?.error) return { stage: 'stuck', reason: item.error };
+  const own = Number(item?.own || 0);
+  const dirty = Number(item?.dirty || 0);
+  const ahead = Number(item?.ahead || 0);
+  const last = Number(item?.lastCommit || 0) * 1000;
+  const ageDays = last ? (now - last) / 86400000 : 999;
+
+  if (dirty > 0) return { stage: 'doing', reason: dirty > 1 ? `改动了 ${dirty} 个文件，还没提交` : '有改动还没提交' };
+  if (ahead > 0) return { stage: 'review', reason: `已提交 ${ahead} 个，还没推送` };
+  if (own > 0) {
+    return item?.merged
+      ? { stage: ageDays <= doneDays ? 'done' : 'done', reason: '已并入主干' }
+      : { stage: 'review', reason: `分支有 ${own} 个提交，待合并` };
+  }
+  // 没有任何独占工作量：要么是刚建的空分支，要么是已经合完的旧工作树
+  if (ageDays > stuckDays) return { stage: 'stuck', reason: `${Math.floor(ageDays)} 天没动，可清理` };
+  return item?.merged ? { stage: 'done', reason: '已并入主干' } : { stage: 'stuck', reason: '没有独立改动' };
+}
+
+const GIT_PROBE = `cd "$1" 2>/dev/null || { printf '{"error":"目录不可访问"}'; exit 0; }
 git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { printf '{"error":"不是 git 仓库"}'; exit 0; }
 b=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo '')
 t=$(git log -1 --format=%ct 2>/dev/null || echo '')
 d=$(git status --porcelain 2>/dev/null | wc -l | tr -d ' ')
 a=$(git rev-list --count HEAD --not --remotes=origin 2>/dev/null || echo '')
 u=$(git config --get remote.origin.url 2>/dev/null || echo '')
-printf '{"branch":"%s","lastCommit":"%s","dirty":"%s","ahead":"%s","remote":"%s"}' "$b" "$t" "$d" "$a" "$u"
+base=$(git rev-parse --verify --quiet origin/main || git rev-parse --verify --quiet origin/master || echo '')
+o=''
+w=''
+if [ -n "$base" ]; then
+  o=$(git rev-list --count "$base"..HEAD 2>/dev/null || echo '')
+  w=$(git rev-list --count --since='7 days ago' "$base"..HEAD 2>/dev/null || echo '')
+fi
+m=$(git merge-base --is-ancestor HEAD origin/main 2>/dev/null && echo 1 || { git merge-base --is-ancestor HEAD origin/dev 2>/dev/null && echo 1 || echo 0; })
+s=$(git log -8 --no-merges --format=%s 2>/dev/null | base64 2>/dev/null | tr -d '\\n')
+printf '{"branch":"%s","lastCommit":"%s","dirty":"%s","ahead":"%s","remote":"%s","own":"%s","week":"%s","subjectsBase64":"%s","mergedMain":"%s"}' "$b" "$t" "$d" "$a" "$u" "$o" "$w" "$s" "$m"
 `;
 
 /** 单目录 git 探针（可注入替换，便于测试） */
@@ -131,6 +221,19 @@ export async function readGitState(dir, { exec = execFile, timeoutMs = 8000 } = 
       if (!text) return resolveExec({ error: 'git 无输出' });
       try {
         const parsed = JSON.parse(text);
+        if (parsed.subjectsBase64 !== undefined) {
+          try {
+            parsed.subjects = Buffer.from(String(parsed.subjectsBase64 || ''), 'base64')
+              .toString('utf8').split('\n').map(line => line.trim()).filter(Boolean);
+          } catch {
+            parsed.subjects = [];
+          }
+          delete parsed.subjectsBase64;
+        }
+        if (parsed.mergedMain !== undefined) {
+          parsed.merged = String(parsed.mergedMain) === '1';
+          delete parsed.mergedMain;
+        }
         return resolveExec(parsed);
       } catch {
         return resolveExec({ error: 'git 输出无法解析' });
@@ -206,35 +309,82 @@ export async function scanWorktreeBoard({ root, concurrency = 8, now = Date.now(
       lastCommit: Number(state?.lastCommit || 0),
       dirty: Number(state?.dirty || 0),
       ahead: Number(state?.ahead || 0),
+      own: Number(state?.own || 0),
+      week: Number(state?.week || 0),
+      merged: Boolean(state?.merged),
+      subjects: Array.isArray(state?.subjects) ? state.subjects : [],
       remote,
       error: state?.error || '',
       mtime,
     };
     const { lane, reasons } = classifyWorktree(item, { now });
-    return { ...item, lane, reasons };
+    const { stage, reason: stageReason } = classifyStage(item, { now });
+    const latestSubject = item.subjects[0] || '';
+    const kind = subjectKind(latestSubject);
+    return {
+      ...item,
+      subjects: item.subjects.slice(0, 5),
+      lane,
+      reasons,
+      stage,
+      stageReason,
+      kind,
+      kindTitle: KIND_TITLES[kind] || '事项',
+      title: prettyFeature(feature),
+      latestSubject,
+      weekCommits: item.week,
+      ownCommits: item.own,
+    };
   });
 
   const lanes = { running: [], todo: [], idle: [], cleanup: [] };
   for (const card of cards) lanes[card.lane].push(card);
 
+  const stages = { doing: [], review: [], done: [], stuck: [] };
+  for (const card of cards) stages[card.stage].push(card);
+
   const byRecency = (a, b) => (Number(b.lastCommit) - Number(a.lastCommit)) || a.name.localeCompare(b.name);
   for (const lane of LANES) lanes[lane].sort(byRecency);
+  for (const stage of STAGES) stages[stage].sort(byRecency);
 
   const recent7d = cards.filter(card => card.lastCommit && now - card.lastCommit * 1000 < 7 * 86400000).length;
   const unpushed = cards.filter(card => card.ahead > 0).length;
   const dirty = cards.filter(card => card.dirty > 0).length;
   const broken = cards.filter(card => card.error).length;
+  const weekCommits = cards.reduce((sum, card) => sum + Number(card.weekCommits || 0), 0);
+
+  const projects = {};
+  for (const card of cards) {
+    const bucket = projects[card.repo] || (projects[card.repo] = {
+      repo: card.repo, repoShort: card.repoShort, count: 0, doing: 0, review: 0, weekCommits: 0, lastCommit: 0, latestSubject: '',
+    });
+    bucket.count += 1;
+    if (card.stage === 'doing') bucket.doing += 1;
+    if (card.stage === 'review') bucket.review += 1;
+    bucket.weekCommits += Number(card.weekCommits || 0);
+    if (Number(card.lastCommit) > bucket.lastCommit) {
+      bucket.lastCommit = Number(card.lastCommit);
+      bucket.latestSubject = card.latestSubject || bucket.latestSubject;
+    }
+  }
 
   return {
     root: base,
     scannedAt: now,
     total: cards.length,
     lanes,
+    stages,
+    projects: Object.values(projects).sort((a, b) => b.lastCommit - a.lastCommit),
     stats: {
       running: lanes.running.length,
       todo: lanes.todo.length,
       idle: lanes.idle.length,
       cleanup: lanes.cleanup.length,
+      doing: stages.doing.length,
+      review: stages.review.length,
+      done: stages.done.length,
+      stuck: stages.stuck.length,
+      weekCommits,
       recent7d,
       unpushed,
       dirty,
@@ -247,11 +397,13 @@ export async function scanWorktreeBoard({ root, concurrency = 8, now = Date.now(
 export function filterWorktreeBoard(board, keyword) {
   const query = String(keyword || '').trim().toLowerCase();
   if (!query) return board;
-  const match = card => [card.feature, card.repo, card.branch, card.path, card.name]
+  const match = card => [card.feature, card.title, card.repo, card.branch, card.path, card.name, card.latestSubject]
     .some(value => String(value || '').toLowerCase().includes(query));
   const lanes = {};
   for (const lane of LANES) lanes[lane] = (board.lanes[lane] || []).filter(match);
-  return { ...board, lanes, keyword: query };
+  const stages = {};
+  for (const stage of STAGES) stages[stage] = ((board.stages && board.stages[stage]) || []).filter(match);
+  return { ...board, lanes, stages, keyword: query };
 }
 
 export function boardFileLabel(board) {

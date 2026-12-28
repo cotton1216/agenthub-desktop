@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULT_MENU_ORDER, normalizeMenuOrder } from '../desktop/mw/menu-order.mjs';
 
-test('侧栏默认一级菜单：Agent 会话、工作区看板、消息与 Agents 列表', () => {
+test('侧栏默认一级菜单：Agent 会话、项目进展、消息与 Agents 列表', () => {
   assert.deepEqual(DEFAULT_MENU_ORDER, ['agentSessions', 'worktrees', 'notices', 'index']);
 });
 

@@ -2,18 +2,20 @@ import { make, btn } from '../dom.mjs';
 import { call, notify, run } from '../api.mjs';
 
 /**
- * 工作区看板：把 ~/worktrees 下的工作树按 git 状态分成「进行中 / 待处理 / 空闲 / 待清理」四列。
- * 数据来自主进程 mwWorktreeBoard（文件系统 + git 扫描，默认 60s 缓存），前端只做本地关键字过滤。
+ * 项目进展：把 ~/worktrees 的工作树翻译成「人在做什么、到哪一步了」。
+ *
+ * 与上一版「工作区看板」的区别：
+ * - 卡片主信息是业务进展（中文提交标题），不是目录名 / 分支 / dirty 计数；
+ * - 阶段是人的话：在做 / 待合并 / 已完成 / 停滞；
+ * - 按项目分组，一屏只铺本周真正动过的那些事项，历史台账折叠收起；
+ * - 只读：点卡片复制路径，不做删除、checkout、worktree remove。
  */
 
-const LANES = [
-  ['running', '进行中', '最近有提交'],
-  ['todo', '待处理', '未提交 / 未推送'],
-  ['idle', '空闲', '最近提交、无需跟进'],
-  ['cleanup', '待清理', '失效 / detached / 久未更新'],
-];
+const STAGE_ORDER = ['doing', 'review', 'done', 'stuck'];
+const STAGE_TITLES = { doing: '在做', review: '待合并', done: '已完成', stuck: '停滞' };
+const KIND_CLASS = { feat: 'is-feat', fix: 'is-fix', docs: 'is-docs', other: 'is-other' };
 
-const MAX_CARDS = 9;
+const GROUP_PREVIEW = 4;
 
 function relativeTime(epochSeconds) {
   const at = Number(epochSeconds || 0) * 1000;
@@ -32,150 +34,270 @@ function relativeTime(epochSeconds) {
   return `${Math.floor(months / 12)} 年前`;
 }
 
-function matches(card, keyword) {
-  if (!keyword) return true;
-  const query = keyword.toLowerCase();
-  return [card.feature, card.repo, card.branch, card.path, card.name]
-    .some(value => String(value || '').toLowerCase().includes(query));
+/** 事项名：优先用提交里最有信息量的那条（feat/fix），其次首条提交，最后退回目录名 */
+function headlineOf(item) {
+  const subjects = item.subjects || [];
+  const informative = subjects.find(text => /^(feat|fix|hotfix|bugfix|feature)(\(|:|：|\s)/i.test(text))
+    || subjects.find(text => !/^(docs|chore|test|ci|build|release|style)(\(|:|：|\s)/i.test(text))
+    || subjects[0];
+  const cleaned = String(informative || '').replace(/^(feat|fix|hotfix|bugfix|feature|docs|chore|refactor|test|ci|build|style|perf|release)(\([^)]*\))?[:：]\s*/i, '').trim();
+  return cleaned || item.title || item.feature || item.name;
 }
 
-function cardNode(card) {
-  const node = make('button', '', `mw-wt-card is-${card.lane}`);
+function stripPrefix(text, len) {
+  const value = String(text || '').trim();
+  return value.length > len ? value.slice(0, len - 1) + '…' : value;
+}
+
+function itemNode(item) {
+  const node = make('button', '', 'mw-wb-item');
   node.type = 'button';
-  node.title = `${card.path}\n点击复制完整路径`;
-  const row = make('div', '', 'mw-wt-card-row');
-  row.append(make('span', card.feature || card.name, 'mw-wt-feature'));
-  if (card.repo) row.append(make('span', card.repoShort || card.repo, 'mw-wt-repo', ));
-  if (card.repo && card.repoShort) row.lastChild.title = card.repo;
-  node.append(row);
+  node.dataset.stage = item.stage;
+  node.title = `${item.path}\n分支：${item.detached ? 'HEAD (detached)' : item.branch || '—'}\n点击复制完整路径`;
 
-  const branch = make('div', '', 'mw-wt-branch');
-  branch.append(make('span', '⌥', 'mw-wt-branch-icon'));
-  branch.append(make('span', card.detached ? 'HEAD (detached)' : (card.branch || '未知分支'), 'mw-wt-branch-name'));
-  node.append(branch);
+  const top = make('div', '', 'mw-wb-item-top');
+  top.append(make('span', STAGE_TITLES[item.stage] || '事项', `mw-wb-stage is-${item.stage}`));
+  top.append(make('b', stripPrefix(headlineOf(item), 46), 'mw-wb-item-title'));
+  if (item.kind === 'feat' || item.kind === 'fix') {
+    top.append(make('span', item.kindTitle, `mw-wb-kind ${KIND_CLASS[item.kind]}`));
+  }
+  node.append(top);
 
-  const meta = make('div', '', 'mw-wt-meta');
-  meta.append(make('span', relativeTime(card.lastCommit), 'mw-wt-time'));
-  if (card.ahead > 0) meta.append(make('span', `未推送 ${card.ahead}`, 'mw-wt-badge is-unpush'));
-  if (card.dirty > 0) meta.append(make('span', card.dirty > 1 ? `未提交 ${card.dirty}` : '未提交', 'mw-wt-badge is-dirty'));
-  if (card.error) meta.append(make('span', card.error, 'mw-wt-badge is-dead'));
+  // 进展行：优先取「不是标题那句」的另一条提交，避免标题与进展重复同一句话
+  const headlineSource = headlineOf(item);
+  const otherSubject = (item.subjects || []).find(text => {
+    const cleaned = String(text || '').replace(/^(feat|fix|hotfix|bugfix|feature|docs|chore|refactor|test|ci|build|style|perf|release)(\([^)]*\))?[:：]\s*/i, '').trim();
+    return cleaned && cleaned !== headlineSource;
+  }) || '';
+  const progressText = otherSubject
+    ? otherSubject.replace(/^(feat|fix|hotfix|bugfix|feature|docs|chore|refactor|test|ci|build|style|perf|release)(\([^)]*\))?[:：]\s*/i, '').trim()
+    : (item.stageReason || '还没有提交记录');
+  const progress = make('p', '', 'mw-wb-item-progress');
+  progress.append(make('i', otherSubject ? '前一步' : '当前状态', 'mw-wb-progress-label'));
+  progress.append(make('span', progressText, 'mw-wb-progress-text'));
+  node.append(progress);
+
+  const meta = make('div', '', 'mw-wb-item-meta');
+  meta.append(make('span', relativeTime(item.lastCommit), 'mw-wb-time'));
+  if (item.weekCommits > 0) meta.append(make('span', `本周 ${item.weekCommits} 次提交`, 'mw-wb-meta-chip'));
+  if (item.stage === 'review') {
+    meta.append(make('span', item.ahead > 0 ? '还没推到远端' : '等合并进主干', 'mw-wb-reason'));
+  } else if (item.stage === 'doing' && item.repo) {
+    meta.append(make('span', '有改动没提交', 'mw-wb-reason'));
+  }
+  if (item.repoShort) {
+    const repo = make('span', item.repoShort, 'mw-wb-repo');
+    repo.title = item.repo;
+    meta.append(repo);
+  }
   node.append(meta);
 
   node.onclick = async () => {
     try {
-      await navigator.clipboard.writeText(card.path);
-      notify(`已复制路径：${card.path}`);
-      node.classList.add('is-copied');
-      setTimeout(() => node.classList.remove('is-copied'), 1200);
+      await navigator.clipboard.writeText(item.path);
+      notify(`已复制路径：${item.path}`);
     } catch {
-      notify(card.path);
+      notify(item.path);
     }
+    node.classList.add('is-copied');
+    setTimeout(() => node.classList.remove('is-copied'), 1000);
   };
   return node;
 }
 
-function laneNode(lane, title, hint, cards) {
-  const section = make('section', '', `mw-wt-lane is-${lane}`);
-  const head = make('div', '', 'mw-wt-lane-head');
-  head.append(make('i', '', 'mw-wt-dot'));
-  head.append(make('b', title, 'mw-wt-lane-name'));
-  head.append(make('span', String(cards.length), 'mw-wt-count'));
-  head.append(make('span', hint, 'mw-wt-lane-hint'));
-  section.append(head);
-
-  const list = make('div', '', 'mw-wt-cards');
-  const visible = cards.slice(0, MAX_CARDS);
-  if (!visible.length) {
-    list.append(make('p', '这一列暂时没有工作树', 'mw-wt-empty'));
-  }
-  for (const card of visible) list.append(cardNode(card));
-  section.append(list);
-
-  if (cards.length > visible.length) {
-    const more = make('div', '', 'mw-wt-more');
-    more.append(make('span', `＋ 还有 ${cards.length - visible.length} 个工作树`, 'mw-wt-more-text'));
-    more.onclick = () => {
-      const expanded = section.classList.toggle('is-expanded');
-      for (const extra of cards.slice(MAX_CARDS)) if (expanded) list.append(cardNode(extra));
-      if (!expanded) {
-        for (const node of [...list.children].slice(MAX_CARDS)) node.remove();
-      }
-      more.textContent = expanded ? '收起' : `＋ 还有 ${cards.length - MAX_CARDS} 个工作树`;
-    };
-    section.append(more);
-  }
-  return section;
+function allItems(board) {
+  const list = [];
+  for (const stage of STAGE_ORDER) for (const item of board?.stages?.[stage] || []) list.push(item);
+  return list;
 }
 
-function statChip(label, value, tone) {
-  const chip = make('span', '', `mw-wt-chip is-${tone}`);
-  chip.append(make('i', '', 'mw-wt-chip-dot'));
-  chip.append(make('span', label, 'mw-wt-chip-label'));
-  chip.append(make('b', String(value), 'mw-wt-chip-value'));
-  return chip;
+function isActive(item) {
+  return Number(item.dirty || 0) > 0 || Number(item.weekCommits || 0) > 0;
 }
 
 export function worktreesPage() {
-  const page = make('section', '', 'mw-worktrees-page');
+  const page = make('section', '', 'mw-worktrees-page mw-wb-page');
   let board = null;
   let keyword = '';
+  let stageFilter = 'all';
+  let activeOnly = true;
+  const expanded = new Set();
 
-  const head = make('div', '', 'mw-wt-head');
-  const titleWrap = make('div', '', 'mw-wt-title');
-  const heading = make('h2', '工作区看板', 'mw-wt-heading');
-  const sub = make('span', '~/worktrees', 'mw-wt-sub');
+  const head = make('div', '', 'mw-wb-head');
+  const titleWrap = make('div', '', 'mw-wb-title');
+  const heading = make('h2', '项目进展', 'mw-wb-heading');
+  const sub = make('span', '正在统计…', 'mw-wb-sub');
   titleWrap.append(heading, sub);
 
-  const chips = make('div', '', 'mw-wt-chips');
-  const searchWrap = make('label', '', 'mw-wt-search');
+  const chips = make('div', '', 'mw-wb-chips');
+  const searchWrap = make('label', '', 'mw-wb-search');
   const search = make('input');
   search.type = 'search';
-  search.placeholder = '搜索功能名 / 仓库 / 分支';
-  searchWrap.append(make('span', '⌕', 'mw-wt-search-icon'), search);
-  const refresh = btn('重新扫描', () => load(true));
-  refresh.className = 'mw-wt-refresh';
+  search.placeholder = '搜索事项 / 项目 / 提交内容';
+  searchWrap.append(make('span', '⌕', 'mw-wb-search-icon'), search);
+  const refresh = btn('刷新', () => load(true));
+  refresh.className = 'mw-wb-refresh';
 
   head.append(titleWrap, chips, searchWrap, refresh);
-  const lanesWrap = make('div', '', 'mw-wt-lanes');
-  const foot = make('div', '', 'mw-wt-foot');
-  page.append(head, lanesWrap, foot);
 
-  function render() {
+  const toolbar = make('div', '', 'mw-wb-toolbar');
+  const groupsWrap = make('div', '', 'mw-wb-groups');
+  const foot = make('div', '', 'mw-wb-foot');
+  page.append(head, toolbar, groupsWrap, foot);
+
+  function matches(item) {
+    if (activeOnly && !isActive(item)) return false;
+    if (keyword) {
+      const query = keyword.toLowerCase();
+      const hay = [item.title, item.feature, item.repo, item.branch, item.path, item.latestSubject, item.name, ...(item.subjects || [])];
+      if (!hay.some(value => String(value || '').toLowerCase().includes(query))) return false;
+    }
+    return true;
+  }
+
+  function renderChips() {
     chips.replaceChildren();
     const stats = board?.stats || {};
-    chips.append(statChip('进行中', stats.running || 0, 'running'));
-    chips.append(statChip('7 天活跃', stats.recent7d || 0, 'active'));
-    chips.append(statChip('待推送', stats.unpushed || 0, 'unpush'));
-    chips.append(statChip('待清理', stats.cleanup || 0, 'cleanup'));
+    const chip = (stage, label, value) => {
+      const node = make('button', '', `mw-wb-chip is-${stage}${stageFilter === stage ? ' is-on' : ''}`);
+      node.type = 'button';
+      node.append(make('span', label, 'mw-wb-chip-label'), make('b', String(value || 0), 'mw-wb-chip-value'));
+      node.onclick = () => {
+        stageFilter = stageFilter === stage ? 'all' : stage;
+        render();
+      };
+      return node;
+    };
+    const all = make('button', '', `mw-wb-chip is-all${stageFilter === 'all' ? ' is-on' : ''}`);
+    all.type = 'button';
+    const activeCount = (stats.doing || 0) + (stats.review || 0);
+    all.append(make('span', '全部事项', 'mw-wb-chip-label'), make('b', String(activeCount), 'mw-wb-chip-value'));
+    all.onclick = () => {
+      stageFilter = 'all';
+      render();
+    };
+    chips.append(all);
+    chips.append(chip('doing', '在做', stats.doing));
+    chips.append(chip('review', '待合并', stats.review));
+    chips.append(chip('done', '已完成', stats.done));
+    chips.append(chip('stuck', '停滞', stats.stuck));
+  }
 
-    sub.textContent = `${board?.root || '~/worktrees'} · ${board?.total || 0} 个工作树${keyword ? ` · 匹配「${keyword}」` : ''}`;
+  function renderToolbar() {
+    toolbar.replaceChildren();
+    const toggle = make('button', '', `mw-wb-toggle${activeOnly ? ' is-on' : ''}`);
+    toggle.type = 'button';
+    toggle.textContent = activeOnly ? '只看本周动过的' : '显示全部事项';
+    toggle.onclick = () => {
+      activeOnly = !activeOnly;
+      render();
+    };
+    toolbar.append(toggle);
+    toolbar.append(make('span', '阶段与进度按本机 git 状态推导；已完成 = 已并入主干（main/dev）', 'mw-wb-hint'));
+  }
 
-    lanesWrap.replaceChildren();
-    for (const [lane, label, hint] of LANES) {
-      const cards = (board?.lanes?.[lane] || []).filter(card => matches(card, keyword));
-      lanesWrap.append(laneNode(lane, label, hint, cards));
+  function renderGroups() {
+    groupsWrap.replaceChildren();
+    if (!board) return;
+    const items = allItems(board)
+      .filter(item => stageFilter === 'all' || item.stage === stageFilter)
+      .filter(matches);
+
+    if (!items.length) {
+      groupsWrap.append(make('p', '这个筛选下没有事项', 'mw-wb-empty'));
+      return;
     }
 
+    const byRepo = new Map();
+    for (const item of items) {
+      const key = item.repo || '其它';
+      if (!byRepo.has(key)) byRepo.set(key, []);
+      byRepo.get(key).push(item);
+    }
+
+    const groups = [...byRepo.entries()].map(([repo, list]) => {
+      list.sort((a, b) => (Number(b.weekCommits) - Number(a.weekCommits)) || (Number(b.lastCommit) - Number(a.lastCommit)));
+      const week = list.reduce((sum, item) => sum + Number(item.weekCommits || 0), 0);
+      const doing = list.filter(item => item.stage === 'doing').length;
+      const review = list.filter(item => item.stage === 'review').length;
+      return { repo, list, week, doing, review, lastCommit: Math.max(...list.map(item => Number(item.lastCommit) || 0)) };
+    }).sort((a, b) => (b.week - a.week) || (b.lastCommit - a.lastCommit));
+
+    for (const group of groups) {
+      const section = make('section', '', 'mw-wb-group');
+      const ghead = make('div', '', 'mw-wb-group-head');
+      const nameWrap = make('div', '', 'mw-wb-group-name');
+      nameWrap.append(make('b', group.repo, 'mw-wb-group-title'));
+      const summary = [];
+      if (group.week) summary.push(`本周 ${group.week} 次提交`);
+      if (group.doing) summary.push(`在做 ${group.doing}`);
+      if (group.review) summary.push(`待合并 ${group.review}`);
+      if (!summary.length) summary.push(`${group.list.length} 项`);
+      nameWrap.append(make('span', summary.join(' · '), 'mw-wb-group-summary'));
+      ghead.append(nameWrap);
+      section.append(ghead);
+
+      const isExpanded = expanded.has(group.repo);
+      const visible = isExpanded ? group.list : group.list.slice(0, GROUP_PREVIEW);
+      const list = make('div', '', 'mw-wb-items');
+      for (const item of visible) list.append(itemNode(item));
+      section.append(list);
+
+      if (group.list.length > visible.length) {
+        const more = make('button', '', 'mw-wb-more');
+        more.type = 'button';
+        more.textContent = `＋ 还有 ${group.list.length - visible.length} 项`;
+        more.onclick = () => {
+          if (expanded.has(group.repo)) expanded.delete(group.repo);
+          else expanded.add(group.repo);
+          renderGroups();
+        };
+        section.append(more);
+      } else if (isExpanded) {
+        const collapse = make('button', '', 'mw-wb-more');
+        collapse.type = 'button';
+        collapse.textContent = '收起';
+        collapse.onclick = () => {
+          expanded.delete(group.repo);
+          renderGroups();
+        };
+        section.append(collapse);
+      }
+      groupsWrap.append(section);
+    }
+  }
+
+  function render() {
+    if (!board) return;
+    renderChips();
+    renderToolbar();
+    renderGroups();
+    const stats = board.stats || {};
+    sub.textContent = `${board.root} · ${board.total} 个工作树 · 本周 ${stats.weekCommits || 0} 次提交${keyword ? ` · 搜索「${keyword}」` : ''}`;
     foot.replaceChildren();
-    if (board?.error) {
-      foot.append(make('span', `无法扫描：${board.error}`, 'mw-wt-foot-error'));
+    if (board.error) {
+      foot.append(make('span', `无法读取：${board.error}`, 'mw-wb-foot-error'));
     } else {
-      const at = board?.scannedAt ? new Date(board.scannedAt).toLocaleTimeString() : '';
-      foot.append(make('span', `扫描于 ${at || '—'} · 点卡片复制完整路径 · 未提交 / 未推送徽标仅供决策，不做任何自动删除`, 'mw-wt-foot-text'));
+      const at = board.scannedAt ? new Date(board.scannedAt).toLocaleTimeString() : '—';
+      foot.append(make('span', `统计于 ${at} · 只读视图，不会改动或删除任何工作树`, 'mw-wb-foot-text'));
     }
   }
 
   async function load(force = false) {
     await run(async () => {
-      lanesWrap.replaceChildren(make('p', force ? '正在重新扫描工作树……' : '正在扫描工作树……', 'mw-wt-loading'));
+      if (!board) groupsWrap.replaceChildren(make('p', '正在读取各工作树的进度…', 'mw-wb-loading'));
       notify('');
-      if (force) refresh.disabled = true;
+      if (force) {
+        refresh.disabled = true;
+        refresh.textContent = '统计中…';
+      }
       try {
         board = await call('mwWorktreeBoard', force ? { force: true } : {});
         render();
-        if (force) notify(`已重新扫描：${board.total} 个工作树`);
+        if (force) notify('已重新统计');
       } finally {
         refresh.disabled = false;
+        refresh.textContent = '刷新';
       }
     });
   }
@@ -185,10 +307,10 @@ export function worktreesPage() {
     clearTimeout(timer);
     timer = setTimeout(() => {
       keyword = search.value.trim();
-      if (board) render();
+      render();
     }, 120);
   };
 
-  if (!board) load(false);
+  load(false);
   return page;
 }

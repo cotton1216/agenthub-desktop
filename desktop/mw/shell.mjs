@@ -19,7 +19,7 @@ import { DEFAULT_MENU_ORDER, normalizeMenuOrder } from './menu-order.mjs';
 // 侧栏仅展示当前定型的核心菜单；其余页面保留路由能力供内部弹窗、旧链接与测试访问
 const PAGES = [
   ['agentSessions', 'Agent 会话', () => agentSessionsPage({ title: 'Agent 会话' })],
-  ['worktrees', '工作区看板', () => worktreesPage()],
+  ['worktrees', '项目进展', () => worktreesPage()],
   ['notices', '消息', noticesPage],
   ['index', 'Agents 列表', () => showIndex()],
 ];

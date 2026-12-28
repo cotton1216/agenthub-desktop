@@ -53,7 +53,7 @@ export async function runProjectSetScenario(ctx) {
   assert.equal(await run("document.querySelectorAll('#mwMenu .mw-menu-drag').length"), 4);
   assert.equal(await run("[...document.querySelectorAll('#mwMenu .mw-menu-drag')].every(el=>el.draggable && el.getAttribute('role')==='button' && el.tabIndex===0)"), true);
   assert.equal(await run("document.querySelector('#mwMenu > [data-menu-key=agentSessions] > button')?.textContent"), 'Agent 会话');
-  assert.equal(await run("[...document.querySelectorAll('#mwMenu > [data-menu-key] > button')].map(b=>b.textContent).join('|')"), 'Agent 会话|工作区看板|消息|Agents 列表', '侧栏仅保留定型的核心菜单');
+  assert.equal(await run("[...document.querySelectorAll('#mwMenu > [data-menu-key] > button')].map(b=>b.textContent).join('|')"), 'Agent 会话|项目进展|消息|Agents 列表', '侧栏仅保留定型的核心菜单');
   assert.deepEqual(await dragMenu('notices', 'agentSessions', false), ['notices', 'agentSessions', 'worktrees', 'index']);
   assert.deepEqual(await run("JSON.parse(localStorage.getItem('mw.menuOrder'))"), ['notices', 'agentSessions', 'worktrees', 'index']);
   await run(`document.querySelector('[data-menu-key="notices"] .mw-menu-drag').focus(); document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}))`);

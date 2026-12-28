@@ -5,6 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   classifyWorktree,
+  classifyStage,
+  prettyFeature,
+  subjectKind,
   splitWorktreeName,
   repoNameFromRemote,
   filterWorktreeBoard,
@@ -106,4 +109,78 @@ test('scanWorktreeBoard 根目录不存在时给出可读错误', async () => {
   const board = await scanWorktreeBoard({ root: join(tmpdir(), 'wt-board-missing-xyz'), git: async () => ({ error: 'x' }) });
   assert.equal(board.total, 0);
   assert.equal(board.error, '工作树目录不存在');
+});
+
+
+test('classifyStage 站在人的视角：有未提交改动=在做，提交没推=待合并，并入主干=已完成，久无进展=停滞', () => {
+  const now = Date.now();
+  const recent = (now - 2 * HOUR) / 1000;
+  assert.equal(classifyStage({ dirty: 3, own: 2, lastCommit: recent }, { now }).stage, 'doing');
+  assert.equal(classifyStage({ dirty: 0, ahead: 4, own: 4, lastCommit: recent }, { now }).stage, 'review');
+  assert.equal(classifyStage({ dirty: 0, ahead: 0, own: 5, merged: false, lastCommit: recent }, { now }).stage, 'review');
+  assert.equal(classifyStage({ dirty: 0, ahead: 0, own: 5, merged: true, lastCommit: recent }, { now }).stage, 'done');
+  assert.equal(classifyStage({ dirty: 0, ahead: 0, own: 0, merged: true, lastCommit: (now - 40 * 86400000) / 1000 }, { now }).stage, 'stuck');
+  assert.equal(classifyStage({ error: '不是 git 仓库' }, { now }).stage, 'stuck');
+  assert.match(classifyStage({ dirty: 3, own: 2, lastCommit: recent }, { now }).reason, /还没提交/);
+});
+
+test('prettyFeature 把目录里的英文功能名变成可读词组，中文原样保留', () => {
+  assert.equal(prettyFeature('ci-flaky-tests'), 'CI Flaky Tests');
+  assert.equal(prettyFeature('access-member-create'), 'Access Member Create');
+  assert.equal(prettyFeature('acp-接入'), 'acp-接入');
+  assert.equal(prettyFeature(''), '');
+});
+
+test('subjectKind 用提交前缀判断需求 / 缺陷 / 维护', () => {
+  assert.equal(subjectKind('feat: 会话图片云端上传'), 'feat');
+  assert.equal(subjectKind('feat(ui): 三端改名入口'), 'feat');
+  assert.equal(subjectKind('fix: 修复登录失败'), 'fix');
+  assert.equal(subjectKind('修复工作台弹窗偏移'), 'fix');
+  assert.equal(subjectKind('docs: 记录验证结果'), 'docs');
+  assert.equal(subjectKind('chore: 依赖升级'), 'docs');
+  assert.equal(subjectKind('随便一条提交'), 'other');
+});
+
+test('scanWorktreeBoard 输出人的阶段与项目分组（注入假 git 探针）', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'wt-stage-'));
+  try {
+    const now = Date.now();
+    await mkdir(join(root, 'wt_alpha_doing'));
+    await mkdir(join(root, 'wt_alpha_done'));
+
+    const fakeGit = path => {
+      if (path.endsWith('wt_alpha_doing')) {
+        return {
+          branch: 'feat-doing', lastCommit: String(Math.floor((now - HOUR) / 1000)),
+          dirty: '1', ahead: '0', own: '2', week: '3', merged: false,
+          remote: 'git@github.com:me/alpha.git', subjects: ['feat: 新增会话看板', 'docs: 补文档'],
+        };
+      }
+      return {
+        branch: 'feat-done', lastCommit: String(Math.floor((now - 2 * HOUR) / 1000)),
+        dirty: '0', ahead: '0', own: '4', week: '4', merged: true,
+        remote: 'git@github.com:me/alpha.git', subjects: ['fix: 修正会话时间戳'],
+      };
+    };
+
+    const board = await scanWorktreeBoard({ root, git: fakeGit, now });
+    assert.equal(board.stages.doing.length, 1);
+    assert.equal(board.stages.done.length, 1);
+    assert.equal(board.stages.doing[0].kind, 'feat');
+    assert.equal(board.stages.done[0].kind, 'fix');
+    assert.equal(board.stages.doing[0].latestSubject, 'feat: 新增会话看板');
+    assert.equal(board.stages.doing[0].title, 'Doing');
+    assert.equal(board.stats.doing, 1);
+    assert.equal(board.stats.done, 1);
+    assert.equal(board.stats.weekCommits, 7);
+    assert.equal(board.projects.length, 1);
+    assert.equal(board.projects[0].repo, 'alpha');
+    assert.equal(board.projects[0].count, 2);
+
+    const filtered = filterWorktreeBoard(board, '时间戳');
+    assert.equal(filtered.stages.done.length, 1);
+    assert.equal(filtered.stages.doing.length, 0);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
