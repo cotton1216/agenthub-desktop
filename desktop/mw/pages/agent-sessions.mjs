@@ -806,12 +806,12 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
           clearTimeout(draft._textareaSearchTimer);
           draft._activeIndex = 0;
           draft._targetsAt = 0;
-          drawBody();
+          handoffCtrl.refreshPicker(session);
         } else if (changed) {
           draft._activeIndex = 0;
           clearTimeout(draft._textareaSearchTimer);
           draft._textareaSearchTimer = setTimeout(() => {
-            if (page.isConnected && draft.pickerOpen && draft._triggerFromTextarea) drawBody();
+            if (page.isConnected && draft.pickerOpen && draft._triggerFromTextarea) handoffCtrl.refreshPicker(session);
           }, 120);
         }
       } else if (draft._triggerFromTextarea && draft.pickerOpen) {
@@ -819,7 +819,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
         draft.pickerOpen = false;
         draft._triggerFromTextarea = false;
         draft.query = '';
-        drawBody();
+        handoffCtrl.refreshPicker(session);
       }
     });
     input.addEventListener('keydown', event => {

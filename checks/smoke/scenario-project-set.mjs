@@ -604,12 +604,41 @@ async function runAgentSessionsPage(ctx) {
   const a2aListAfterAdd = await run("window.agentHub.mwA2aAgents({ action: 'list' }).then(r=>r.data.agents)");
   assert.equal(a2aListAfterAdd.length, 1, '外部 A2A 联系人已持久化到本机表');
 
+  const composerTopBeforeOpen = await run("document.querySelector('.mw-agent-session-composer').getBoundingClientRect().top");
   await run("document.querySelector('.mw-handoff-mention-btn').click()");
   await wait(() => run("document.querySelectorAll('.mw-handoff-target-option').length >= 4"));
   assert.ok(await run("[...document.querySelectorAll('.mw-handoff-target-option[data-kind=\"a2a\"] .mw-agent-logo')].length === 1"), 'A2A 候选目标带 Logo');
+
+  // 选择器为独立浮层（挂在 body、fixed 定位在输入卡片上方），不顶动输入区、列表行有明确分隔边界
+  const popoverGeo = await run(`(() => {
+    const p = document.querySelector('.mw-handoff-picker');
+    const pr = p.getBoundingClientRect();
+    const br = document.querySelector('.mw-handoff-bar').getBoundingClientRect();
+    const opts = [...p.querySelectorAll('.mw-handoff-target-option')];
+    const opt = opts.find(el => el.nextElementSibling?.classList?.contains('mw-handoff-target-option')) || opts[0];
+    const cs = getComputedStyle(opt);
+    const groupBg = getComputedStyle(p.querySelector('.mw-handoff-group-title')).backgroundColor;
+    return {
+      portaled: p.parentElement === document.body,
+      fixed: getComputedStyle(p).position === 'fixed',
+      aboveBar: pr.bottom <= br.top - 4,
+      composerUnmoved: Math.abs(document.querySelector('.mw-agent-session-composer').getBoundingClientRect().top - ${composerTopBeforeOpen}) < 1,
+      divider: cs.borderBottomWidth === '1px',
+      groupBgSolid: groupBg !== 'rgba(0, 0, 0, 0)',
+      flatRow: cs.borderTopLeftRadius === '0px',
+      checkboxes: p.querySelectorAll('.mw-handoff-check-box').length === p.querySelectorAll('.mw-handoff-target-option').length,
+      a2aCollapsed: !p.querySelector('.mw-handoff-a2a-url-input'),
+    };
+  })()`);
+  assert.deepEqual(popoverGeo, { portaled: true, fixed: true, aboveBar: true, composerUnmoved: true, divider: true, groupBgSolid: true, flatRow: true, checkboxes: true, a2aCollapsed: true }, '交接选择器独立浮层、边界清晰且不挤压输入区');
+  await run("document.querySelector('.mw-handoff-a2a-toggle').click()");
+  assert.ok(await run("document.querySelector('.mw-handoff-picker .mw-handoff-a2a-url-input') !== null"), '点击添加外部 A2A 展开地址输入');
+  await run("document.querySelector('.mw-handoff-a2a-toggle').click()");
+  assert.ok(await run("document.querySelector('.mw-handoff-picker .mw-handoff-a2a-url-input') === null"), '再次点击收起外部 A2A 地址输入');
   await run("document.querySelector('.mw-handoff-target-option[data-kind=\"new\"][data-ref=\"new:codex\"]').click()");
   assert.equal(await run("document.querySelectorAll('.mw-handoff-chip').length"), 1, '选择目标后生成 chip');
   assert.ok(await run("document.querySelector('.mw-handoff-options') !== null"), '选中交接目标后显示交接选项面板');
+  assert.ok(await run("document.querySelector('.mw-handoff-picker') !== null && getComputedStyle(document.querySelector('.mw-handoff-options')).display !== 'none'"), '浮层保持打开且下方交接设置不被隐藏或跳动');
   assert.ok(await run("document.querySelector('.mw-agent-session-input').value.includes('@新建 Codex 会话')"), '选中目标后 @名称 同步出现在输入框');
   assert.equal(await run("document.activeElement === document.querySelector('.mw-agent-session-input')"), true, '选中目标后焦点落在输入框');
 
@@ -651,8 +680,9 @@ async function runAgentSessionsPage(ctx) {
     await run("document.querySelector('.mw-handoff-mention-btn').click()");
     await wait(() => run("document.querySelectorAll('.mw-handoff-target-option').length >= 4"));
     await run("document.querySelector('.mw-handoff-picker-search').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}))");
-    await run("document.querySelector('.mw-handoff-picker')?.scrollIntoView({ block: 'center' })");
+    await new Promise(r => setTimeout(r, 120));
     await ctx.screenshot('docs/修复记录/assets/20261225-handoff-picker-keyboard.png');
+    await ctx.screenshot('docs/修复记录/assets/20261228-交接选择器浮层边界重构.png');
     await run("document.querySelector('.mw-handoff-picker-cancel').click()");
     assert.equal(await run("document.querySelector('.mw-handoff-picker') === null"), true, '取消按钮关闭弹层');
   } else {
@@ -668,9 +698,10 @@ async function runAgentSessionsPage(ctx) {
   await run("document.querySelectorAll('.mw-handoff-chip .mw-handoff-chip-remove').forEach(el => el.click())");
   assert.equal(await run("document.querySelectorAll('.mw-handoff-chip').length"), 0, '测试前置清理原有已选交接目标');
 
-  // 会话内直接敲 @ 触发选择器：选中后替换裸 @ 为 @名称，光标留在其后；只填 @名称 不允许直接派发；胶囊 × 同步清理
-  await run("(() => { const t=document.querySelector('.mw-agent-session-input'); t.focus(); t.value='@'; t.setSelectionRange(1,1); t.dispatchEvent(new InputEvent('input',{inputType:'insertText',data:'@',bubbles:true})); })()");
-  await wait(() => run("document.querySelector('.mw-handoff-picker') !== null"));
+  // 会话内直接敲 @ 触发选择器：输入框 DOM 节点原位保留；选中后替换裸 @ 为 @名称，光标留在其后
+  await run("(() => { const t=document.querySelector('.mw-agent-session-input'); window.__pickerTaRef = t; t.focus(); t.value='@'; t.setSelectionRange(1,1); t.dispatchEvent(new InputEvent('input',{inputType:'insertText',data:'@',bubbles:true})); })()");
+  await wait(() => run("!!document.querySelector('.mw-handoff-target-option[data-kind=\"new\"][data-ref=\"new:doubao\"]')"));
+  assert.equal(await run("window.__pickerTaRef === document.querySelector('.mw-agent-session-input') && document.activeElement === document.querySelector('.mw-agent-session-input')"), true, '输入框敲 @ 原位打开浮层，不重建输入框或丢失光标');
   await run("document.querySelector('.mw-handoff-target-option[data-kind=\"new\"][data-ref=\"new:doubao\"]').click()");
   assert.equal(await run("document.querySelector('.mw-agent-session-input').value"), '@新建豆包会话 ', '输入框敲 @ 后选中目标替换裸 @ 为 @名称');
   assert.equal(await run("document.activeElement === document.querySelector('.mw-agent-session-input')"), true, '@ 选择后焦点保留在输入框');
