@@ -130,6 +130,47 @@
   padding: 0 2px;
   flex-wrap: wrap;
 }
+.mw-wb-switch {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-2, rgba(127, 127, 127, .06));
+}
+.mw-wb-switch-btn {
+  padding: 3px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background .16s, color .16s, box-shadow .16s;
+}
+.mw-wb-switch-btn:hover { color: var(--text); }
+.mw-wb-switch-btn.is-on {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 1px 3px rgba(15, 27, 45, .12);
+}
+
+.mw-wb-group-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  transform: translateY(-1px);
+}
+.mw-wb-group-dot.is-doing { background: linear-gradient(180deg, #4c8dff, #7b5cff); }
+.mw-wb-group-dot.is-review { background: linear-gradient(180deg, #e2a33a, #d1782c); }
+.mw-wb-group-dot.is-done { background: linear-gradient(180deg, #34b985, #1f8f66); }
+.mw-wb-group-dot.is-stuck { background: linear-gradient(180deg, #9aa3ad, #6b737c); }
+.mw-wb-group.is-doing .mw-wb-group-head { background: linear-gradient(180deg, color-mix(in srgb, #4c8dff 8%, transparent), transparent); }
+.mw-wb-group.is-review .mw-wb-group-head { background: linear-gradient(180deg, color-mix(in srgb, #e2a33a 9%, transparent), transparent); }
+.mw-wb-group.is-done .mw-wb-group-head { background: linear-gradient(180deg, color-mix(in srgb, #34b985 8%, transparent), transparent); }
+.mw-wb-group.is-stuck .mw-wb-group-head { background: linear-gradient(180deg, color-mix(in srgb, #9aa3ad 10%, transparent), transparent); }
+
 .mw-wb-toggle {
   padding: 3px 10px;
   border: 1px dashed var(--line);

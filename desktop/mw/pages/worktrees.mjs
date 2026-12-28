@@ -13,6 +13,12 @@ import { call, notify, run } from '../api.mjs';
 
 const STAGE_ORDER = ['doing', 'review', 'done', 'stuck'];
 const STAGE_TITLES = { doing: '在做', review: '待合并', done: '已完成', stuck: '停滞' };
+const STAGE_HINT = {
+  doing: '手上还在改，没提交',
+  review: '改完了，等合并进主干',
+  done: '已并入 main/dev',
+  stuck: '久未推进，可收尾',
+};
 const KIND_CLASS = { feat: 'is-feat', fix: 'is-fix', docs: 'is-docs', other: 'is-other' };
 
 const GROUP_PREVIEW = 4;
@@ -121,6 +127,7 @@ export function worktreesPage() {
   let keyword = '';
   let stageFilter = 'all';
   let activeOnly = true;
+  let viewMode = (() => { try { return localStorage.getItem('mw.boardView') === 'stage' ? 'stage' : 'project'; } catch { return 'project'; } })();
   const expanded = new Set();
 
   const head = make('div', '', 'mw-wb-head');
@@ -185,6 +192,21 @@ export function worktreesPage() {
 
   function renderToolbar() {
     toolbar.replaceChildren();
+    const switcher = make('div', '', 'mw-wb-switch');
+    for (const [mode, label] of [['project', '项目视角'], ['stage', '进度视角']]) {
+      const node = make('button', '', `mw-wb-switch-btn${viewMode === mode ? ' is-on' : ''}`);
+      node.type = 'button';
+      node.textContent = label;
+      node.onclick = () => {
+        if (viewMode === mode) return;
+        viewMode = mode;
+        try { localStorage.setItem('mw.boardView', mode); } catch {}
+        render();
+      };
+      switcher.append(node);
+    }
+    toolbar.append(switcher);
+
     const toggle = make('button', '', `mw-wb-toggle${activeOnly ? ' is-on' : ''}`);
     toggle.type = 'button';
     toggle.textContent = activeOnly ? '只看本周动过的' : '显示全部事项';
@@ -194,6 +216,86 @@ export function worktreesPage() {
     };
     toolbar.append(toggle);
     toolbar.append(make('span', '阶段与进度按本机 git 状态推导；已完成 = 已并入主干（main/dev）', 'mw-wb-hint'));
+  }
+
+  function sectionFor(key, title, summary, list, tone) {
+    const section = make('section', '', `mw-wb-group${tone ? ` is-${tone}` : ''}`);
+    const ghead = make('div', '', 'mw-wb-group-head');
+    const nameWrap = make('div', '', 'mw-wb-group-name');
+    if (tone) nameWrap.append(make('i', '', `mw-wb-group-dot is-${tone}`));
+    nameWrap.append(make('b', title, 'mw-wb-group-title'));
+    nameWrap.append(make('span', summary, 'mw-wb-group-summary'));
+    ghead.append(nameWrap);
+    section.append(ghead);
+
+    const expandedKey = `${viewMode}:${key}`;
+    const isExpanded = expanded.has(expandedKey);
+    const visible = isExpanded ? list : list.slice(0, GROUP_PREVIEW);
+    const wrap = make('div', '', 'mw-wb-items');
+    for (const item of visible) wrap.append(itemNode(item));
+    section.append(wrap);
+
+    if (list.length > visible.length) {
+      const more = make('button', '', 'mw-wb-more');
+      more.type = 'button';
+      more.textContent = `＋ 还有 ${list.length - visible.length} 项`;
+      more.onclick = () => {
+        expanded.add(expandedKey);
+        renderGroups();
+      };
+      section.append(more);
+    } else if (isExpanded) {
+      const collapse = make('button', '', 'mw-wb-more');
+      collapse.type = 'button';
+      collapse.textContent = '收起';
+      collapse.onclick = () => {
+        expanded.delete(expandedKey);
+        renderGroups();
+      };
+      section.append(collapse);
+    }
+    return section;
+  }
+
+  /** 项目视角：一行一个项目，组内是这件事的进度 */
+  function renderByProject(items) {
+    const byRepo = new Map();
+    for (const item of items) {
+      const key = item.repo || '其它';
+      if (!byRepo.has(key)) byRepo.set(key, []);
+      byRepo.get(key).push(item);
+    }
+
+    const groups = [...byRepo.entries()].map(([repo, list]) => {
+      list.sort((a, b) => (Number(b.weekCommits) - Number(a.weekCommits)) || (Number(b.lastCommit) - Number(a.lastCommit)));
+      const week = list.reduce((sum, item) => sum + Number(item.weekCommits || 0), 0);
+      const doing = list.filter(item => item.stage === 'doing').length;
+      const review = list.filter(item => item.stage === 'review').length;
+      const done = list.filter(item => item.stage === 'done').length;
+      return { repo, list, week, doing, review, done, lastCommit: Math.max(...list.map(item => Number(item.lastCommit) || 0)) };
+    }).filter(group => group.list.length).sort((a, b) => (b.week - a.week) || (b.lastCommit - a.lastCommit));
+
+    for (const group of groups) {
+      const summary = [];
+      if (group.week) summary.push(`本周 ${group.week} 次提交`);
+      if (group.doing) summary.push(`在做 ${group.doing}`);
+      if (group.review) summary.push(`待合并 ${group.review}`);
+      if (!summary.length) summary.push(`${group.list.length} 项`);
+      groupsWrap.append(sectionFor(group.repo, group.repo, summary.join(' · '), group.list, ''));
+    }
+  }
+
+  /** 进度视角：按阶段分行，一眼看卡在哪一环 */
+  function renderByStage(items) {
+    for (const stage of STAGE_ORDER) {
+      const list = items
+        .filter(item => item.stage === stage)
+        .sort((a, b) => (Number(b.weekCommits) - Number(a.weekCommits)) || (Number(b.lastCommit) - Number(a.lastCommit)));
+      if (!list.length) continue;
+      const repos = new Set(list.map(item => item.repo)).size;
+      const summary = [`${list.length} 项`, `${repos} 个项目`, STAGE_HINT[stage]].filter(Boolean).join(' · ');
+      groupsWrap.append(sectionFor(stage, STAGE_TITLES[stage], summary, list, stage));
+    }
   }
 
   function renderGroups() {
@@ -207,64 +309,8 @@ export function worktreesPage() {
       groupsWrap.append(make('p', '这个筛选下没有事项', 'mw-wb-empty'));
       return;
     }
-
-    const byRepo = new Map();
-    for (const item of items) {
-      const key = item.repo || '其它';
-      if (!byRepo.has(key)) byRepo.set(key, []);
-      byRepo.get(key).push(item);
-    }
-
-    const groups = [...byRepo.entries()].map(([repo, list]) => {
-      list.sort((a, b) => (Number(b.weekCommits) - Number(a.weekCommits)) || (Number(b.lastCommit) - Number(a.lastCommit)));
-      const week = list.reduce((sum, item) => sum + Number(item.weekCommits || 0), 0);
-      const doing = list.filter(item => item.stage === 'doing').length;
-      const review = list.filter(item => item.stage === 'review').length;
-      return { repo, list, week, doing, review, lastCommit: Math.max(...list.map(item => Number(item.lastCommit) || 0)) };
-    }).sort((a, b) => (b.week - a.week) || (b.lastCommit - a.lastCommit));
-
-    for (const group of groups) {
-      const section = make('section', '', 'mw-wb-group');
-      const ghead = make('div', '', 'mw-wb-group-head');
-      const nameWrap = make('div', '', 'mw-wb-group-name');
-      nameWrap.append(make('b', group.repo, 'mw-wb-group-title'));
-      const summary = [];
-      if (group.week) summary.push(`本周 ${group.week} 次提交`);
-      if (group.doing) summary.push(`在做 ${group.doing}`);
-      if (group.review) summary.push(`待合并 ${group.review}`);
-      if (!summary.length) summary.push(`${group.list.length} 项`);
-      nameWrap.append(make('span', summary.join(' · '), 'mw-wb-group-summary'));
-      ghead.append(nameWrap);
-      section.append(ghead);
-
-      const isExpanded = expanded.has(group.repo);
-      const visible = isExpanded ? group.list : group.list.slice(0, GROUP_PREVIEW);
-      const list = make('div', '', 'mw-wb-items');
-      for (const item of visible) list.append(itemNode(item));
-      section.append(list);
-
-      if (group.list.length > visible.length) {
-        const more = make('button', '', 'mw-wb-more');
-        more.type = 'button';
-        more.textContent = `＋ 还有 ${group.list.length - visible.length} 项`;
-        more.onclick = () => {
-          if (expanded.has(group.repo)) expanded.delete(group.repo);
-          else expanded.add(group.repo);
-          renderGroups();
-        };
-        section.append(more);
-      } else if (isExpanded) {
-        const collapse = make('button', '', 'mw-wb-more');
-        collapse.type = 'button';
-        collapse.textContent = '收起';
-        collapse.onclick = () => {
-          expanded.delete(group.repo);
-          renderGroups();
-        };
-        section.append(collapse);
-      }
-      groupsWrap.append(section);
-    }
+    if (viewMode === 'stage') renderByStage(items);
+    else renderByProject(items);
   }
 
   function render() {
