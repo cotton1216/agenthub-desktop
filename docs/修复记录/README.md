@@ -2,6 +2,7 @@
 
 | 日期 | 记录 | 状态 |
 | --- | --- | --- |
+| 2026-12-28 | [交接选择器智能体列+会话列双列布局](20261228-交接选择器智能体列会话列双列布局.md) | 桌面/H5/原生 Android 交接弹窗统一改为「智能体列表｜会话列表」两列主从结构（桌面最右保留交接设置栏），支持同组替换与跨智能体多选；新增 HandoffPickerRules 纯规则与单测，Node 269/269、桌面全量烟测、Android 单测与模拟器实测通过，发 OTA 1.3.39 (245) |
 | 2026-12-28 | [CI 单测对本机 CLI 依赖隔离](20261228-CI单测对本机CLI依赖隔离.md) | 修复 macOS CI 重跑后两个隔离问题：注入 `clientFactory` 时不再提前解析 Codex CLI，总线桩测试显式注入假 `resolve`；最小 PATH 下目标用例 8/8、正常环境全量 268/268；Run #5 重跑后 macOS/Windows 均成功 |
 | 2026-12-28 | [CI 中断时序测试偶发失败](20261228-CI中断时序测试偶发失败.md) | 将 Codex interrupt 与真实子进程打断测试从固定延时改为事件/文件轮询，连续 10 轮稳定，全量单测 262/262；避免 macOS 打包门禁偶发失败阻塞 tag Release |
 | 2026-12-28 | [Windows 发布任务缺少 Git 检出](20261228-Windows发布任务缺少Git检出.md) | 修复 Release job 缺 checkout 导致的 `not a git repository`；`v0.1.2` Run #6 已端到端成功并发布 Windows/macOS 资产，Windows EXE SHA-256 与公网下载校验一致 |

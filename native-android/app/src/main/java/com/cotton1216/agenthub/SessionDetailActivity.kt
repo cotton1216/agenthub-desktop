@@ -23,6 +23,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.HorizontalScrollView
+import android.widget.ScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -562,24 +563,232 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
                     Toast.makeText(this, "当前没有可交接的目标", Toast.LENGTH_SHORT).show()
                     return@runOnUiThread
                 }
-                val checked = BooleanArray(targets.size) { i ->
-                    handoffTargets.any { it.optString("kind") == targets[i].optString("kind") && it.optString("ref") == targets[i].optString("ref") }
-                }
-                val labels = targets.map { t ->
-                    val type = t.optString("agentType").ifEmpty { "a2a" }.let { agentLabel(it) }
-                    val sub = t.optString("subtitle").takeIf { it.isNotEmpty() }?.let { " · ${it.take(36)}" }.orEmpty()
-                    "[$type] ${t.optString("label")}$sub"
-                }.toTypedArray()
-                AlertDialog.Builder(this)
-                    .setTitle("＠ 交接给智能体（同一智能体选一个，最多 5 个）")
-                    .setMultiChoiceItems(labels, checked) { _, which, isChecked -> checked[which] = isChecked }
-                    .setPositiveButton("确定") { _, _ ->
-                        applyHandoffSelection(targets.filterIndexed { i, _ -> checked[i] })
-                    }
-                    .setNegativeButton("取消", null)
-                    .show()
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                showHandoffTwoColumnDialog(targets)
             }
         }
+    }
+
+    /** 交接目标两列选择弹窗：左列智能体列表，右列所选智能体的会话列表（与桌面端主从结构一致）。 */
+    private fun showHandoffTwoColumnDialog(targets: List<org.json.JSONObject>) {
+        val ctx = this
+        val allItems = targets.map { toHandoffPickerItem(it) }
+        val byKey = HashMap<String, org.json.JSONObject>()
+        for (o in targets) byKey["${o.optString("kind")}|${o.optString("ref")}"] = o
+
+        var activeTab = HandoffPickerRules.ALL_TAB
+        var workingSelected = handoffTargets.map { toHandoffPickerItem(it) }.distinctBy { it.key }.take(HandoffPickerRules.MAX_TARGETS)
+
+        val rootCol = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(ctx.dp(14), ctx.dp(2), ctx.dp(14), ctx.dp(4))
+        }
+
+        val headerRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+        headerRow.addView(TextView(ctx).apply {
+            text = "智能体"
+            textSize = 13.5f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(ctx.colorRes(R.color.ah_text))
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.1f).apply { marginEnd = ctx.dp(8) })
+        val sessionHeaderTv = TextView(ctx).apply {
+            textSize = 13.5f
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(ctx.colorRes(R.color.ah_text))
+        }
+        headerRow.addView(sessionHeaderTv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 2f))
+        rootCol.addView(headerRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = ctx.dp(8) })
+
+        val listHeightPx = (ctx.resources.displayMetrics.heightPixels * 0.42f).toInt().coerceIn(ctx.dp(230), ctx.dp(380))
+        val bodyRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+
+        val agentBox = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        val agentScroll = ScrollView(ctx).apply {
+            isVerticalScrollBarEnabled = false
+            addView(agentBox)
+            setBackground(roundBg(ctx.colorRes(R.color.ah_surface_2), ctx.dp(10).toFloat()))
+        }
+        bodyRow.addView(agentScroll, LinearLayout.LayoutParams(0, listHeightPx, 1.1f).apply { marginEnd = ctx.dp(8) })
+
+        val sessionBox = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        val sessionScroll = ScrollView(ctx).apply {
+            isVerticalScrollBarEnabled = true
+            addView(sessionBox)
+        }
+        bodyRow.addView(sessionScroll, LinearLayout.LayoutParams(0, listHeightPx, 2f))
+        rootCol.addView(bodyRow)
+
+        val statusTv = TextView(ctx).apply {
+            textSize = 11f
+            setTextColor(ctx.colorRes(R.color.ah_muted))
+            setPadding(0, ctx.dp(8), 0, 0)
+        }
+        rootCol.addView(statusTv)
+
+        lateinit var rebuildLists: () -> Unit
+
+        fun makeAgentRow(col: HandoffPickerRules.AgentColumnItem): View {
+            val active = activeTab == col.tabKey
+            val row = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(ctx.dp(6), ctx.dp(8), ctx.dp(5), ctx.dp(8))
+                background = roundBg(
+                    if (active) ctx.withAlpha(ctx.colorRes(R.color.ah_accent), 24) else ctx.colorRes(R.color.ah_surface_2),
+                    ctx.dp(8).toFloat(),
+                    if (active) ctx.colorRes(R.color.ah_accent) else null,
+                    if (active) ctx.dp(1) else 0,
+                )
+                setOnClickListener {
+                    if (activeTab != col.tabKey) {
+                        activeTab = col.tabKey
+                        rebuildLists()
+                    }
+                }
+            }
+            val logoRes = if (col.tabKey == HandoffPickerRules.ALL_TAB) 0 else agentLogoRes(col.tabKey)
+            if (logoRes != 0) {
+                row.addView(ImageView(ctx).apply { setImageResource(logoRes) }, LinearLayout.LayoutParams(ctx.dp(20), ctx.dp(20)).apply { marginEnd = ctx.dp(5) })
+            } else {
+                row.addView(TextView(ctx).apply {
+                    text = if (col.tabKey == HandoffPickerRules.ALL_TAB) "▦" else col.label.take(1)
+                    textSize = if (col.tabKey == HandoffPickerRules.ALL_TAB) 14f else 12f
+                    gravity = Gravity.CENTER
+                    setTextColor(ctx.colorRes(if (active) R.color.ah_accent else R.color.ah_text))
+                }, LinearLayout.LayoutParams(ctx.dp(20), ctx.dp(20)).apply { marginEnd = ctx.dp(5) })
+            }
+            val shortName = if (col.tabKey == HandoffPickerRules.ALL_TAB) "全部" else col.label
+            row.addView(TextView(ctx).apply {
+                text = shortName
+                textSize = 12f
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                if (active) setTypeface(typeface, Typeface.BOLD)
+                setTextColor(ctx.colorRes(if (active) R.color.ah_accent else R.color.ah_text))
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            if (col.selectedCount > 0) {
+                row.addView(TextView(ctx).apply {
+                    text = "●"
+                    textSize = 8f
+                    setTextColor(ctx.colorRes(R.color.ah_accent))
+                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = ctx.dp(3) })
+            }
+            row.addView(TextView(ctx).apply {
+                text = col.count.toString()
+                textSize = 10f
+                setTextColor(ctx.colorRes(R.color.ah_muted))
+            })
+            return row
+        }
+
+        fun makeSessionRow(item: HandoffPickerRules.TargetItem): View {
+            val checked = HandoffPickerRules.isSelected(workingSelected, item)
+            val row = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(ctx.dp(8), ctx.dp(8), ctx.dp(8), ctx.dp(8))
+                background = roundBg(
+                    if (checked) ctx.withAlpha(ctx.colorRes(R.color.ah_accent), 20) else ctx.colorRes(R.color.ah_surface),
+                    ctx.dp(8).toFloat(),
+                    if (checked) ctx.colorRes(R.color.ah_accent) else ctx.colorRes(R.color.ah_line),
+                    ctx.dp(1),
+                )
+                setOnClickListener {
+                    val r = HandoffPickerRules.toggle(workingSelected, item)
+                    if (r.limitExceeded) {
+                        Toast.makeText(ctx, "单次最多同时交接给 ${HandoffPickerRules.MAX_TARGETS} 个目标", Toast.LENGTH_SHORT).show()
+                    } else {
+                        workingSelected = r.selected
+                    }
+                    rebuildLists()
+                }
+            }
+            val textCol = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+            textCol.addView(TextView(ctx).apply {
+                text = item.label.ifEmpty { item.ref }
+                textSize = 12.5f
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                if (checked) setTypeface(typeface, Typeface.BOLD)
+                setTextColor(ctx.colorRes(if (checked) R.color.ah_accent else R.color.ah_text))
+            })
+            if (activeTab == HandoffPickerRules.ALL_TAB) {
+                textCol.addView(TextView(ctx).apply {
+                    text = HandoffPickerRules.labelForType(HandoffPickerRules.typeOf(item))
+                    textSize = 10f
+                    maxLines = 1
+                    setTextColor(ctx.colorRes(R.color.ah_muted))
+                })
+            }
+            row.addView(textCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(TextView(ctx).apply {
+                text = "✓"
+                textSize = 11f
+                gravity = Gravity.CENTER
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(if (checked) Color.WHITE else Color.TRANSPARENT)
+                background = roundBg(
+                    if (checked) ctx.colorRes(R.color.ah_accent) else ctx.colorRes(R.color.ah_surface),
+                    ctx.dp(4).toFloat(),
+                    ctx.colorRes(if (checked) R.color.ah_accent else R.color.ah_line),
+                    ctx.dp(1),
+                )
+            }, LinearLayout.LayoutParams(ctx.dp(18), ctx.dp(18)).apply { marginStart = ctx.dp(6) })
+            return row
+        }
+
+        rebuildLists = {
+            val cols = HandoffPickerRules.agentColumnItems(allItems, workingSelected)
+            agentBox.removeAllViews()
+            for (col in cols) {
+                agentBox.addView(makeAgentRow(col), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = ctx.dp(4) })
+            }
+            val currentLabel = cols.firstOrNull { it.tabKey == activeTab }?.label ?: "全部"
+            sessionHeaderTv.text = if (activeTab == HandoffPickerRules.ALL_TAB) "会话列表（全部）" else "${currentLabel} 会话"
+            sessionBox.removeAllViews()
+            val visible = HandoffPickerRules.sessionItemsFor(allItems, activeTab)
+            if (visible.isEmpty()) {
+                sessionBox.addView(TextView(ctx).apply {
+                    text = "该智能体下暂无可交接会话"
+                    textSize = 12f
+                    setTextColor(ctx.colorRes(R.color.ah_muted))
+                    setPadding(ctx.dp(6), ctx.dp(14), ctx.dp(6), ctx.dp(14))
+                })
+            } else {
+                for (it in visible) {
+                    sessionBox.addView(makeSessionRow(it), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = ctx.dp(6) })
+                }
+            }
+            statusTv.text = "已选 ${workingSelected.size}/${HandoffPickerRules.MAX_TARGETS} · 同一智能体限选 1 个，跨智能体可多选"
+        }
+        rebuildLists()
+
+        val dialog = AlertDialog.Builder(ctx)
+            .setTitle("＠ 交接：选择智能体与会话")
+            .setView(rootCol)
+            .setNegativeButton("取消", null)
+            .setPositiveButton("确定") { _, _ ->
+                val chosen = workingSelected.mapNotNull { byKey[it.key] }
+                applyHandoffSelection(chosen)
+            }
+            .create()
+        dialog.show()
+        dialog.window?.setLayout((ctx.resources.displayMetrics.widthPixels * 0.94f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+    }
+
+    private fun toHandoffPickerItem(o: org.json.JSONObject): HandoffPickerRules.TargetItem {
+        val kind = o.optString("kind")
+        val ref = o.optString("ref")
+        return HandoffPickerRules.TargetItem(
+            key = "$kind|$ref",
+            kind = kind,
+            ref = ref,
+            label = o.optString("label"),
+            agentType = o.optString("agentType"),
+            subtitle = o.optString("subtitle"),
+        )
     }
 
     private fun dispatchHandoff(body: String, hub: HubClient) {
