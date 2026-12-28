@@ -4,7 +4,7 @@ import { realpathSync } from 'node:fs';
 export async function runLocalAgentAutoScenario(ctx) {
   const { run, wait, mwButton, mwFill, screenshot } = ctx;
   const rootPath = realpathSync(ctx.home);
-  await run("document.querySelector('#openMw').click()");
+  await ctx.openMwWorkspace();
   await wait(() => run("document.querySelector('#mwLayout').hidden === false && document.querySelector('#drillLayout').hidden === true"));
   await run("document.querySelector('#mwNew').click()");
   await mwFill({ name: '自动接入验收集', root: rootPath });
@@ -12,7 +12,7 @@ export async function runLocalAgentAutoScenario(ctx) {
   const spaceId = await run("document.querySelector('#mwSpaces').value");
   const fresh = (await run(`window.agentHub.mwGet(${JSON.stringify(spaceId)})`)).data;
   assert.equal(fresh.sessions.length, 0, 'AGENTHUB_LOCAL_AGENT_AUTO=0 时新建项目集不自动写入会话，保证其它烟测隔离');
-  await mwButton('Agent 团队');
+  await ctx.openMwPage('team');
   await wait(() => run("document.querySelector('.mw-local-agent-bar') !== null"));
 
   // 1. 默认开关读取数据库设置（默认开启），checkbox 切换真实持久化
@@ -84,12 +84,8 @@ export async function runLocalAgentAutoScenario(ctx) {
     sel.dispatchEvent(new Event('change'));
   })()`);
   await wait(() => run(`document.querySelector('#mwSpaces').value === ${JSON.stringify(ctx.space.id)}`));
-  // 恢复 runDrillScenario 结束时的演练视图，保持后续主题场景对 #openMw 背景色的原有前置假设
-  await new Promise(r => setTimeout(r, 600));
-  await run("document.querySelector('#openDrill').click()");
-  await wait(async () => {
-    const done = await run("document.querySelector('#drillLayout').hidden === false && document.querySelector('#openMw').getAttribute('aria-pressed') === 'false'");
-    if (!done) await run("document.querySelector('#openDrill').click()");
-    return done;
-  });
+  // 恢复 runDrillScenario 结束时的演练视图（幂等切换，避免来回翻转）
+  await new Promise(r => setTimeout(r, 300));
+  await ctx.openDrillWorkspace();
+  await wait(() => run("document.querySelector('#drillLayout').hidden === false"));
 }

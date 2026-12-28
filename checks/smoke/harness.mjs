@@ -310,6 +310,25 @@ if (args[0] === 'exec') {
       assert.equal(result.error ?? result.result.exceptionDetails, undefined);
       return result.result.result.value;
     };
+    const cdp = (method, params = {}) => {
+      const id = ++counter;
+      return new Promise(resolve => {
+        pending.set(id, resolve);
+        ws.send(JSON.stringify({ id, method, params }));
+      });
+    };
+    // 应用安全策略在 will-navigate 拦截渲染进程 location.reload()，测试改用浏览器级 CDP Page.reload 做真实重载
+    const reloadPage = async () => {
+      await run('window.__smokePreReload = 1; true');
+      cdp('Page.reload', { ignoreCache: true }).catch(() => {});
+      await wait(async () => {
+        try {
+          return await run('window.__smokePreReload !== 1 && Boolean(document.querySelector("#mwMenu"))');
+        } catch {
+          return false;
+        }
+      });
+    };
     const text = () => run("document.querySelector('#state').textContent");
     const stage = expected => wait(async () => await text() === expected).catch(async error => {
       throw Error(error.message + '：' + expected + '，实际：' + await text() + '，提示：' + await run("document.querySelector('#notice').textContent"));
@@ -322,6 +341,11 @@ if (args[0] === 'exec') {
       await click(selector);
     };
     const mwButton = label => run(`[...document.querySelectorAll('#mwLayout button')].find(b=>b.textContent===${JSON.stringify(label)})?.click()`);
+    const openMwPage = async key => {
+      await run("history.replaceState(null, '', '#' + " + JSON.stringify(key) + "); window.dispatchEvent(new HashChangeEvent('hashchange')); true");
+    };
+    const openMwWorkspace = () => run("if (!document.querySelector('#drillLayout').hidden) document.querySelector('#openDrill').click(); true");
+    const openDrillWorkspace = () => run("if (document.querySelector('#drillLayout').hidden) document.querySelector('#openDrill').click(); true");
     const mwFill = async data => {
       await wait(() => run("document.querySelector('#mwDialog').open"));
       for (const [name, value] of Object.entries(data)) await input('#mwForm [name=' + name + ']', value);
@@ -416,7 +440,7 @@ if (args[0] === 'exec') {
       return { run: targetRun, wait: targetWait, screenshot: targetShot, close: targetClose };
     };
 
-    Object.assign(context, { run, openTarget, wait, text, stage, input, click, record, mwButton, mwFill, mwText, hover, moveMouse, screenshot });
+    Object.assign(context, { run, reloadPage, openTarget, wait, text, stage, input, click, record, mwButton, openMwPage, openMwWorkspace, openDrillWorkspace, mwFill, mwText, hover, moveMouse, screenshot });
     return context;
   }
 

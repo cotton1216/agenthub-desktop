@@ -16,7 +16,7 @@ export async function runRequirementsScenario(ctx) {
   await request('/mw/register', invite.code, { name: '重复邀请' }, 401);
   assert.equal((await request('/mw/me', registered.token)).user.kind, 'master');
   await mwButton('刷新');
-  await mwButton('需求与交付');
+  await ctx.openMwPage('requests');
   await mwButton('委派拆解');
   await mwFill({ planner: registered.id });
   const { requirements: [req] } = await request('/mw/me', registered.token);
@@ -44,9 +44,9 @@ export async function runRequirementsScenario(ctx) {
   await request('/mw/work', workerKey, completion, 409);
   await request('/mw/work', otherKey, completion, 200);
   await mwButton('刷新');
-  await mwButton('任务看板');
+  await ctx.openMwPage('board');
   assert.match(await mwText(), /Agent 派发样例/);
-  await mwButton('Agent 团队');
+  await ctx.openMwPage('team');
   await run("[...document.querySelectorAll('.mw-node')].find(e=>e.innerText.includes('自注册拆解会话')).querySelectorAll('button')[4].click()");
   await mwFill({});
   await request('/mw/me', registered.token, null, 401);

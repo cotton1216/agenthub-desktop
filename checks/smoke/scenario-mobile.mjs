@@ -32,7 +32,7 @@ export async function runMobileScenario(ctx) {
     });
 
     // 桌面「手机接入」弹窗：二维码与链接可见
-    await ctx.click('#openMw');
+    await ctx.openMwWorkspace();
     await ctx.click('#mwMobileAccessBtn');
     await ctx.wait(async () => ctx.run(`document.querySelector('#mAccessDialog')?.open && document.querySelectorAll('#mAccessLanQr svg').length === 1 && document.querySelectorAll('#mAccessRelayQr svg').length === 1`));
     await ctx.screenshot(join(ASSETS, '20261226-mobile-access-dialog.png'));

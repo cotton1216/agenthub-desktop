@@ -28,7 +28,7 @@ export async function runUnreadBadgeScenario(ctx) {
   await run("window.agentHub.mwAgentSessionsToggle({ enabled: true }).then(r => r.data)");
   await wait(() => run("window.agentHub.mwAgentSessions({}).then(r => r.data.sessions.some(s => s.external_id === 'smoke-unread-beta'))"));
 
-  await run("document.querySelector('#openMw').getAttribute('aria-pressed') !== 'true' && document.querySelector('#openMw').click()");
+  await ctx.openMwWorkspace();
   await wait(() => run("document.querySelector('#mwLayout')?.hidden === false"));
   await run("document.querySelector('.mw-menu-item[data-menu-key=\"agentSessions\"] .mw-menu-button').click()");
   await wait(() => run("document.querySelector('.mw-agent-sessions-page') !== null"));
@@ -109,7 +109,7 @@ export async function runUnreadBadgeScenario(ctx) {
   await wait(() => run("document.querySelector('[data-menu-badge=\"agentSessions\"]').hidden === true && window.agentHub.mwAgentSessionUnread().then(r => r.data.unreadMessages === 0)"));
 
   if (!prev) await run("window.agentHub.mwAgentSessionsToggle({ enabled: false })");
-  // 恢复 drill 视图，保持后续 local-agent-auto 点击 #openMw 的前置假设
-  await run("document.querySelector('#openDrill').click()");
-  await wait(() => run("document.querySelector('#drillLayout').hidden === false && document.querySelector('#openMw').getAttribute('aria-pressed') === 'false'"));
+  // 恢复 drill 视图，保持后续场景的前置假设
+  await ctx.openDrillWorkspace();
+  await wait(() => run("document.querySelector('#drillLayout').hidden === false"));
 }

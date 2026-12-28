@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 export async function runConversationsScenario(ctx) {
   const { master, w1, masterKey, workerKey, otherKey, run, wait, click, mwButton, mwFill, request } = ctx;
 
-  await mwButton('需求与交付');
+  await ctx.openMwPage('requests');
   await mwButton('打开需求会话');
   await wait(() => run("document.querySelector('#mwThreadDialog')?.open && document.querySelector('#mwThreadDialog .mw-conversation-detail h2')?.textContent==='样例需求'"));
   await wait(() => run("document.querySelector('#mwThreadDialog .mw-recipient-hint')?.textContent.includes('默认')"));

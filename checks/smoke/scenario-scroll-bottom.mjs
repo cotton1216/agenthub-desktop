@@ -38,7 +38,7 @@ export async function runScrollBottomScenario(ctx) {
   await wait(() => run("(() => { const h=document.querySelector('.mw-conversation-history'); return document.querySelector('#mwThreadDialog')?.open && h && h.children.length>=50 && h.scrollHeight-h.scrollTop-h.clientHeight < 2; })()"));
   await click('#mwThreadDialogClose');
   await wait(() => run("!document.querySelector('#mwThreadDialog').open"));
-  await mwButton('Agent 团队');
+  await ctx.openMwPage('team');
   await wait(() => run("document.querySelector('.mw-topology') !== null"));
 
   // 2. 点对点弹窗：打开默认底部、加载更早消息保持锚点
@@ -48,7 +48,7 @@ export async function runScrollBottomScenario(ctx) {
     }
     return true;
   })()`);
-  await mwButton('Agent 团队');
+  await ctx.openMwPage('team');
   await run("[...document.querySelectorAll('.mw-node')].find(el=>el.innerText.includes('项目总调度')).querySelector('.mw-node-actions button').click()");
   await wait(() => run("document.querySelector('#mwChat')?.open && document.querySelector('#mwChatHistory')?.children.length === 50"));
   await wait(() => run("(() => { const c=document.querySelector('#mwChatHistory').parentElement; return c.scrollHeight-c.scrollTop-c.clientHeight < 2; })()"));
