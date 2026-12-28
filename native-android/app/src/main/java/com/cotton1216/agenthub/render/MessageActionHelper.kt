@@ -34,7 +34,7 @@ object MessageActionHelper {
             when (item.itemId) {
                 1 -> {
                     val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    cm.setPrimaryClip(ClipData.newPlainText("AgentHub 消息", text))
+                    cm.setPrimaryClip(ClipData.newPlainText("Compere 消息", text))
                     Toast.makeText(ctx, "已复制消息全文", Toast.LENGTH_SHORT).show()
                     true
                 }
@@ -70,7 +70,7 @@ object MessageActionHelper {
 
     private fun copyText(ctx: Context, text: String) {
         val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        cm.setPrimaryClip(ClipData.newPlainText("AgentHub 消息", text))
+        cm.setPrimaryClip(ClipData.newPlainText("Compere 消息", text))
         Toast.makeText(ctx, "已复制", Toast.LENGTH_SHORT).show()
     }
 

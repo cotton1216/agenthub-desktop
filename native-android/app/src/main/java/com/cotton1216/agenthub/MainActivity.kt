@@ -117,7 +117,7 @@ class MainActivity : AppCompatActivity(), HubClient.Listener {
         }, LinearLayout.LayoutParams(dp(72), dp(72)))
 
         box.addView(TextView(this).apply {
-            text = "连接你的 AgentHub"
+            text = "连接你的 Compere"
             textSize = 24f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             setTextColor(colorRes(R.color.ah_text))
@@ -200,7 +200,7 @@ class MainActivity : AppCompatActivity(), HubClient.Listener {
 
         box.addView(pairCard, vmatchWrap())
         box.addView(TextView(this).apply {
-            text = "提示：电脑端打开 AgentHub →「手机接入」可查看双二维码（局域网 / 公网中继）。"
+            text = "提示：电脑端打开 Compere →「手机接入」可查看双二维码（局域网 / 公网中继）。"
             textSize = 12f
             setTextColor(colorRes(R.color.ah_muted))
         }, vmatchWrap(top = dp(14)))
@@ -242,7 +242,7 @@ class MainActivity : AppCompatActivity(), HubClient.Listener {
         }, LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(10) })
         val headTextCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         headTextCol.addView(TextView(this).apply {
-            text = "AgentHub"
+            text = "Compere"
             textSize = 15f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             setTextColor(colorRes(R.color.ah_text))
@@ -437,7 +437,7 @@ class MainActivity : AppCompatActivity(), HubClient.Listener {
         val cached = UpdateManager.findDownloaded(this, info.versionCode)
         if (cached != null) {
             if (UpdateManager.installApk(this, cached)) return
-            Toast.makeText(this, "请在系统设置中允许 AgentHub「安装未知应用」，返回后再次点击", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "请在系统设置中允许 Compere「安装未知应用」，返回后再次点击", Toast.LENGTH_LONG).show()
             return
         }
 

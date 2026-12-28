@@ -33,7 +33,7 @@ class ProfileFragment : Fragment() {
             background = roundBg(colorRes(R.color.ah_surface), dp(12).toFloat(), colorRes(R.color.ah_line), dp(1))
         }
         infoCard.addView(TextView(ctx).apply {
-            text = "AgentHub 原生客户端"
+            text = "Compere 原生客户端"
             textSize = 19f
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(colorRes(R.color.ah_text))

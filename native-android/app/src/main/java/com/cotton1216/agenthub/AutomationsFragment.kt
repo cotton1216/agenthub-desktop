@@ -296,7 +296,7 @@ class AutomationsFragment(private val showBack: Boolean = false) : Fragment() {
     private fun loadData(quiet: Boolean) {
         ensureConnected()
         if (!hub.isOnline) {
-            if (!quiet) toast("桌面未连接，请确认桌面端 AgentHub 在线后重试")
+            if (!quiet) toast("桌面未连接，请确认桌面端 Compere 在线后重试")
             codexSrl.isRefreshing = false
             hubSrl.isRefreshing = false
             renderEmptyAndTabs()
