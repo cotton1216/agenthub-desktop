@@ -1,5 +1,6 @@
 import { createReadStream } from 'node:fs';
 import { CLOUD_CONSOLE_HTML, CLOUD_CONSOLE_JS, CLOUD_CONSOLE_CSS } from './cloud-console-assets.mjs';
+import { renderCloudMessageHtml } from './cloud-markdown.mjs';
 
 const STATIC_MAP = {
   '/cloud': [CLOUD_CONSOLE_HTML, 'text/html; charset=utf-8'],
@@ -146,7 +147,11 @@ export function createCloudHttpHandler({
           limit: Number(url.searchParams.get('limit') || 500),
         });
         if (!out) { writeJson(res, 404, { ok: false, error: '云端会话不存在或不属于当前账号' }); return true; }
-        writeJson(res, 200, { ok: true, ...out });
+        // 附带服务端安全富文本渲染结果（Markdown/GFM 表格/代码高亮/图片/心跳卡），原始 body 不变兼容旧客户端与导出
+        const messages = Array.isArray(out.messages)
+          ? out.messages.map(m => ({ ...m, html: renderCloudMessageHtml(m.body) }))
+          : out.messages;
+        writeJson(res, 200, { ok: true, ...out, messages });
         return true;
       }
       if (pathname === '/cloud/v1/changes' && method === 'GET') {

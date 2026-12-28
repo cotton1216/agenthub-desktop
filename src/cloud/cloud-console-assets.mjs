@@ -110,13 +110,63 @@ button, input, select { font:inherit; }
 .detail-head h2 { margin:0 0 8px; font-size:20px; }
 .detail-meta { color:var(--muted); font-size:12px; display:flex; flex-wrap:wrap; gap:12px; margin-bottom:12px; }
 .detail-actions { display:flex; gap:8px; flex-wrap:wrap; }
-.bubble-row { display:flex; margin:12px 0; } .bubble-row.user { justify-content:flex-end; }
-.bubble { max-width:min(820px,86%); border-radius:15px; padding:12px 16px; background:var(--panel); border:1px solid var(--border); line-height:1.68; font-size:14px; word-break:break-word; }
+.bubble-row { display:flex; margin:14px 0; } .bubble-row.user { justify-content:flex-end; }
+.bubble { max-width:min(880px,90%); border-radius:15px; padding:13px 17px; background:var(--panel); border:1px solid var(--border); line-height:1.7; font-size:14px; word-break:break-word; }
 .bubble-row.user .bubble { background:var(--accent-soft); border-color:rgba(143,124,255,.25); }
-.bubble-meta { font-size:11px; color:var(--muted); margin-bottom:6px; display:flex; justify-content:space-between; gap:12px; }
-.bubble-body { white-space:pre-wrap; }
-.bubble-body img { max-width:100%; border-radius:10px; margin:8px 0; display:block; }
-.bubble-body a { color:var(--accent); }
+.bubble-row.kind-handoff .bubble { border-left:3px solid var(--accent); }
+.bubble-row.kind-receipt .bubble { border-left:3px solid var(--ok); }
+.bubble-meta { font-size:11px; color:var(--muted); margin-bottom:7px; display:flex; justify-content:space-between; gap:16px; }
+.bubble-body { white-space:normal; }
+
+/* Markdown 富文本排版（服务端安全 HTML） */
+.md-body > :first-child { margin-top:0 !important; }
+.md-body > :last-child { margin-bottom:0 !important; }
+.md-body p { margin:0 0 10px; }
+.md-body h1, .md-body h2, .md-body h3, .md-body h4, .md-body h5, .md-body h6 { margin:16px 0 8px; line-height:1.35; font-weight:700; color:var(--text); }
+.md-body h1 { font-size:20px; } .md-body h2 { font-size:18px; padding-bottom:5px; border-bottom:1px solid var(--border); }
+.md-body h3 { font-size:16px; } .md-body h4, .md-body h5, .md-body h6 { font-size:14px; }
+.md-body ul, .md-body ol { margin:6px 0 12px; padding-left:24px; }
+.md-body li { margin:4px 0; } .md-body li > ul, .md-body li > ol { margin:4px 0; }
+.md-body li.md-task-item { list-style:none; margin-left:-20px; }
+.md-task-box { display:inline-flex; align-items:center; justify-content:center; width:15px; height:15px; border-radius:4px; border:1.5px solid var(--muted); margin-right:7px; font-size:11px; line-height:1; vertical-align:-2px; color:transparent; }
+.md-task-box.is-checked { background:var(--accent); border-color:var(--accent); color:#fff; }
+.md-body blockquote { margin:10px 0 12px; padding:9px 14px; border-left:3px solid var(--accent); background:var(--accent-soft); border-radius:0 10px 10px 0; }
+.md-body blockquote p:last-child { margin-bottom:0; }
+.md-body hr { border:none; border-top:1px solid var(--border); margin:16px 0; }
+.md-body a { color:var(--accent); text-decoration:none; border-bottom:1px solid rgba(143,124,255,.35); }
+.md-body a:hover { border-bottom-color:var(--accent); }
+.md-body :not(pre) > code { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:12.5px; background:var(--panel2); border:1px solid var(--border); border-radius:5px; padding:1px 6px; color:var(--text); }
+.md-code { margin:10px 0 14px; border:1px solid #2e3142; border-radius:12px; overflow:hidden; background:#12131a; }
+.md-code-head { display:flex; justify-content:space-between; align-items:center; padding:6px 13px; background:#1c1e2a; border-bottom:1px solid #2a2d3e; font-size:11px; color:#a6a9bf; }
+.md-code-lang { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; letter-spacing:.3px; }
+.md-copy-btn { background:transparent; border:1px solid #3a3e54; color:#dcdfee; border-radius:6px; padding:2px 10px; font-size:11px; cursor:pointer; }
+.md-copy-btn:hover { border-color:var(--accent); color:#fff; }
+.md-pre { margin:0; padding:13px 15px; overflow:auto; max-height:640px; font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:12.5px; line-height:1.65; color:#e7e9f5; tab-size:4; white-space:pre; }
+.md-pre code { font-family:inherit; color:inherit; }
+.tok-kw { color:#c79bff; } .tok-str { color:#9be39b; } .tok-num { color:#f4c674; } .tok-com { color:#7d83a3; font-style:italic; } .tok-fn { color:#82aaff; } .tok-key { color:#7fdbca; }
+.md-table-wrap { overflow-x:auto; margin:10px 0 14px; border:1px solid var(--border); border-radius:10px; }
+.md-table { border-collapse:collapse; width:100%; font-size:13px; }
+.md-table th, .md-table td { padding:8px 12px; border-bottom:1px solid var(--border); text-align:left; vertical-align:top; }
+.md-table th { background:var(--panel2); font-weight:600; white-space:nowrap; }
+.md-table tbody tr:nth-child(even) { background:rgba(143,124,255,.035); }
+.md-table tr:last-child td { border-bottom:none; }
+.md-img { max-width:min(100%, 680px); max-height:520px; width:auto; height:auto; object-fit:contain; border-radius:10px; border:1px solid var(--border); margin:8px 0; display:block; cursor:zoom-in; background:var(--panel2); }
+.md-gallery { display:flex; flex-wrap:wrap; gap:10px; margin-top:10px; }
+.md-gallery .md-img { max-width:280px; max-height:220px; margin:0; }
+.md-image-alt, .md-img-fallback { display:inline-block; font-size:12px; color:var(--muted); background:var(--panel2); border:1px dashed var(--border); border-radius:8px; padding:5px 10px; margin:4px 0; }
+.md-math-inline { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; background:rgba(143,124,255,.09)!important; border-color:rgba(143,124,255,.22)!important; }
+.md-math-block { display:block; margin:10px 0; padding:10px 14px; border-radius:10px; background:var(--panel2); border:1px solid var(--border); font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:13px; white-space:pre-wrap; overflow-x:auto; line-height:1.6; }
+.md-auto { border:1px solid var(--border); border-left:3px solid var(--accent); border-radius:10px; padding:10px 13px; margin:10px 0; background:var(--panel2); }
+.md-auto-head { display:flex; gap:8px; align-items:center; font-size:12px; font-weight:600; margin-bottom:6px; }
+.md-auto-pill { font-size:11px; padding:1px 8px; border-radius:999px; background:var(--accent-soft); color:var(--accent); }
+.md-auto-pill.is-silent { background:var(--panel); color:var(--muted); }
+.md-auto-pill.is-notify { background:rgba(95,211,154,.15); color:var(--ok); }
+.md-auto-content > :last-child { margin-bottom:0; }
+
+/* 图片灯箱（纯 DOM 创建，无内联脚本） */
+.md-lightbox { position:fixed; inset:0; z-index:9999; background:rgba(9,10,16,.88); display:flex; align-items:center; justify-content:center; padding:32px; cursor:zoom-out; }
+.md-lightbox img { max-width:95vw; max-height:90vh; object-fit:contain; border-radius:10px; box-shadow:0 24px 80px rgba(0,0,0,.55); cursor:default; }
+.md-lightbox-close { position:fixed; top:18px; right:22px; background:rgba(30,32,44,.9); color:#fff; border:1px solid rgba(255,255,255,.25); border-radius:8px; padding:6px 13px; font-size:13px; cursor:pointer; }
 .notice-bar { background:var(--accent-soft); color:var(--text); border:1px solid rgba(143,124,255,.25); border-radius:11px; padding:10px 14px; font-size:12px; margin-bottom:14px; }
 @media (max-width: 900px) { .workspace-grid { grid-template-columns:1fr; } .sidebar { max-height:42vh; border-right:none; border-bottom:1px solid var(--border); } }
 `;
@@ -215,14 +265,22 @@ export const CLOUD_CONSOLE_JS = `(function(){
       var banner = '<div class="notice-bar">历史记录已保存在云端，当前展示不依赖源电脑在线。若要在本台电脑的 Codex / 如意中带着上下文继续干活，请在 Windows / 目标机桌面端 AgentHub 的「Agent 会话 → 云端同步」中点击「在此设备恢复」。</div>';
       var bodyHtml = msgs.map(function(m){
         var timeStr = (m.meta && m.meta.timeApprox) ? '' : fmtTime(m.at);
-        var content = esc(m.body);
-        // 安全的图片渲染：仅对独立行的 https 图片链接或已授权拉取的 blob 占位渲染
-        var imgs = [];
-        var raw = String(m.body || '');
-        var re = /!\\[[^\\]]*\\]\\((https:\\/\\/[^\\s)]+)\\)|\\[Image\\]\\((https:\\/\\/[^\\s)]+)\\)|<image url="(https:\\/\\/[^\\"]+)"/g;
-        var match; var i = 0;
-        while((match = re.exec(raw)) && i < 4){ var u = match[1] || match[2] || match[3]; if(u){ imgs.push('<img alt="图片附件" loading="lazy" referrerpolicy="no-referrer" src="' + esc(u) + '">'); i++; } }
-        return '<div class="bubble-row ' + (m.role==='user'?'user':'assistant') + '"><div class="bubble"><div class="bubble-meta"><span>' + (m.role==='user'?'我':'智能体') + '</span><span>' + timeStr + '</span></div><div class="bubble-body">' + content + '</div>' + imgs.join('') + '</div></div>';
+        var content = typeof m.html === 'string' ? m.html : ('<p>' + esc(m.body) + '</p>');
+        var gallery = [];
+        var imgsMeta = (m.meta && Array.isArray(m.meta.images)) ? m.meta.images : [];
+        imgsMeta.forEach(function(im){
+          var u = im && im.src ? String(im.src) : '';
+          if(!/^https:\\/\\//i.test(u)) return;
+          // 若正文已内嵌同一张图片则不重复显示
+          if(content.indexOf(u) !== -1) return;
+          gallery.push('<img class="md-img" alt="图片附件" loading="lazy" referrerpolicy="no-referrer" src="' + esc(u) + '">');
+        });
+        var galHtml = gallery.length ? '<div class="md-gallery">' + gallery.join('') + '</div>' : '';
+        var kindCls = m.kind === 'handoff' ? ' kind-handoff' : (m.kind === 'receipt' ? ' kind-receipt' : '');
+        var roleLabel = m.role === 'user' ? '我' : '智能体';
+        if(m.kind === 'handoff') roleLabel += ' · 交接';
+        else if(m.kind === 'receipt') roleLabel += ' · 回执';
+        return '<div class="bubble-row ' + (m.role==='user'?'user':'assistant') + kindCls + '"><div class="bubble"><div class="bubble-meta"><span>' + roleLabel + '</span><span>' + timeStr + '</span></div><div class="bubble-body md-body">' + content + galHtml + '</div></div></div>';
       }).join('');
       $('detailPane').innerHTML = head + banner + bodyHtml;
       $('downloadMdBtn').addEventListener('click', function(){
@@ -281,5 +339,67 @@ export const CLOUD_CONSOLE_JS = `(function(){
     openSession(b.dataset.did, b.dataset.oid);
   });
   $('loadMoreBtn').addEventListener('click', function(){ state.offset += state.limit; loadSessions(false); });
+
+  // 富文本交互（事件委托，零内联脚本，兼容 script-src 'self'）：复制代码 / 图片放大
+  function fallbackCopyText(text){
+    try {
+      var ta = document.createElement('textarea');
+      ta.style.position = 'fixed'; ta.style.opacity = '0'; ta.style.pointerEvents = 'none';
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.focus(); ta.select();
+      var ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return ok;
+    } catch(e){ return false; }
+  }
+  function closeLightbox(){
+    var lb = document.querySelector('.md-lightbox');
+    if(lb && lb.parentNode) lb.parentNode.removeChild(lb);
+  }
+  function openLightbox(src, alt){
+    if(!src || !/^(?:https:|blob:|data:image\\/(?:png|jpeg|jpg|gif|webp);base64,)/i.test(src)) return;
+    closeLightbox();
+    var wrap = document.createElement('div');
+    wrap.className = 'md-lightbox';
+    wrap.setAttribute('role', 'dialog');
+    wrap.setAttribute('aria-modal', 'true');
+    var img = document.createElement('img');
+    img.src = src; img.alt = alt || '图片预览'; img.referrerPolicy = 'no-referrer';
+    var btn = document.createElement('button');
+    btn.type = 'button'; btn.className = 'md-lightbox-close'; btn.textContent = '关闭 ✕';
+    wrap.appendChild(img); wrap.appendChild(btn);
+    wrap.addEventListener('click', function(ev){ if(ev.target !== img) closeLightbox(); });
+    document.body.appendChild(wrap);
+  }
+  $('detailPane').addEventListener('click', function(ev){
+    var copyBtn = ev.target.closest ? ev.target.closest('.md-copy-btn') : null;
+    if(copyBtn){
+      var box = copyBtn.closest('.md-code');
+      var codeEl = box ? box.querySelector('pre code') : null;
+      var text = codeEl ? (codeEl.textContent || '') : '';
+      var doneOk = function(){ copyBtn.textContent = '已复制 ✓'; setTimeout(function(){ copyBtn.textContent = '复制代码'; }, 1500); };
+      var doneFail = function(){ copyBtn.textContent = '复制失败'; setTimeout(function(){ copyBtn.textContent = '复制代码'; }, 1500); };
+      if(navigator.clipboard && navigator.clipboard.writeText){
+        navigator.clipboard.writeText(text).then(doneOk, function(){ if(fallbackCopyText(text)) doneOk(); else doneFail(); });
+      } else if(fallbackCopyText(text)){ doneOk(); } else { doneFail(); }
+      return;
+    }
+    var img = ev.target.closest ? ev.target.closest('img.md-img') : null;
+    if(img) openLightbox(img.src, img.alt);
+  });
+  // 外链图片失效时优雅降级为可点击原图的占位块，避免裂图图标
+  $('detailPane').addEventListener('error', function(ev){
+    var t = ev.target;
+    if(t && t.tagName === 'IMG' && t.parentNode && !t.dataset.mdFallback){
+      t.dataset.mdFallback = '1';
+      var a = document.createElement('a');
+      a.className = 'md-img-fallback';
+      a.href = t.src; a.target = '_blank'; a.rel = 'noopener noreferrer nofollow';
+      a.textContent = '图片暂时无法加载（点击尝试打开原图）';
+      t.parentNode.replaceChild(a, t);
+    }
+  }, true);
+  document.addEventListener('keydown', function(ev){ if(ev.key === 'Escape') closeLightbox(); });
   if(token){ $('serverUrlInput').value = baseUrl; showMain(); }
 })();`;
