@@ -2,7 +2,7 @@
 
 | 日期 | 记录 | 状态 |
 | --- | --- | --- |
-| 2026-12-28 | [CI 单测对本机 CLI 依赖隔离](20261228-CI单测对本机CLI依赖隔离.md) | 修复 macOS CI 重跑后两个隔离问题：注入 `clientFactory` 时不再提前解析 Codex CLI，总线桩测试显式注入假 `resolve`；最小 PATH 下目标用例 8/8、正常环境全量 268/268 |
+| 2026-12-28 | [CI 单测对本机 CLI 依赖隔离](20261228-CI单测对本机CLI依赖隔离.md) | 修复 macOS CI 重跑后两个隔离问题：注入 `clientFactory` 时不再提前解析 Codex CLI，总线桩测试显式注入假 `resolve`；最小 PATH 下目标用例 8/8、正常环境全量 268/268；Run #5 重跑后 macOS/Windows 均成功 |
 | 2026-12-28 | [CI 中断时序测试偶发失败](20261228-CI中断时序测试偶发失败.md) | 将 Codex interrupt 与真实子进程打断测试从固定延时改为事件/文件轮询，连续 10 轮稳定，全量单测 262/262；避免 macOS 打包门禁偶发失败阻塞 tag Release |
 | 2026-12-28 | [Windows 发布任务缺少 Git 检出](20261228-Windows发布任务缺少Git检出.md) | 核查确认 Windows 安装包构建与 artifact 上传已成功，Run 失败在 Release 收尾：`gh release create --generate-notes` 因 release job 未 checkout 报 not a git repository；补完整历史检出、显式 GH_REPO 与回归断言 |
 | 2026-12-28 | [会话输入区间距与分层配色](20261228-会话输入区间距与分层配色.md) | 输入区改贴底操作坞，消除底部浮动空隙；输入框单行起步并随内容自增高，交接按钮、胶囊、编辑区和发送按钮建立三级底色与清晰描边；单测 262/262、桌面烟测通过 |
