@@ -1,0 +1,101 @@
+/* Lucian UX/UI Prompt #451 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#451
+   --ux-* token 映射到项目 tokens.css / linear-paper-skin.css 的语义变量，浅/深双主题共用。 */
+:root,
+:root[data-theme="light"],
+:root[data-theme="dark"] {
+  --ux-ink: var(--text);
+  --ux-ink-3: var(--muted);
+  --ux-accent: var(--blue);
+  --ux-accent-soft: var(--surface-accent-soft);
+  --ux-surface: var(--surface);
+  --ux-surface-2: var(--surface-2);
+  --ux-line-2: var(--line-strong);
+  --ux-ease: cubic-bezier(.2, .8, .2, 1);
+  --ux-spring: cubic-bezier(.34, 1.45, .64, 1);
+}
+
+.u451.mw-mention-editor {
+  position: relative;
+  width: 100%;
+  margin-top: 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: var(--surface);
+  transition: border-color .2s var(--ux-ease), box-shadow .2s var(--ux-ease);
+}
+.u451.mw-mention-editor:focus-within {
+  border-color: var(--blue-solid);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--blue-solid) 20%, transparent);
+}
+.u451.mw-mention-editor .u451-hl,
+.u451.mw-mention-editor .u451-ta {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 8px;
+  border: 0;
+  border-radius: 7px;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 20px;
+  letter-spacing: 0;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: break-word;
+}
+.u451.mw-mention-editor .u451-ta,
+.u451.mw-mention-editor .u451-ta:focus {
+  position: relative;
+  z-index: 1;
+  min-height: 40px;
+  max-height: 160px;
+  resize: vertical;
+  background: transparent;
+  background-color: transparent;
+  outline: none;
+  color: transparent;
+  caret-color: var(--text);
+  overflow-y: auto;
+}
+.u451 .u451-ta:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+.u451 .u451-ta::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+.u451 .u451-ta::selection {
+  background: var(--surface-active-strong);
+  color: transparent;
+}
+.u451 .u451-hl {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: hidden;
+  color: var(--text);
+  pointer-events: none;
+}
+.u451 .u451-m {
+  color: var(--ux-accent);
+  background: var(--ux-accent-soft);
+  border-radius: 5px;
+  box-shadow: 0 0 0 2px var(--ux-accent-soft);
+  font-weight: 600;
+}
+.u451 .u451-m.is-pop {
+  display: inline-block;
+  animation: u451-pop .55s cubic-bezier(.34, 1.7, .5, 1) both;
+}
+@keyframes u451-pop {
+  0% { transform: scale(.5) translateY(3px); opacity: 0; }
+  55% { transform: scale(1.12); opacity: 1; }
+  100% { transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .u451.mw-mention-editor { transition: none; }
+  .u451 .u451-m.is-pop { animation: none; }
+}

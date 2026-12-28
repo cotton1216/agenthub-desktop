@@ -7,6 +7,8 @@ import { scrollToBottom } from '../scroll-position.mjs';
 import { renderRichText } from '../components/rich-text.mjs';
 import { agentLogo } from '../agent-logos.mjs';
 import { createHandoffController } from '../components/handoff-composer.mjs';
+import { activeAtTrigger, hasHandoffTaskText } from '../handoff-mentions.mjs';
+import { attachMentionHighlight } from '../components/mention-highlight.mjs';
 import { renderSessionMessage, renderToolBlock, hasRunningTurn } from '../components/session-message-item.mjs';
 import { typeLabel, typePill } from '../components/agent-type-pill.mjs';
 import { createDetailSnapshotLedger } from '../detail-snapshot-ledger.mjs';
@@ -208,6 +210,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
       errors.set(selectedId, message);
       if (page.isConnected) drawBody();
     },
+    onDraftChange: (sessionId, text) => { drafts.set(sessionId, text); },
   });
   function openCloudModal() {
     openCloudSyncModal({
@@ -651,6 +654,11 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
 
   async function sendHandoffMessage(sessionId, text) {
     if (handoffCtrl.isBusy()) return;
+    if (!hasHandoffTaskText(text, handoffCtrl.selectedLabels(sessionId))) {
+      errors.set(sessionId, '请输入要交接的任务说明（已选目标会自动作为派发对象，不能只填写 @ 名称）');
+      if (page.isConnected) drawBody();
+      return;
+    }
     errors.delete(sessionId);
     try {
       const freshSession = detail.session;
@@ -774,20 +782,44 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     input.maxLength = 20000;
     input.value = drafts.get(session.id) || '';
     input.placeholder = chatable
-      ? `直接给这个 ${typeLabel(session.agent_type)} 会话发消息，或点上方「@ 智能体交接」…（Ctrl/⌘ + Enter 发送）`
-      : '输入要交接给目标智能体的任务说明（先点上方「@ 智能体交接」选择目标）…';
+      ? `直接给这个 ${typeLabel(session.agent_type)} 会话发消息，输入 @ 或点上方「@ 智能体交接」派发任务…（Ctrl/⌘ + Enter 发送）`
+      : '输入 @ 或点上方「@ 智能体交接」选择目标，再输入要交接的任务说明…';
     input.setAttribute('aria-label', '与该会话 Agent 通信的消息内容');
     input.addEventListener('input', event => {
       drafts.set(session.id, input.value);
-      if (event.inputType === 'insertText' && input.value) {
-        const pos = input.selectionStart || input.value.length;
-        if (input.value[pos - 1] === '@' && (pos === 1 || /\s/.test(input.value[pos - 2]))) {
-          const draft = handoffCtrl.getDraft(session.id);
-          draft.pickerOpen = true;
+      if (errors.has(session.id)) {
+        errors.delete(session.id);
+        box.querySelector('.mw-agent-session-send-error')?.remove();
+      }
+      if (event.isComposing) return;
+      const draft = handoffCtrl.getDraft(session.id);
+      const caret = input.selectionStart ?? input.value.length;
+      const trigger = activeAtTrigger(input.value, caret);
+      const canInsertOpen = !event.inputType || event.inputType.startsWith('insert');
+      if (trigger && (draft.pickerOpen || canInsertOpen)) {
+        const wasTextTrigger = draft.pickerOpen && draft._triggerFromTextarea;
+        const changed = !draft.pickerOpen || draft.query !== trigger.query;
+        draft.pickerOpen = true;
+        draft._triggerFromTextarea = true;
+        draft.query = trigger.query;
+        if (!wasTextTrigger) {
+          clearTimeout(draft._textareaSearchTimer);
           draft._activeIndex = 0;
           draft._targetsAt = 0;
           drawBody();
+        } else if (changed) {
+          draft._activeIndex = 0;
+          clearTimeout(draft._textareaSearchTimer);
+          draft._textareaSearchTimer = setTimeout(() => {
+            if (page.isConnected && draft.pickerOpen && draft._triggerFromTextarea) drawBody();
+          }, 120);
         }
+      } else if (draft._triggerFromTextarea && draft.pickerOpen) {
+        clearTimeout(draft._textareaSearchTimer);
+        draft.pickerOpen = false;
+        draft._triggerFromTextarea = false;
+        draft.query = '';
+        drawBody();
       }
     });
     input.addEventListener('keydown', event => {
@@ -823,6 +855,15 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     actions.append(send);
     footer.append(status, actions);
     box.append(input, footer);
+    attachMentionHighlight(input, {
+      getLabels: () => handoffCtrl.selectedLabels(session.id),
+      consumePopToken: () => {
+        const draft = handoffCtrl.getDraft(session.id);
+        const token = draft._popToken || null;
+        draft._popToken = null;
+        return token;
+      },
+    });
     if (errors.has(session.id)) box.append(make('p', errors.get(session.id), 'mw-agent-session-send-error'));
     box.onsubmit = event => {
       event.preventDefault();
