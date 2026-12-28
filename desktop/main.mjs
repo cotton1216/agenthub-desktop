@@ -193,6 +193,10 @@ else {
       lanBindHost: hubEnv('AGENTHUB_MOBILE_BIND_HOST') || '0.0.0.0',
     });
     Object.assign(actions, remoteController.desktopMethods);
+    // 渲染层桥接方法表：preload 启动时用 sendSync 向主进程要一份实时清单，避免新增 RPC 忘记同步硬编码白名单而静默失效
+    ipcMain.on('manual:__methods', event => {
+      try { event.returnValue = Object.keys(actions).filter(name => !name.startsWith('_')); } catch { event.returnValue = []; }
+    });
     for (const [name, call] of Object.entries(actions)) {
       if (name.startsWith('_')) continue;
       ipcMain.handle('manual:'+name,async (event,arg) => {
