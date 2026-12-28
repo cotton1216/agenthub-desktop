@@ -35,7 +35,9 @@ Windows 安装包本身没有打包失败，失败的是 tag 发布收尾步骤�
 - `node --test test/desktop-packaging-config.test.mjs`：2/2 通过。
 - YAML 解析校验通过，`release` job 仍为 `build` 之后的独立发布任务。
 - `npm test` 并行执行时出现 2 个既有子进程/超时时序用例失败（Codex interrupt、live-turn interrupt）；将 `test/codex-app-server.test.mjs` 与 `test/live-turn-interrupt.test.mjs` 单独重跑，7/7 通过，确认与本次 workflow 改动无关。
-- GitHub Actions 历史记录确认 Windows 构建步骤、NSIS 打包和 artifact 上传均成功。
+- GitHub Actions Run `52262721005`（`2e71dd6`）中 Windows job 成功，产物 `agenthub-win` 为 115 MB。
+- 后续 Run `52263622996`（`70d0ad5`）中 Windows job 再次成功，产物 `agenthub-win` 为 117 MB，digest `sha256:3c7657db0fd19ead319beb84c7105e718d0e60856cc4218be2b9ebc404b2c5b1`；下载后校验压缩包 digest 一致，内含 `AgentHub-Setup-0.1.2-win-x64.exe`（122,761,856 字节）。
+- Run `52262721005` 的 macOS 门禁暴露 2 个固定延时型时序测试偶发失败，已由 `70d0ad5` 改为事件/文件轮询等待；本地连续 10 轮与全量 262/262 单测通过。Run `52263622996` 的 macOS job 后续受 GitHub 托管 macOS runner 容量排队影响，排队本身不是打包或测试代码失败；下次 `v*` tag 发布会使用已修复的 Release job 配置。
 
 ![Release 任务缺少 Git 检出导致失败](./assets/20261228-Windows发布任务缺少检出.png)
 
