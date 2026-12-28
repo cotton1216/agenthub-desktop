@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron';
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -46,6 +46,7 @@ let ruyiBus;
 let agentChat;
 let cloudSyncService;
 let agentSyncer;
+let initialSyncTimer = null;
 let hotSyncTimer;
 let codexWatcher;
 let agentHandoff;
@@ -146,6 +147,11 @@ else {
       onError:error=>{try{mw.addNotice({kind:'warn',source:'sync',title:'后台自动更新会话失败',body:error?.message||'同步失败'});}catch{}},
     });
     agentSyncer.start();
+    // 启动后自动跑首轮增量同步（不再依赖用户手动点「立即同步」）
+    initialSyncTimer = setTimeout(() => {
+      try { const st = mw.agentSessions(); if (st.enabled && st.autoSyncMs > 0) agentSyncer.tickNow(); } catch {}
+    }, 3000);
+    initialSyncTimer.unref?.();
     // 热会话高频同步：默认每 20 秒只查活跃会话与近期文件变化（AGENTHUB_HOT_SYNC_INTERVAL_MS 可调，0 关闭）
     const hotIntervalRaw = Number(process.env.AGENTHUB_HOT_SYNC_INTERVAL_MS);
     const hotSyncMs = Number.isFinite(hotIntervalRaw) && hotIntervalRaw >= 0 ? (hotIntervalRaw || 0) : 20_000;
@@ -168,7 +174,7 @@ else {
       mw, store, bridge, agentChat, agentSyncer, agentHandoff, a2aServer, a2aClient, logoCache, imageCache,
       dialog, clipboard, getWin:()=>win, runRoot, autoOnboardSpaceQuietly, localAgentAutoEffective,
       discoverLocalAgents, notifySessionsChanged,
-      extraActions: {}, wecomChannel, automationService, cloudSyncService,
+      extraActions: {}, wecomChannel, automationService, cloudSyncService, openExternal: url => shell.openExternal(url),
     });
     remoteController = createRemoteHostController({
       home,
@@ -210,7 +216,7 @@ else {
     win.loadFile(join(here,'index.html'));
   }).catch(error=>{console.error(error); app.exit(1);});
   app.on('window-all-closed',()=>app.quit());
-  app.on('before-quit', () => { try { cloudSyncService?.stopTimer(); } catch {} });
+  app.on('before-quit', () => { try { agentSyncer?.stop(); if (initialSyncTimer) clearTimeout(initialSyncTimer); cloudSyncService?.stopTimer(); } catch {} });
 app.on('before-quit',event=>{
     if(desktopActions?._hasActiveRun?.()) return event.preventDefault();
     if(bridge && !quitAfterStop && (bridge.status().running || bridge.status().active.length)){

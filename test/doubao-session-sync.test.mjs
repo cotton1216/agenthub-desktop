@@ -275,9 +275,10 @@ test('hideEmpty 过滤空会话并返回 preview，syncHot 只补源有新消息
   assert(row.preview.startsWith('最新答复更新后'), '热同步后 preview 立即更新');
 });
 
-test('syncHot 在未开启同步时直接跳过且不调用外部列表', async t => {
+test('syncHot 在显式暂停同步时直接跳过且不调用外部列表', async t => {
   let listCalls = 0;
-  const { chat } = setup(t, { listDoubao: async () => { listCalls++; return []; } });
+  const { db, chat } = setup(t, { listDoubao: async () => { listCalls++; return []; } });
+  db.setAgentSync({ enabled: false });
   const r = await chat.syncHot();
   assert.equal(r.skipped, 'disabled');
   assert.equal(listCalls, 0);

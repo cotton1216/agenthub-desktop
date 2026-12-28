@@ -77,6 +77,7 @@ test('parseDoubaoExport 兼容日志前缀并提取 user/assistant 消息', () =
 
 test('同步摘要写入消息中心，会话带 agent_type 混合展示，豆包历史按需导出并缓存', async t => {
   const { db, chat, state } = setup(t);
+  db.setAgentSync({ enabled: false });
   await assert.rejects(() => chat.syncAll(), /请先启用/);
   await chat.toggleSync({ enabled: true });
   const notices = db.notices({ source: 'sync' }).rows;

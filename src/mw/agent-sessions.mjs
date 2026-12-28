@@ -225,7 +225,8 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFil
         content: r.content || '', isError: Boolean(r.is_error), at: r.at || null,
       }));
   }
-  const enabled = () => setting(ENABLED_KEY) === '1';
+  // 2026-12-28 起按用户明确要求默认开启自动同步；仅显式暂停或清空数据（存 '0'）时关闭。
+  const enabled = () => setting(ENABLED_KEY) !== '0';
   const directoryExists = () => {
     try { return statSync(directory()).isDirectory(); } catch { return false; }
   };

@@ -16,14 +16,19 @@ export function createAgentSessionSyncer({
   let running = false;
 
   function currentDelay() {
-    const ms = Number(getIntervalMs?.());
-    return Number.isFinite(ms) && ms > 0 ? ms : DEFAULT_DELAY;
+    try {
+      const ms = Number(getIntervalMs?.());
+      return Number.isFinite(ms) && ms > 0 ? ms : DEFAULT_DELAY;
+    } catch {
+      return DEFAULT_DELAY;
+    }
   }
 
-  function schedule(delay) {
+  function schedule(delayMs) {
     if (stopped) return;
     if (timer) clearTimer(timer);
-    timer = setTimer(() => { timer = null; void tick(); }, Math.max(1000, Number(delay) || DEFAULT_DELAY));
+    const baseMs = delayMs === undefined ? currentDelay() : delayMs;
+    timer = setTimer(() => { timer = null; void tick(); }, Math.max(1000, Number(baseMs) || DEFAULT_DELAY));
     timer?.unref?.();
   }
 
@@ -40,18 +45,18 @@ export function createAgentSessionSyncer({
         running = false;
       }
     }
-    schedule(currentDelay());
+    schedule();
   }
 
   return {
     start() {
       if (!stopped) return;
       stopped = false;
-      schedule(currentDelay());
+      schedule();
     },
     restart() {
       if (stopped) return;
-      schedule(currentDelay());
+      schedule();
     },
     stop() {
       stopped = true;

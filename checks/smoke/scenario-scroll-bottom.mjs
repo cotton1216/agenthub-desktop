@@ -73,7 +73,8 @@ export async function runScrollBottomScenario(ctx) {
   }
   await mwButton('Agent 会话');
   await wait(() => run("document.querySelector('.mw-agent-sessions-page') !== null"));
-  await run("(() => { const b=[...document.querySelectorAll('.mw-agent-sessions-page button')].find(b=>b.textContent==='立即同步'||b.textContent==='启用会话同步'); b?.click(); })()");
+  await run("window.agentHub.mwAgentSessionsSync().then(()=>{document.querySelector('.mw-agent-sessions-page button.mw-agent-type-tab')?.dispatchEvent(new Event('click')); return true;})");
+  await run("[...document.querySelectorAll('.mw-agent-sessions-page button')].find(b=>b.textContent==='刷新')?.click()");
   await wait(() => run("(() => { const rows = [...document.querySelectorAll('.mw-agent-session-row')]; return rows.some(b => b.textContent.includes('会话甲')) && rows.some(b => b.textContent.includes('会话乙')); })()"));
 
   const selectTag = async tag => {
@@ -94,8 +95,8 @@ export async function runScrollBottomScenario(ctx) {
   await wait(() => run("(() => { const c=document.querySelector('.mw-agent-session-detail-pane'); return c && document.querySelectorAll('.mw-agent-transcript .mw-agent-message').length === 30 && c.scrollHeight-c.scrollTop-c.clientHeight < 2; })()"));
 
   await run("document.querySelector('.mw-agent-session-detail-pane').scrollTop = 0");
-  await run("[...document.querySelectorAll('.mw-agent-sessions-page button')].find(b=>b.textContent==='立即同步').click()");
-  await new Promise(resolve => setTimeout(resolve, 800));
-  assert(await run("document.querySelector('.mw-agent-session-detail-pane').scrollTop") < 20, '向上翻看历史时立即同步保持当前位置');
+  await run("window.agentHub.mwAgentSessionsSync().then(()=>new Promise(r=>setTimeout(r,200))).then(()=>window.agentHub.mwAgentSessions({ query: '' })).then(()=>true)");
+  await new Promise(resolve => setTimeout(resolve, 900));
+  assert(await run("document.querySelector('.mw-agent-session-detail-pane').scrollTop") < 20, '向上翻看历史时后台自动同步保持当前阅读位置');
   console.log('会话默认回到底部烟测通过：线程消息、点对点弹窗、Agent 会话详情');
 }

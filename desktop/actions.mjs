@@ -15,7 +15,7 @@ import { resolveDataHome } from '../src/data-home.mjs';
  */
 export function createDesktopActions({
   mw, store, bridge, agentChat, agentSyncer, agentHandoff, a2aServer, a2aClient, logoCache, imageCache,
-  dialog, clipboard, getWin, runRoot, autoOnboardSpaceQuietly, localAgentAutoEffective,
+  dialog, clipboard, getWin, runRoot, autoOnboardSpaceQuietly, localAgentAutoEffective, openExternal = null,
   discoverLocalAgents, notifySessionsChanged, extraActions = {}, wecomChannel, automationService, cloudSyncService = null,
 }) {
   const sessionDetailRefreshThrottler = createSessionRefreshThrottler({
@@ -213,6 +213,22 @@ export function createDesktopActions({
       cloudSyncPreviewResume:async data=>{if(!cloudSyncService)throw new Fault(503,'云同步服务未初始化');return cloudSyncService.previewResume(data||{});},
       cloudSyncExecuteResume:async data=>{if(!cloudSyncService)throw new Fault(503,'云同步服务未初始化');const r=await cloudSyncService.executeResume(data||{});notifySessionsChanged?.('cloud-sync-resume');return r;},
       cloudSyncChooseWorkdir:async()=>{const result=await dialog.showOpenDialog(getWin(),{title:'选择本机恢复工作目录',properties:['openDirectory']});return result.canceled?null:(result.filePaths[0]||null);},
+      // 仅桌面端本地打开云端 Web 控制台（禁止加入 MOBILE_RPC_METHODS）：校验 https 或本机回环 http 地址，复制已存令牌便于粘贴登录。
+      cloudSyncOpenWebConsole:async()=>{
+        if(!cloudSyncService)throw new Fault(503,'云同步服务未初始化');
+        if(typeof openExternal!=='function')throw new Fault(503,'当前环境不支持打开外部浏览器');
+        const cfg=cloudSyncService.publicConfig({revealToken:true});
+        const base=String(cfg?.serverUrl||'').trim().replace(/\/+$/,'');
+        let parsed=null;
+        try{parsed=new URL(base);}catch{throw new Fault(400,'云端服务地址无效，请先在同步设置中填写正确的地址');}
+        const isLoopback=parsed.protocol==='http:'&&(parsed.hostname==='127.0.0.1'||parsed.hostname==='localhost');
+        if(parsed.protocol!=='https:'&&!isLoopback)throw new Fault(400,'网页控制台仅允许 HTTPS 或本机回环 HTTP 地址');
+        const pageUrl=base+'/cloud/';
+        let tokenCopied=false;
+        if(cfg?.token&&clipboard?.writeText){clipboard.writeText(cfg.token);tokenCopied=true;}
+        await openExternal(pageUrl);
+        return{ok:true,url:pageUrl,tokenCopied};
+      },
       mwAgentSessionContinue:data=>agentChat.continueConversation(data||{}),
       mwAgentSendQueue:data=>({ queue: agentChat.listSendQueue({ sessionId: data?.sessionId || data?.id || undefined, limit: data?.limit }), activeTurns: agentChat.runningTurns() }),
       mwAgentSendQueueCancel:data=>({ item: agentChat.cancelQueuedSend(data||{}) }),

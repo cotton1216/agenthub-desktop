@@ -104,7 +104,7 @@ function onboarding(state, onEnable) {
   const card = make('div', '', 'mw-agent-onboarding-card');
   card.append(make('span', 'Codex 本地会话 · 同步与通信', 'mw-agent-onboarding-kicker'));
   card.append(make('h3', '把本机 Agent 会话同步到 Hub'));
-  card.append(make('p', 'Codex 同步默认关闭，显式开启后读取本机 Codex 会话文件并收录豆包会话列表；原文件不会被修改。'));
+  card.append(make('p', '自动同步当前已暂停。恢复后读取本机 Codex 会话文件并收录豆包会话列表，原文件不会被修改。'));
   const list = make('ul', '', 'mw-agent-onboarding-points');
   for (const text of [
     '每个会话带有 agent_type 字段，用彩色胶囊区分 Codex、豆包、WorkBuddy 等来源',
@@ -112,7 +112,7 @@ function onboarding(state, onEnable) {
     '在会话详情底部输入消息，可通过本机 CLI 续接对应 Codex / 豆包会话',
     '同步摘要、桥接事件和失败提醒统一收进左侧「消息」列表',
     '置顶会话排在最前：Codex 自动同步 is_pinned，所有类型也可手动置顶（手动设置不被同步覆盖）',
-    '启用同步后 Hub 维护一份本地会话表持续增量更新（默认每 1 分钟）；进入页面、刷新和搜索只查本地表，不重复拉取外部 CLI',
+    '默认自动维护一份本地会话表持续增量更新（默认每 1 分钟）；进入页面、刷新和搜索只查本地表，后台自动同步源数据',
     `最多读取最近 ${state.maxFiles} 个会话文件（单文件不超过 ${Math.round(state.maxFileBytes / 1024 / 1024)} MB）`,
   ]) list.append(make('li', text));
   card.append(list);
@@ -122,7 +122,7 @@ function onboarding(state, onEnable) {
   if (!state.directoryExists) {
     card.append(make('p', '未找到该目录。请确认本机已使用 Codex CLI；如目录在其他位置，可通过环境变量 AGENTHUB_CODEX_SESSIONS 指定后重启。', 'mw-agent-onboarding-warn'));
   }
-  const enable = btn('启用会话同步', onEnable);
+  const enable = btn('恢复自动同步', onEnable);
   enable.classList.add('mw-agent-primary');
   card.append(enable);
   panel.append(card);
@@ -333,8 +333,13 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
   });
   autoSyncSelect.addEventListener('change', async () => {
     await run(async () => {
-      const next = await call('mwAgentSessionAutoSync', { intervalMs: Number(autoSyncSelect.value) });
-      if (page.isConnected && state) { state = { ...state, autoSyncMs: next.autoSyncMs }; drawBody(); }
+      const ms = Number(autoSyncSelect.value);
+      const next = await call('mwAgentSessionAutoSync', { intervalMs: ms });
+      if (ms > 0 && state && !state.enabled) {
+        await call('mwAgentSessionsToggle', { enabled: true });
+        state = { ...state, enabled: true };
+      }
+      if (page.isConnected && state) { state = { ...state, autoSyncMs: next.autoSyncMs }; draw(); }
     });
   });
 
@@ -465,22 +470,6 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
       await call('mwAgentSessionsToggle', { enabled: true });
       window.dispatchEvent(new Event('mw-notices-changed'));
       await loadLocalSessions({ reopenDetail: true });
-    });
-  }
-
-  async function disableSync() {
-    await run(async () => {
-      state = await call('mwAgentSessionsToggle', { enabled: false });
-      window.dispatchEvent(new Event('mw-notices-changed'));
-      draw();
-    });
-  }
-
-  async function syncNow() {
-    await run(async () => {
-      await call('mwAgentSessionsSync');
-      window.dispatchEvent(new Event('mw-notices-changed'));
-      await loadLocalSessions({ reopenDetail: false });
     });
   }
 
@@ -1062,7 +1051,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
         ? `没有匹配当前搜索/筛选条件的会话（本地会话表共 ${state.totalSessions} 条；未读筛选${unreadOnly ? '已开启' : '未开启'}）。`
         : activeType !== 'all'
         ? `暂无 ${typeLabel(activeType)} 类型的会话记录。`
-        : (!state.directoryExists && !list.length ? '未找到 Codex 目录；若已安装豆包 / WorkBuddy / 如意，同步仍会自动收录其本地历史。' : '还没有可展示的会话，点击“立即同步”读取最新记录。');
+        : (!state.directoryExists && !list.length ? '未找到 Codex 目录；若已安装豆包 / WorkBuddy / 如意，同步仍会自动收录其本地历史。' : '还没有可展示的会话，后台自动同步持续增量读取本机记录，可稍候自动收录或点右上角「刷新」查看。');
       listPane.append(make('p', empty, 'muted mw-agent-session-empty'));
     }
 
@@ -1101,19 +1090,17 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
   function draw() {
     if (!state) return;
     const actions = [];
-    if (state.enabled) {
-      actions.push(btn('立即同步', syncNow), btn('关闭同步', disableSync));
-    } else if (state.sessions.length) {
-      actions.push(btn('启用会话同步', enableSync));
-    }
     if (state.sessions.length) actions.push(btn('清空数据', clearData));
     actions.push(btn('云端同步', openCloudModal));
     actions.at(-1).classList.add('mw-cloud-entry-btn');
+    actions.at(-1).title = '云端已开启后台自动同步（每 60 秒自动双向同步）；点击查看云端会话、自动同步状态或打开网页控制台';
     actions.push(btn('刷新', refreshNow));
     const visible = visibleSessions();
+    const autoRunning = state.enabled && Number(state.autoSyncMs ?? 60000) > 0;
     const stats = indexStats([
-      ['同步', state.enabled ? '已开启' : '未开启', state.enabled ? 'is-ok' : 'is-empty'],
+      ['同步', autoRunning ? '自动' : '暂停', autoRunning ? 'is-ok' : 'is-empty'],
     ]);
+    stats.title = `本地会话后台自动同步：${autoRunning ? '已开启（可用下方「自动更新」下拉调整频率或暂停）' : '已暂停（用下方「自动更新」下拉恢复）'}`;
     headSlot.replaceChildren(indexHeader({ title: 'Agent 会话', stats, actions }));
     typeTabs.replaceChildren(...typeOptions().map(([key, label]) => {
       const button = btn('', () => selectType(key));

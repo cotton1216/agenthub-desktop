@@ -1024,6 +1024,33 @@
 }
 .mw-handoff-copy-a2a:hover { border-color: var(--blue-solid); color: var(--blue); }
 
+/* 选择智能体 + 交接设置 合一双栏宽卡片：清晰分栏线，外层不重复内联表单 */
+.mw-handoff-picker-body {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: row;
+  height: min(356px, calc(100vh - 210px));
+  min-height: 230px;
+  min-width: 0;
+}
+.mw-handoff-picker-col { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+.mw-handoff-picker-col-targets { flex: 1.1 1 0; border-right: 1px solid var(--line-strong); background: var(--surface); }
+.mw-handoff-picker-col-settings { flex: 1 1 0; background: var(--surface-2); }
+.mw-handoff-picker .mw-handoff-picker-col-targets .mw-handoff-picker-groups { min-height: 0; flex: 1 1 auto; }
+.mw-handoff-picker-settings-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 12px 14px; scrollbar-width: thin; }
+.mw-handoff-picker .mw-handoff-options { margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; gap: 10px; }
+.mw-handoff-picker .mw-handoff-options-title { font-size: 12px; font-weight: 600; color: var(--text-strong); letter-spacing: 0; }
+.mw-handoff-picker .mw-handoff-options-summary { text-align: right; font-size: 11px; }
+.mw-handoff-picker .mw-handoff-fields { grid-template-columns: minmax(0, 1fr); }
+.mw-handoff-picker .mw-handoff-field input { border-color: var(--line-strong); }
+.mw-handoff-picker .mw-handoff-picker-settings-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 42px; box-sizing: border-box; padding: 6px 14px; }
+@media (max-width: 760px) {
+  .mw-handoff-picker-body { flex-direction: column; height: auto; min-height: 0; }
+  .mw-handoff-picker-col-targets { border-right: 0; border-bottom: 1px solid var(--line-strong); }
+  .mw-handoff-picker .mw-handoff-picker-col-targets .mw-handoff-picker-groups { max-height: 210px; }
+  .mw-handoff-picker-settings-body { max-height: 230px; }
+}
+
 /* 交接设置：独立浅底色面板 + 字段标签 + 2×2 选项卡片 */
 .mw-handoff-options {
   display: flex;

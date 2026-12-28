@@ -62,10 +62,12 @@
   --blockquote-border: #d8d2fa;
   --blockquote-text: #52525b;
 
-  --message-bg: #f7f7f5;
+  --message-bg: #ffffff;
   --message-user-bg: #f0eefc;
-  --message-user-border: #e0dafb;
-  --message-assistant-bg: transparent;
+  --message-user-border: #dfd8fb;
+  --message-assistant-bg: #ffffff;
+  --message-assistant-border: #e6e6e3;
+  --bubble-shadow: 0 1px 2px rgba(24, 24, 27, 0.04);
   --badge-bg: #efefed;
   --badge-text: #3f3f46;
   --unread-dot-bg: #5b4fe8;
@@ -142,10 +144,12 @@
   --blockquote-border: #4e44a6;
   --blockquote-text: #b4b4c0;
 
-  --message-bg: #1c1c20;
-  --message-user-bg: rgba(111, 100, 238, 0.15);
-  --message-user-border: rgba(123, 114, 246, 0.28);
-  --message-assistant-bg: transparent;
+  --message-bg: #232327;
+  --message-user-bg: rgba(111, 100, 238, 0.18);
+  --message-user-border: rgba(123, 114, 246, 0.34);
+  --message-assistant-bg: #232327;
+  --message-assistant-border: #34343d;
+  --bubble-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
   --badge-bg: #2a2a31;
   --badge-text: #d8d8e2;
   --unread-dot-bg: #6f64ee;
@@ -571,6 +575,25 @@ html.is-header-collapsed .app-header .app-header-toggle { margin-left: auto; wid
   border-color: transparent;
   box-shadow: inset 2.5px 0 0 var(--blue-solid);
 }
+/* 置顶会话行背景明确区别于普通行（覆盖 orca-skin 的 transparent），悬停/选中仍有层次 */
+.mw-agent-session-row.is-pinned,
+.mw-agent-session-row:nth-child(even).is-pinned {
+  background: var(--surface-accent-soft);
+  border-color: var(--line-accent-soft);
+}
+.mw-agent-session-row.is-pinned:hover,
+.mw-agent-session-row.is-pinned:focus-visible,
+.mw-agent-session-row:nth-child(even).is-pinned:hover {
+  background: var(--surface-accent-soft);
+  border-color: var(--line-accent-hover);
+  box-shadow: inset 2.5px 0 0 var(--blue-solid);
+}
+.mw-agent-session-row.is-pinned[aria-current="true"],
+.mw-agent-session-row:nth-child(even).is-pinned[aria-current="true"] {
+  background: var(--surface-accent-soft);
+  border-color: var(--line-accent-strong);
+  box-shadow: inset 2.5px 0 0 var(--blue-solid);
+}
 .mw-agent-session-title {
   font-size: 13px;
   font-weight: 500;
@@ -679,36 +702,85 @@ html.is-header-collapsed .app-header .app-header-toggle { margin-left: auto; wid
 .mw-agent-transcript {
   background: var(--bg);
 }
+/* 对话气泡体系（参考移动端）：用户靠右品牌浅底，助手靠左白/深色卡片，交接/回执/进度分层 */
+.mw-agent-transcript { background: var(--bg); }
 .mw-agent-message {
-  border-radius: 12px;
+  padding: 11px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
   font-size: 13.5px;
+  box-shadow: var(--bubble-shadow);
 }
 .mw-agent-message.is-user {
-  max-width: 80%;
+  align-self: flex-end;
+  max-width: 78%;
+  margin-left: auto;
+  margin-right: 0;
+  padding: 10px 14px;
   background: var(--message-user-bg);
-  border: 1px solid var(--message-user-border);
+  border-color: var(--message-user-border);
+  border-radius: 14px 14px 4px 14px;
   color: var(--text);
 }
-.mw-agent-message.is-assistant {
-  max-width: 96%;
-  background: transparent;
-  border-color: transparent;
-  padding: 6px 4px;
-  margin-left: 4px;
-  margin-right: 4px;
+.mw-agent-message.is-assistant,
+.mw-agent-message.is-assistant:not(.is-kind-handoff):not(.is-kind-receipt):not(.is-progress):not(.is-pending) {
+  align-self: flex-start;
+  width: auto;
+  max-width: 88%;
+  margin-left: 0;
+  margin-right: 0;
+  padding: 11px 14px;
+  background: var(--message-assistant-bg);
+  border: 1px solid var(--message-assistant-border);
+  border-radius: 14px 14px 14px 4px;
+  box-shadow: var(--bubble-shadow);
+}
+.mw-agent-message.is-assistant:not(.is-kind-handoff):not(.is-kind-receipt):not(.is-progress):not(.is-pending) .mw-agent-message-head {
+  margin-bottom: 6px;
+  font-size: 12px;
+  opacity: 1;
+}
+.mw-agent-message.is-assistant:not(.is-kind-handoff):not(.is-kind-receipt):not(.is-progress):not(.is-pending) .mw-agent-message-head .mw-agent-type-pill {
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  background: var(--badge-bg);
+  color: var(--badge-text);
+  font-weight: 600;
+  border-radius: 5px;
 }
 .mw-agent-message.is-assistant .mw-agent-message-body {
   color: var(--text);
 }
-.mw-agent-message.is-kind-handoff {
+.mw-agent-message.mw-agent-message.is-kind-handoff,
+.mw-agent-message.is-kind-handoff.is-assistant {
   background: var(--surface-accent-softer);
+  border: 1px solid var(--line-accent-soft);
   border-left: 3px solid var(--blue-solid);
-  border-radius: 8px;
+  border-radius: 12px;
+  box-shadow: none;
 }
-.mw-agent-message.is-kind-receipt {
-  background: var(--surface);
-  border-left: 3px solid #16a34a;
-  border-radius: 8px;
+.mw-agent-message.mw-agent-message.is-kind-receipt,
+.mw-agent-message.is-kind-receipt.is-assistant {
+  background: var(--message-assistant-bg);
+  border: 1px solid var(--message-assistant-border);
+  border-left: 3px solid var(--success-text, var(--blue-solid));
+  border-radius: 12px;
+}
+.mw-agent-message.mw-agent-message.is-progress,
+.mw-agent-message.is-progress.is-assistant {
+  background: var(--surface-2);
+  border: 1px dashed var(--line-accent);
+  border-radius: 12px;
+  box-shadow: none;
+}
+.mw-agent-message.mw-agent-tool-item {
+  align-self: flex-start;
+  max-width: 92%;
+  padding: 8px 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: none;
 }
 
 .mw-rich-text pre {

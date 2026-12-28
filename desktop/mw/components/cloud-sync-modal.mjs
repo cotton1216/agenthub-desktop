@@ -67,7 +67,9 @@ export function openCloudSyncModal({ initialKey = '', onOpenLocalSession = null 
     settingsDraft: null,
   };
 
+  let autoRefreshTimer = null;
   const closeModal = () => {
+    if (autoRefreshTimer) { clearInterval(autoRefreshTimer); autoRefreshTimer = null; }
     document.removeEventListener('keydown', onKey);
     overlay.remove();
   };
@@ -78,6 +80,12 @@ export function openCloudSyncModal({ initialKey = '', onOpenLocalSession = null 
   overlay.addEventListener('mousedown', e => { if (e.target === overlay && !state.busyAction) closeModal(); });
   overlay.append(modal);
   document.body.append(overlay);
+  // 弹窗停留期间定时刷新自动同步状态（设置编辑页除外，避免输入打断），直观体现「自动在跑」
+  autoRefreshTimer = setInterval(() => {
+    if (!document.body.contains(overlay)) { clearInterval(autoRefreshTimer); autoRefreshTimer = null; return; }
+    if (state.tab !== 'settings' && !state.busyAction) loadConfig().then(() => { if (state.tab !== 'settings' && !state.busyAction) draw(); }).catch(() => {});
+  }, 15000);
+  autoRefreshTimer.unref?.();
 
   function parseCwdMap(text) {
     return String(text || '').split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#')).map(line => {
@@ -153,6 +161,25 @@ export function openCloudSyncModal({ initialKey = '', onOpenLocalSession = null 
       if (state.selectedKey) await loadDetail(state.selectedKey, { refresh: true });
     } catch (err) {
       state.banner = { kind: 'err', text: err.message || String(err) };
+    } finally {
+      state.busyAction = '';
+      draw();
+    }
+  }
+
+  async function openWebConsole() {
+    state.busyAction = 'web';
+    draw();
+    try {
+      const r = await call('cloudSyncOpenWebConsole');
+      state.banner = {
+        kind: 'ok',
+        text: r?.tokenCopied
+          ? '已在默认浏览器打开网页控制台，并将登录令牌复制到剪贴板：在网页「账号访问令牌」处粘贴登录即可（云端服务地址留空）。'
+          : `已打开网页控制台：${r?.url || ''}（请粘贴你的账号访问令牌登录）`,
+      };
+    } catch (err) {
+      state.banner = { kind: 'err', text: err.message || '打开网页控制台失败' };
     } finally {
       state.busyAction = '';
       draw();
@@ -260,28 +287,37 @@ export function openCloudSyncModal({ initialKey = '', onOpenLocalSession = null 
     const bar = make('div', '', 'csm-statusbar');
     const cfg = state.cfg;
     const left = make('div', '', 'csm-status-left');
-    const dot = make('span', '', `csm-dot ${cfg?.configured ? 'is-ok' : 'is-idle'}`);
-    const statusText = cfg?.configured
-      ? `已连接云端 · 账号 ${cfg.accountId || '已认证'} · 本机标识 ${cfg.deviceName}（${cfg.deviceId.slice(0, 14)}…）`
-      : '尚未配置云端令牌 · 配置后即可同步与跨机恢复';
-    left.append(dot, make('span', statusText));
-    if (cfg?.localMirror) left.append(make('span', `本地缓存镜像 ${cfg.localMirror.sessions} 个会话`, 'csm-muted-pill'));
+    const autoOn = Boolean(cfg?.configured && cfg.enabled !== false && (cfg.autoPush !== false || cfg.autoPull !== false));
+    const dot = make('span', '', `csm-dot ${autoOn ? 'is-ok' : 'is-idle'}`);
+    const lastAt = Math.max(Number(cfg?.lastPushAt || 0), Number(cfg?.lastPullAt || 0));
+    const statusText = !cfg?.configured
+      ? '尚未配置云端令牌 · 配置后即可自动同步与跨机恢复'
+      : autoOn
+        ? `自动同步中（每 ${cfg.intervalSec || 60} 秒双向增量同步） · 账号 ${cfg.accountId || '已认证'} · 最近同步 ${lastAt ? fmtDateTime(lastAt) : '排队中'}`
+        : `后台自动同步已暂停 · 账号 ${cfg.accountId || '已认证'}`;
+    const statusEl = make('span', statusText);
+    statusEl.title = cfg?.configured
+      ? `设备：${cfg.deviceName || ''}（${cfg.deviceId || ''}）\n自动推送：${cfg.autoPush !== false ? '开' : '关'} · 自动拉取：${cfg.autoPull !== false ? '开' : '关'}\n最近推送：${fmtFull(cfg.lastPushAt)}\n最近拉取：${fmtFull(cfg.lastPullAt)}${cfg.lastError ? '\n上次错误：' + cfg.lastError : ''}`
+      : '';
+    left.append(dot, statusEl);
+    if (cfg?.localMirror) left.append(make('span', `本地镜像 ${cfg.localMirror.sessions} 个会话`, 'csm-muted-pill'));
     bar.append(left);
 
     const right = make('div', '', 'csm-status-actions');
     right.append(btn('同步设置', () => { state.tab = state.tab === 'settings' ? 'library' : 'settings'; draw(); }));
     right.lastElementChild.className = state.tab === 'settings' ? 'csm-btn csm-btn-soft is-active' : 'csm-btn csm-btn-soft';
     if (cfg?.configured) {
-      const pBtn = btn('立即推送', () => doSync('push'));
-      pBtn.className = 'csm-btn csm-btn-soft';
-      const lBtn = btn('立即拉取', () => doSync('pull'));
-      lBtn.className = 'csm-btn csm-btn-soft';
-      const bothBtn = btn('双向同步', () => doSync('both'));
-      bothBtn.className = 'csm-btn csm-btn-primary';
-      for (const b of [pBtn, lBtn, bothBtn]) b.disabled = Boolean(state.busyAction);
-      if (state.busyAction) bothBtn.textContent = '同步中…';
-      right.append(pBtn, lBtn, bothBtn);
+      const nowBtn = btn(state.busyAction === 'both' ? '同步中…' : '立即同步', () => doSync('both'));
+      nowBtn.className = 'csm-btn csm-btn-soft csm-sync-now-btn';
+      nowBtn.title = '手动立即触发一次双向同步（日常无需点击，后台已自动每 60 秒同步）';
+      nowBtn.disabled = Boolean(state.busyAction);
+      right.append(nowBtn);
     }
+    const webBtn = btn('网页查看 ↗', openWebConsole);
+    webBtn.className = 'csm-btn csm-btn-primary csm-web-btn';
+    webBtn.title = '在默认浏览器打开云端 Web 控制台并自动复制本机登录令牌，粘贴即可登录';
+    webBtn.disabled = Boolean(state.busyAction);
+    right.append(webBtn);
     bar.append(right);
     return bar;
   }
@@ -375,6 +411,15 @@ export function openCloudSyncModal({ initialKey = '', onOpenLocalSession = null 
     card.append(toggles);
 
     const actions = make('div', '', 'csm-actions-right');
+    if (state.cfg?.configured) {
+      const pushOnly = btn('仅推送一次', () => doSync('push'));
+      pushOnly.className = 'csm-btn csm-btn-ghost';
+      pushOnly.disabled = Boolean(state.busyAction);
+      const pullOnly = btn('仅拉取一次', () => doSync('pull'));
+      pullOnly.className = 'csm-btn csm-btn-ghost';
+      pullOnly.disabled = Boolean(state.busyAction);
+      actions.append(pushOnly, pullOnly);
+    }
     if (state.cfg?.configured && state.cfg.token) {
       // 不在界面暴露明文令牌字符串，提供“复制令牌”仅限显式点击
       const copyBtn = btn('复制本机已存令牌', async () => {
@@ -446,7 +491,7 @@ export function openCloudSyncModal({ initialKey = '', onOpenLocalSession = null 
     const list = make('div', '', 'csm-session-list');
     if (!state.loadingList && !state.sessions.length) {
       const empty = make('div', '', 'csm-empty');
-      empty.append(make('div', state.cfg?.configured ? '云端暂无匹配会话' : '尚未连接云端'), make('p', state.cfg?.configured ? '可点击右上角「立即推送」把本机历史会话上传到云端，或调整搜索条件。' : '点击顶部「同步设置」填入云端服务器地址与令牌，或稍候片刻后重试。', 'csm-muted'));
+      empty.append(make('div', state.cfg?.configured ? '云端暂无匹配会话' : '尚未连接云端'), make('p', state.cfg?.configured ? '云端自动同步已开启，每 60 秒自动推送本机新会话，无需手动上传；也可调整搜索条件。' : '点击顶部「同步设置」填入云端服务器地址与令牌，或稍候片刻后重试。', 'csm-muted'));
       list.append(empty);
     }
     for (const s of state.sessions) {
@@ -536,7 +581,7 @@ export function openCloudSyncModal({ initialKey = '', onOpenLocalSession = null 
           msgBox.append(bubbleRow);
         }
       } else {
-        msgBox.append(make('p', '暂无消息正文（若刚上传请点右上角「立即拉取」或重新选择该会话）', 'csm-muted csm-center'));
+        msgBox.append(make('p', '暂无消息正文（后台每 60 秒自动拉取；也可点右上角「立即同步」或重新选择该会话）', 'csm-muted csm-center'));
       }
       right.append(msgBox);
     } else {

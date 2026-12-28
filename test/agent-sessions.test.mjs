@@ -44,13 +44,16 @@ function writeStateNames(codexHome, rows) {
   db.close();
 }
 
-test('Agent 会话同步默认关闭，显式开启后同步、增量跳过并保留只读详情', t => {
+test('Agent 会话同步默认自动开启，显式暂停拒绝同步，恢复后同步并增量跳过保留只读详情', t => {
   const { codexDir, db } = setup(t);
   writeSession(codexDir);
   const initial = db.agentSessions();
-  assert.equal(initial.enabled, false);
+  assert.equal(initial.enabled, true);
   assert.equal(initial.directoryExists, true);
   assert.deepEqual(initial.sessions, []);
+
+  db.setAgentSync({ enabled: false });
+  assert.equal(db.agentSessions().enabled, false);
   assert.throws(() => db.syncAgentSessions(), /请先启用/);
 
   db.setAgentSync({ enabled: true });
@@ -123,7 +126,7 @@ test('Codex 会话目录缺失时给出明确错误，非法详情 ID 被拒绝'
   const db = openMw(join(root, 'test.sqlite'), { agentSessions: { codexSessionsDir: join(root, 'not-exist') } });
   t.after(() => { db.close(); rmSync(root, { recursive: true, force: true }); });
   const state = db.agentSessions();
-  assert.equal(state.enabled, false);
+  assert.equal(state.enabled, true);
   assert.equal(state.directoryExists, false);
   assert.throws(() => db.agentSession({ id: '' }), /无效的会话 ID/);
   assert.throws(() => db.agentSession({ id: 'missing' }), /不存在或已清空/);

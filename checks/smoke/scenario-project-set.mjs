@@ -246,11 +246,11 @@ async function runAgentSessionsPage(ctx) {
   await mwButton('Agent 会话');
   await wait(() => run("document.querySelector('.mw-agent-sessions-page') !== null"));
   assert.match(await mwText(), /Agent 会话/);
-  assert.match(await mwText(), /把本机 Agent 会话同步到 Hub/);
+  assert.doesNotMatch(await mwText(), /把本机 Agent 会话同步到 Hub/, '默认自动同步开启后不再展示手动启用引导卡');
   assert.deepEqual(await run("[...document.querySelectorAll('.mw-agent-type-tab')].map(b=>b.textContent)"), ['全部', 'Codex', '豆包', 'WorkBuddy', '如意']);
   assert.equal(await run("document.querySelector('.mw-agent-type-tab[data-agent-type=all]')?.getAttribute('aria-selected')"), 'true');
-  assert.equal(await run("document.querySelector('.mw-agent-session-row') === null"), true, '默认关闭时不同步真实会话');
-  assert.match(await run("document.querySelector('.mw-agent-sessions-page .mw-index-stats').innerText"), /同步\s*未开启/);
+  assert.equal(await run("document.querySelector('.mw-agent-sessions-onboarding') === null"), true, '自动同步开启时不显示手动启用引导卡');
+  assert.match(await run("document.querySelector('.mw-agent-sessions-page .mw-index-stats').innerText"), /同步\s*自动/, '同步状态徽标显示自动');
   assert.equal(await run("document.querySelector('#mwMenu > [data-menu-key=agentSessions] > button')?.getAttribute('aria-current')"), 'true', '点击会话一级菜单后高亮');
   assert.equal(await run("document.querySelector('.mw-agent-tabs')"), null);
   if (ctx.screenshot) await ctx.screenshot('docs/修复记录/assets/20261225-agent-sessions-menu.png');
@@ -259,7 +259,27 @@ async function runAgentSessionsPage(ctx) {
   assert.equal(await run("document.querySelector('#mwMenu > [data-menu-key=team]') === null"), true);
   await mwButton('Agent 会话');
   await wait(() => run("document.querySelector('.mw-agent-sessions-page') !== null"));
-  await run("[...document.querySelectorAll('.mw-agent-sessions-page button')].find(b=>b.textContent==='启用会话同步').click()");
+  assert.equal(await run("[...document.querySelectorAll('.mw-agent-sessions-page button')].some(b=>['启用会话同步','立即同步','关闭同步'].includes(b.textContent))"), false, '页头移除手动立即同步按钮，由后台自动同步负责');
+  // 云端同步弹窗：展示自动同步状态与网页查看入口，不再并列三个手动推送/拉取按钮
+  await run("document.querySelector('.mw-cloud-entry-btn').click()");
+  await wait(() => run("document.querySelector('.csm-overlay .csm-statusbar') !== null"));
+  const cloudBar = await run(`(() => {
+    const bar = document.querySelector('.csm-statusbar');
+    const labels = [...bar.querySelectorAll('button')].map(b => b.textContent);
+    return { leftText: bar.querySelector('.csm-status-left')?.textContent?.trim() || '', labels, hasWebBtn: !!bar.querySelector('.csm-web-btn'), hasNowBtn: !!bar.querySelector('.csm-sync-now-btn') };
+  })()`);
+  assert.ok(cloudBar.leftText.length > 4, '云端状态栏展示自动同步状态文本');
+  assert.equal(cloudBar.labels[0], '同步设置', '云端状态栏首按钮为同步设置');
+  assert.equal(cloudBar.labels.at(-1), '网页查看 ↗', '云端状态栏末按钮为网页查看');
+  assert.ok(cloudBar.labels.length <= 3, '云端状态栏不再并列三个手动推送/拉取按钮');
+  assert.equal(cloudBar.labels.some(l => /立即推送|仅拉取|双向同步/.test(l)), false);
+  assert.equal(cloudBar.hasWebBtn, true);
+  assert.equal(cloudBar.hasNowBtn, cloudBar.labels.includes('立即同步'), '已配置云端令牌时展示立即同步兜底按钮');
+  await run("document.querySelector('.csm-close').click()");
+  await wait(() => run("document.querySelector('.csm-overlay') === null"));
+
+  await run("window.agentHub.mwAgentSessionsSync().then(()=>true)");
+  await run("[...document.querySelectorAll('.mw-agent-sessions-page button')].find(b=>b.textContent==='刷新')?.click()");
   await wait(() => run("document.querySelectorAll('.mw-agent-session-row').length === 3"), true);
   assert.equal(await run("document.querySelectorAll('.mw-agent-session-row[data-agent-type=codex]').length"), 1);
   assert.equal(await run("document.querySelectorAll('.mw-agent-session-row[data-agent-type=doubao]').length"), 2);
@@ -325,11 +345,36 @@ async function runAgentSessionsPage(ctx) {
   assert.equal(await run("document.querySelector('.mw-agent-session-row').dataset.pinned"), '1', 'Codex is_pinned=1 同步为 Hub 会话置顶');
   assert.equal(await run("document.querySelector('.mw-agent-session-row .mw-agent-session-pin')?.getAttribute('aria-pressed')"), 'true');
   assert.equal(await run("document.querySelector('.mw-agent-detail-pin')?.classList.contains('is-pinned')"), true, '详情头部同步显示置顶按钮状态');
+  const pinnedBgCheck = await run(`(() => {
+    const rows = [...document.querySelectorAll('.mw-agent-session-row')];
+    const p = rows.find(r => r.classList.contains('is-pinned'));
+    if (!p) return { ok: false, reason: 'no-pinned-row', count: rows.length };
+    p.style.transition = 'none';
+    const pBg = getComputedStyle(p).backgroundColor;
+    p.classList.remove('is-pinned');
+    const normalBg = getComputedStyle(p).backgroundColor;
+    p.classList.add('is-pinned');
+    const restoredBg = getComputedStyle(p).backgroundColor;
+    p.style.transition = '';
+    // 校验偶数行置顶选择器同样能压过 orca-skin 的 nth-child(even) 透明底规则
+    return { pBg, normalBg, restoredBg, ok: pBg !== 'rgba(0, 0, 0, 0)' && pBg !== normalBg && restoredBg === pBg };
+  })()`);
+  assert.equal(pinnedBgCheck.ok, true, '置顶会话行背景色与非置顶行明确区分 '+JSON.stringify(pinnedBgCheck));
   await run("document.querySelector('.mw-agent-session-row .mw-agent-session-pin').click()");
   await wait(() => run("document.querySelector('.mw-agent-session-row')?.dataset.pinned === '0'"));
   assert.equal(await run("window.agentHub.mwAgentSessionsSync().then(r=>r.data.sessions.find(s=>s.agent_type==='codex').pinned)"), 0, '手动取消置顶后再次同步 Codex 不被覆盖');
   assert.equal(await run("window.agentHub.mwAgentSessionsSync().then(r=>r.data.sessions.find(s=>s.agent_type==='codex').source_pinned)"), 1);
   assert.equal(await run("document.querySelectorAll('.mw-agent-message').length"), 3);
+  const bubbleCheck = await run(`(() => {
+    const u = document.querySelector('.mw-agent-message.is-user');
+    const a = document.querySelector('.mw-agent-message.is-assistant');
+    const csU = getComputedStyle(u), csA = getComputedStyle(a);
+    return { uBg: csU.backgroundColor, aBg: csA.backgroundColor, aBorder: parseFloat(csA.borderTopWidth), uAlign: csU.alignSelf, aAlign: csA.alignSelf, aRadius: csA.borderTopLeftRadius };
+  })()`);
+  assert.equal(bubbleCheck.uAlign, 'flex-end', '用户消息气泡靠右');
+  assert.equal(bubbleCheck.aAlign, 'flex-start', '助手消息气泡靠左');
+  assert.ok(bubbleCheck.aBg !== 'rgba(0, 0, 0, 0)' && bubbleCheck.uBg !== bubbleCheck.aBg, '用户与助手气泡背景非透明且互相区分 '+JSON.stringify(bubbleCheck));
+  assert.ok(bubbleCheck.aBorder >= 1 && bubbleCheck.aRadius !== '0px', '助手消息具备卡片气泡描边与圆角');
   const transcript = await run("document.querySelector('.mw-agent-transcript').innerText");
   assert.match(transcript, /用户/);
   assert.match(transcript, /Codex/);
@@ -631,14 +676,29 @@ async function runAgentSessionsPage(ctx) {
     };
   })()`);
   assert.deepEqual(popoverGeo, { portaled: true, fixed: true, aboveBar: true, composerUnmoved: true, divider: true, groupBgSolid: true, flatRow: true, checkboxes: true, a2aCollapsed: true }, '交接选择器独立浮层、边界清晰且不挤压输入区');
+  const unifiedCardGeo = await run(`(() => {
+    const p = document.querySelector('.mw-handoff-picker');
+    const left = p.querySelector('.mw-handoff-picker-col-targets');
+    const right = p.querySelector('.mw-handoff-picker-col-settings');
+    if (!left || !right) return { exists: false };
+    const lr = left.getBoundingClientRect(), rr = right.getBoundingClientRect();
+    return {
+      exists: true,
+      sideBySide: lr.left < rr.left - 100 && Math.abs(lr.top - rr.top) < 2,
+      settingsInsideCard: right.contains(p.querySelector('.mw-handoff-options')) && p.querySelector('.mw-handoff-options .mw-handoff-field') !== null,
+      notInlineBelow: document.querySelector('.mw-handoff-bar .mw-handoff-options') === null,
+      usesWideCard: p.getBoundingClientRect().width >= 640,
+    };
+  })()`);
+  assert.deepEqual(unifiedCardGeo, { exists: true, sideBySide: true, settingsInsideCard: true, notInlineBelow: true, usesWideCard: true }, '选择智能体与交接设置在同一张左右双栏宽卡片内展示');
   await run("document.querySelector('.mw-handoff-a2a-toggle').click()");
   assert.ok(await run("document.querySelector('.mw-handoff-picker .mw-handoff-a2a-url-input') !== null"), '点击添加外部 A2A 展开地址输入');
   await run("document.querySelector('.mw-handoff-a2a-toggle').click()");
   assert.ok(await run("document.querySelector('.mw-handoff-picker .mw-handoff-a2a-url-input') === null"), '再次点击收起外部 A2A 地址输入');
   await run("document.querySelector('.mw-handoff-target-option[data-kind=\"new\"][data-ref=\"new:codex\"]').click()");
   assert.equal(await run("document.querySelectorAll('.mw-handoff-chip').length"), 1, '选择目标后生成 chip');
-  assert.ok(await run("document.querySelector('.mw-handoff-options') !== null"), '选中交接目标后显示交接选项面板');
-  assert.ok(await run("document.querySelector('.mw-handoff-picker') !== null && getComputedStyle(document.querySelector('.mw-handoff-options')).display !== 'none'"), '浮层保持打开且下方交接设置不被隐藏或跳动');
+  assert.ok(await run("document.querySelector('.mw-handoff-picker .mw-handoff-options') !== null"), '选中交接目标后交接设置保留在统一卡片右栏');
+  assert.ok(await run("document.querySelector('.mw-handoff-picker') !== null && getComputedStyle(document.querySelector('.mw-handoff-options')).display !== 'none'"), '浮层保持打开且卡片右栏交接设置可见');
   assert.ok(await run("document.querySelector('.mw-agent-session-input').value.includes('@新建 Codex 会话')"), '选中目标后 @名称 同步出现在输入框');
   assert.equal(await run("document.activeElement === document.querySelector('.mw-agent-session-input')"), true, '选中目标后焦点落在输入框');
 
@@ -662,7 +722,9 @@ async function runAgentSessionsPage(ctx) {
   assert.equal(await run("document.querySelectorAll('.mw-handoff-chip').length"), 1, 'Esc 取消弹层保留已选目标 chip');
   assert.equal(await run("document.querySelector('.mw-agent-session-input').value"), '保留草稿正文', 'Esc 取消不丢失已输入草稿');
 
-  // 交接设置面板：字段标签化 + 选项卡片 + 折叠/展开交互
+  // 交接设置面板：在统一卡片右栏测字段标签化、选项卡片与折叠/展开交互（未选目标时也始终展示）
+  await run("document.querySelector('.mw-handoff-mention-btn').click()");
+  await wait(() => run("document.querySelector('.mw-handoff-picker .mw-handoff-options') !== null"));
   assert.equal(await run("document.querySelectorAll('.mw-handoff-options .mw-handoff-field').length"), 2, '交接设置包含工作目录与相关文档字段');
   assert.equal(await run("document.querySelectorAll('.mw-handoff-options .mw-handoff-check input[type=checkbox]').length"), 4, '交接设置包含 4 个选项卡片');
   await run("document.querySelector('.mw-handoff-options-toggle').click()");
@@ -670,6 +732,12 @@ async function runAgentSessionsPage(ctx) {
   assert.ok(await run("document.querySelector('.mw-handoff-options-summary')?.textContent.includes('携带上下文')"), '收起后显示选项摘要');
   await run("document.querySelector('.mw-handoff-options-toggle').click()");
   assert.equal(await run("document.querySelectorAll('.mw-handoff-options .mw-handoff-field').length"), 2, '再次展开恢复交接字段');
+  // 在工作目录输入框内按 Enter 不应误勾选当前高亮候选
+  const chipsBeforeEnter = await run("document.querySelectorAll('.mw-handoff-chip').length");
+  await run("document.querySelector('.mw-handoff-options [aria-label=\"交接工作目录\"]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))");
+  assert.equal(await run("document.querySelectorAll('.mw-handoff-chip').length"), chipsBeforeEnter, '右栏设置输入框内按 Enter 不误改已选目标');
+  await run("document.querySelector('.mw-handoff-picker-cancel').click()");
+  await wait(() => run("document.querySelector('.mw-handoff-picker') === null"));
   if (ctx.screenshot) {
     await run("(() => { const t=document.querySelector('.mw-agent-session-input'); t.value='@新建 Codex 会话 核对登录方案'; t.setSelectionRange(t.value.length,t.value.length); t.dispatchEvent(new Event('input')); })()");
     await run("document.querySelector('.mw-agent-session-composer')?.scrollIntoView({ block: 'end' })");
