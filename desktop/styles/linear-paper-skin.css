@@ -797,26 +797,22 @@ html.is-header-collapsed .app-header .app-header-toggle { margin-left: auto; wid
   border-radius: 0 8px 8px 0;
 }
 
-/* 输入区：悬浮圆角卡片，通信态中性、交接态靛蓝描边 */
+/* 输入区：贴底操作坞；坞层、输入框、交接胶囊使用三级底色，避免边界糊在一起 */
 .mw-agent-composer,
 .mw-agent-session-composer {
-  background: var(--surface);
+  background: var(--surface-2);
 }
 .mw-agent-session-composer {
-  position: sticky;
-  bottom: 10px;
-  z-index: 2;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin: 0 12px 12px;
-  padding: 10px 12px 12px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  box-shadow: 0 2px 12px var(--shadow-soft);
+  bottom: 0;
+  margin: 0;
+  padding: 10px 14px 12px;
+  border: 0;
+  border-top: 1px solid var(--line-strong);
+  border-radius: 0 0 10px 10px;
+  box-shadow: 0 -14px 30px color-mix(in srgb, var(--shadow-soft) 58%, transparent);
 }
 .mw-agent-session-composer.is-handoff {
-  border-color: var(--line-accent);
+  border-top-color: var(--line-accent-strong);
 }
 .mw-agent-session-composer.is-readonly-type {
   background: var(--surface-2);
@@ -832,30 +828,46 @@ html.is-header-collapsed .app-header .app-header-toggle { margin-left: auto; wid
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.mw-agent-session-input {
-  min-height: 62px;
-  margin-top: 0;
-  padding: 9px 11px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--surface-2);
-  line-height: 1.55;
-  transition: border-color .12s ease, background-color .12s ease, box-shadow .12s ease;
+.mw-agent-session-composer .mw-handoff-mention-btn,
+.mw-agent-session-composer .mw-handoff-chip {
+  background: var(--surface);
+  border-color: var(--line-strong);
 }
-.mw-agent-session-input:focus {
-  outline: none;
+.mw-agent-session-composer .mw-handoff-chip {
+  box-shadow: 0 1px 2px var(--shadow-soft);
+}
+.mw-agent-session-composer .u451.mw-mention-editor {
+  margin-top: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: inset 0 1px 2px color-mix(in srgb, var(--shadow-soft) 45%, transparent);
+  transition: border-color .12s ease, box-shadow .12s ease, background-color .12s ease;
+}
+.mw-agent-session-composer .u451.mw-mention-editor:focus-within {
   border-color: var(--line-focus);
   background: var(--surface);
-  box-shadow: 0 0 0 3px var(--surface-accent-soft);
+  box-shadow: 0 0 0 3px var(--surface-accent-soft), inset 0 1px 2px color-mix(in srgb, var(--shadow-soft) 35%, transparent);
+}
+.mw-agent-session-composer .u451 .u451-hl,
+.mw-agent-session-composer .u451 .u451-ta {
+  min-height: 40px;
+  padding: 9px 12px;
+  line-height: 20px;
 }
 .mw-agent-session-composer-foot {
   margin-top: 0;
+  padding: 0 2px;
+}
+.mw-agent-session-send-status {
+  color: var(--muted);
 }
 .mw-agent-session-send {
-  min-height: 30px;
-  padding: 5px 16px;
+  min-height: 32px;
+  padding: 6px 18px;
   border-radius: 8px;
   font-size: 12px;
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--blue-solid) 24%, transparent);
 }
 button[type="submit"] {
   background: var(--blue-solid);

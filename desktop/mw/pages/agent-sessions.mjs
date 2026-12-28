@@ -8,7 +8,7 @@ import { renderRichText } from '../components/rich-text.mjs';
 import { agentLogo } from '../agent-logos.mjs';
 import { createHandoffController } from '../components/handoff-composer.mjs';
 import { activeAtTrigger, hasHandoffTaskText } from '../handoff-mentions.mjs';
-import { attachMentionHighlight } from '../components/mention-highlight.mjs';
+import { attachMentionHighlight, refreshMentionHighlight } from '../components/mention-highlight.mjs';
 import { renderSessionMessage, renderToolBlock, hasRunningTurn } from '../components/session-message-item.mjs';
 import { typeLabel, typePill } from '../components/agent-type-pill.mjs';
 import { createDetailSnapshotLedger } from '../detail-snapshot-ledger.mjs';
@@ -767,7 +767,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     }));
 
     const input = make('textarea', '', 'mw-agent-session-input');
-    input.rows = 2;
+    input.rows = 1;
     input.maxLength = 20000;
     input.value = drafts.get(session.id) || '';
     input.placeholder = chatable
@@ -853,6 +853,15 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
         return token;
       },
     });
+
+    const autoResizeInput = () => {
+      input.style.height = 'auto';
+      const nextHeight = Math.max(40, Math.min(input.scrollHeight, 160));
+      input.style.height = `${nextHeight}px`;
+      refreshMentionHighlight(input);
+    };
+    input.addEventListener('input', autoResizeInput);
+    requestAnimationFrame(autoResizeInput);
     if (errors.has(session.id)) box.append(make('p', errors.get(session.id), 'mw-agent-session-send-error'));
     box.onsubmit = event => {
       event.preventDefault();
