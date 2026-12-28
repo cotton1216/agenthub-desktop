@@ -270,8 +270,14 @@
 }
 
 /* ---------------- 3. 外壳质感：深空光晕 + 细网格 ---------------- */
-body {
+/* 底色交给 html，body 只留网格线（透明底），
+ * 这样 -1 层的极光可以透过网格缝隙透出来，又不会盖住任何内容。 */
+html {
   background-color: var(--bg);
+}
+
+body {
+  background-color: transparent;
   background-image:
     radial-gradient(1100px 640px at 14% -12%, rgba(34, 211, 238, .09), transparent 62%),
     radial-gradient(900px 540px at 88% -4%, rgba(124, 92, 255, .09), transparent 66%),
@@ -492,4 +498,297 @@ dialog,
   :root[data-theme="dark"] .mw-menu-item > button[aria-current="true"] {
     box-shadow: inset 0 0 0 1px rgba(34, 211, 238, .24);
   }
+}
+
+/* ================= 6. 流光层：极光漂移 / 顶栏流光 / 扫光按钮 =================
+ * 纯视觉动效，只动 opacity / transform / filter，不参与布局；全部可被
+ * prefers-reduced-motion 关闭。删掉本段即回到静态科技风。 */
+
+:root {
+  --flow-cyan: rgba(34, 211, 238, .55);
+  --flow-violet: rgba(124, 92, 255, .50);
+  --flow-magenta: rgba(244, 114, 182, .42);
+}
+
+:root[data-theme="light"] {
+  --flow-cyan: rgba(8, 145, 178, .40);
+  --flow-violet: rgba(91, 79, 232, .34);
+  --flow-magenta: rgba(219, 39, 119, .26);
+}
+
+/* 6.1 极光：三层彩色光带在内容之下缓慢漂移（z-index:-1，透过网格缝隙可见） */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(42% 34% at 16% 16%, var(--flow-cyan), transparent 68%),
+    radial-gradient(38% 32% at 86% 10%, var(--flow-violet), transparent 70%),
+    radial-gradient(34% 30% at 62% 92%, var(--flow-magenta), transparent 72%);
+  opacity: .85;
+  animation: mwAuroraDrift 46s ease-in-out infinite alternate;
+}
+
+:root[data-theme="light"] body::before {
+  opacity: .62;
+}
+
+@keyframes mwAuroraDrift {
+  0%   { transform: translate3d(-2%, -1%, 0) rotate(0deg); }
+  50%  { transform: translate3d(1%, 2%, 0) rotate(1.6deg); }
+  100% { transform: translate3d(3%, -2%, 0) rotate(-1.4deg); }
+}
+
+/* 6.2 顶栏：一条流光沿发光边线扫过 */
+.app-header::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(34, 211, 238, .95), rgba(124, 92, 255, .8), transparent);
+  width: 26%;
+  opacity: .6;
+  animation: mwBarFlow 8.5s linear infinite;
+}
+
+:root[data-theme="light"] .app-header::before {
+  background: linear-gradient(90deg, transparent, rgba(8, 145, 178, .85), rgba(91, 79, 232, .6), transparent);
+  opacity: .5;
+}
+
+@keyframes mwBarFlow {
+  0%   { transform: translateX(-120%); }
+  100% { transform: translateX(320%); }
+}
+
+/* 6.3 侧栏选中：霓虹竖条呼吸 + 外溢光晕 */
+.mw-agent-session-row.is-active::before,
+.mw-nav-item.is-active::before,
+#mwLayout > aside .is-active::before {
+  animation: mwNeonPulse 3.4s ease-in-out infinite;
+}
+
+@keyframes mwNeonPulse {
+  0%, 100% { opacity: .75; box-shadow: 0 0 6px -1px var(--flow-cyan); }
+  50%      { opacity: 1;   box-shadow: 0 0 16px 1px var(--flow-violet); }
+}
+
+/* 6.4 主按钮：斜向扫光 + 柔和彩色投影 */
+button[type="submit"],
+#copy,
+#dispatchConfirm,
+#autoDispatch,
+.mw-agent-primary,
+#agentsSave,
+.mw-handoff-picker button.mw-handoff-picker-cancel {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+button[type="submit"]::after,
+#copy::after,
+#dispatchConfirm::after,
+#autoDispatch::after,
+.mw-agent-primary::after,
+#agentsSave::after {
+  content: "";
+  position: absolute;
+  top: -60%;
+  bottom: -60%;
+  left: -35%;
+  width: 28%;
+  pointer-events: none;
+  background: linear-gradient(105deg, transparent, rgba(255, 255, 255, .55), transparent);
+  transform: skewX(-18deg);
+  animation: mwBtnSheen 5.2s ease-in-out infinite;
+  mix-blend-mode: screen;
+}
+
+@keyframes mwBtnSheen {
+  0%   { transform: translateX(-40%) skewX(-18deg); opacity: 0; }
+  12%  { opacity: .9; }
+  45%  { transform: translateX(420%) skewX(-18deg); opacity: 0; }
+  100% { transform: translateX(420%) skewX(-18deg); opacity: 0; }
+}
+
+/* 6.5 标题与统计数字：青→紫→粉渐变字，缓慢流动 */
+.app-header h1,
+.mw-brand-title,
+.mw-sidebar-title,
+.mw-agent-count-badge {
+  background-image: linear-gradient(100deg, #22d3ee, #7c5cff 45%, #f472b6 78%, #22d3ee);
+  background-size: 260% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  animation: mwTextFlow 12s linear infinite;
+}
+
+:root[data-theme="light"] .app-header h1,
+:root[data-theme="light"] .mw-brand-title,
+:root[data-theme="light"] .mw-sidebar-title,
+:root[data-theme="light"] .mw-agent-count-badge {
+  background-image: linear-gradient(100deg, #0e7490, #5b4fe8 45%, #db2777 78%, #0e7490);
+}
+
+@keyframes mwTextFlow {
+  0%   { background-position: 0% 50%; }
+  100% { background-position: 260% 50%; }
+}
+
+/* 6.6 会话卡片 / 卡片容器：悬停时渐变描边亮起 */
+.mw-agent-session-row,
+.mw-card,
+.m-session-row {
+  transition: box-shadow .28s ease, border-color .28s ease, transform .28s ease;
+}
+
+.mw-agent-session-row:hover,
+.mw-card:hover {
+  box-shadow:
+    0 0 0 1px rgba(34, 211, 238, .38),
+    0 12px 34px -22px rgba(124, 92, 255, .85);
+}
+
+/* 6.7 滚动条：彩色渐变并随滚动呈现流动感 */
+::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, rgba(34, 211, 238, .55), rgba(124, 92, 255, .55), rgba(244, 114, 182, .45));
+  background-size: 100% 220%;
+  animation: mwScrollFlow 6s ease-in-out infinite alternate;
+}
+
+@keyframes mwScrollFlow {
+  0%   { background-position: 0% 0%; }
+  100% { background-position: 0% 100%; }
+}
+
+/* 6.8 在线状态点：呼吸绿光 */
+.mw-status-dot.is-online,
+.m-status-dot.is-online {
+  animation: mwOnlinePulse 2.6s ease-in-out infinite;
+}
+
+@keyframes mwOnlinePulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(53, 196, 140, .55); }
+  50%      { box-shadow: 0 0 0 4px rgba(53, 196, 140, 0); }
+}
+
+/* 6.9 无障碍：尊重减少动效偏好 */
+@media (prefers-reduced-motion: reduce) {
+  body::before,
+  .app-header::before,
+  [class*="is-active"]::before,
+  button[type="submit"]::after,
+  #copy::after,
+  #dispatchConfirm::after,
+  #autoDispatch::after,
+  .mw-agent-primary::after,
+  #agentsSave::after,
+  ::-webkit-scrollbar-thumb {
+    animation: none !important;
+  }
+  .app-header h1,
+  .mw-brand-title,
+  .mw-sidebar-title,
+  .mw-agent-count-badge {
+    animation: none !important;
+    background-position: 30% 50%;
+  }
+}
+
+/* 6.10 移动窄屏降低发光与模糊开销 */
+@media (max-width: 760px) {
+  body::before { opacity: .62; }
+  .app-header::before { animation-duration: 9s; }
+}
+
+/* 6.11 主面板改半透明玻璃，让极光从面板背后透出来 */
+:root[data-theme="dark"] .mw-index-page {
+  background: rgba(11, 18, 32, .70);
+  -webkit-backdrop-filter: blur(16px) saturate(150%);
+  backdrop-filter: blur(16px) saturate(150%);
+  box-shadow:
+    0 0 0 1px rgba(34, 211, 238, .13),
+    0 44px 120px -72px rgba(124, 92, 255, .95);
+}
+
+:root[data-theme="light"] .mw-index-page {
+  background: rgba(255, 255, 255, .74);
+  -webkit-backdrop-filter: blur(16px) saturate(130%);
+  backdrop-filter: blur(16px) saturate(130%);
+  box-shadow:
+    0 0 0 1px rgba(14, 116, 144, .13),
+    0 44px 120px -72px rgba(91, 79, 232, .55);
+}
+
+/* 会话列表与详情内层也放一点透明度，光才能一层层透进去 */
+:root[data-theme="dark"] .mw-agent-session-list-pane,
+:root[data-theme="dark"] .mw-agent-session-detail-pane,
+:root[data-theme="dark"] .mw-agent-session-detail {
+  background: rgba(11, 18, 32, .58);
+}
+
+:root[data-theme="light"] .mw-agent-session-list-pane,
+:root[data-theme="light"] .mw-agent-session-detail-pane,
+:root[data-theme="light"] .mw-agent-session-detail {
+  background: rgba(255, 255, 255, .66);
+}
+
+/* 6.12 复选框统一为科技风：未选中=描边空槽，选中=青紫渐变+发光勾
+   修掉浅色主题下原生 checkbox 渲染成黑块的观感问题 */
+input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  background: var(--surface-2);
+  display: inline-grid;
+  place-content: center;
+  flex: 0 0 auto;
+  cursor: pointer;
+  transition: border-color .18s ease, background .18s ease, box-shadow .18s ease;
+}
+
+input[type="checkbox"]::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  transform: scale(0);
+  transition: transform .16s cubic-bezier(.3, 1.4, .5, 1);
+  clip-path: polygon(14% 44%, 0 65%, 40% 100%, 100% 16%, 84% 0, 38% 68%);
+  background: #ffffff;
+}
+
+input[type="checkbox"]:hover {
+  border-color: var(--blue);
+}
+
+input[type="checkbox"]:checked {
+  border-color: transparent;
+  background: linear-gradient(135deg, #22d3ee, #7c5cff);
+  box-shadow: 0 0 12px -2px rgba(34, 211, 238, .55);
+}
+
+input[type="checkbox"]:checked::before {
+  transform: scale(1);
+}
+
+input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--line-focus);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  input[type="checkbox"],
+  input[type="checkbox"]::before { transition: none; }
 }
