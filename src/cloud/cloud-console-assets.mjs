@@ -3,7 +3,7 @@ export const CLOUD_CONSOLE_HTML = `<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AgentHub 云端会话库</title>
+<title>Compere 云端会话库</title>
 <link rel="stylesheet" href="/cloud/styles.css">
 </head>
 <body>
@@ -11,7 +11,7 @@ export const CLOUD_CONSOLE_HTML = `<!DOCTYPE html>
   <section id="loginView" class="login-wrap">
     <div class="login-card">
       <div class="brand-mark">AH</div>
-      <h1>AgentHub 云端会话库</h1>
+      <h1>Compere 云端会话库</h1>
       <p class="muted">登录同一 Hub 同步账号，即可在任意终端查看已同步的智能体历史与对话产物，即使原电脑离线也不影响阅读。</p>
       <label class="field"><span>云端服务地址</span><input id="serverUrlInput" type="url" placeholder="留空则使用当前站点同源地址"></label>
       <label class="field"><span>账号访问令牌</span><input id="tokenInput" type="password" placeholder="ahcs_... 或你的同步令牌" autocomplete="off"></label>
@@ -482,7 +482,7 @@ export const CLOUD_CONSOLE_JS = `(function(){
         sessArtHtml = '<details class="sess-art-box" open><summary><span>会话产物（已上传云端）</span><span class="badge accent">' + sessionArts.length + ' 个</span><span class="muted small" style="margin-left:0">图片与文件已存服务器，离线也能查看</span></summary><div class="art-grid sess-art-grid">' +
           sessionArts.map(function(it){ return renderArtCard(it, false); }).join('') + '</div></details>';
       }
-      var banner = '<div class="notice-bar">历史记录与已上传产物均保存在云端，当前展示不依赖源电脑在线。若要在本台电脑的 Codex / 如意中带着上下文继续干活，请在目标机桌面端 AgentHub 的「Agent 会话 → 云端同步」中点击「在此设备恢复」。</div>';
+      var banner = '<div class="notice-bar">历史记录与已上传产物均保存在云端，当前展示不依赖源电脑在线。若要在本台电脑的 Codex / 如意中带着上下文继续干活，请在目标机桌面端 Compere 的「Agent 会话 → 云端同步」中点击「在此设备恢复」。</div>';
       var bodyHtml = msgs.map(function(m){
         var timeStr = (m.meta && m.meta.timeApprox) ? '' : fmtTime(m.at);
         var content = typeof m.html === 'string' ? m.html : ('<p>' + esc(m.body) + '</p>');
@@ -512,7 +512,7 @@ export const CLOUD_CONSOLE_JS = `(function(){
       $('detailPane').innerHTML = head + sessArtHtml + banner + bodyHtml;
       hydrateBlobs($('detailPane'));
       $('downloadMdBtn').addEventListener('click', function(){
-        var md = '# ' + s.title + '\\n\\n> 导出自 AgentHub 云端会话库 · 来源设备 ' + (s.deviceName||'') + ' · 类型 ' + s.agentType + '\\n\\n' + msgs.map(function(m){ return (m.role==='user'?'## 我':'## 智能体') + '\\n\\n' + m.body + '\\n'; }).join('\\n');
+        var md = '# ' + s.title + '\\n\\n> 导出自 Compere 云端会话库 · 来源设备 ' + (s.deviceName||'') + ' · 类型 ' + s.agentType + '\\n\\n' + msgs.map(function(m){ return (m.role==='user'?'## 我':'## 智能体') + '\\n\\n' + m.body + '\\n'; }).join('\\n');
         var blob = new Blob([md], { type:'text/markdown;charset=utf-8' });
         var a = document.createElement('a'); a.href = URL.createObjectURL(blob);
         a.download = (s.title || 'session').replace(/[\\\\/:*?"<>|]/g, '_').slice(0, 60) + '.md';

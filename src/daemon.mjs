@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { resolveDataHome } from './data-home.mjs';
 import { openMw } from './mw.mjs';
 import { openStore, Fault, required } from './store.mjs';
+import { hubEnv } from './env-compat.mjs';
 
 async function json(req,limit=16_384) {
   if (req.headers['content-type']?.split(';')[0] !== 'application/json') throw new Fault(415,'要求 JSON');
@@ -127,7 +128,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const filename = resolve(home,'agenthub.sqlite');
   const credentials = JSON.parse(readFileSync(resolve(home,'credentials.json'),'utf8'));
   const server = createDaemon({ filename, credentials });
-  server.listen(Number(process.env.AGENTHUB_PORT || '43819'),'127.0.0.1', () => {
-    console.log('AgentHub Dev · http://127.0.0.1:' + server.address().port);
+  server.listen(Number(hubEnv('AGENTHUB_PORT') || '43819'),'127.0.0.1', () => {
+    console.log('Compere · http://127.0.0.1:' + server.address().port);
   });
 }

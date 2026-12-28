@@ -6,17 +6,18 @@
  * 3. 用 JDK 17–21 运行 ./gradlew assembleRelease（默认）或 assembleDebug（--debug）
  * 4. 复制签名后 APK 到 dist-android/AgentHub-<version>-android.apk
  *
- * 环境变量：ANDROID_HOME（macOS 未设时自动尝试 ~/Library/Android/sdk）、AGENTHUB_ANDROID_JAVA_HOME（可选指定 JDK）
+ * 环境变量：ANDROID_HOME（macOS 未设时自动尝试 ~/Library/Android/sdk）、COMPERE_ANDROID_JAVA_HOME（可选指定 JDK）
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir, platform } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { hubEnv } from '../src/env-compat.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-const version = process.env.AGENTHUB_ANDROID_VERSION || pkg.version || '0.1.1';
+const version = hubEnv('AGENTHUB_ANDROID_VERSION') || pkg.version || '0.1.1';
 const m = version.match(/^(\d+)\.(\d+)\.(\d+)/);
 const versionCode = m ? Number(m[1]) * 10000 + Number(m[2]) * 100 + Number(m[3]) : 1;
 const isDebug = process.argv.includes('--debug');
@@ -29,7 +30,7 @@ function javaMajor(home) {
 
 function resolveJdkHome() {
   const candidates = [];
-  if (process.env.AGENTHUB_ANDROID_JAVA_HOME) candidates.push(process.env.AGENTHUB_ANDROID_JAVA_HOME);
+  if (hubEnv('COMPERE_ANDROID_JAVA_HOME')) candidates.push(hubEnv('COMPERE_ANDROID_JAVA_HOME'));
   const sdkmanDir = join(homedir(), '.sdkman', 'candidates', 'java');
   if (existsSync(sdkmanDir)) {
     for (const name of readdirSync(sdkmanDir).sort()) {
@@ -47,7 +48,7 @@ function resolveJdkHome() {
     const major = javaMajor(home);
     if (major >= 17 && major <= 21) return home;
   }
-  throw new Error('未找到 JDK 17–21，请安装 Temurin 21 或设置 AGENTHUB_ANDROID_JAVA_HOME');
+  throw new Error('未找到 JDK 17–21，请安装 Temurin 21 或设置 COMPERE_ANDROID_JAVA_HOME');
 }
 
 function resolveAndroidSdk() {

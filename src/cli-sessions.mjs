@@ -2,6 +2,7 @@ import { openSync, readSync, closeSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { defaultCodexHome, defaultCodexSessionsDir, listCodexSessionFiles, loadCodexThreadTitles } from './codex-sessions.mjs';
 import { AUTO_CLI_SESSION, resolveCli } from './cli-adapters.mjs';
+import { hubEnv } from './env-compat.mjs';
 
 const MAX_LIST_BYTES = 512_000;
 const LIST_TIMEOUT_MS = 15_000;
@@ -159,7 +160,7 @@ export async function listDoubaoCliSessions({
   maxPages,
 } = {}) {
   const bin = resolve('doubao', env);
-  const pages = Math.max(1, Math.min(20, Number(maxPages || env.AGENTHUB_DOUBAO_LIST_PAGES || 5)));
+  const pages = Math.max(1, Math.min(20, Number(maxPages || hubEnv('AGENTHUB_DOUBAO_LIST_PAGES', env) || 5)));
   const size = Math.max(10, Math.min(200, Number(pageSize) || 100));
   const merged = new Map();
   let cursor = '';

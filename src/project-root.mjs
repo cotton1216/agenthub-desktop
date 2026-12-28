@@ -76,7 +76,7 @@ export function saveAgents(root,{text,revision}={}) {
   if(old.revision!==null && old.text===text)return old;
   let temp;
   try{
-    temp=mkdtempSync(join(root,'.agenthub-agents-'));
+    temp=mkdtempSync(join(root,'.compere-agents-'));
     const draft=join(temp,filename);
     writeFileSync(draft,text,{encoding:'utf8',mode:old.mode??0o600,flag:'wx'});
     if(old.mode!==undefined)chmodSync(draft,old.mode);
@@ -193,7 +193,7 @@ export function saveIndex(root, relative, { text, revision } = {}) {
   if (old.revision !== null && old.text === text) return old;
   let temp;
   try {
-    temp = mkdtempSync(join(target.root, '.agenthub-index-'));
+    temp = mkdtempSync(join(target.root, '.compere-index-'));
     const draft = join(temp, 'draft.md');
     writeFileSync(draft, text, { encoding: 'utf8', mode: old.mode ?? 0o600, flag: 'wx' });
     if (old.mode !== undefined) chmodSync(draft, old.mode);

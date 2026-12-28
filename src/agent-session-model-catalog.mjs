@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { loadRuyiDesktopModelConfig } from './ruyi-acp-bus.mjs';
 import { createCodexAppServerClient } from './codex-app-server.mjs';
 import { resolveCli } from './cli-adapters.mjs';
+import { hubEnv } from './env-compat.mjs';
 
 const CACHE_TTL_MS = 5 * 60_000;
 const CACHE_FILE = 'model-catalog-cache.json';
@@ -46,11 +47,11 @@ function normalizeModel(raw) {
 
 /**
  * Codex 可用模型目录：优先通过短生命周期 app-server 调 `model/list` 实时读取，
- * 结果缓存在内存（5 分钟）和 `AGENTHUB_HOME/model-catalog-cache.json`。
+ * 结果缓存在内存（5 分钟）和 `~/.compere/model-catalog-cache.json`。
  * 失败时不阻断手机模型切换，回退到磁盘缓存或标记 stale 的兜底列表。
  */
 export function createCodexModelCatalog({ env = process.env, cacheDir = '', clientFactory = null, now = () => Date.now() } = {}) {
-  const dir = cacheDir || env.AGENTHUB_HOME || '';
+  const dir = cacheDir || hubEnv('AGENTHUB_HOME', env) || '';
   const cacheFile = dir ? join(dir, CACHE_FILE) : '';
   let mem = null; // { models, cachedAt }
 
@@ -96,7 +97,7 @@ export function createCodexModelCatalog({ env = process.env, cacheDir = '', clie
   async function list({ refresh = false, agentType = 'codex', ruyiHome = '' } = {}) {
     if (agentType === 'ruyi') {
       try {
-        const rh = ruyiHome || env.AGENTHUB_RUYI_HOME || join(homedir(), '.xianxingtong');
+        const rh = ruyiHome || hubEnv('AGENTHUB_RUYI_HOME', env) || join(homedir(), '.xianxingtong');
         const { models, defaultModelLabel } = buildRuyiModelCatalog({ ruyiHome: rh });
         return { models, defaultModelLabel, cachedAt: now(), stale: false, source: 'ruyi-profile', agentType: 'ruyi' };
       } catch (error) {

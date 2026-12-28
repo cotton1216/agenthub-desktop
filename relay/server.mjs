@@ -7,6 +7,7 @@ import { homedir } from 'node:os';
 import { attachWsUpgrade } from '../src/net/ws-lite.mjs';
 import { createCloudServerStore } from '../src/cloud/cloud-server-store.mjs';
 import { createCloudHttpHandler } from '../src/cloud/cloud-http.mjs';
+import { hubEnv } from '../src/env-compat.mjs';
 
 const STATIC_FILES = {
   '/index.html': ['index.html', 'text/html; charset=utf-8'],
@@ -22,31 +23,31 @@ function safeEqual(a, b) {
 }
 
 /**
- * AgentHub 移动端公网中继服务（零外部运行时依赖，只转发不落盘聊天数据）。
+ * Compere 移动端公网中继服务（零外部运行时依赖，只转发不落盘聊天数据）。
  * 角色：
  *  1. /ws/host —— 桌面端主动出站接入（hostKey 门禁 + deviceId 绑定）
  *  2. /ws/mobile —— 手机浏览器接入，首帧 {type:'connect-host', deviceId}，随后透明转发 JSON 对象到宿主
  */
 export function createRelayServer({
-  hostKey = process.env.AGENTHUB_RELAY_HOST_KEY || '',
+  hostKey = hubEnv('AGENTHUB_RELAY_HOST_KEY') || '',
   publicDir = process.env.RELAY_PUBLIC_DIR || (existsSync(join(dirname(fileURLToPath(import.meta.url)), 'public')) ? join(dirname(fileURLToPath(import.meta.url)), 'public') : resolve(dirname(fileURLToPath(import.meta.url)), '..', 'desktop', 'generated', 'mobile-app')),
   idleMs = 180_000,
   maxMessageBytes = 8 * 1024 * 1024,
   cloudSync = null,
   log = (...args) => console.log('[agenthub-relay]', ...args),
 } = {}) {
-  // 云端会话库：默认开启（可通过 cloudSync:false 或 AGENTHUB_CLOUD_SYNC=0 关闭），数据独立于中继进程内存
-  const cloudEnabled = cloudSync !== false && process.env.AGENTHUB_CLOUD_SYNC !== '0';
+  // 云端会话库：默认开启（可通过 cloudSync:false 或 COMPERE_CLOUD_SYNC=0 关闭），数据独立于中继进程内存
+  const cloudEnabled = cloudSync !== false && hubEnv('AGENTHUB_CLOUD_SYNC') !== '0';
   const cloudCfg = (cloudSync && typeof cloudSync === 'object') ? cloudSync : {};
   let cloudStore = null;
   let cloudHandler = null;
   let cloudPruneTimer = null;
   if (cloudEnabled) {
-    const cloudDir = cloudCfg.dir || process.env.AGENTHUB_CLOUD_DIR || join(homedir(), '.agenthub-cloud');
+    const cloudDir = cloudCfg.dir || hubEnv('AGENTHUB_CLOUD_DIR') || join(homedir(), '.agenthub-cloud');
     cloudStore = createCloudServerStore({ filePath: join(cloudDir, 'cloud-sync.sqlite'), blobDir: join(cloudDir, 'blobs') });
     // 支持通过环境变量 JSON 预置账号令牌（写入时仅落 SHA-256 哈希）
     try {
-      const rawTokens = process.env.AGENTHUB_CLOUD_TOKENS || cloudCfg.bootstrapTokens || '';
+      const rawTokens = hubEnv('AGENTHUB_CLOUD_TOKENS') || cloudCfg.bootstrapTokens || '';
       if (rawTokens) {
         const parsed = typeof rawTokens === 'string' ? JSON.parse(rawTokens) : rawTokens;
         if (Array.isArray(parsed)) {
@@ -55,7 +56,7 @@ export function createRelayServer({
           for (const [token, accountId] of Object.entries(parsed)) cloudStore.issueToken({ token, accountId: String(accountId) });
         }
       }
-    } catch (err) { log('AGENTHUB_CLOUD_TOKENS 解析失败（忽略预置）', err?.message); }
+    } catch (err) { log('COMPERE_CLOUD_TOKENS 解析失败（忽略预置）', err?.message); }
     cloudHandler = createCloudHttpHandler({ store: cloudStore, log });
     try { cloudStore.pruneChanges(); } catch {}
     cloudPruneTimer = setInterval(() => { try { cloudStore.pruneChanges(); } catch {} }, 6 * 3600 * 1000);
@@ -157,7 +158,7 @@ export function createRelayServer({
         const deviceId = String(msg.deviceId || '');
         const hostRecord = onlineHosts.get(deviceId);
         if (!hostRecord || !hostRecord.authed) {
-          peer.send({ type: 'host-offline', error: '桌面端当前不在线，请先打开电脑上的 AgentHub 并确认中继已连接' });
+          peer.send({ type: 'host-offline', error: '桌面端当前不在线，请先打开电脑上的 Compere 并确认中继已连接' });
           peer.close(4404, 'host offline');
           return;
         }

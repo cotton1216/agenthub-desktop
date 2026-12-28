@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { networkInterfaces, homedir } from 'node:os';
 import { createCloudHttpClient, pushLocalSessionsToCloud, pullCloudSessionsToLocal } from './cloud-client.mjs';
 import { createResumeManager } from './resume-manager.mjs';
+import { hubEnv } from '../env-compat.mjs';
 
 const DEFAULT_RELAY = 'https://ah-relay.kfxh.work';
 
@@ -47,7 +48,7 @@ export function normalizeCloudSessionRow(row) {
 export function createCloudSyncService({
   mw,
   agentChat,
-  homeDir = process.env.AGENTHUB_HOME || join(homedir(), '.agenthub'),
+  homeDir = hubEnv('AGENTHUB_HOME') || join(homedir(), '.compere'),
   log = (...args) => console.log('[cloud-sync]', ...args),
 } = {}) {
   const cfgFile = join(homeDir, 'cloud-sync.json');
@@ -80,8 +81,8 @@ export function createCloudSyncService({
       if (existsSync(cfgFile)) data = JSON.parse(readFileSync(cfgFile, 'utf8'));
     } catch (err) { log('读取 cloud-sync.json 失败，使用默认配置', err?.message); }
     const merged = { ...defaults(), ...data };
-    if (process.env.AGENTHUB_CLOUD_SERVER_URL) merged.serverUrl = process.env.AGENTHUB_CLOUD_SERVER_URL;
-    if (process.env.AGENTHUB_CLOUD_TOKEN) { merged.token = process.env.AGENTHUB_CLOUD_TOKEN; merged.enabled = true; }
+    if (hubEnv('AGENTHUB_CLOUD_SERVER_URL')) merged.serverUrl = hubEnv('AGENTHUB_CLOUD_SERVER_URL');
+    if (hubEnv('AGENTHUB_CLOUD_TOKEN')) { merged.token = hubEnv('AGENTHUB_CLOUD_TOKEN'); merged.enabled = true; }
     return merged;
   }
 

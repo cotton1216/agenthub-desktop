@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Fault } from './store.mjs';
+import { hubEnv } from './env-compat.mjs';
 
 /**
  * 如意内核会话 fork 构建器：
@@ -15,7 +16,7 @@ import { Fault } from './store.mjs';
 const moduleCache = new Map();
 
 function resolveScopeDir({ env = process.env, entryPath = '' } = {}) {
-  const override = String(env.AGENTHUB_RUYI_DSH_SCOPE_DIR || '').trim();
+  const override = String(hubEnv('AGENTHUB_RUYI_DSH_SCOPE_DIR', env) || '').trim();
   if (override && fs.existsSync(override)) return override;
   if (entryPath) {
     // entry 形如 .../@deepseek-ai/dsh/lib/bin.js，向上两级是 @deepseek-ai scope 目录
@@ -71,11 +72,11 @@ function createStandaloneContext() {
 export async function forkRuyiSession({ originId, cwd = '', env = process.env, homeDir = homedir(), persistenceFactory } = {}) {
   const cleanOrigin = String(originId || '').trim();
   if (!cleanOrigin) throw new Fault(400, '缺少原如意会话 ID，无法创建代跑副本');
-  const ruyiHome = String(env.AGENTHUB_RUYI_HOME || '').trim() || join(homeDir, '.xianxingtong');
-  const sessionsRoot = String(env.AGENTHUB_RUYI_SESSIONS_DIR || '').trim() || join(ruyiHome, 'sessions');
+  const ruyiHome = String(hubEnv('AGENTHUB_RUYI_HOME', env) || '').trim() || join(homeDir, '.xianxingtong');
+  const sessionsRoot = String(hubEnv('AGENTHUB_RUYI_SESSIONS_DIR', env) || '').trim() || join(ruyiHome, 'sessions');
   if (!fs.existsSync(sessionsRoot)) throw new Fault(404, '未找到如意本地会话目录，无法创建代跑副本');
 
-  const runtimeEntry = String(env.AGENTHUB_RUYI_DSH_ENTRY || '').trim();
+  const runtimeEntry = String(hubEnv('AGENTHUB_RUYI_DSH_ENTRY', env) || '').trim();
   const scopeDir = resolveScopeDir({ env, entryPath: runtimeEntry });
   const { pMod, sMod } = await loadKernelModules(scopeDir);
   const sp = typeof persistenceFactory === 'function'

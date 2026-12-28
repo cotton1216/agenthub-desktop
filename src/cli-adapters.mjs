@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { Fault } from './store.mjs';
+import { hubEnv, hubEnvName } from './env-compat.mjs';
 
 export const AUTO_CLI_SESSION = 'auto';
 
@@ -58,7 +59,7 @@ export function candidateBinDirs(env = process.env) {
       .map(version => join(nvmRoot, version, 'bin'));
   } catch {}
   return [
-    ...String(env.AGENTHUB_EXTRA_BIN_DIRS || '').split(delimiter).filter(isAbsolute),
+    ...String(hubEnv('AGENTHUB_EXTRA_BIN_DIRS', env) || '').split(delimiter).filter(isAbsolute),
     ...(env.PATH || '').split(delimiter).filter(isAbsolute),
     ...nvmBins,
     join(home, '.local/bin'),
@@ -80,7 +81,7 @@ export function findCliBinary(bin, env = process.env) {
 export function resolveCli(adapter, env = process.env) {
   const spec = SPECS[adapter];
   if (!spec) throw new Fault(400, '不支持的 CLI 类型');
-  const override = env[spec.envKey];
+  const override = hubEnv(spec.envKey, env);
   const executable = isExecutableBinary;
   if (override) {
     if (!isAbsolute(override)) throw new Fault(400, spec.name + ' CLI 路径必须是绝对路径');
@@ -89,7 +90,7 @@ export function resolveCli(adapter, env = process.env) {
   }
   const found = findCliBinary(spec.bin, env);
   if (found) return found;
-  throw new Fault(400, '找不到' + spec.name + ' CLI。请在能运行 ' + spec.bin + ' 的终端启动桌面端，或设置 ' + spec.envKey + '。');
+  throw new Fault(400, '找不到' + spec.name + ' CLI。请在能运行 ' + spec.bin + ' 的终端启动桌面端，或设置 ' + hubEnvName(spec.envKey) + '。');
 }
 
 export function bridgePrompt(task) {
@@ -97,7 +98,7 @@ export function bridgePrompt(task) {
     ? (task.sender_label || task.sender_label_direct || '会话成员')
     : (task.sender_label_direct || '会话成员');
   const lines = [
-    '你正在通过 AgentHub Desktop 接收消息，并代当前会话回复。',
+    '你正在通过 Compere 接收消息，并代当前会话回复。',
     task.thread_id
       ? '上下文：项目集会话「' + (task.thread_title || '会话') + '」'
       : '上下文：点对点消息',
@@ -106,7 +107,7 @@ export function bridgePrompt(task) {
     '消息正文：',
     String(task.body ?? ''),
     '',
-    '请直接处理并给出可回传给发件人的最终答复。不要尝试调用 AgentHub 接口，最终答复会自动写回 AgentHub。',
+    '请直接处理并给出可回传给发件人的最终答复。不要尝试调用 Compere 接口，最终答复会自动写回 Compere。',
   ];
   return lines.join('\n');
 }

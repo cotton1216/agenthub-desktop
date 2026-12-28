@@ -150,7 +150,7 @@ export function createDoubaoAcpClient({
       return;
     }
     try {
-      writeMessage({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: 'AgentHub does not handle ACP client method: ' + msg.method } });
+      writeMessage({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: 'Compere does not handle ACP client method: ' + msg.method } });
     } catch {}
   };
 
@@ -250,7 +250,7 @@ export function createDoubaoAcpClient({
       try {
         const result = await rawRequest('initialize', {
           protocolVersion: 1,
-          clientInfo: { name: 'AgentHubDesktop', title: 'AgentHub Desktop', version: '1.0.0' },
+          clientInfo: { name: 'CompereDesktop', title: 'Compere', version: '1.0.0' },
           clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
         }, handshakeTimeoutMs);
         return result || {};

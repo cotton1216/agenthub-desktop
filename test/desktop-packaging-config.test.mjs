@@ -11,8 +11,10 @@ test('桌面安装包打包配置完整且入口/图标资源存在', () => {
   assert.ok(pkg.version && /^\d+\.\d+\.\d+/.test(pkg.version), 'package.json 需声明合法版本号供安装包命名');
   assert.equal(pkg.main, 'desktop/main.mjs');
   assert.ok(pkg.devDependencies['electron-builder'], '需声明 electron-builder 依赖');
+  assert.equal(pkg.build.productName, 'Compere');
+  assert.equal(pkg.productName, 'Compere');
+  // 应用 ID 迁移期保持不变，避免已安装桌面端无法覆盖升级
   assert.equal(pkg.build.appId, 'com.cotton1216.agenthub');
-  assert.equal(pkg.build.productName, 'AgentHub');
   assert.deepEqual(pkg.build.mac.target, ['dmg', 'zip']);
   assert.deepEqual(pkg.build.win.target, ['nsis']);
   assert.ok(pkg.build.files.includes('desktop/**') && pkg.build.files.includes('src/**'), '必须打入主进程源码与前端资源');

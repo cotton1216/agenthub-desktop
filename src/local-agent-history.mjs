@@ -12,6 +12,7 @@ import { DatabaseSync } from 'node:sqlite';
 import * as nodeZlib from 'node:zlib';
 import { isCodexNoiseText, redactSecrets } from './codex-sessions.mjs';
 import { toolValueToText, withChatBlocks } from './mw/journal-blocks.mjs';
+import { hubEnv } from './env-compat.mjs';
 
 export const MAX_LOCAL_SESSIONS = 500;
 export const MAX_LOCAL_MESSAGES = 2000;
@@ -87,7 +88,7 @@ function readFileTextWindow(filePath) {
 /* ------------------------------ WorkBuddy ------------------------------ */
 
 export function workbuddyHomeDir(env = process.env, homeDir = homedir()) {
-  return env.AGENTHUB_WORKBUDDY_HOME || join(homeDir, '.workbuddy');
+  return hubEnv('AGENTHUB_WORKBUDDY_HOME', env) || join(homeDir, '.workbuddy');
 }
 
 function indexWorkBuddyJsonlFiles(projectsDir) {
@@ -228,7 +229,7 @@ export function readWorkBuddySessionMessages(sourcePath) {
 /* ------------------------------ 如意（xianxingtong / dsh） ------------------------------ */
 
 export function ruyiSessionDirs(env = process.env, homeDir = homedir()) {
-  if (env.AGENTHUB_RUYI_SESSIONS_DIR) return [env.AGENTHUB_RUYI_SESSIONS_DIR];
+  if (hubEnv('AGENTHUB_RUYI_SESSIONS_DIR', env)) return [hubEnv('AGENTHUB_RUYI_SESSIONS_DIR', env)];
   return [join(homeDir, '.xianxingtong', 'sessions'), join(homeDir, '.dsh', 'sessions')];
 }
 
@@ -353,7 +354,7 @@ function isRuyiNonChatSession({ externalId, cwd, dirName, env }) {
   const dir = String(dirName || '');
   // 记忆摘要消化器（digest-*）与导入暂存（import-*）都是后台转储会话，不属于如意桌面真实聊天会话
   if (id.startsWith('digest-') || dir.startsWith('digest-')) return true;
-  if (env?.AGENTHUB_RUYI_INCLUDE_IMPORTED !== '1') {
+  if (hubEnv('AGENTHUB_RUYI_INCLUDE_IMPORTED', env) !== '1') {
     if (id.startsWith('import-') || dir.startsWith('import-')) return true;
     if (String(cwd || '').includes('dsh-chat-import-workspace')) return true;
   }

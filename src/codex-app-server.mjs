@@ -113,7 +113,7 @@ export function createCodexAppServerClient({
       // 服务端主动请求需要给出响应，避免对端一直等待；桥接采用 approvalPolicy=never，不弹人工审批。
       if (msg.id !== undefined) {
         try {
-          writeMessage({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: 'AgentHub bridge does not handle server request: ' + msg.method } });
+          writeMessage({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: 'Compere bridge does not handle server request: ' + msg.method } });
         } catch {}
         return;
       }
@@ -182,7 +182,7 @@ export function createCodexAppServerClient({
     if (!child) spawnChild();
     readyPromise = (async () => {
       await rawRequest('initialize', {
-        clientInfo: { name: 'agenthub-desktop', title: 'AgentHub Desktop', version: '1.0.0' },
+        clientInfo: { name: 'compere-desktop', title: 'Compere', version: '1.0.0' },
       }, handshakeTimeoutMs);
       writeMessage({ jsonrpc: '2.0', method: 'initialized', params: {} });
       return true;

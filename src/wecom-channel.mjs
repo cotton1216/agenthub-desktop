@@ -1,4 +1,5 @@
 import { Fault } from './store.mjs';
+import { hubEnv } from './env-compat.mjs';
 
 export function validateWecomWebhook(value) {
   let url;
@@ -31,15 +32,15 @@ export function createWecomChannel({ mw, env = process.env, fetcher = fetch, Cli
   let authenticated = false;
   let lastError = '';
   let connectionState = 'stopped';
-  const configured = () => Boolean(env.AGENTHUB_WECOM_WEBHOOK && env.AGENTHUB_WECOM_BOT_ID && env.AGENTHUB_WECOM_BOT_SECRET &&
-    env.AGENTHUB_WECOM_CHAT_ID && env.AGENTHUB_WECOM_USER_ID);
+  const configured = () => Boolean(hubEnv('AGENTHUB_WECOM_WEBHOOK', env) && hubEnv('AGENTHUB_WECOM_BOT_ID', env) && hubEnv('AGENTHUB_WECOM_BOT_SECRET', env) &&
+    hubEnv('AGENTHUB_WECOM_CHAT_ID', env) && hubEnv('AGENTHUB_WECOM_USER_ID', env));
 
   async function send({ sessionId, body, ttlMs }) {
-    if (!env.AGENTHUB_WECOM_WEBHOOK) throw new Fault(409, '请先配置企微群推送地址');
-    validateWecomWebhook(env.AGENTHUB_WECOM_WEBHOOK);
+    if (!hubEnv('AGENTHUB_WECOM_WEBHOOK', env)) throw new Fault(409, '请先配置企微群推送地址');
+    validateWecomWebhook(hubEnv('AGENTHUB_WECOM_WEBHOOK', env));
     const draft = mw.wecomDraft({ sessionId, body, ttlMs });
     try {
-      await sendWecomWebhook(env.AGENTHUB_WECOM_WEBHOOK, draft.text, { fetcher });
+      await sendWecomWebhook(hubEnv('AGENTHUB_WECOM_WEBHOOK', env), draft.text, { fetcher });
       return mw.wecomMarkSent(draft.id);
     } catch (error) {
       mw.wecomMarkSent(draft.id, 'send_unknown');
@@ -50,9 +51,9 @@ export function createWecomChannel({ mw, env = process.env, fetcher = fetch, Cli
   async function start() {
     if (client) return { running: true };
     if (!configured()) return { running: false, reason: '企微通道未配置完整' };
-    validateWecomWebhook(env.AGENTHUB_WECOM_WEBHOOK);
+    validateWecomWebhook(hubEnv('AGENTHUB_WECOM_WEBHOOK', env));
     const SDK = Client || (await import('@wecom/aibot-node-sdk')).WSClient;
-    const next = new SDK({ botId: env.AGENTHUB_WECOM_BOT_ID, secret: env.AGENTHUB_WECOM_BOT_SECRET });
+    const next = new SDK({ botId: hubEnv('AGENTHUB_WECOM_BOT_ID', env), secret: hubEnv('AGENTHUB_WECOM_BOT_SECRET', env) });
     next.on('authenticated', () => { authenticated = true; connectionState = 'ready'; lastError = ''; });
     next.on('disconnected', () => { authenticated = false; connectionState = 'disconnected'; });
     next.on('reconnecting', () => { authenticated = false; connectionState = 'reconnecting'; });
@@ -60,7 +61,7 @@ export function createWecomChannel({ mw, env = process.env, fetcher = fetch, Cli
     next.on('message.text', async frame => {
       let delivered;
       try {
-        delivered = mw.wecomRoute(frame, { chatId: env.AGENTHUB_WECOM_CHAT_ID, userId: env.AGENTHUB_WECOM_USER_ID });
+        delivered = mw.wecomRoute(frame, { chatId: hubEnv('AGENTHUB_WECOM_CHAT_ID', env), userId: hubEnv('AGENTHUB_WECOM_USER_ID', env) });
       } catch {
         lastError = '企微消息写入失败';
         return;

@@ -79,7 +79,7 @@ export function createRelayConnector({
           deviceId: accessStore.deviceId,
           secret: accessStore.deviceSecret,
           key: relayKey,
-          name: 'AgentHub Desktop',
+          name: 'Compere',
         }));
       } catch {}
       heartbeatTimer = setInterval(() => {

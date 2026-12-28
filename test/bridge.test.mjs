@@ -265,7 +265,7 @@ test('CLI 适配器输出解析、自动新建会话 ID 提取、空输出与可
 
   const prompt = bridgePrompt({ thread_id: 't', thread_title: '项目集讨论', sender_label: '我（本机操作者）', body: '请回复', recipient: 's' });
   assert.match(prompt, /项目集会话「项目集讨论」/);
-  assert.match(prompt, /最终答复会自动写回 AgentHub/);
+  assert.match(prompt, /最终答复会自动写回 Compere/);
 });
 
 

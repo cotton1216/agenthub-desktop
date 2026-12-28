@@ -4,13 +4,14 @@ import { constants } from 'node:fs';
 import { dirname, delimiter, isAbsolute, join } from 'node:path';
 import { homedir } from 'node:os';
 import { Fault } from './store.mjs';
+import { hubEnv } from './env-compat.mjs';
 
 export function doubaoPrompt(card) {
   return '仅执行纯文本演练。不要调用工具、读取或写入文件、访问外部链接或执行命令。仅使用以下样例，直接给出可供独立验收的完整文本结果。\n\n' + card;
 }
 
 export async function findDoubao(env = process.env) {
-  const override = env.AGENTHUB_DOUBAO_CLI;
+  const override = hubEnv('AGENTHUB_DOUBAO_CLI', env);
   if (override && !isAbsolute(override)) throw new Fault(400,'豆包 CLI 路径必须是绝对路径');
   const candidates = override ? [override] :
     [...(env.PATH || '').split(delimiter).filter(isAbsolute), join(homedir(),'.local/bin'), '/opt/homebrew/bin', '/usr/local/bin']
@@ -18,7 +19,7 @@ export async function findDoubao(env = process.env) {
   for (const path of candidates) {
     try { await access(path,constants.X_OK); return path; } catch {}
   }
-  throw new Fault(400,'找不到豆包 CLI。请在能运行 doubao 的终端启动桌面端，或设置 AGENTHUB_DOUBAO_CLI。');
+  throw new Fault(400,'找不到豆包 CLI。请在能运行 doubao 的终端启动桌面端，或设置 COMPERE_DOUBAO_CLI。');
 }
 
 export function parseDoubao(stdout) {

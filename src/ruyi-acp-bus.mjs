@@ -15,6 +15,7 @@ import {
   shouldUseRuyiFork,
   writeRuyiForkMap,
 } from './ruyi-fork-map.mjs';
+import { hubEnv } from './env-compat.mjs';
 
 const DEFAULT_TIMEOUT_MS = 30 * 60_000;
 const HANDSHAKE_TIMEOUT_MS = 30_000;
@@ -88,11 +89,11 @@ function defaultYamlParse() {
 
 /**
  * 如意 dsh ACP 运行入口定位：直接运行如意桌面 App 内置的 @deepseek-ai/dsh/lib/bin.js。
- * 通过环境变量 AGENTHUB_RUYI_DSH_ENTRY 可覆盖入口脚本，AGENTHUB_RUYI_HOME 可覆盖如意数据根目录。
+ * 通过环境变量 COMPERE_RUYI_DSH_ENTRY 可覆盖入口脚本，COMPERE_RUYI_HOME 可覆盖如意数据根目录。
  */
 export function resolveRuyiRuntime({ env = process.env, homeDir = homedir() } = {}) {
-  const ruyiHome = String(env.AGENTHUB_RUYI_HOME || '').trim() || join(homeDir, '.xianxingtong');
-  const override = String(env.AGENTHUB_RUYI_DSH_ENTRY || '').trim();
+  const ruyiHome = String(hubEnv('AGENTHUB_RUYI_HOME', env) || '').trim() || join(homeDir, '.xianxingtong');
+  const override = String(hubEnv('AGENTHUB_RUYI_DSH_ENTRY', env) || '').trim();
   let entry = '';
   if (override) {
     entry = override;
@@ -104,11 +105,11 @@ export function resolveRuyiRuntime({ env = process.env, homeDir = homedir() } = 
     entry = appCandidates.find(p => existsSync(p)) || '';
   }
   if (!entry || !existsSync(entry)) {
-    throw new Fault(404, '未在本机找到如意（如意AI）内置运行组件，请确认已安装如意桌面端，或设置 AGENTHUB_RUYI_DSH_ENTRY');
+    throw new Fault(404, '未在本机找到如意（如意AI）内置运行组件，请确认已安装如意桌面端，或设置 COMPERE_RUYI_DSH_ENTRY');
   }
-  const nodeOverride = String(env.AGENTHUB_RUYI_NODE_BIN || '').trim();
+  const nodeOverride = String(hubEnv('AGENTHUB_RUYI_NODE_BIN', env) || '').trim();
   const nodeBin = (nodeOverride && existsSync(nodeOverride) ? nodeOverride : '') || findCliBinary('node', env) || process.execPath;
-  const profile = String(env.AGENTHUB_RUYI_ACP_PROFILE || 'acp').trim() || 'acp';
+  const profile = String(hubEnv('AGENTHUB_RUYI_ACP_PROFILE', env) || 'acp').trim() || 'acp';
   return { ruyiHome, entry, nodeBin, profile };
 }
 
@@ -303,7 +304,7 @@ export function createRuyiAcpBus({
   const getClient = runtime => {
     if (client && !client.isClosed?.()) return client;
     cleanupClient();
-    const homeForCache = cacheDir || env.AGENTHUB_HOME || '';
+    const homeForCache = cacheDir || hubEnv('AGENTHUB_HOME', env) || '';
     patchFile = writeRuyiAcpPatch({
       cacheDir: homeForCache,
       modelConfig: loadRuyiDesktopModelConfig({ ruyiHome: runtime.ruyiHome, ...(yamlParse ? { yamlParse } : {}) }),
