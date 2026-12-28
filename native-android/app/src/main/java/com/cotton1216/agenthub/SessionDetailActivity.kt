@@ -259,7 +259,9 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         headerView.addView(android.widget.Space(this), LinearLayout.LayoutParams(dp(6), dp(1)))
         headerView.addView(pinTv, LinearLayout.LayoutParams(dp(34), dp(34)))
         root.addView(headerView)
-        root.addView(View(this).apply { setBackgroundColor(colorRes(R.color.ah_line)) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxOf(1, (resources.displayMetrics.density * 0.5f).toInt())))
+        // 顶栏底部流动光带（与主页一致）
+        val flowH = maxOf(2, (resources.displayMetrics.density * 1.5f).toInt())
+        root.addView(FlowLineView(this, flowH), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, flowH))
 
         stateBarTv = TextView(this).apply {
             textSize = 11.5f
@@ -428,8 +430,8 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             textSize = 14f
             setTypeface(typeface, Typeface.BOLD)
             gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            background = roundBg(colorRes(R.color.ah_accent), dp(10).toFloat())
+            setTextColor(flowOnGradientText)
+            background = flowGradientBg(dp(10).toFloat())
             setPadding(dp(14), dp(11), dp(14), dp(11))
             setOnClickListener { sendMessage() }
         }

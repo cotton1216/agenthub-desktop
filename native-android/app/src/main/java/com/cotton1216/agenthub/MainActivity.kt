@@ -66,7 +66,8 @@ class MainActivity : AppCompatActivity(), HubClient.Listener {
         hub.addListener(this)
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(colorRes(R.color.ah_bg))
+            // 流光层：极光垫底，表面色改由各子视图承担
+            background = AuroraDrawable(this@MainActivity)
         }
         setContentView(root)
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
@@ -188,8 +189,8 @@ class MainActivity : AppCompatActivity(), HubClient.Listener {
             textSize = 15f
             gravity = Gravity.CENTER
             setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setTextColor(colorRes(R.color.ah_accent))
-            background = roundBg(ctxTint(), dp(10).toFloat())
+            setTextColor(flowOnGradientText)
+            background = flowGradientBg(dp(10).toFloat())
             setPadding(0, dp(12), 0, dp(12))
             setOnClickListener {
                 val link = linkInput?.text?.toString().orEmpty()
@@ -234,7 +235,7 @@ class MainActivity : AppCompatActivity(), HubClient.Listener {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(14), dp(10), dp(12), dp(10))
-            setBackgroundColor(colorRes(R.color.ah_surface))
+            setBackgroundColor(withAlpha(colorRes(R.color.ah_surface), 0xE6))
         }
         bar.addView(android.widget.ImageView(this).apply {
             setImageResource(R.mipmap.ic_launcher)
@@ -246,6 +247,7 @@ class MainActivity : AppCompatActivity(), HubClient.Listener {
             textSize = 15f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             setTextColor(colorRes(R.color.ah_text))
+            applyFlowText(colorRes(R.color.ah_text))
         })
         statusPill = TextView(this).apply {
             text = "连接中…"
@@ -273,7 +275,7 @@ class MainActivity : AppCompatActivity(), HubClient.Listener {
         }
         bar.addView(syncBtn)
         mainCol.addView(bar)
-        mainCol.addView(android.view.View(this).apply { setBackgroundColor(colorRes(R.color.ah_line)) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxOf(1, (resources.displayMetrics.density * 0.5f).toInt())))
+        mainCol.addView(FlowLineView(this, maxOf(2, (resources.displayMetrics.density * 1.5f).toInt())), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxOf(2, (resources.displayMetrics.density * 1.5f).toInt())))
 
         containerId = View.generateViewId()
         val container = FrameLayout(this)
@@ -287,7 +289,7 @@ class MainActivity : AppCompatActivity(), HubClient.Listener {
             itemIconTintList = android.content.res.ColorStateList(tintStates, tintColors)
             itemTextColor = android.content.res.ColorStateList(tintStates, tintColors)
             itemRippleColor = android.content.res.ColorStateList.valueOf(withAlpha(colorRes(R.color.ah_accent), 30))
-            setBackgroundColor(colorRes(R.color.ah_surface))
+            setBackgroundColor(withAlpha(colorRes(R.color.ah_surface), 0xF2))
             labelVisibilityMode = com.google.android.material.navigation.NavigationBarView.LABEL_VISIBILITY_LABELED
             menu.add(0, 1001, 0, "会话").setIcon(R.drawable.ic_tab_chat)
             menu.add(0, 1002, 1, "通知").setIcon(R.drawable.ic_tab_bell)
