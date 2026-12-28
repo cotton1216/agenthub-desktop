@@ -140,15 +140,26 @@ test('真实子进程：空闲超时与 signal 打断能杀掉整个进程组', 
       timeoutMs: 10_000, idleTimeoutMs: 200, outputFormat: 'stream-json',
     }), /没有任何输出/);
 
-    // 持续有输出 → 不触发空闲超时，由 signal 手动打断
+    // 持续有输出 → 不触发空闲超时，由 signal 手动打断；先确认首条输出到达再 abort，避免高负载下固定延时抢跑。
     const ctrl2 = new AbortController();
-    setTimeout(() => ctrl2.abort('用户打断'), 450);
     const seen2 = [];
-    await assert.rejects(runCliTurn({
+    let abortTimer;
+    const safetyTimer = setTimeout(() => ctrl2.abort('用户打断'), 5000);
+    const turnPromise = runCliTurn({
       adapter: 'doubao', bin: wrapper, cliSession: 'sess-x', workdir: root, prompt: 'hi',
       timeoutMs: 10_000, idleTimeoutMs: 0, outputFormat: 'stream-json',
-      signal: ctrl2.signal, onEvent: l => seen2.push(l),
-    }), /用户打断/);
+      signal: ctrl2.signal,
+      onEvent: l => {
+        seen2.push(l);
+        if (seen2.length === 1) {
+          clearTimeout(safetyTimer);
+          abortTimer = setTimeout(() => ctrl2.abort('用户打断'), 50);
+        }
+      },
+    });
+    await assert.rejects(turnPromise, /用户打断/);
+    clearTimeout(abortTimer);
+    clearTimeout(safetyTimer);
     assert.ok(seen2.length >= 1, '打断前应已收到流式输出');
   } finally {
     rmSync(root, { recursive: true, force: true });

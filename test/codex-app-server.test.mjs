@@ -26,6 +26,7 @@ rl.on('line', line => {
   else if (req.method === 'thread/resume') send({ id: req.id, result: { thread: { id: req.params.threadId } } });
   else if (req.method === 'turn/start') {
     const turnId = 't-' + req.params.threadId;
+    if (process.env.FAKE_TURN_STARTED_FILE) require('node:fs').writeFileSync(process.env.FAKE_TURN_STARTED_FILE, 'started');
     send({ id: req.id, result: { turn: { id: turnId } } });
     if (req.params.input[0].text.includes('慢任务')) return;
     setTimeout(() => {
@@ -50,9 +51,10 @@ function tempEnv(t) {
   const script = join(dir, 'fake-appserver.cjs');
   const unsubscribeFile = join(dir, 'unsubscribe.log');
   const interruptFile = join(dir, 'interrupt.flag');
+  const turnStartedFile = join(dir, 'turn-started.flag');
   writeFileSync(script, FAKE_APPSERVER, { mode: 0o755 });
   chmodSync(script, 0o755);
-  return { dir, script, unsubscribeFile, interruptFile };
+  return { dir, script, unsubscribeFile, interruptFile, turnStartedFile };
 }
 
 test('Codex app-server 客户端通过真实 stdio JSON-RPC 初始化并正确处理乱序响应与服务端请求', async t => {
@@ -91,8 +93,13 @@ test('Codex 桥接轮次执行器：auto 新建命名、只取最终 agentMessag
 });
 
 test('Codex 桥接轮次超时/中止会发送 turn/interrupt 并释放写锁', async t => {
-  const { script, dir, unsubscribeFile, interruptFile } = tempEnv(t);
-  const env = { ...process.env, FAKE_UNSUB_FILE: unsubscribeFile, FAKE_INTERRUPT_FILE: interruptFile };
+  const { script, dir, unsubscribeFile, interruptFile, turnStartedFile } = tempEnv(t);
+  const env = {
+    ...process.env,
+    FAKE_UNSUB_FILE: unsubscribeFile,
+    FAKE_INTERRUPT_FILE: interruptFile,
+    FAKE_TURN_STARTED_FILE: turnStartedFile,
+  };
   const runner = createCodexBridgeRunner({
     env,
     clientFactory: opts => createCodexAppServerClient({ ...opts, args: ['app-server'] }),
@@ -101,13 +108,29 @@ test('Codex 桥接轮次超时/中止会发送 turn/interrupt 并释放写锁', 
 
   const controller = new AbortController();
   const pending = runner.runCodexTurn({ bin: script, cliSession: 'slow-thread', workdir: dir, prompt: '慢任务不要结束', timeoutMs: 10000, signal: controller.signal });
-  setTimeout(() => controller.abort('手动停止桥接'), 100);
+  await waitFor(() => existsSync(turnStartedFile), '等待 turn/start 到达假 app-server');
+  controller.abort('手动停止桥接');
   await assert.rejects(() => pending, /手动停止桥接/);
-  await new Promise(r => setTimeout(r, 150));
-  assert(existsSync(interruptFile), '中止时发送了 turn/interrupt');
-  const unsubbed = requireUnsubscribe(unsubscribeFile);
-  assert(unsubbed.includes('slow-thread'), '中止后也释放写锁');
+  await waitFor(() => existsSync(interruptFile), '中止时发送了 turn/interrupt');
+  await waitFor(() => {
+    if (!existsSync(unsubscribeFile)) return false;
+    return requireUnsubscribe(unsubscribeFile).includes('slow-thread');
+  }, '中止后释放写锁');
 });
+
+async function waitFor(check, message, timeoutMs = 3000) {
+  const deadline = Date.now() + timeoutMs;
+  let lastError;
+  while (Date.now() < deadline) {
+    try {
+      if (await check()) return;
+    } catch (error) {
+      lastError = error;
+    }
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  throw new Error(message + (lastError ? `：${lastError.message}` : ''));
+}
 
 function requireUnsubscribe(file) {
   return readFileSync(file, 'utf8').trim().split('\n').filter(Boolean);
