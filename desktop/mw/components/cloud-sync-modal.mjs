@@ -348,7 +348,7 @@ export function openCloudSyncModal({ initialKey = '', onOpenLocalSession = null 
     const wrap = make('div', '', 'csm-settings');
     const card = make('div', '', 'csm-card');
     card.append(make('h3', '云端连接与同步策略'));
-    card.append(make('p', '令牌保存在本机 <AGENTHUB_HOME>/cloud-sync.json（权限 0600），绝不上传或写入日志。没有令牌时可在云服务器本机运行 node scripts/cloud-token.mjs issue --account <账号ID> --dir /var/lib/agenthub-cloud 签发。', 'csm-help'));
+    card.append(make('p', '令牌保存在本机 <COMPERE_HOME>/cloud-sync.json（权限 0600），绝不上传或写入日志。没有令牌时可在云服务器本机运行 node scripts/cloud-token.mjs issue --account <账号ID> --dir /var/lib/agenthub-cloud 签发。', 'csm-help'));
 
     const formGrid = make('div', '', 'csm-form-grid');
     const d = state.settingsDraft || (state.settingsDraft = {
@@ -588,7 +588,7 @@ export function openCloudSyncModal({ initialKey = '', onOpenLocalSession = null 
       const ops = make('div', '', 'csm-detail-ops');
       const copyMd = btn('复制 Markdown', async () => {
         const lines = (state.detail?.messages || []).map(m => `**${m.role === 'user' ? '用户' : '助手'}**（${fmtDateTime(m.at)}）：\n\n${m.body}`).join('\n\n---\n\n');
-        const md = `# ${curSession.title}\n\n> 来源：${curSession.deviceName} · 同步自 AgentHub 云端\n\n${lines}`;
+        const md = `# ${curSession.title}\n\n> 来源：${curSession.deviceName} · 同步自 Compere 云端\n\n${lines}`;
         try { await navigator.clipboard.writeText(md); state.banner = { kind: 'ok', text: '已复制该会话的 Markdown 副本到剪贴板' }; } catch { state.banner = { kind: 'warn', text: '剪贴板不可用，可全选下方文本复制' }; }
         draw();
       });

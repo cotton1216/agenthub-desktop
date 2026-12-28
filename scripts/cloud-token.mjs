@@ -9,6 +9,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import { createCloudServerStore, CLOUD_TOKEN_PREFIX } from '../src/cloud/cloud-server-store.mjs';
+import { hubEnv } from '../src/env-compat.mjs';
 
 function arg(name, def = '') {
   const i = process.argv.indexOf('--' + name);
@@ -16,7 +17,7 @@ function arg(name, def = '') {
 }
 
 const cmd = process.argv[2] || '';
-const dir = arg('dir', process.env.AGENTHUB_CLOUD_DIR || '');
+const dir = arg('dir', hubEnv('AGENTHUB_CLOUD_DIR') || '');
 if (!dir) {
   console.error('请用 --dir 指定云端数据目录（例如 /var/lib/agenthub-cloud）');
   process.exit(1);

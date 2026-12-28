@@ -1,14 +1,15 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { hubEnv } from './env-compat.mjs';
 
 /** 持久 fork 映射文件中记录全部历史代跑 forkId 的保留键（双下划线开头，避免与原 threadId 键冲突）。 */
 export const KNOWN_FORK_IDS_KEY = '__knownForkIds';
 export const MAX_KNOWN_FORK_IDS = 1000;
 
 export function defaultForkMapFile(env = process.env) {
-  return env.AGENTHUB_CODEX_FORK_MAP_FILE
-    || path.join(env.AGENTHUB_HOME || path.join(os.homedir(), '.agenthub'), 'codex-fork-branches.json');
+  return hubEnv('AGENTHUB_CODEX_FORK_MAP_FILE', env)
+    || path.join(hubEnv('AGENTHUB_HOME', env) || path.join(os.homedir(), '.compere'), 'codex-fork-branches.json');
 }
 
 export function readForkMapData(mapFile = defaultForkMapFile()) {
@@ -57,15 +58,15 @@ export function loadKnownCodexForkIds(mapFile = defaultForkMapFile()) {
  * 每次代跑结束后是否立即归档 fork 分支：默认关闭（跨轮复用同一个未归档分支）。
  * 原因：新版 ChatGPT/Codex 桌面侧边栏读 local_thread_catalog 目录缓存，已归档分支在目录中清理滞后数十分钟；
  * 「跑完立即归档 + 下轮重新 fork」会让新旧已归档分支并排堆出一串同名「· 手机分支」。固定复用 1 个未归档分支则侧边栏最多 1 条。
- * 如需旧行为可显式设 AGENTHUB_CODEX_FORK_AUTO_ARCHIVE=1。
+ * 如需旧行为可显式设 COMPERE_CODEX_FORK_AUTO_ARCHIVE=1。
  */
 export function shouldAutoArchiveFork(env = process.env) {
-  const raw = String(env.AGENTHUB_CODEX_FORK_AUTO_ARCHIVE ?? '').trim().toLowerCase();
+  const raw = String(hubEnv('AGENTHUB_CODEX_FORK_AUTO_ARCHIVE', env) ?? '').trim().toLowerCase();
   return raw === '1' || raw === 'true' || raw === 'on';
 }
 
 /** 原会话写锁释放、恢复直连原会话时，自动归档闲置 fork 分支（默认开启）。 */
 export function shouldArchiveForkOnReturn(env = process.env) {
-  const raw = String(env.AGENTHUB_CODEX_FORK_RETURN_ARCHIVE ?? '').trim().toLowerCase();
+  const raw = String(hubEnv('AGENTHUB_CODEX_FORK_RETURN_ARCHIVE', env) ?? '').trim().toLowerCase();
   return raw !== '0' && raw !== 'false' && raw !== 'off';
 }

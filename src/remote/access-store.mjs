@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync, chmodSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { hubEnv } from '../env-compat.mjs';
 
 export const DEFAULT_RELAY_URL = 'wss://ah-relay.kfxh.work/ws/host';
 export const DEFAULT_RELAY_PUBLIC_URL = 'https://ah-relay.kfxh.work';
@@ -27,7 +28,7 @@ export function relayPublicUrlFromWs(relayWsUrl) {
 }
 
 /**
- * 移动端远程访问的本地配置与设备令牌存储（写入 <AGENTHUB_HOME>/remote-access.json，权限 0600）。
+ * 移动端远程访问的本地配置与设备令牌存储（写入 <COMPERE_HOME>/remote-access.json，权限 0600）。
  * 只保存令牌 SHA-256 哈希与一次性配对码哈希，绝不落盘明文令牌。
  */
 export function createRemoteAccessStore({ filePath, env = process.env, now = () => Date.now() }) {
@@ -53,11 +54,11 @@ export function createRemoteAccessStore({ filePath, env = process.env, now = () 
   // 环境变量覆盖（测试与运维指定，不写回文件）
   const envBool = (val, cur) => (val === '1' || val === 'true' ? true : val === '0' || val === 'false' ? false : cur);
   // 环境变量只作为初始默认值写入运行时 state；用户在「手机接入」面板修改后立即生效
-  state.lanEnabled = envBool(env.AGENTHUB_MOBILE_LAN, state.lanEnabled);
-  state.relayEnabled = envBool(env.AGENTHUB_MOBILE_RELAY, state.relayEnabled);
-  if (env.AGENTHUB_RELAY_URL !== undefined) state.relayUrl = String(env.AGENTHUB_RELAY_URL || '');
-  if (env.AGENTHUB_RELAY_KEY !== undefined) state.relayKey = String(env.AGENTHUB_RELAY_KEY || '');
-  if (env.AGENTHUB_MOBILE_LAN_PORT !== undefined) state.lanPort = Number(env.AGENTHUB_MOBILE_LAN_PORT) || 0;
+  state.lanEnabled = envBool(hubEnv('AGENTHUB_MOBILE_LAN', env), state.lanEnabled);
+  state.relayEnabled = envBool(hubEnv('AGENTHUB_MOBILE_RELAY', env), state.relayEnabled);
+  if (hubEnv('AGENTHUB_RELAY_URL', env) !== undefined) state.relayUrl = String(hubEnv('AGENTHUB_RELAY_URL', env) || '');
+  if (hubEnv('AGENTHUB_RELAY_KEY', env) !== undefined) state.relayKey = String(hubEnv('AGENTHUB_RELAY_KEY', env) || '');
+  if (hubEnv('AGENTHUB_MOBILE_LAN_PORT', env) !== undefined) state.lanPort = Number(hubEnv('AGENTHUB_MOBILE_LAN_PORT', env)) || 0;
 
   function persist() {
     mkdirSync(dirname(filePath), { recursive: true, mode: 0o700 });

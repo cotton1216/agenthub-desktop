@@ -99,7 +99,7 @@ export function openManual(filename) {
       const output = t.history.findLast(e => ['doubao-result','auto-result'].includes(e.action));
       const feedback = t.history.findLast(e => e.action === 'return');
       return [
-        '# AgentHub 任务卡｜' + (review ? 'WorkBuddy 独立验收' : '豆包工作执行'),
+        '# Compere 任务卡｜' + (review ? 'WorkBuddy 独立验收' : '豆包工作执行'),
         '任务编号：'+t.id, '标题：'+t.title, '', '任务范围：'+t.scope, '验收标准：'+t.criteria,
         ...(review ? ['', '待核对的执行结果（非验收结论）：' + output.summary, '证据：' + output.evidence,
           '', '请逐项核对验收标准；证据不足则退回，不推断通过。回传：通过/退回、结论、可核对的证据。'] :

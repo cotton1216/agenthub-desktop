@@ -5,6 +5,7 @@ import { createRemoteHostBridge } from './host-bridge.mjs';
 import { createLanGateway } from './lan-server.mjs';
 import { createRelayConnector } from './relay-connector.mjs';
 import { createQrSvg } from '../vendor/qrcode-generator.mjs';
+import { hubEnv } from '../env-compat.mjs';
 
 function mobileWsUrlFromHost(relayHostWsUrl) {
   try {
@@ -35,7 +36,7 @@ export function createRemoteHostController({
   const state = { lanError: '' };
 
   function lanPreferredPort() {
-    const raw = env.AGENTHUB_MOBILE_LAN_PORT !== undefined ? Number(env.AGENTHUB_MOBILE_LAN_PORT) : Number(accessStore.publicConfig().lanPort);
+    const raw = hubEnv('AGENTHUB_MOBILE_LAN_PORT', env) !== undefined ? Number(hubEnv('AGENTHUB_MOBILE_LAN_PORT', env)) : Number(accessStore.publicConfig().lanPort);
     return Number.isInteger(raw) && raw >= 0 ? raw : 43821;
   }
 

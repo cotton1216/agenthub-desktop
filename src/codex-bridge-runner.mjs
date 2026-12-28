@@ -14,6 +14,7 @@ import {
   shouldAutoArchiveFork,
   writeForkMapData,
 } from './codex-fork-map.mjs';
+import { hubEnv } from './env-compat.mjs';
 
 const DEFAULT_TIMEOUT_MS = 10 * 60_000;
 const RESUME_RETRY_TIMES = 3;
@@ -282,7 +283,7 @@ export function createCodexBridgeRunner({ env = process.env, clientFactory = nul
 
   /**
    * Codex 桥接轮次执行器：复用常驻 codex app-server 进程，按线程 resume/start + turn/start 执行。
-   * 写锁策略（AGENTHUB_CODEX_LOCK_STRATEGY）：
+   * 写锁策略（COMPERE_CODEX_LOCK_STRATEGY，兼容旧 AGENTHUB_CODEX_LOCK_STRATEGY）：
    * - 'fork'（默认）：原线程被桌面/其它客户端常驻 OS flock 写锁占用时，自动 thread/fork 临时分支（ephemeral:true）
    *   继承完整历史代执行并回写原会话，无需用户手动关闭 Codex 桌面标签页；
    * - 'queue'：最长等待 60 秒退避重试写锁释放；
@@ -312,7 +313,7 @@ export function createCodexBridgeRunner({ env = process.env, clientFactory = nul
   }) {
     if (!bin || typeof bin !== 'string') throw new Fault(400, '未找到 Codex CLI');
     if (signal?.aborted) throw new Fault(499, String(signal.reason || '执行已中止'));
-    const strategy = String(lockStrategy || env.AGENTHUB_CODEX_LOCK_STRATEGY || 'fork').toLowerCase();
+    const strategy = String(lockStrategy || hubEnv('AGENTHUB_CODEX_LOCK_STRATEGY', env) || 'fork').toLowerCase();
     const activeClient = getClient(bin, workdir);
     await activeClient.ensureReady();
 

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; base-uri 'none'; form-action 'none'">
-  <title>AgentHub Desktop</title>
+  <title>Compere</title>
   <script src="theme-init.js"></script>
   <link rel="stylesheet" href="styles/tokens.css">
   <link rel="stylesheet" href="styles/base.css">
@@ -30,7 +30,7 @@
 </head>
 <body>
   <header class="app-header" id="appHeader">
-    <div class="app-brand"><span class="app-logo-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"><path d="M12 3.5 20.5 8 12 12.5 3.5 8 12 3.5z"/><path d="m4.5 12 7.5 4.2 7.5-4.2" opacity=".85"/></svg></span><strong>AgentHub</strong> <span class="app-subtitle">本机协作控制台</span><span class="app-header-collapsed-hint">顶栏已收起</span></div>
+    <div class="app-brand"><span class="app-logo-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"><path d="M12 3.5 20.5 8 12 12.5 3.5 8 12 3.5z"/><path d="m4.5 12 7.5 4.2 7.5-4.2" opacity=".85"/></svg></span><strong>Compere</strong> <span class="app-subtitle">本机协作控制台</span><span class="app-header-collapsed-hint">顶栏已收起</span></div>
     <div class="app-preferences">
       <div class="app-theme-switch" id="mwThemeSwitch" role="group" aria-label="界面主题">
         <button type="button" data-theme-choice="light" aria-pressed="false" title="浅色主题">浅色</button>
@@ -110,7 +110,7 @@
 <dialog id="dispatch" aria-labelledby="dispatchTitle">
   <header><strong id="dispatchTitle">确认自动派发给豆包</strong><button id="dispatchCancel" type="button">取消</button></header>
   <div class="dialog-content">
-    <p>下方内容将通过已登录的豆包 CLI 发给豆包，并启动一个新会话。只允许纯文本演练；运行目录为 AgentHub 为本次任务创建的空目录，不使用真实项目目录。不要发送密钥、源码或其他敏感数据。</p>
+    <p>下方内容将通过已登录的豆包 CLI 发给豆包，并启动一个新会话。只允许纯文本演练；运行目录为 Compere 为本次任务创建的空目录，不使用真实项目目录。不要发送密钥、源码或其他敏感数据。</p>
     <p class="content" id="dispatchWorkspace"></p>
     <pre id="dispatchPrompt" tabindex="0"></pre>
   </div>

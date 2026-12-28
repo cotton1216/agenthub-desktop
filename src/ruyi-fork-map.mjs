@@ -1,14 +1,15 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { hubEnv } from './env-compat.mjs';
 
 /** 记录全部历史如意代跑 forkId 的保留键（双下划线开头，避免与原会话 id 键冲突）。 */
 export const RUYI_KNOWN_FORK_IDS_KEY = '__knownForkIds';
 export const MAX_RUYI_KNOWN_FORK_IDS = 2000;
 
 export function defaultRuyiForkMapFile(env = process.env) {
-  return env.AGENTHUB_RUYI_FORK_MAP_FILE
-    || path.join(env.AGENTHUB_HOME || path.join(os.homedir(), '.agenthub'), 'ruyi-fork-branches.json');
+  return hubEnv('AGENTHUB_RUYI_FORK_MAP_FILE', env)
+    || path.join(hubEnv('AGENTHUB_HOME', env) || path.join(os.homedir(), '.compere'), 'ruyi-fork-branches.json');
 }
 
 export function readRuyiForkMap(mapFile = defaultRuyiForkMapFile()) {
@@ -56,6 +57,6 @@ export function loadKnownRuyiForkIds(mapFile = defaultRuyiForkMapFile()) {
 }
 
 export function shouldUseRuyiFork(env = process.env) {
-  const raw = String(env.AGENTHUB_RUYI_FORK_ENABLED ?? '').trim().toLowerCase();
+  const raw = String(hubEnv('AGENTHUB_RUYI_FORK_ENABLED', env) ?? '').trim().toLowerCase();
   return raw !== '0' && raw !== 'false' && raw !== 'off';
 }

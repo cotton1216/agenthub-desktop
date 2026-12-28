@@ -506,7 +506,7 @@ function renderAuthScreen(errorMsg = '') {
     el('div', { class: 'm-auth-page' }, [
       el('div', { class: 'm-auth-card' }, [
         el('div', { class: 'm-auth-logo', text: 'AH' }),
-        el('h1', { text: '连接你的 AgentHub' }),
+        el('h1', { text: '连接你的 Compere' }),
         el('p', { class: 'm-muted', text: '扫码或在电脑端「手机接入」弹窗复制配对链接粘贴到这里。' }),
         errorMsg ? el('p', { class: 'm-error-box', text: errorMsg, role: 'alert' }) : null,
         el('input', {

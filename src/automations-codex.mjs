@@ -4,11 +4,12 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { describeRrule, nextRunFromRrule } from './schedule-rrule.mjs';
+import { hubEnv } from './env-compat.mjs';
 
 const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 
 export function defaultCodexHome(env = process.env) {
-  return env.AGENTHUB_CODEX_HOME || env.CODEX_HOME || path.join(os.homedir(), '.codex');
+  return hubEnv('AGENTHUB_CODEX_HOME', env) || env.CODEX_HOME || path.join(os.homedir(), '.codex');
 }
 
 function decodeTomlString(raw) {

@@ -1,6 +1,7 @@
 import { Fault } from './store.mjs';
 import { AUTO_CLI_SESSION, bridgePrompt, resolveCli, runCliTurn } from './cli-adapters.mjs';
 import { createCodexBridgeRunner } from './codex-bridge-runner.mjs';
+import { hubEnv } from './env-compat.mjs';
 
 const MAX_REPLY_LENGTH = 3000;
 const DEFAULT_POLL_MS = 500;
@@ -16,7 +17,7 @@ export function createBridge({
   codexRunTurn = null,
   codexBus = null,
   pollMs = DEFAULT_POLL_MS,
-  timeoutMs = Number(env.AGENTHUB_BRIDGE_TIMEOUT_MS) > 0 ? Number(env.AGENTHUB_BRIDGE_TIMEOUT_MS) : 10 * 60_000,
+  timeoutMs = Number(hubEnv('AGENTHUB_BRIDGE_TIMEOUT_MS', env)) > 0 ? Number(hubEnv('AGENTHUB_BRIDGE_TIMEOUT_MS', env)) : 10 * 60_000,
 }) {
   let defaultCodexRunner = null;
   let bridgeLeaseRelease = null;
@@ -28,7 +29,7 @@ export function createBridge({
   };
   const runnerFor = adapter => {
     if (runTurn) return runTurn;
-    if (adapter === 'codex' && env.AGENTHUB_CODEX_TRANSPORT !== 'exec') {
+    if (adapter === 'codex' && hubEnv('AGENTHUB_CODEX_TRANSPORT', env) !== 'exec') {
       if (codexBus) return args => codexBus.runTurn({ ...args, source: 'bridge', label: args.threadTitle || '' });
       return codexRunnerTurn();
     }
@@ -132,7 +133,7 @@ export function createBridge({
       for (const binding of mw.cliBindings()) {
         if (!running || active.has(binding.session)) continue;
         // 直聊占用同一 Codex 线程时暂缓 claim（不计失败、不标 running），待直聊释放后 wake 立即续投
-        if (binding.adapter === 'codex' && codexBus && env.AGENTHUB_CODEX_TRANSPORT !== 'exec' && codexBus.isThreadBusy(binding.cliSession)) continue;
+        if (binding.adapter === 'codex' && codexBus && hubEnv('AGENTHUB_CODEX_TRANSPORT', env) !== 'exec' && codexBus.isThreadBusy(binding.cliSession)) continue;
         let task;
         try { task = mw.bridgeClaim({ session: binding.session, after }); }
         catch (error) { console.error('无法领取 CLI 桥接消息', error); continue; }

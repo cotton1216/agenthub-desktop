@@ -16,6 +16,7 @@ import {
   scanRuyiSessions,
   scanWorkBuddySessions,
 } from './local-agent-history.mjs';
+import { hubEnv } from './env-compat.mjs';
 
 const MAX_EXPORT_BYTES = 8 * 1024 * 1024;
 const EXPORT_TIMEOUT_MS = 30_000;
@@ -222,11 +223,11 @@ export function createAgentSessionChat({
   resolve = resolveCli,
   listDoubao = listDoubaoCliSessions,
   runExport = exportDoubaoHistory,
-  timeoutMs = Number(env.AGENTHUB_CHAT_TIMEOUT_MS || env.AGENTHUB_BRIDGE_TIMEOUT_MS) > 0
-    ? Number(env.AGENTHUB_CHAT_TIMEOUT_MS || env.AGENTHUB_BRIDGE_TIMEOUT_MS) : 30 * 60_000,
-  idleTimeoutMs = Number(env.AGENTHUB_CHAT_IDLE_TIMEOUT_MS) > 0 ? Number(env.AGENTHUB_CHAT_IDLE_TIMEOUT_MS) : 5 * 60_000,
-  doubaoPermissionMode = env.AGENTHUB_DOUBAO_PERMISSION_MODE || 'always_allow',
-  doubaoBodyBatch = Number(env.AGENTHUB_DOUBAO_SYNC_EXPORT_BATCH) > 0 ? Number(env.AGENTHUB_DOUBAO_SYNC_EXPORT_BATCH) : 24,
+  timeoutMs = Number(hubEnv('AGENTHUB_CHAT_TIMEOUT_MS', env) || hubEnv('AGENTHUB_BRIDGE_TIMEOUT_MS', env)) > 0
+    ? Number(hubEnv('AGENTHUB_CHAT_TIMEOUT_MS', env) || hubEnv('AGENTHUB_BRIDGE_TIMEOUT_MS', env)) : 30 * 60_000,
+  idleTimeoutMs = Number(hubEnv('AGENTHUB_CHAT_IDLE_TIMEOUT_MS', env)) > 0 ? Number(hubEnv('AGENTHUB_CHAT_IDLE_TIMEOUT_MS', env)) : 5 * 60_000,
+  doubaoPermissionMode = hubEnv('AGENTHUB_DOUBAO_PERMISSION_MODE', env) || 'always_allow',
+  doubaoBodyBatch = Number(hubEnv('AGENTHUB_DOUBAO_SYNC_EXPORT_BATCH', env)) > 0 ? Number(hubEnv('AGENTHUB_DOUBAO_SYNC_EXPORT_BATCH', env)) : 24,
   doubaoBodyConcurrency = 3,
   doubaoBodyStaleMs = 90_000,
   doubaoOpenStaleMs = 30_000,
@@ -240,9 +241,9 @@ export function createAgentSessionChat({
   const sendQueueDraining = new Set();
   const sendQueueRetryTimers = new Map();
   const runningTurns = new Map();
-  const useCodexBus = adapter => adapter === 'codex' && Boolean(codexBus) && env.AGENTHUB_CODEX_TRANSPORT !== 'exec';
-  const useDoubaoAcp = adapter => adapter === 'doubao' && Boolean(doubaoBus) && !['exec', 'cli'].includes(String(env.AGENTHUB_DOUBAO_TRANSPORT || '').toLowerCase());
-  const useRuyiAcp = adapter => adapter === 'ruyi' && Boolean(ruyiBus) && !['off', 'disabled', 'none'].includes(String(env.AGENTHUB_RUYI_TRANSPORT || '').toLowerCase());
+  const useCodexBus = adapter => adapter === 'codex' && Boolean(codexBus) && hubEnv('AGENTHUB_CODEX_TRANSPORT', env) !== 'exec';
+  const useDoubaoAcp = adapter => adapter === 'doubao' && Boolean(doubaoBus) && !['exec', 'cli'].includes(String(hubEnv('AGENTHUB_DOUBAO_TRANSPORT', env) || '').toLowerCase());
+  const useRuyiAcp = adapter => adapter === 'ruyi' && Boolean(ruyiBus) && !['off', 'disabled', 'none'].includes(String(hubEnv('AGENTHUB_RUYI_TRANSPORT', env) || '').toLowerCase());
   const emitChanged = payload => { try { onChanged?.(payload); } catch {} };
   const record = data => { try { mw.addNotice?.(data); } catch {} };
 
@@ -658,7 +659,7 @@ export function createAgentSessionChat({
       throw new Fault(400, `${AGENT_TYPE_LABELS[adapter] || adapter} 类型会话暂不支持直接 CLI 通信（当前支持 Codex、豆包与如意）`);
     }
     if (adapter === 'ruyi' && !useRuyiAcp('ruyi')) {
-      throw new Fault(503, '如意 ACP 通道未启用或不可用，请重启 AgentHub 桌面端后重试');
+      throw new Fault(503, '如意 ACP 通道未启用或不可用，请重启 Compere 桌面端后重试');
     }
     if (inFlight.has(session.id)) { const e = chatBusy('该会话上一条消息还在处理中，请稍候'); e.fromQueueGate = true; throw e; }
     const viaCodexBus = useCodexBus(adapter);
@@ -1183,7 +1184,7 @@ export function createAgentSessionChat({
       throw new Fault(400, `${AGENT_TYPE_LABELS[session.agent_type] || session.agent_type} 类型会话暂不支持直接 CLI 通信（当前支持 Codex、豆包与如意）`);
     }
     if (session.agent_type === 'ruyi' && !useRuyiAcp('ruyi')) {
-      throw new Fault(503, '如意 ACP 通道未启用或不可用，请重启 AgentHub 桌面端后重试');
+      throw new Fault(503, '如意 ACP 通道未启用或不可用，请重启 Compere 桌面端后重试');
     }
     const targetCliSession = options.cliSessionOverride || session.external_id;
     if (!targetCliSession) throw chatNotRunning('会话尚未绑定上游 CLI 会话 ID（chat-not-running），请先新建或续接会话后再发送');

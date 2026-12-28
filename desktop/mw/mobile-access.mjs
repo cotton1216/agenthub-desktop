@@ -20,10 +20,10 @@ function ensureDialog() {
   dialogEl = document.createElement('dialog');
   dialogEl.id = 'mAccessDialog';
   dialogEl.className = 'm-access-dialog';
-  dialogEl.setAttribute('aria-label', '手机接入 AgentHub');
+  dialogEl.setAttribute('aria-label', '手机接入 Compere');
   dialogEl.innerHTML = `
     <div class="m-access-head">
-      <div><h2>手机接入 AgentHub</h2><p class="m-access-sub">手机扫码即可查看会话、接收未读提醒并远程发送消息</p></div>
+      <div><h2>手机接入 Compere</h2><p class="m-access-sub">手机扫码即可查看会话、接收未读提醒并远程发送消息</p></div>
       <button type="button" class="m-access-close" id="mAccessClose" aria-label="关闭">×</button>
     </div>
     <div class="m-access-status-row" id="mAccessStatusRow"></div>
@@ -56,7 +56,7 @@ function ensureDialog() {
         <label><input type="checkbox" id="mAccessRelayToggle"> 开启公网中继出站连接</label>
       </div>
       <div class="m-access-key-row">
-        <label for="mAccessRelayKey">中继密钥（与服务器 <code>AGENTHUB_RELAY_HOST_KEY</code> 一致）</label>
+        <label for="mAccessRelayKey">中继密钥（与服务器 <code>COMPERE_RELAY_HOST_KEY</code> 一致）</label>
         <div class="m-access-link-row"><input id="mAccessRelayKey" type="password" placeholder="" autocomplete="off"><button type="button" id="mAccessSaveKey">保存密钥</button></div>
       </div>
     </section>
@@ -250,7 +250,7 @@ export function initMobileAccess() {
   btn.className = 'm-access-entry-btn';
   btn.style.display = 'inline-flex'; btn.style.alignItems = 'center';
   btn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="vertical-align:-2px;margin-right:4px"><rect x="6" y="2" width="12" height="20" rx="2"/><line x1="10" y1="18" x2="14" y2="18"/></svg>手机接入';
-  btn.title = '扫码让手机远程接入 AgentHub';
+  btn.title = '扫码让手机远程接入 Compere';
   btn.onclick = () => openMobileAccess().catch(() => {});
   const themeSwitch = $('mwThemeSwitch');
   if (themeSwitch) prefs.insertBefore(btn, themeSwitch.nextSibling);

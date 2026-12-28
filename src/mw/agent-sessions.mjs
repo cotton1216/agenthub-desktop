@@ -3,6 +3,7 @@ import { statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { Fault } from '../store.mjs';
 import { createBodySearchIndex } from './body-search-index.mjs';
+import { hubEnv } from '../env-compat.mjs';
 
 const LOCAL_EXTERNAL_PREFIX = 'local:';
 const LOCAL_TURN_GHOST_MS = 30 * 60 * 1000;
@@ -200,7 +201,7 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFil
     'INSERT INTO mw_setting(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
     key, String(value),
   );
-  const resolvedIndexFile = indexFile || process.env.AGENTHUB_BODY_INDEX_FILE
+  const resolvedIndexFile = indexFile || hubEnv('AGENTHUB_BODY_INDEX_FILE')
     || (dbFile && dbFile !== ':memory:' ? join(dirname(dbFile), 'session-body-index.sqlite') : ':memory:');
   const bodyIndex = createBodySearchIndex({ indexFile: resolvedIndexFile, one, all, write, setting, setSetting });
 

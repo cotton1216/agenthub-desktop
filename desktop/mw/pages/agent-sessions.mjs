@@ -120,7 +120,7 @@ function onboarding(state, onEnable) {
   dir.append(document.createTextNode('会话目录：'), make('code', state.directory));
   card.append(dir);
   if (!state.directoryExists) {
-    card.append(make('p', '未找到该目录。请确认本机已使用 Codex CLI；如目录在其他位置，可通过环境变量 AGENTHUB_CODEX_SESSIONS 指定后重启。', 'mw-agent-onboarding-warn'));
+    card.append(make('p', '未找到该目录。请确认本机已使用 Codex CLI；如目录在其他位置，可通过环境变量 COMPERE_CODEX_SESSIONS 指定后重启。', 'mw-agent-onboarding-warn'));
   }
   const enable = btn('恢复自动同步', onEnable);
   enable.classList.add('mw-agent-primary');

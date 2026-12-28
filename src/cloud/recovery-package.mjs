@@ -120,7 +120,7 @@ export function buildRecoveryPackage({
     const recentChars = recentSlice.reduce((s, m) => s + m.body.length, 0);
     const recentText = recentSlice.map(m => `### ${m.role === 'user' ? '用户' : '智能体'}\n\n${m.body}`).join('\n\n');
     return [
-      '【跨机历史会话恢复包 · AgentHub 云端交接】',
+      '【跨机历史会话恢复包 · Compere 云端交接】',
       '',
       '## 背景说明（请先阅读）',
       `- 原会话标题：${session.title || '未命名会话'}`,

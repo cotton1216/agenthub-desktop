@@ -2,6 +2,7 @@ import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { findCliBinary, isExecutableBinary } from './cli-adapters.mjs';
+import { hubEnv } from './env-compat.mjs';
 
 // 自动接入仅开放已有桥接/直聊适配器的运行时，避免生成无法真实收发的空壳会话。
 export const LOCAL_AGENT_PRESETS = [
@@ -80,7 +81,7 @@ export function discoverLocalAgents({ env = process.env, home, appDirs } = {}) {
   for (const preset of LOCAL_AGENT_PRESETS) {
     let path = null;
     if (preset.kind === 'cli') {
-      const override = preset.envKey ? env[preset.envKey] : '';
+      const override = preset.envKey ? hubEnv(preset.envKey, env) : '';
       if (override) {
         path = isAbsolute(override) && isExecutableBinary(override) ? override : null;
       } else {

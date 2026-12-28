@@ -25,7 +25,7 @@ export function createA2aServer({
   host = '127.0.0.1',
   token = '',
   publicUrl = '',
-  name = 'AgentHub Desktop',
+  name = 'Compere',
 } = {}) {
   let server = null;
   let boundPort = 0;

@@ -4,6 +4,7 @@ import { reasoningSummaryText, toolValueToText, withChatBlocks } from './mw/jour
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { hubEnv } from './env-compat.mjs';
 
 export const MAX_CODEX_FILES = 500;
 export const MAX_CODEX_FILE_BYTES = 20 * 1024 * 1024;
@@ -15,7 +16,7 @@ const MAX_DEPTH = 5;
 const SECRET = '[已隐藏]';
 
 export function defaultCodexSessionsDir(env = process.env, home = homedir()) {
-  if (env.AGENTHUB_CODEX_SESSIONS) return env.AGENTHUB_CODEX_SESSIONS;
+  if (hubEnv('AGENTHUB_CODEX_SESSIONS', env)) return hubEnv('AGENTHUB_CODEX_SESSIONS', env);
   if (env.CODEX_HOME) return join(env.CODEX_HOME, 'sessions');
   return join(home, '.codex', 'sessions');
 }

@@ -1,5 +1,5 @@
 {
-  "name": "agenthub-desktop",
+  "name": "compere-desktop",
   "private": true,
   "type": "module",
   "engines": {
@@ -41,11 +41,11 @@
   },
   "main": "desktop/main.mjs",
   "version": "0.1.2",
-  "description": "AgentHub 本机多智能体协作桌面控制台",
-  "productName": "AgentHub",
+  "description": "Compere 本机多智能体协作桌面控制台",
+  "productName": "Compere",
   "build": {
     "appId": "com.cotton1216.agenthub",
-    "productName": "AgentHub",
+    "productName": "Compere",
     "directories": {
       "buildResources": "build",
       "output": "dist"
@@ -66,7 +66,7 @@
         "dmg",
         "zip"
       ],
-      "artifactName": "AgentHub-${version}-mac-${arch}.${ext}",
+      "artifactName": "Compere-${version}-mac-${arch}.${ext}",
       "notarize": false
     },
     "win": {
@@ -74,14 +74,14 @@
       "target": [
         "nsis"
       ],
-      "artifactName": "AgentHub-Setup-${version}-win-${arch}.${ext}"
+      "artifactName": "Compere-Setup-${version}-win-${arch}.${ext}"
     },
     "nsis": {
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "shortcutName": "AgentHub"
+      "shortcutName": "Compere"
     }
   },
   "author": "cotton1216",

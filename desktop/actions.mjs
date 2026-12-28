@@ -8,6 +8,7 @@ import { doubaoPrompt, findDoubao, runDoubao } from '../src/doubao.mjs';
 import { Fault, required } from '../src/store.mjs';
 import { createCodexModelCatalog } from '../src/agent-session-model-catalog.mjs';
 import { resolveDataHome } from '../src/data-home.mjs';
+import { hubEnv } from '../src/env-compat.mjs';
 
 /**
  * 桌面端 IPC 动作表工厂（从 main.mjs 抽离，供 Electron IPC 与移动端白名单调用器共用同一套 handler）。
@@ -269,7 +270,7 @@ export function createDesktopActions({
         }
         throw new Fault(400,'未知的 A2A 智能体操作');
       },
-      mwA2aStatus:()=>({...a2aServer.info(),card:a2aServer.card(),tokenRequired:Boolean(process.env.AGENTHUB_A2A_TOKEN)}),
+      mwA2aStatus:()=>({...a2aServer.info(),card:a2aServer.card(),tokenRequired:Boolean(hubEnv('AGENTHUB_A2A_TOKEN'))}),
       mwAgentSessionsClear:()=>mw.clearAgentSessions(),
       mwNotices:data=>mw.notices(data),
       mwNoticeSummary:()=>mw.noticeSummary(),

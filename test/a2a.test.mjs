@@ -43,12 +43,12 @@ test('A2A 服务端与客户端：Agent Card、非阻塞/阻塞 send、tasks/get
   const cardRes = await fetch(info.cardUrl);
   assert.equal(cardRes.status, 200);
   const cardJson = await cardRes.json();
-  assert.equal(cardJson.name, 'AgentHub Desktop');
+  assert.equal(cardJson.name, 'Compere');
   assert.equal(cardJson.capabilities.streaming, true);
   assert.equal(cardJson.url, info.url);
 
   const { card } = await client.fetchAgentCard(info.url);
-  assert.equal(card.name, 'AgentHub Desktop');
+  assert.equal(card.name, 'Compere');
 
   // 2. 目标已有会话：非阻塞 message/send + tasks/get 轮询
   const target = mw.upsertExternalSession({ agentType: 'codex', externalId: 'a2a-target-1', title: 'A2A 目标会话', cwd: workdir });

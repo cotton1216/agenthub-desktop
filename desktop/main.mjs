@@ -27,13 +27,14 @@ import { createDesktopActions } from './actions.mjs';
 import { createCloudSyncService } from '../src/cloud/service.mjs';
 import { createAutomationService } from '../src/automation-service.mjs';
 import { createRemoteHostController } from '../src/remote/host-controller.mjs';
+import { hubEnv } from '../src/env-compat.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const entry = pathToFileURL(join(here,'index.html')).href;
 const home = resolveDataHome();
 app.setPath('userData', join(home,'desktop-profile'));
 let win, desktopActions;
-if (process.env.AGENTHUB_SMOKE === '1') process.on('uncaughtException', err => { console.error('[smoke-uncaught]', err); process.exit(1); });
+if (hubEnv('AGENTHUB_SMOKE') === '1') process.on('uncaughtException', err => { console.error('[smoke-uncaught]', err); process.exit(1); });
 let store;
 let mw;
 let bridge;
@@ -68,8 +69,8 @@ else {
     store.recover();
     mw=openMw(join(home,'agenthub.sqlite'));
     const localAgentAutoEffective=()=>{
-      if(process.env.AGENTHUB_LOCAL_AGENT_AUTO==='0')return false;
-      if(process.env.AGENTHUB_LOCAL_AGENT_AUTO==='1')return true;
+      if(hubEnv('AGENTHUB_LOCAL_AGENT_AUTO')==='0')return false;
+      if(hubEnv('AGENTHUB_LOCAL_AGENT_AUTO')==='1')return true;
       try{return mw.getLocalAgentAuto();}catch{return false;}
     };
     const autoOnboardSpaceQuietly=(spaceId,{manual=false}={})=>{
@@ -85,7 +86,7 @@ else {
         }
         return report;
       }catch(error){
-        console.warn('[agenthub] 本机智能体自动接入失败：',error?.message||error);
+        console.warn('[compere] 本机智能体自动接入失败：',error?.message||error);
         return null;
       }
     };
@@ -110,36 +111,36 @@ else {
     });
     cloudSyncService = createCloudSyncService({ mw, agentChat, homeDir: home, onSessionsChanged: info => notifySessionsChanged(info?.reason || 'cloud-web-send', info || {}) });
     cloudSyncService.startTimer();
-    try{agentChat.reconcileOrphanProgress?.();}catch(error){console.warn('[agenthub] 清理残留执行状态卡片失败：',error?.message||error);}
+    try{agentChat.reconcileOrphanProgress?.();}catch(error){console.warn('[compere] 清理残留执行状态卡片失败：',error?.message||error);}
     wecomDelivery=createWecomDelivery({mw,agentChat,codexBus,onChanged:info=>notifySessionsChanged('wecom-delivered',info)});
     wecomChannel=createWecomChannel({mw,onReply:info=>{
       notifySessionsChanged('wecom-reply',{sessionId:info.sessionId});
       wecomDelivery.wake();
     }});
     wecomDelivery.start();
-    wecomChannel.start().catch(error=>console.warn('[agenthub] 企微通道未连接：',error?.message||error));
-    if(process.env.AGENTHUB_WECOM_LOCAL_TOKEN){
-      wecomServer=createWecomLocalServer({mw,channel:wecomChannel,token:process.env.AGENTHUB_WECOM_LOCAL_TOKEN,
-        port:Number(process.env.AGENTHUB_WECOM_LOCAL_PORT)||43821});
-      wecomServer.start().catch(error=>console.warn('[agenthub] 企微本机入口启动失败：',error?.message||error));
+    wecomChannel.start().catch(error=>console.warn('[compere] 企微通道未连接：',error?.message||error));
+    if(hubEnv('AGENTHUB_WECOM_LOCAL_TOKEN')){
+      wecomServer=createWecomLocalServer({mw,channel:wecomChannel,token:hubEnv('AGENTHUB_WECOM_LOCAL_TOKEN'),
+        port:Number(hubEnv('AGENTHUB_WECOM_LOCAL_PORT'))||43821});
+      wecomServer.start().catch(error=>console.warn('[compere] 企微本机入口启动失败：',error?.message||error));
     }
     codexWatcher=createCodexSessionWatcher({
       isEnabled:()=>{try{return Boolean(mw.agentSessions().enabled);}catch{return false;}},
       syncPaths:async paths=>mw.syncAgentSessions({paths}),
       debounceMs:350,
       onSynced:info=>notifySessionsChanged('codex-fs',info),
-      onError:error=>console.warn('[agenthub] Codex 目录监听异常：',error?.message||error),
+      onError:error=>console.warn('[compere] Codex 目录监听异常：',error?.message||error),
     });
     startCodexWatcher();
     agentHandoff=createAgentHandoff({mw,agentChat,a2aClient,dataDir:home,onChanged:info=>notifySessionsChanged(info?.reason||'handoff',info||{})});
-    const a2aPortRaw=process.env.AGENTHUB_A2A_PORT;
+    const a2aPortRaw=hubEnv('AGENTHUB_A2A_PORT');
     const a2aPort=a2aPortRaw!==undefined&&Number.isFinite(Number(a2aPortRaw))?Number(a2aPortRaw):43820;
     a2aServer=createA2aServer({
-      mw,port:a2aPort,token:process.env.AGENTHUB_A2A_TOKEN||'',
+      mw,port:a2aPort,token:hubEnv('AGENTHUB_A2A_TOKEN')||'',
       runTask:({text,metadata,signal})=>agentHandoff.executeInboundTask({text,metadata,signal}),
     });
-    a2aServer.start().then(()=>notifySessionsChanged('a2a-status')).catch(error=>console.warn('[agenthub] A2A 服务启动失败：',error?.message||error));
-    const envAutoMs=Number(process.env.AGENTHUB_AGENT_SYNC_INTERVAL_MS);
+    a2aServer.start().then(()=>notifySessionsChanged('a2a-status')).catch(error=>console.warn('[compere] A2A 服务启动失败：',error?.message||error));
+    const envAutoMs=Number(hubEnv('AGENTHUB_AGENT_SYNC_INTERVAL_MS'));
     agentSyncer=createAgentSessionSyncer({
       runSync:()=>agentChat.syncAll({includeDoubao:true,notifySummary:false}).then(r=>{notifySessionsChanged('autosync');return r;}),
       shouldRun:()=>{const st=mw.agentSessions();return st.enabled&&st.autoSyncMs>0;},
@@ -152,8 +153,8 @@ else {
       try { const st = mw.agentSessions(); if (st.enabled && st.autoSyncMs > 0) agentSyncer.tickNow(); } catch {}
     }, 3000);
     initialSyncTimer.unref?.();
-    // 热会话高频同步：默认每 20 秒只查活跃会话与近期文件变化（AGENTHUB_HOT_SYNC_INTERVAL_MS 可调，0 关闭）
-    const hotIntervalRaw = Number(process.env.AGENTHUB_HOT_SYNC_INTERVAL_MS);
+    // 热会话高频同步：默认每 20 秒只查活跃会话与近期文件变化（COMPERE_HOT_SYNC_INTERVAL_MS 可调，0 关闭）
+    const hotIntervalRaw = Number(hubEnv('AGENTHUB_HOT_SYNC_INTERVAL_MS'));
     const hotSyncMs = Number.isFinite(hotIntervalRaw) && hotIntervalRaw >= 0 ? (hotIntervalRaw || 0) : 20_000;
     if (hotSyncMs > 0) {
       hotSyncTimer = setInterval(() => {
@@ -181,7 +182,7 @@ else {
       staticDir: mobileStaticDir,
       actions,
       env: process.env,
-      lanBindHost: process.env.AGENTHUB_MOBILE_BIND_HOST || '0.0.0.0',
+      lanBindHost: hubEnv('AGENTHUB_MOBILE_BIND_HOST') || '0.0.0.0',
     });
     Object.assign(actions, remoteController.desktopMethods);
     for (const [name, call] of Object.entries(actions)) {
@@ -193,7 +194,7 @@ else {
         catch (error) { if (!(error instanceof Fault)) console.error(error); const out = {error:error instanceof Fault ? error.message : '本机操作失败'}; if (error?.code) out.code = error.code; if (error?.status) out.status = error.status; return out; }
       });
     }
-    if (process.env.AGENTHUB_SMOKE === '1') {
+    if (hubEnv('AGENTHUB_SMOKE') === '1') {
       ipcMain.handle('smoke:open-window', async (event, opts = {}) => {
         if (!win || event.sender !== win.webContents) return { error: 'forbidden' };
         try {
@@ -206,9 +207,9 @@ else {
         } catch (err) { return { error: String(err?.message || err) }; }
       });
     }
-    remoteController.start().catch(error=>console.warn('[agenthub] 移动端接入服务启动失败：',error?.message||error));
+    remoteController.start().catch(error=>console.warn('[compere] 移动端接入服务启动失败：',error?.message||error));
     win = new BrowserWindow({width:1240,height:800,minWidth:680,minHeight:520,...(process.platform==='darwin'?{titleBarStyle:'hiddenInset',trafficLightPosition:{x:14,y:10}}:{}),
-      title:'AgentHub Desktop',icon:join(here,'..','build','icon.png'),webPreferences:{preload:join(here,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});
+      title:'Compere',icon:join(here,'..','build','icon.png'),webPreferences:{preload:join(here,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});
     win.on('close',event=>{if(desktopActions?._hasActiveRun?.()) event.preventDefault();});
     win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
     win.webContents.on('will-navigate',event=>event.preventDefault());
