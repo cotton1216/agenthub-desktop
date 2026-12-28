@@ -1158,26 +1158,66 @@ function drawDetailHead() {
 }
 
 let renamingSession = false;
-async function beginRenameSession() {
+function beginRenameSession() {
+  openRenameSheet();
+}
+
+// 页内改名弹层：与桌面就地编辑、原生 App 长按菜单共用同一套双向覆盖规则，替代系统 prompt（移动端不可控且无科技感）
+function openRenameSheet() {
   const sess = state.detail?.session;
   if (!sess || renamingSession) return;
-  const next = window.prompt('重命名会话（上游改名后会自动覆盖）', sess.title || '');
-  if (next == null) return;
-  const title = String(next).trim().slice(0, 120);
-  if (!title || title === sess.title) return;
-  renamingSession = true;
-  try {
-    const res = await transport.call('mwAgentSessionRename', { id: sess.id, title });
-    if (res?.renamed) sess.title = res.renamed.title;
-    else sess.title = title;
-    if (res?.sessions) state.list = res;
-    drawDetailHead();
-    toast('已改名');
-  } catch (error) {
-    toast(String(error?.message || error));
-  } finally {
-    renamingSession = false;
-  }
+  document.getElementById('mRenameMask')?.remove();
+  const mask = el('div', {
+    id: 'mRenameMask', class: 'm-sheet-mask',
+    onClick: event => { if (event.target === event.currentTarget) mask.remove(); },
+  });
+  const input = el('input', {
+    class: 'm-sheet-input', type: 'text', value: sess.title || '',
+    placeholder: '输入会话名称', maxlength: '120', autocomplete: 'off',
+  });
+  const save = el('button', { type: 'button', class: 'm-btn-primary m-sheet-apply', text: '保存' });
+  const performSave = async () => {
+    const title = String(input.value || '').trim().slice(0, 120);
+    if (!title) { toast('会话名不能为空'); return; }
+    if (title === sess.title) { mask.remove(); return; }
+    renamingSession = true;
+    save.disabled = true;
+    save.textContent = '保存中…';
+    try {
+      const res = await transport.call('mwAgentSessionRename', { id: sess.id, title });
+      const nextTitle = res?.renamed?.title || title;
+      if (state.detail?.session?.id === sess.id) {
+        state.detail.session = { ...state.detail.session, title: nextTitle, title_manual: 1 };
+        scheduleDetailCachePersist(state.detail);
+      }
+      if (res?.sessions) state.list = res;
+      drawDetailHead();
+      mask.remove();
+      toast('已改名');
+    } catch (error) {
+      toast(String(error?.message || error));
+      save.disabled = false;
+      save.textContent = '保存';
+    } finally {
+      renamingSession = false;
+    }
+  };
+  save.addEventListener('click', performSave);
+  input.addEventListener('keydown', event => {
+    if (event.key === 'Enter') { event.preventDefault(); performSave(); }
+  });
+  const card = el('div', { class: 'm-sheet-card', onClick: event => event.stopPropagation() }, [
+    el('div', { class: 'm-sheet-head' }, [
+      el('strong', { text: '重命名会话' }),
+      el('button', { type: 'button', class: 'm-link-btn', text: '关闭', onClick: () => mask.remove() }),
+    ]),
+    el('p', { class: 'm-sheet-status', text: '三端双向覆盖：谁最后改谁生效，上游改名会覆盖本机名。' }),
+    input,
+    save,
+  ]);
+  mask.append(card);
+  document.body.append(mask);
+  setTimeout(() => { try { input.focus(); input.select(); } catch {} }, 30);
 }
 
 const EFFORT_TEXT = { '': '默认强度', none: '无', minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '极高', max: '最高' };
