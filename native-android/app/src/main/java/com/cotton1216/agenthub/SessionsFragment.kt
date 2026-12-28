@@ -1135,8 +1135,8 @@ class SessionAdapter(
         row.removeAllViews()
 
         val normalBg = ctx.colorRes(R.color.ah_surface)
-        val pinnedBg = normalBg
-        row.setBackgroundColor(normalBg)
+        val pinnedBg = ctx.colorRes(R.color.ah_pinned_row_bg)
+        row.setBackgroundColor(if (item.pinned) pinnedBg else normalBg)
         divider.setBackgroundColor(ctx.colorRes(R.color.ah_line))
         row.isClickable = true
         row.isFocusable = true

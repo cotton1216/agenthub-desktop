@@ -3,6 +3,7 @@
     <color name="ah_bg">#F6F6F4</color>
     <color name="ah_surface">#FFFFFF</color>
     <color name="ah_surface_2">#F1F1EF</color>
+    <color name="ah_pinned_row_bg">#F0EEFC</color>
     <color name="ah_text">#1C1C20</color>
     <color name="ah_muted">#73737E</color>
     <color name="ah_line">#EAEAE8</color>
