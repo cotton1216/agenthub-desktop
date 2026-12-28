@@ -62,7 +62,12 @@ class HubClient private constructor(private val appContext: Context) {
     val savedWsUrl: String get() = prefs.getString("ws_url", "") ?: ""
     val savedUseRelay: Boolean get() = prefs.getBoolean("use_relay", true)
     val savedHostDeviceId: String get() = prefs.getString("host_device_id", "") ?: ""
-    val deviceName: String get() = prefs.getString("device_name", "AgentHub 桌面") ?: "AgentHub 桌面"
+    val deviceName: String
+        get() {
+            val raw = prefs.getString("device_name", "Compere 桌面") ?: "Compere 桌面"
+            // 兼容早期配对的旧品牌名，仅影响展示文案
+            return if (raw == "AgentHub 桌面") "Compere 桌面" else raw
+        }
 
     private fun setState(s: ConnState, detail: String = "") {
         val changed = state != s || stateDetail != detail

@@ -1,25 +1,26 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ah_bg">#F6F6F4</color>
+    <!-- Compere 科技风 · 冷白（对应桌面/H5 浅色主题） -->
+    <color name="ah_bg">#EEF3FA</color>
     <color name="ah_surface">#FFFFFF</color>
-    <color name="ah_surface_2">#F1F1EF</color>
-    <color name="ah_pinned_row_bg">#F0EEFC</color>
-    <color name="ah_text">#1C1C20</color>
-    <color name="ah_muted">#73737E</color>
-    <color name="ah_line">#EAEAE8</color>
-    <color name="ah_accent">#5B4FE8</color>
-    <color name="ah_user_bubble">#EFEDFC</color>
-    <color name="ah_green">#16A34A</color>
-    <color name="ah_tag_codex_bg">#F2F2F5</color>
-    <color name="ah_tag_codex_text">#52525B</color>
-    <color name="ah_tag_doubao_bg">#F2F2F5</color>
-    <color name="ah_tag_doubao_text">#52525B</color>
-    <color name="ah_tag_workbuddy_bg">#F2F2F5</color>
-    <color name="ah_tag_workbuddy_text">#52525B</color>
-    <color name="ah_tag_ruyi_bg">#F2F2F5</color>
-    <color name="ah_tag_ruyi_text">#52525B</color>
-    <color name="ah_tag_pin_bg">#F2F2F5</color>
-    <color name="ah_tag_pin_text">#52525B</color>
-    <color name="ah_tag_branch_bg">#F2F2F5</color>
-    <color name="ah_tag_branch_text">#6B6B78</color>
+    <color name="ah_surface_2">#F4F8FD</color>
+    <color name="ah_pinned_row_bg">#E2F3FA</color>
+    <color name="ah_text">#12212F</color>
+    <color name="ah_muted">#5B7285</color>
+    <color name="ah_line">#D5E2F0</color>
+    <color name="ah_accent">#0E7490</color>
+    <color name="ah_user_bubble">#E0F4FA</color>
+    <color name="ah_green">#0F8F63</color>
+    <color name="ah_tag_codex_bg">#DCEBFF</color>
+    <color name="ah_tag_codex_text">#1D4ED8</color>
+    <color name="ah_tag_doubao_bg">#FFEAD9</color>
+    <color name="ah_tag_doubao_text">#B45309</color>
+    <color name="ah_tag_workbuddy_bg">#EDE6FF</color>
+    <color name="ah_tag_workbuddy_text">#6D28D9</color>
+    <color name="ah_tag_ruyi_bg">#DDF7F4</color>
+    <color name="ah_tag_ruyi_text">#0F766E</color>
+    <color name="ah_tag_pin_bg">#EEF3FA</color>
+    <color name="ah_tag_pin_text">#5B7285</color>
+    <color name="ah_tag_branch_bg">#EEF3FA</color>
+    <color name="ah_tag_branch_text">#5B7285</color>
 </resources>
