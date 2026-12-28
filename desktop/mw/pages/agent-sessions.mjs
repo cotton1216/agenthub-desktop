@@ -473,6 +473,78 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     });
   }
 
+  async function renameSession(session, nextTitle) {
+    const title = String(nextTitle ?? '').trim();
+    if (!title || title === session.title) return;
+    await run(async () => {
+      await call('mwAgentSessionRename', { id: session.id, title });
+      await loadLocalSessions({ reopenDetail: true });
+    });
+  }
+
+  async function followSourceTitle(session) {
+    await run(async () => {
+      await call('mwAgentSessionFollowSourceTitle', { id: session.id });
+      await loadLocalSessions({ reopenDetail: true });
+    });
+  }
+
+  /** 详情头部会话名：点标题就地编辑（Enter 保存 / Esc 取消 / 失焦保存），手动改过的名字带「本机命名」小胶囊可一键恢复跟随上游 */
+  function detailTitleEditor(session) {
+    const wrap = make('div', '', 'mw-agent-session-detail-title');
+    const commit = nextTitle => renameSession(session, nextTitle);
+    const label = make('h3', session.title);
+    label.classList.add('mw-agent-title-editable');
+    label.title = '点击可以给对方会话改名（Enter 保存、Esc 取消）';
+    label.setAttribute('role', 'button');
+    label.setAttribute('tabindex', '0');
+    const startEdit = () => {
+      if (wrap.querySelector('.mw-agent-title-input')) return;
+      const input = make('input', '', 'mw-agent-title-input');
+      input.type = 'text';
+      input.value = session.title;
+      input.maxLength = 120;
+      input.setAttribute('aria-label', '会话名称');
+      label.replaceWith(input);
+      let done = false;
+      const finish = save => {
+        if (done) return;
+        done = true;
+        const value = input.value;
+        input.replaceWith(label);
+        if (save) {
+          label.textContent = value.trim() || session.title;
+          commit(value);
+        }
+      };
+      input.addEventListener('keydown', event => {
+        if (event.key === 'Enter') { event.preventDefault(); finish(true); }
+        else if (event.key === 'Escape') { event.preventDefault(); finish(false); }
+      });
+      input.addEventListener('blur', () => finish(true));
+      input.focus();
+      input.select();
+    };
+    label.addEventListener('click', startEdit);
+    label.addEventListener('keydown', event => {
+      if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); startEdit(); }
+    });
+    wrap.append(label);
+    if (Number(session.title_manual)) {
+      const tag = make('span', '本机命名', 'mw-agent-title-manual-tag');
+      tag.title = '这个名字是你手动改过的；上游一旦改名会自动覆盖。点这里恢复跟随上游名';
+      tag.setAttribute('role', 'button');
+      tag.setAttribute('tabindex', '0');
+      const follow = event => { event.preventDefault(); event.stopPropagation(); followSourceTitle(session); };
+      tag.addEventListener('click', follow);
+      tag.addEventListener('keydown', event => {
+        if (event.key === 'Enter' || event.key === ' ') follow(event);
+      });
+      wrap.append(tag);
+    }
+    return wrap;
+  }
+
   async function togglePin(session) {
     await run(async () => {
       await call('mwAgentSessionPin', { id: session.id, pinned: !session.pinned });
@@ -888,8 +960,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
       typePill(session.agent_type),
       make('span', fmtShort(session.updated_at), 'mw-agent-chip'),
     );
-    const titleRow = make('div', '', 'mw-agent-session-detail-title');
-    titleRow.append(make('h3', session.title));
+    const titleRow = detailTitleEditor(session);
     const actions = make('div', '', 'mw-agent-session-detail-actions');
     const detailPin = pinButton(session, togglePin, 'mw-agent-detail-pin');
     detailPin.append(document.createTextNode(session.pinned ? '已置顶' : '置顶'));

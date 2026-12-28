@@ -1567,3 +1567,48 @@ dialog.mw-image-lightbox::backdrop { background: var(--backdrop); }
   font-size: 11px;
 }
 .mw-agent-body-index-tip button { flex-shrink: 0; }
+
+/* 会话名就地编辑：标题可点、输入框贴住原位置，手动改名带「本机命名」小胶囊 */
+.mw-agent-session-detail-title .mw-agent-title-editable {
+  cursor: text;
+  border-radius: 6px;
+  padding: 1px 4px;
+  transition: background-color .14s ease, box-shadow .14s ease;
+}
+.mw-agent-session-detail-title .mw-agent-title-editable:hover {
+  background: var(--surface-2);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.mw-agent-session-detail-title .mw-agent-title-editable:focus-visible {
+  outline: 2px solid var(--accent, #0e7490);
+  outline-offset: 1px;
+}
+.mw-agent-session-detail-title .mw-agent-title-input {
+  flex: 1 1 auto;
+  min-width: 120px;
+  max-width: 100%;
+  height: 24px;
+  padding: 0 8px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--accent, #0e7490);
+  border-radius: 6px;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent, #0e7490) 18%, transparent);
+}
+.mw-agent-title-manual-tag {
+  flex: none;
+  padding: 0 6px;
+  font-size: 10.5px;
+  line-height: 16px;
+  white-space: nowrap;
+  color: var(--accent, #0e7490);
+  background: color-mix(in srgb, var(--accent, #0e7490) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent, #0e7490) 35%, transparent);
+  border-radius: 999px;
+  cursor: pointer;
+}
+.mw-agent-title-manual-tag:hover {
+  background: color-mix(in srgb, var(--accent, #0e7490) 22%, transparent);
+}

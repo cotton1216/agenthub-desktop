@@ -728,12 +728,30 @@ const PIN_ICON_SVG = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none
 
 function topbar({ title, back = false, actions = [] }) {
   const dotClass = state.conn === 'online' ? 'is-online' : (state.conn === 'connecting' || state.conn === 'reconnecting' ? 'is-busy' : 'is-offline');
+  // 详情页的会话名支持双击或长按改名（与桌面端、原生 App 同一套双向覆盖规则）
+  const titleEl = el('h1', { class: 'm-topbar-title', text: title });
+  if (back) {
+    let pressTimer = null;
+    const begin = event => {
+      event?.preventDefault?.();
+      beginRenameSession();
+    };
+    titleEl.addEventListener('dblclick', begin);
+    titleEl.addEventListener('touchstart', () => {
+      pressTimer = setTimeout(() => { pressTimer = null; begin(); }, 520);
+    }, { passive: true });
+    const cancelPress = () => { if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; } };
+    titleEl.addEventListener('touchend', cancelPress);
+    titleEl.addEventListener('touchmove', cancelPress);
+    titleEl.addEventListener('touchcancel', cancelPress);
+    titleEl.title = '双击或长按可重命名会话';
+  }
   return el('header', { class: 'm-topbar' }, [
     back ? el('button', { class: 'm-back-btn', type: 'button', 'aria-label': '返回会话列表', text: '‹', onClick: backToList }) : null,
     el('div', { class: 'm-topbar-title-wrap' }, [
       !back ? el('img', { class: 'm-brand-logo', src: BRAND_LOGO, alt: '' }) : null,
       el('span', { class: 'm-status-dot ' + dotClass, title: state.conn === 'online' ? '已连接' : '未连接' }),
-      el('h1', { class: 'm-topbar-title', text: title }),
+      titleEl,
     ]),
     el('div', { class: 'm-topbar-actions' }, actions),
   ]);
@@ -1137,6 +1155,29 @@ function drawDetailHead() {
   const h1 = document.querySelector('.m-topbar-title');
   if (h1 && state.detail?.session) h1.textContent = state.detail.session.title || '会话详情';
   renderModelBar();
+}
+
+let renamingSession = false;
+async function beginRenameSession() {
+  const sess = state.detail?.session;
+  if (!sess || renamingSession) return;
+  const next = window.prompt('重命名会话（上游改名后会自动覆盖）', sess.title || '');
+  if (next == null) return;
+  const title = String(next).trim().slice(0, 120);
+  if (!title || title === sess.title) return;
+  renamingSession = true;
+  try {
+    const res = await transport.call('mwAgentSessionRename', { id: sess.id, title });
+    if (res?.renamed) sess.title = res.renamed.title;
+    else sess.title = title;
+    if (res?.sessions) state.list = res;
+    drawDetailHead();
+    toast('已改名');
+  } catch (error) {
+    toast(String(error?.message || error));
+  } finally {
+    renamingSession = false;
+  }
 }
 
 const EFFORT_TEXT = { '': '默认强度', none: '无', minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '极高', max: '最高' };

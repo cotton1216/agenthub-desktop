@@ -77,6 +77,8 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
     private lateinit var toolsTv: TextView
 
     private lateinit var titleTv: TextView
+    /** 会话名是否由本机手动改过（1=手动，上游改名后自动归零） */
+    private var titleManual = 0
     private lateinit var pinTv: TextView
     private lateinit var messagesCol: LinearLayout
     private lateinit var scrollView: NestedScrollView
@@ -211,6 +213,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             ellipsize = android.text.TextUtils.TruncateAt.END
             setTextColor(colorRes(R.color.ah_text))
             gravity = Gravity.CENTER_VERTICAL
+            setOnLongClickListener { showTitleMenu(); true }
         }
         // 标题列（垂直）：会话名 + 紧贴下方的工作空间小字路径（无 cwd 时 GONE，标题自然居中）
         workspaceTv = TextView(this).apply {
@@ -1037,6 +1040,72 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         return col
     }
 
+    /** 长按会话名：重命名 / 恢复跟随上游名（与桌面端同一套双向覆盖规则） */
+    private fun showTitleMenu() {
+        val items = if (titleManual == 1) arrayOf("重命名", "恢复跟随上游名") else arrayOf("重命名")
+        AlertDialog.Builder(this)
+            .setTitle("会话名称")
+            .setItems(items) { _, which -> if (which == 0) promptRename() else followSourceTitle() }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun promptRename() {
+        val input = EditText(this).apply {
+            setText(titleTv.text)
+            setSelection(text.length)
+            setSingleLine()
+            setHint("会话名称")
+            setTextColor(colorRes(R.color.ah_text))
+            setPadding(dp(20), dp(12), dp(20), dp(12))
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("重命名会话")
+            .setView(input)
+            .setPositiveButton("保存", null)
+            .setNegativeButton("取消", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val next = input.text.toString().trim()
+                if (next.isEmpty()) {
+                    Toast.makeText(this, "会话名不能为空", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                val hub = HubClient.get(this)
+                hub.rpc("mwAgentSessionRename", JSONObject().put("id", sessionId).put("title", next)) { res ->
+                    runOnUiThread {
+                        if (res.isSuccess) {
+                            titleTv.text = next
+                            titleManual = 1
+                            localCache.updateSessionMeta(sessionId, JSONObject().put("id", sessionId).put("agent_type", agentType).put("title", next))
+                            Toast.makeText(this, "已改名", Toast.LENGTH_SHORT).show()
+                            dialog.dismiss()
+                        } else {
+                            Toast.makeText(this, res.exceptionOrNull()?.message ?: "改名失败", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun followSourceTitle() {
+        val hub = HubClient.get(this)
+        hub.rpc("mwAgentSessionFollowSourceTitle", JSONObject().put("id", sessionId)) { res ->
+            runOnUiThread {
+                if (res.isSuccess) {
+                    titleManual = 0
+                    Toast.makeText(this, "已恢复跟随上游会话名", Toast.LENGTH_SHORT).show()
+                    loadDetail(scrollBottom = false, quiet = true, sourceRefresh = true)
+                } else {
+                    Toast.makeText(this, res.exceptionOrNull()?.message ?: "操作失败", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
     private fun togglePin() {
         val hub = HubClient.get(this)
         hub.rpc("mwAgentSessionPin", JSONObject().put("id", sessionId).put("pinned", !pinned)) { res ->
@@ -1223,6 +1292,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
 
     private fun applySessionMeta(session: org.json.JSONObject) {
         titleTv.text = session.optString("title").ifEmpty { titleText }
+        titleManual = session.optInt("title_manual", 0)
         val newType = session.optString("agent_type", agentType)
         if (newType != agentType) {
             agentType = newType

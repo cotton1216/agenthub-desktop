@@ -1179,8 +1179,14 @@ async function runRulesIndexPage(ctx) {
     await run("getComputedStyle(document.querySelector('.mw-rule-row:nth-child(2)')).backgroundColor"),
     '规则索引行应有斑马线',
   );
+  // 悬停高亮用「与普通行底色不同」判定，不硬编码具体色值（皮肤层会替换 --surface-hover 令牌）
+  await moveMouse(1, 1);
+  const idleRowBg = await run("getComputedStyle(document.querySelector('.mw-rule-row:nth-child(2)')).backgroundColor");
   await hover('.mw-rule-row:nth-child(2)');
-  assert.equal(await wait(async () => (await run("getComputedStyle(document.querySelector('.mw-rule-row:nth-child(2)')).backgroundColor")) === 'rgb(239, 239, 241)'), true, '规则索引行悬停高亮');
+  assert.equal(await wait(async () => {
+    const bg = await run("getComputedStyle(document.querySelector('.mw-rule-row:nth-child(2)')).backgroundColor");
+    return Boolean(bg) && bg !== idleRowBg;
+  }), true, '规则索引行悬停高亮');
   await moveMouse(1, 1);
   await run("[...document.querySelectorAll('.mw-rule-row')].find(row=>row.children[0].textContent==='index/repos.md').querySelector('button').click()");
   await wait(() => run("!document.querySelector('#agentsPage').hidden"));
