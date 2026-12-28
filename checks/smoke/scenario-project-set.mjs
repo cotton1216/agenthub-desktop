@@ -29,13 +29,9 @@ export async function runProjectSetScenario(ctx) {
   assert.deepEqual(await spaceControl(), { inHeader: true, visible: true, selected: 'M/W 项目集样例' });
   assert.equal(await run("document.querySelector('#mwSpaceTitle').textContent"), 'M/W 项目集样例');
   assert.equal(await run("document.querySelector('#mwBody h1') === null"), true);
-  await ctx.openDrillWorkspace();
-  assert.equal((await spaceControl()).visible, false);
-  assert.equal(await run("document.querySelector('#mwNew').getBoundingClientRect().width"), 0);
-  assert.equal(await run("document.querySelector('#openDrill').textContent"), '返回工作台');
-  await ctx.openMwWorkspace();
   assert.equal((await spaceControl()).visible, true);
-  assert.equal(await run("document.querySelector('#openDrill').textContent"), '接入演练');
+  assert.equal(await run("document.querySelector('#mwNew').getBoundingClientRect().width>0"), true);
+  assert.equal(await run("document.querySelector('#openDrill') === null"), true, '顶栏不再展示接入演练切换按钮');
   assert.equal(await run("document.querySelector('#openMw') === null"), true, '顶部不再展示冗余的项目集空间按钮');
 
   const menuOrder = () => run("[...document.querySelectorAll('#mwMenu > [data-menu-key]')].map(el=>el.dataset.menuKey)");
@@ -133,7 +129,7 @@ export async function runProjectSetScenario(ctx) {
       headerHeight: Math.round(r(header).height),
       layoutHeight: Math.round(r(layout).height),
       newVisible: r(document.querySelector('#mwNew')).width>0,
-      navVisible: r(document.querySelector('.app-nav')).width>0,
+      prefsVisible: r(document.querySelector('.app-preferences')).width>0,
       toggleVisible: r(toggle).width>0,
       toggleExpanded: toggle.getAttribute('aria-expanded'),
       toggleLabel: toggle.getAttribute('aria-label'),
@@ -141,14 +137,14 @@ export async function runProjectSetScenario(ctx) {
     };
   })()`);
   const hExpanded = await headerState();
-  assert.deepEqual([hExpanded.collapsed, hExpanded.newVisible, hExpanded.navVisible, hExpanded.toggleVisible, hExpanded.stored], [false, true, true, true, null], '顶栏默认展开');
+  assert.deepEqual([hExpanded.collapsed, hExpanded.newVisible, hExpanded.prefsVisible, hExpanded.toggleVisible, hExpanded.stored], [false, true, true, true, null], '顶栏默认展开');
   assert.ok(hExpanded.headerHeight > 50, '展开顶栏保持原有高度');
   await click('#mwHeaderToggle');
   const hCollapsed = await headerState();
   assert.equal(hCollapsed.collapsed, true);
   assert.ok(hCollapsed.headerHeight <= 32, '收起后顶栏压缩为细条');
   assert.equal(hCollapsed.newVisible, false, '收起后隐藏新建项目集与偏好控件');
-  assert.equal(hCollapsed.navVisible, false, '收起后隐藏顶栏模块导航');
+  assert.equal(hCollapsed.prefsVisible, false, '收起后隐藏主题与项目集偏好控件');
   assert.equal(hCollapsed.toggleVisible, true, '收起后仍显示展开顶栏按钮');
   assert.deepEqual([hCollapsed.toggleExpanded, hCollapsed.toggleLabel, hCollapsed.stored], ['false', '展开顶栏', '1']);
   assert.ok(hCollapsed.layoutHeight > hExpanded.layoutHeight + 30, '收起后下方工作区获得更多高度');
@@ -159,7 +155,7 @@ export async function runProjectSetScenario(ctx) {
   assert.equal((await headerState()).collapsed, true, '重载后首帧保持顶栏收起状态');
   await click('#mwHeaderToggle');
   const hRestored = await headerState();
-  assert.deepEqual([hRestored.collapsed, hRestored.newVisible, hRestored.navVisible, hRestored.stored], [false, true, true, '0'], '点击展开按钮恢复完整顶栏');
+  assert.deepEqual([hRestored.collapsed, hRestored.newVisible, hRestored.prefsVisible, hRestored.stored], [false, true, true, '0'], '点击展开按钮恢复完整顶栏');
   assert.ok(Math.abs(hRestored.headerHeight - hExpanded.headerHeight) <= 2, '展开后顶栏高度恢复');
   await ctx.openMwPage('requests');
   await wait(() => run("document.body.innerText.includes('发布需求')"));

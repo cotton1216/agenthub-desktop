@@ -84,8 +84,5 @@ export async function runLocalAgentAutoScenario(ctx) {
     sel.dispatchEvent(new Event('change'));
   })()`);
   await wait(() => run(`document.querySelector('#mwSpaces').value === ${JSON.stringify(ctx.space.id)}`));
-  // 恢复 runDrillScenario 结束时的演练视图（幂等切换，避免来回翻转）
   await new Promise(r => setTimeout(r, 300));
-  await ctx.openDrillWorkspace();
-  await wait(() => run("document.querySelector('#drillLayout').hidden === false"));
 }

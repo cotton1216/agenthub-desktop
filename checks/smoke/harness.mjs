@@ -344,8 +344,7 @@ if (args[0] === 'exec') {
     const openMwPage = async key => {
       await run("history.replaceState(null, '', '#' + " + JSON.stringify(key) + "); window.dispatchEvent(new HashChangeEvent('hashchange')); true");
     };
-    const openMwWorkspace = () => run("if (!document.querySelector('#drillLayout').hidden) document.querySelector('#openDrill').click(); true");
-    const openDrillWorkspace = () => run("if (document.querySelector('#drillLayout').hidden) document.querySelector('#openDrill').click(); true");
+    const openMwWorkspace = () => run("document.querySelector('#mwLayout').hidden = false; true");
     const mwFill = async data => {
       await wait(() => run("document.querySelector('#mwDialog').open"));
       for (const [name, value] of Object.entries(data)) await input('#mwForm [name=' + name + ']', value);
@@ -440,7 +439,7 @@ if (args[0] === 'exec') {
       return { run: targetRun, wait: targetWait, screenshot: targetShot, close: targetClose };
     };
 
-    Object.assign(context, { run, reloadPage, openTarget, wait, text, stage, input, click, record, mwButton, openMwPage, openMwWorkspace, openDrillWorkspace, mwFill, mwText, hover, moveMouse, screenshot });
+    Object.assign(context, { run, reloadPage, openTarget, wait, text, stage, input, click, record, mwButton, openMwPage, openMwWorkspace, mwFill, mwText, hover, moveMouse, screenshot });
     return context;
   }
 

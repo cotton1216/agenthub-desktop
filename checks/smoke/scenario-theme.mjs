@@ -14,7 +14,6 @@ export async function runThemeScenario(ctx) {
   assert.equal(await run("document.querySelector('#mwThemeSwitch [data-theme-choice=dark]').getAttribute('aria-pressed')"), 'true');
   assert.equal(await run("getComputedStyle(document.documentElement).backgroundColor"), 'rgb(15, 16, 18)');
   assert.equal(await run("getComputedStyle(document.querySelector('.app-header')).backgroundColor"), 'rgb(28, 28, 31)');
-  assert.equal(await run("getComputedStyle(document.querySelector('.app-nav button[aria-pressed=true]')).backgroundColor"), 'rgb(30, 30, 35)');
   assert.equal(await run("getComputedStyle(document.body).color"), 'rgb(236, 236, 239)');
 
   await run('location.reload()');

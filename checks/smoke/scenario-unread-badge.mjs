@@ -109,7 +109,4 @@ export async function runUnreadBadgeScenario(ctx) {
   await wait(() => run("document.querySelector('[data-menu-badge=\"agentSessions\"]').hidden === true && window.agentHub.mwAgentSessionUnread().then(r => r.data.unreadMessages === 0)"));
 
   if (!prev) await run("window.agentHub.mwAgentSessionsToggle({ enabled: false })");
-  // 恢复 drill 视图，保持后续场景的前置假设
-  await ctx.openDrillWorkspace();
-  await wait(() => run("document.querySelector('#drillLayout').hidden === false"));
 }
