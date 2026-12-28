@@ -14,8 +14,18 @@ export const CLOUD_CONSOLE_HTML = `<!DOCTYPE html>
       <h1>AgentHub 云端会话库</h1>
       <p class="muted">登录同一 Hub 同步账号，即可在任意终端查看已同步的智能体历史与对话产物，即使原电脑离线也不影响阅读。</p>
       <label class="field"><span>云端服务地址</span><input id="serverUrlInput" type="url" placeholder="留空则使用当前站点同源地址"></label>
-      <label class="field"><span>账号访问令牌</span><input id="tokenInput" type="password" placeholder="ahcs_... 或你的同步令牌" autocomplete="off"></label>
-      <label class="check-line"><input id="rememberTokenCheck" type="checkbox"> 在此浏览器记住令牌（公用电脑请勿勾选）</label>
+      <div class="login-tabs" role="tablist">
+        <button id="loginTabPassword" class="login-tab active" data-login-tab="password" type="button" role="tab">账号密码登录</button>
+        <button id="loginTabToken" class="login-tab" data-login-tab="token" type="button" role="tab">访问令牌登录</button>
+      </div>
+      <div id="loginPasswordPane">
+        <label class="field"><span>登录用户名</span><input id="loginUsername" type="text" placeholder="管理员分配的用户名" autocomplete="username"></label>
+        <label class="field"><span>登录密码</span><input id="loginPassword" type="password" placeholder="登录密码（8 位以上）" autocomplete="current-password"></label>
+      </div>
+      <div id="loginTokenPane" hidden>
+        <label class="field"><span>账号访问令牌</span><input id="tokenInput" type="password" placeholder="ahcs_... 或你的同步令牌" autocomplete="off"></label>
+      </div>
+      <label class="check-line"><input id="rememberTokenCheck" type="checkbox"> 在此浏览器记住登录状态（公用电脑请勿勾选）</label>
       <button id="loginBtn" class="primary-btn" type="button">登录并连接</button>
       <p id="loginError" class="error-text" role="alert"></p>
       <p class="hint-text">安全提示：令牌只通过 Authorization 请求头传输，不会写入 URL 或浏览器 Cookie；服务端仅保存令牌哈希。</p>
@@ -30,6 +40,7 @@ export const CLOUD_CONSOLE_HTML = `<!DOCTYPE html>
       </div>
       <div class="topbar-actions">
         <button id="artifactsBtn" class="ghost-btn" type="button">产物库</button>
+        <button id="accountsBtn" class="ghost-btn" type="button">账号管理</button>
         <a class="ghost-btn link-btn" href="/portal/agenthub" target="_blank" rel="noopener">使用说明</a>
         <button id="refreshBtn" class="ghost-btn" type="button">刷新云端</button>
         <button id="logoutBtn" class="ghost-btn" type="button">退出登录</button>
@@ -74,6 +85,15 @@ export const CLOUD_CONSOLE_HTML = `<!DOCTYPE html>
       <div id="artGroups" class="art-groups"><p class="muted">正在加载云端产物…</p></div>
     </section>
   </section>
+  <div id="accountModal" class="md-art-modal" hidden>
+    <div class="md-art-modal-card acct-modal-card">
+      <div class="md-art-modal-head">
+        <span class="md-art-modal-title">账号与多用户管理</span>
+        <div class="md-art-modal-ops"><button id="closeAccountModalBtn" class="ghost-btn" type="button">关闭</button></div>
+      </div>
+      <div class="md-art-modal-body" id="accountModalBody"></div>
+    </div>
+  </div>
 </div>
 <script src="/cloud/app.js"></script>
 </body>
@@ -125,7 +145,7 @@ button, input, select { font:inherit; }
 .badge { font-size:11px; padding:1px 7px; border-radius:999px; background:var(--panel2); color:var(--muted); border:1px solid var(--border); }
 .badge.accent { background:var(--accent-soft); color:var(--accent); border-color:transparent; }
 .load-more { margin-top:8px; width:100%; }
-.detail-pane { overflow-y:auto; padding:22px 28px 60px; }
+.detail-pane { overflow-y:auto; padding:22px 28px 0; }
 .empty-detail { color:var(--muted); text-align:center; margin-top:120px; font-size:14px; }
 .detail-head { background:var(--panel); border:1px solid var(--border); border-radius:16px; padding:18px 20px; margin-bottom:18px; }
 .detail-head h2 { margin:0 0 8px; font-size:20px; }
@@ -266,6 +286,53 @@ button, input, select { font:inherit; }
   .md-lb-nav { width:38px; height:54px; font-size:26px; } .md-lb-prev { left:8px; } .md-lb-next { right:8px; }
   .art-lib-controls { align-items:flex-start; }
 }
+.login-tabs { display:flex; gap:20px; margin:14px 0 4px; border-bottom:1px solid var(--border); }
+.login-tab { background:none; border:none; border-bottom:2px solid transparent; color:var(--muted); padding:9px 2px 10px; font-size:14px; font-weight:600; cursor:pointer; }
+.login-tab.active { color:var(--accent); border-bottom-color:var(--accent); }
+.acct-modal-card { height:min(84vh, 900px); width:min(960px, 94vw); }
+.acct-section { background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:18px 20px; margin-bottom:18px; }
+.acct-section h3 { margin:0 0 6px; font-size:16px; }
+.acct-section p { margin:4px 0 12px; }
+.acct-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:12px; }
+.acct-grid .field { margin:4px 0; }
+.field select, .field textarea { width:100%; margin-top:8px; padding:10px 12px; border-radius:10px; border:1px solid var(--border); background:var(--panel2); color:var(--text); outline:none; font:inherit; }
+.field select:focus, .field textarea:focus { border-color:var(--accent); }
+.acct-btn { padding:9px 16px; border-radius:10px; border:1px solid var(--border); background:var(--panel2); color:var(--text); cursor:pointer; font-size:13px; }
+.acct-btn.primary { background:var(--accent); color:#fff; border-color:transparent; font-weight:600; }
+.acct-btn.danger { color:var(--danger); }
+.acct-btn:disabled { opacity:.5; cursor:default; }
+.acct-actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
+.acct-table-wrap { overflow-x:auto; border:1px solid var(--border); border-radius:12px; }
+.acct-table { width:100%; border-collapse:collapse; font-size:13px; }
+.acct-table th, .acct-table td { text-align:left; padding:10px 12px; border-bottom:1px solid var(--border); vertical-align:middle; }
+.acct-table th { color:var(--muted); font-weight:600; background:var(--panel2); }
+.acct-table tr:last-child td { border-bottom:none; }
+.acct-badge { display:inline-block; padding:2px 8px; border-radius:99px; font-size:11px; background:var(--panel2); border:1px solid var(--border); }
+.acct-badge.is-admin { color:var(--accent); border-color:var(--accent); }
+.acct-badge.is-off { color:var(--danger); }
+.acct-inline-ops { display:flex; gap:6px; flex-wrap:wrap; }
+.acct-inline-ops .acct-btn { padding:5px 10px; font-size:12px; }
+.acct-row-form { background:var(--panel2); }
+.acct-row-form td { padding:12px 14px; }
+.acct-msg { min-height:20px; font-size:13px; margin:8px 0 0; }
+.web-send-bar { position:sticky; bottom:0; margin:20px -28px 0; padding:12px 28px 16px; background:var(--bg); border-top:1px solid var(--border); box-shadow:0 -12px 24px rgba(0,0,0,.18); }
+.web-send-card { max-width:960px; margin:0 auto; background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:12px 14px; }
+.web-send-head { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:8px; font-size:12px; color:var(--muted); }
+.web-send-head strong { color:var(--text); font-size:13px; }
+.web-send-input { width:100%; resize:vertical; min-height:52px; max-height:180px; border-radius:10px; border:1px solid var(--border); background:var(--panel2); color:var(--text); padding:9px 12px; font:inherit; font-size:14px; line-height:1.55; outline:none; }
+.web-send-input:focus { border-color:var(--accent); }
+.web-send-input:disabled { opacity:.55; cursor:not-allowed; }
+.web-send-foot { display:flex; justify-content:space-between; align-items:center; gap:10px; margin-top:8px; flex-wrap:wrap; }
+.web-send-status { font-size:12px; color:var(--muted); }
+.web-send-btn { padding:8px 20px; border:none; border-radius:9px; background:var(--accent); color:#fff; font-weight:600; font-size:13px; cursor:pointer; }
+.web-send-btn:disabled { opacity:.5; cursor:default; }
+.web-task-box { max-width:960px; margin:0 auto; }
+.web-task-card { margin:10px 0; padding:10px 14px; border-radius:12px; border:1px dashed rgba(143,124,255,.5); background:var(--accent-soft); font-size:13px; }
+.web-task-card.is-failed { border-style:solid; border-color:var(--danger); background:rgba(255,123,123,.08); }
+.web-task-meta { display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:12px; color:var(--muted); margin-bottom:4px; flex-wrap:wrap; }
+.web-task-body { white-space:pre-wrap; word-break:break-word; color:var(--text); }
+.web-task-result { margin-top:6px; font-size:12px; color:var(--muted); border-top:1px solid var(--border); padding-top:6px; }
+
 `;
 
 export const CLOUD_CONSOLE_JS = `(function(){
@@ -273,7 +340,10 @@ export const CLOUD_CONSOLE_JS = `(function(){
   var token = sessionStorage.getItem(TOKEN_KEY) || localStorage.getItem(TOKEN_KEY) || '';
   var baseUrl = '';
   try { baseUrl = sessionStorage.getItem('ah_cloud_base') || ''; } catch(e) {}
-  var state = { type: 'all', query: '', deviceId: '', offset: 0, limit: 50, sessions: [], total: 0, activeKey: null, view: 'sessions' };
+  var state = { type: 'all', query: '', deviceId: '', offset: 0, limit: 50, sessions: [], total: 0, activeKey: null, view: 'sessions', me: null, activeSession: null };
+  var loginMode = 'password';
+  var sendState = { tasks: {}, completedHandled: {}, dismissed: {}, timer: null, sending: false, seededFor: '' };
+  var acctUi = { accounts: [], adminExists: false, resetFor: '', message: '' };
   var artState = { query: '', kind: 'all', items: [], total: 0, timer: null };
   var blobCache = {}; // sha -> { url, blob } 或 Promise
   var blobLoads = {}; // sha -> Promise
@@ -306,7 +376,8 @@ export const CLOUD_CONSOLE_JS = `(function(){
   function apiFetch(path, opts){
     opts = opts || {};
     var headers = Object.assign({}, opts.headers || {});
-    if(token) headers['Authorization'] = 'Bearer ' + token;
+    if(token && !opts.noAuth) headers['Authorization'] = 'Bearer ' + token;
+    if(opts.json !== undefined){ headers['content-type'] = 'application/json'; opts = Object.assign({}, opts, { body: JSON.stringify(opts.json) }); }
     return fetch(apiBase() + path, { method: opts.method || 'GET', headers: headers, body: opts.body, signal: AbortSignal.timeout(opts.timeoutMs || 20000) })
       .then(function(res){
         if(!res.ok){ return res.json().catch(function(){ return {}; }).then(function(j){ throw new Error(j.error || ('HTTP ' + res.status)); }); }
@@ -457,11 +528,19 @@ export const CLOUD_CONSOLE_JS = `(function(){
       '</div></div>';
   }
 
-  function openSession(deviceId, originId){
+  function openSession(deviceId, originId, opts){
+    opts = opts || {};
+    var silent = Boolean(opts.silent);
     var key = deviceId + ':' + originId;
+    var prevInput = $('webSendInput');
+    var savedDraft = prevInput && state.activeKey === key ? prevInput.value : '';
+    var prevPane = $('detailPane');
+    var prevScroll = prevPane ? prevPane.scrollTop : 0;
     state.activeKey = key;
     renderSessions();
-    $('detailPane').innerHTML = '<div class="empty-detail">正在从云端加载消息…</div>';
+    if(!silent || $('detailPane').querySelector('.error-text') || !state.activeSession || state.activeSession.deviceId !== deviceId || state.activeSession.originId !== originId){
+      if(!silent) $('detailPane').innerHTML = '<div class="empty-detail">正在从云端加载消息…</div>';
+    }
     var msgUrl = '/cloud/v1/messages?deviceId=' + encodeURIComponent(deviceId) + '&originId=' + encodeURIComponent(originId) + '&fromSeq=0&limit=1000';
     var artUrl = '/cloud/v1/artifacts?deviceId=' + encodeURIComponent(deviceId) + '&originId=' + encodeURIComponent(originId) + '&limit=200';
     Promise.all([
@@ -509,8 +588,13 @@ export const CLOUD_CONSOLE_JS = `(function(){
         else if(m.kind === 'receipt') roleLabel += ' · 回执';
         return '<div class="bubble-row ' + (m.role==='user'?'user':'assistant') + kindCls + '"><div class="bubble"><div class="bubble-meta"><span>' + roleLabel + '</span><span>' + timeStr + '</span></div><div class="bubble-body md-body">' + content + galHtml + '</div></div></div>';
       }).join('');
-      $('detailPane').innerHTML = head + sessArtHtml + banner + bodyHtml;
+      state.activeSession = s;
+      $('detailPane').innerHTML = head + sessArtHtml + banner + bodyHtml + composerHtml(s);
+      var newInput = $('webSendInput');
+      if(newInput && savedDraft) newInput.value = savedDraft;
+      if(silent) $('detailPane').scrollTop = prevScroll;
       hydrateBlobs($('detailPane'));
+      onSessionRendered(s);
       $('downloadMdBtn').addEventListener('click', function(){
         var md = '# ' + s.title + '\\n\\n> 导出自 AgentHub 云端会话库 · 来源设备 ' + (s.deviceName||'') + ' · 类型 ' + s.agentType + '\\n\\n' + msgs.map(function(m){ return (m.role==='user'?'## 我':'## 智能体') + '\\n\\n' + m.body + '\\n'; }).join('\\n');
         var blob = new Blob([md], { type:'text/markdown;charset=utf-8' });
@@ -964,13 +1048,377 @@ export const CLOUD_CONSOLE_JS = `(function(){
     if(ev.key === 'Enter' && ev.target && ev.target.closest && ev.target.closest('.md-art-link')){ ev.target.click(); ev.preventDefault(); }
   });
 
+  // ==================== 网页发消息：云端任务队列 + 目标机 Hub 认领执行 ====================
+  function composerHtml(s){
+    var readonly = s.agentType === 'workbuddy';
+    var head = '<div class="web-send-bar"><div class="web-send-card">' +
+      '<div class="web-send-head"><strong>发送消息到该会话</strong><span>目标设备：' + esc(s.deviceName || s.deviceId) + ' · 由该电脑桌面 Hub 自动接收执行（离线时云端排队）</span></div>' +
+      '<div id="webTaskList" class="web-task-box"></div>';
+    if(readonly){
+      return head + '<textarea class="web-send-input" disabled placeholder="WorkBuddy 仅支持只读同步，不支持直接对话。可在桌面端用 @ 智能体交接把任务派发给 Codex/豆包/如意。"></textarea>' +
+        '<div class="web-send-foot"><span class="web-send-status">只读类型不可直接发送</span></div></div></div>';
+    }
+    return head +
+      '<textarea id="webSendInput" class="web-send-input" rows="2" placeholder="输入要发给「' + esc(s.title) + '」的消息…（Enter 发送，Shift+Enter 换行）"></textarea>' +
+      '<div class="web-send-foot"><span id="webSendStatus" class="web-send-status">发送后进入云端队列；目标电脑会话正忙时会自动稍后重试，回复完成后自动刷新显示</span>' +
+      '<button id="webSendBtn" class="web-send-btn" data-web-send="1" type="button">发送</button></div></div></div>';
+  }
+
+  function onSessionRendered(s){
+    startSendPolling();
+    renderWebTasks();
+    if(s) seedWebTasksOnce(s);
+  }
+
+  function taskInCurrentSession(t, s){
+    return t && s && t.deviceId === s.deviceId && t.originId === s.originId;
+  }
+
+  function renderWebTasks(){
+    var box = $('webTaskList');
+    var s = state.activeSession;
+    if(!box || !s) return;
+    var list = Object.keys(sendState.tasks).map(function(k){ return sendState.tasks[k]; })
+      .filter(function(t){ return taskInCurrentSession(t, s) && !sendState.dismissed[t.id]; })
+      .sort(function(a, b){ return a.createdAt - b.createdAt; });
+    box.innerHTML = list.map(function(t){
+      var stLabel = t.status === 'running' ? '正在目标电脑执行…' : (t.status === 'failed' ? '执行失败' : '云端排队中');
+      var extra = '';
+      if(t.status === 'queued' && Date.now() - t.createdAt > 12000){
+        extra = '<div class="web-task-result">目标电脑暂未接收：若桌面 Hub 不在线，消息会安全保存在云端，电脑上线后自动投递。</div>';
+      }
+      if(t.status === 'failed'){
+        extra = '<div class="web-task-result">原因：' + esc(t.error || '未知错误') + '</div>' +
+          '<div class="acct-actions"><button class="acct-btn" type="button" data-task-retry="' + esc(t.id) + '">重新发送</button>' +
+          '<button class="acct-btn" type="button" data-task-dismiss="' + esc(t.id) + '">忽略</button></div>';
+      }
+      return '<div class="web-task-card' + (t.status === 'failed' ? ' is-failed' : '') + '" data-task-card="' + esc(t.id) + '">' +
+        '<div class="web-task-meta"><span>' + stLabel + '</span><span>' + fmtTime(t.createdAt) + ' · ' + esc(t.status) + '</span></div>' +
+        '<div class="web-task-body">' + esc(t.body) + '</div>' + extra + '</div>';
+    }).join('');
+  }
+
+  function seedWebTasksOnce(s){
+    if(!s) return;
+    var key = s.deviceId + ':' + s.originId;
+    if(sendState.seededFor === key) return;
+    sendState.seededFor = key;
+    pollWebTasks(true);
+  }
+
+  function startSendPolling(){
+    if(sendState.timer) { clearInterval(sendState.timer); sendState.timer = null; }
+    if(!token) return;
+    sendState.timer = setInterval(function(){ pollWebTasks(false); }, 2500);
+  }
+
+  function stopSendPolling(){
+    if(sendState.timer) { clearInterval(sendState.timer); sendState.timer = null; }
+    sendState.seededFor = '';
+  }
+
+  function pollWebTasks(isSeed){
+    if(!token || !state.activeSession || state.view !== 'sessions') return Promise.resolve();
+    var s = state.activeSession;
+    var url = '/cloud/v1/send-tasks?deviceId=' + encodeURIComponent(s.deviceId) + '&originId=' + encodeURIComponent(s.originId) + '&limit=25';
+    return apiFetch(url).then(function(r){
+      if(state.activeSession !== s) return;
+      var tasks = r.tasks || [];
+      var needRefresh = false;
+      tasks.forEach(function(t){
+        if(!taskInCurrentSession(t, s)) return;
+        if(t.status === 'queued' || t.status === 'running'){
+          sendState.tasks[t.id] = t;
+          delete sendState.completedHandled[t.id];
+          return;
+        }
+        if(t.status === 'completed'){
+          delete sendState.tasks[t.id];
+          // 只对本次会话加载后新完成的任务自动刷新消息，避免刚打开旧会话就重复拉取
+          if(!isSeed && !sendState.completedHandled[t.id]){
+            sendState.completedHandled[t.id] = true;
+            needRefresh = true;
+          }
+          return;
+        }
+        if(t.status === 'failed' && !sendState.dismissed[t.id]){
+          // 初次进入只展示 10 分钟内的新失败，轮询中展示本次任务失败
+          if(!isSeed || Date.now() - Number(t.finishedAt || t.createdAt) < 10 * 60 * 1000) sendState.tasks[t.id] = t;
+        }
+      });
+      renderWebTasks();
+      if(needRefresh) openSession(s.deviceId, s.originId, { silent: true });
+    }).catch(function(){ /* 网络抖动时静默，下一轮自动重试 */ });
+  }
+
+  function newClientMsgId(){
+    if(window.crypto && typeof window.crypto.randomUUID === 'function') return window.crypto.randomUUID();
+    return 'web-' + Date.now() + '-' + Math.random().toString(36).slice(2, 12);
+  }
+
+  function sendWebMessage(retryBody){
+    if(sendState.sending) return;
+    var s = state.activeSession;
+    var input = $('webSendInput');
+    if(!s) return;
+    var body = typeof retryBody === 'string' ? retryBody : (input ? input.value.trim() : '');
+    if(!body) { var st = $('webSendStatus'); if(st) st.textContent = '请先输入消息内容'; return; }
+    sendState.sending = true;
+    var btn = $('webSendBtn');
+    if(btn) btn.disabled = true;
+    var statusEl = $('webSendStatus');
+    if(statusEl) statusEl.textContent = '正在提交到云端队列…';
+    apiFetch('/cloud/v1/send', { method: 'POST', json: { deviceId: s.deviceId, originId: s.originId, body: body, clientMsgId: newClientMsgId() } }).then(function(r){
+      sendState.sending = false;
+      if(btn) btn.disabled = false;
+      if(input && typeof retryBody !== 'string') input.value = '';
+      if(r && r.task) { sendState.tasks[r.task.id] = r.task; delete sendState.dismissed[r.task.id]; }
+      if(statusEl) statusEl.textContent = '已提交到云端队列，等待目标电脑 Hub 认领执行（完成后会自动刷新对话）';
+      renderWebTasks();
+      setTimeout(function(){ pollWebTasks(false); }, 800);
+    }).catch(function(e){
+      sendState.sending = false;
+      if(btn) btn.disabled = false;
+      if(input && typeof retryBody !== 'string' && !input.value) input.value = body;
+      if(statusEl) statusEl.textContent = '发送失败：' + (e.message || '网络错误');
+    });
+  }
+
+  // ==================== 账号与多用户管理弹窗 ====================
+  function closeAccountsModal(){
+    var m = $('accountModal');
+    if(m) m.hidden = true;
+  }
+  function openAccountsModal(){
+    $('accountModal').hidden = false;
+    acctUi.message = '';
+    loadAccountsData();
+  }
+  function loadAccountsData(){
+    Promise.all([apiFetch('/cloud/v1/me'), apiFetch('/cloud/v1/accounts')]).then(function(r){
+      state.me = r[0];
+      acctUi.accounts = r[1].accounts || [];
+      acctUi.adminExists = r[1].adminExists !== false;
+      renderAccountsModal();
+    }).catch(function(e){
+      $('accountModalBody').innerHTML = '<p class="error-text">' + esc(e.message) + '</p>';
+    });
+  }
+  function renderAccountsModal(){
+    var me = state.me || { accountId: '', role: 'user' };
+    var isAdmin = me.role === 'admin';
+    var html = '<div class="acct-section">' +
+      '<h3>当前登录身份</h3>' +
+      '<p class="muted small" style="margin-left:0">数据账号：<code>' + esc(me.accountId) + '</code>' +
+      (me.username ? ' · 登录名：<code>' + esc(me.username) + '</code>' : ' · 通过访问令牌登录') +
+      ' · 角色：' + (isAdmin ? '管理员（admin）' : '普通成员（user）') + '</p>' +
+      '<div class="acct-grid">' +
+        '<label class="field"><span>原密码</span><input id="oldPwdInput" type="password" autocomplete="current-password" placeholder="当前登录密码"></label>' +
+        '<label class="field"><span>新密码（8~128 位）</span><input id="newPwdInput" type="password" autocomplete="new-password" placeholder="修改后旧密码失效"></label>' +
+      '</div>' +
+      '<div class="acct-actions"><button class="acct-btn" type="button" data-acc-act="change-my-pwd">修改我的密码</button></div>' +
+    '</div>';
+
+    if(!acctUi.adminExists){
+      html += '<div class="acct-section">' +
+        '<h3>初始化首个管理员</h3>' +
+        '<p class="muted">当前系统还没有管理员账号。设置后将绑定到当前数据账号（<code>' + esc(me.accountId) + '</code>），已有云端会话与产物数据保持不变，之后可在下方创建成员账号。</p>' +
+        '<div class="acct-grid">' +
+          '<label class="field"><span>管理员用户名</span><input id="bsUserInput" type="text" placeholder="例如 admin 或你的姓名拼音"></label>' +
+          '<label class="field"><span>管理员密码</span><input id="bsPwdInput" type="password" placeholder="至少 8 位，建议强密码"></label>' +
+          '<label class="field"><span>显示名称（可选）</span><input id="bsDisplayInput" type="text" placeholder="例如 小徐"></label>' +
+        '</div>' +
+        '<div class="acct-actions"><button class="acct-btn primary" type="button" data-acc-act="bootstrap-admin">设为管理员</button></div>' +
+      '</div>';
+    }
+
+    if(isAdmin){
+      html += '<div class="acct-section">' +
+        '<h3>新建成员账号</h3>' +
+        '<p class="muted">每个成员使用独立数据账号（默认与用户名相同），只能看到自己推送或同步给自己的会话、产物和消息；如要让新电脑共用你的数据，请让它沿用原令牌或在桌面端绑定相同账号。</p>' +
+        '<div class="acct-grid">' +
+          '<label class="field"><span>登录用户名</span><input id="newAccUser" type="text" placeholder="2~64 位字母/数字/_.@-" autocomplete="off"></label>' +
+          '<label class="field"><span>初始密码</span><input id="newAccPwd" type="password" placeholder="至少 8 位" autocomplete="new-password"></label>' +
+          '<label class="field"><span>显示名称</span><input id="newAccName" type="text" placeholder="可选"></label>' +
+          '<label class="field"><span>角色</span><select id="newAccRole"><option value="user">普通成员（独立数据空间）</option><option value="admin">管理员</option></select></label>' +
+        '</div>' +
+        '<div class="acct-actions"><button class="acct-btn primary" type="button" data-acc-act="create-account">创建账号</button></div>' +
+      '</div>';
+
+      html += '<div class="acct-section"><h3>账号列表（' + acctUi.accounts.length + '）</h3>' +
+        '<div class="acct-table-wrap"><table class="acct-table"><thead><tr><th>用户名 / 名称</th><th>数据账号 accountId</th><th>角色</th><th>状态</th><th>最近登录</th><th>操作</th></tr></thead><tbody>' +
+        acctUi.accounts.map(function(a){
+          var isSelf = a.accountId === me.accountId;
+          var ops = '';
+          if(a.username){
+            ops = '<button class="acct-btn" type="button" data-acc-act="open-reset" data-acc="' + esc(a.accountId) + '">重置密码</button>' +
+              (isSelf ? '' : '<button class="acct-btn" type="button" data-acc-act="toggle-status" data-acc="' + esc(a.accountId) + '" data-status="' + esc(a.status) + '">' + (a.status === 'active' ? '停用' : '启用') + '</button>' +
+              '<button class="acct-btn" type="button" data-acc-act="toggle-role" data-acc="' + esc(a.accountId) + '" data-role="' + esc(a.role) + '">' + (a.role === 'admin' ? '降为成员' : '设为管理员') + '</button>');
+          }
+          var rowHtml = '<tr><td><strong>' + esc(a.username || '(仅令牌)') + '</strong>' + (a.displayName ? '<br><span class="muted">' + esc(a.displayName) + '</span>' : '') + '</td>' +
+            '<td><code>' + esc(a.accountId) + '</code></td>' +
+            '<td><span class="acct-badge' + (a.role === 'admin' ? ' is-admin' : '') + '">' + esc(a.role) + '</span></td>' +
+            '<td><span class="acct-badge' + (a.status !== 'active' ? ' is-off' : '') + '">' + (a.status === 'active' ? '正常' : '已停用') + '</span></td>' +
+            '<td>' + (a.lastLoginAt ? fmtTime(a.lastLoginAt) : '—') + '</td>' +
+            '<td><div class="acct-inline-ops">' + (ops || '<span class="muted">旧令牌账号</span>') + '</div></td></tr>';
+          if(acctUi.resetFor === a.accountId){
+            rowHtml += '<tr class="acct-row-form"><td colspan="6"><div class="acct-grid"><label class="field" style="margin:0"><span>为 ' + esc(a.username) + ' 设置新密码（默认同时吊销其旧令牌）</span><input id="resetPwdInlineInput" type="password" placeholder="新密码至少 8 位"></label></div>' +
+              '<div class="acct-actions"><button class="acct-btn primary" type="button" data-acc-act="confirm-reset" data-acc="' + esc(a.accountId) + '">确认重置</button>' +
+              '<button class="acct-btn" type="button" data-acc-act="cancel-reset">取消</button></div></td></tr>';
+          }
+          return rowHtml;
+        }).join('') + '</tbody></table></div></div>';
+    }
+    html += '<p id="acctMsg" class="acct-msg muted">' + esc(acctUi.message) + '</p>';
+    $('accountModalBody').innerHTML = html;
+  }
+
+  function acctErr(e){
+    acctUi.message = (e && e.message) ? e.message : '操作失败';
+    var m = $('acctMsg');
+    if(m){ m.textContent = acctUi.message; m.classList.add('error-text'); }
+  }
+
+  function handleAccountAction(act, btnEl){
+    if(act === 'change-my-pwd'){
+      var op = $('oldPwdInput') ? $('oldPwdInput').value : '';
+      var np = $('newPwdInput') ? $('newPwdInput').value : '';
+      apiFetch('/cloud/v1/accounts/password', { method: 'POST', json: { oldPassword: op, newPassword: np } }).then(function(){
+        acctUi.message = '密码已修改成功'; loadAccountsData();
+      }).catch(acctErr);
+      return;
+    }
+    if(act === 'bootstrap-admin'){
+      apiFetch('/cloud/v1/accounts/bootstrap', { method: 'POST', json: {
+        username: $('bsUserInput') ? $('bsUserInput').value.trim() : '',
+        password: $('bsPwdInput') ? $('bsPwdInput').value : '',
+        displayName: $('bsDisplayInput') ? $('bsDisplayInput').value.trim() : '',
+      } }).then(function(){
+        acctUi.message = '管理员初始化成功！请重新用账号密码登录或继续使用当前令牌';
+        return loadAccountsData();
+      }).then(function(){ loadAll(); }).catch(acctErr);
+      return;
+    }
+    if(act === 'create-account'){
+      apiFetch('/cloud/v1/accounts', { method: 'POST', json: {
+        username: $('newAccUser') ? $('newAccUser').value.trim() : '',
+        password: $('newAccPwd') ? $('newAccPwd').value : '',
+        displayName: $('newAccName') ? $('newAccName').value.trim() : '',
+        role: $('newAccRole') ? $('newAccRole').value : 'user',
+      } }).then(function(){
+        acctUi.message = '成员账号已创建'; loadAccountsData();
+      }).catch(acctErr);
+      return;
+    }
+    if(act === 'open-reset'){
+      acctUi.resetFor = btnEl.dataset.acc; renderAccountsModal(); return;
+    }
+    if(act === 'cancel-reset'){
+      acctUi.resetFor = ''; renderAccountsModal(); return;
+    }
+    if(act === 'confirm-reset'){
+      apiFetch('/cloud/v1/accounts/update', { method: 'POST', json: {
+        targetAccountId: btnEl.dataset.acc, action: 'reset-password',
+        newPassword: $('resetPwdInlineInput') ? $('resetPwdInlineInput').value : '',
+      } }).then(function(){
+        acctUi.resetFor = ''; acctUi.message = '密码已重置'; loadAccountsData();
+      }).catch(acctErr);
+      return;
+    }
+    if(act === 'toggle-status'){
+      var nextStatus = btnEl.dataset.status === 'active' ? 'disabled' : 'active';
+      apiFetch('/cloud/v1/accounts/update', { method: 'POST', json: { targetAccountId: btnEl.dataset.acc, status: nextStatus, revokeTokens: nextStatus === 'disabled' } }).then(function(){
+        acctUi.message = nextStatus === 'disabled' ? '已停用该账号并吊销其令牌' : '已重新启用该账号'; loadAccountsData();
+      }).catch(acctErr);
+      return;
+    }
+    if(act === 'toggle-role'){
+      apiFetch('/cloud/v1/accounts/update', { method: 'POST', json: { targetAccountId: btnEl.dataset.acc, role: btnEl.dataset.role === 'admin' ? 'user' : 'admin' } }).then(function(){
+        acctUi.message = '角色已更新'; loadAccountsData();
+      }).catch(acctErr);
+    }
+  }
+
+  function switchLoginTab(mode){
+    loginMode = mode === 'token' ? 'token' : 'password';
+    $('loginTabPassword').classList.toggle('active', loginMode === 'password');
+    $('loginTabToken').classList.toggle('active', loginMode === 'token');
+    $('loginPasswordPane').hidden = loginMode !== 'password';
+    $('loginTokenPane').hidden = loginMode !== 'token';
+    $('loginError').textContent = '';
+  }
+
+  function doPasswordLogin(){
+    $('loginError').textContent = '';
+    baseUrl = $('serverUrlInput').value.trim().replace(/\\/+$/, '');
+    var u = $('loginUsername').value.trim();
+    var p = $('loginPassword').value;
+    if(!u || !p){ $('loginError').textContent = '请输入用户名和密码'; return; }
+    $('loginBtn').disabled = true;
+    apiFetch('/cloud/v1/auth/login', { method: 'POST', noAuth: true, json: { username: u, password: p, deviceLabel: '网页端登录' } }).then(function(res){
+      token = res.token;
+      if($('rememberTokenCheck').checked) localStorage.setItem(TOKEN_KEY, token); else sessionStorage.setItem(TOKEN_KEY, token);
+      try { sessionStorage.setItem('ah_cloud_base', baseUrl); } catch(e) {}
+      $('loginPassword').value = '';
+      $('loginBtn').disabled = false;
+      clearBlobCache();
+      showMain();
+    }).catch(function(e){
+      $('loginBtn').disabled = false;
+      $('loginError').textContent = e.message || '登录失败';
+    });
+  }
+
   function logout(){
+    stopSendPolling();
+    sendState.tasks = {};
+    state.activeSession = null;
+    closeAccountsModal();
     closeLightbox(); closeArtifactModal(); clearBlobCache();
     token = '';
     sessionStorage.removeItem(TOKEN_KEY); localStorage.removeItem(TOKEN_KEY);
     $('mainView').hidden = true; $('loginView').hidden = false;
   }
+  $('loginTabPassword').addEventListener('click', function(){ switchLoginTab('password'); });
+  $('loginTabToken').addEventListener('click', function(){ switchLoginTab('token'); });
+  $('loginPassword').addEventListener('keydown', function(ev){ if(ev.key === 'Enter'){ ev.preventDefault(); doPasswordLogin(); } });
+  $('loginUsername').addEventListener('keydown', function(ev){ if(ev.key === 'Enter'){ ev.preventDefault(); doPasswordLogin(); } });
+  $('accountsBtn').addEventListener('click', openAccountsModal);
+  $('closeAccountModalBtn').addEventListener('click', closeAccountsModal);
+  $('accountModal').addEventListener('click', function(ev){ if(ev.target === $('accountModal')) closeAccountsModal(); });
+  $('accountModalBody').addEventListener('click', function(ev){
+    var b = ev.target.closest ? ev.target.closest('[data-acc-act]') : null;
+    if(b) handleAccountAction(b.dataset.accAct, b);
+  });
+  if(!token) switchLoginTab('password');
+
+  $('detailPane').addEventListener('click', function(ev){
+    var t = ev.target;
+    if(!t || !t.closest) return;
+    var sendBtn = t.closest('[data-web-send]');
+    if(sendBtn){ sendWebMessage(); return; }
+    var retryBtn = t.closest('[data-task-retry]');
+    if(retryBtn){
+      var rt = sendState.tasks[retryBtn.dataset.taskRetry];
+      sendState.dismissed[retryBtn.dataset.taskRetry] = true;
+      if(rt) sendWebMessage(rt.body);
+      return;
+    }
+    var disBtn = t.closest('[data-task-dismiss]');
+    if(disBtn){ sendState.dismissed[disBtn.dataset.taskDismiss] = true; renderWebTasks(); return; }
+  });
+  $('detailPane').addEventListener('keydown', function(ev){
+    var inp = ev.target;
+    if(inp && inp.id === 'webSendInput' && ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing && ev.keyCode !== 229){
+      ev.preventDefault(); sendWebMessage();
+    }
+  });
+  document.addEventListener('keydown', function(ev){
+    if(ev.key === 'Escape' && !$('accountModal').hidden) closeAccountsModal();
+  });
+
   $('loginBtn').addEventListener('click', function(){
+    if(loginMode === 'password'){ doPasswordLogin(); return; }
     $('loginError').textContent = '';
     baseUrl = $('serverUrlInput').value.trim().replace(/\\/+$/, '');
     var t = $('tokenInput').value.trim() || token;

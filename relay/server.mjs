@@ -56,9 +56,17 @@ export function createRelayServer({
         }
       }
     } catch (err) { log('AGENTHUB_CLOUD_TOKENS 解析失败（忽略预置）', err?.message); }
+    try {
+      const adminUser = process.env.AGENTHUB_CLOUD_ADMIN_USERNAME;
+      const adminPass = process.env.AGENTHUB_CLOUD_ADMIN_PASSWORD;
+      if (adminUser && adminPass) {
+        cloudStore.ensureAdminAccount({ accountId: process.env.AGENTHUB_CLOUD_ADMIN_ACCOUNT_ID || '', username: adminUser, password: adminPass });
+        log('云端管理员账号已就绪：' + adminUser);
+      }
+    } catch (err) { log('云端预置管理员失败', err?.message); }
     cloudHandler = createCloudHttpHandler({ store: cloudStore, log });
-    try { cloudStore.pruneChanges(); } catch {}
-    cloudPruneTimer = setInterval(() => { try { cloudStore.pruneChanges(); } catch {} }, 6 * 3600 * 1000);
+    try { cloudStore.pruneChanges(); cloudStore.pruneSendTasks?.(); } catch {}
+    cloudPruneTimer = setInterval(() => { try { cloudStore.pruneChanges(); cloudStore.pruneSendTasks?.(); } catch {} }, 6 * 3600 * 1000);
     cloudPruneTimer.unref?.();
   }
   const onlineHosts = new Map(); // deviceId -> { socket, peer, authed, clients:Map<connId, client> , lastSeenAt }

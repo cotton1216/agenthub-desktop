@@ -446,6 +446,57 @@ export function openCloudSyncModal({ initialKey = '', onOpenLocalSession = null 
       card.append(make('p', `最近推送：${fmtFull(state.cfg.lastPushAt)} ｜ 最近拉取：${fmtFull(state.cfg.lastPullAt)}${state.cfg.lastError ? ' ｜ 上次错误：' + state.cfg.lastError : ''}`, 'csm-help'));
     }
     wrap.append(card);
+
+    const loginCard = make('div', '', 'csm-card csm-login-card');
+    loginCard.append(make('h3', '账号密码登录与多用户隔离'));
+    loginCard.append(make('p', '使用管理员分配的「用户名 + 密码」登录（密码只用于服务端 scrypt 校验，本机仅保存返回的令牌）。网页控制台可用「账号管理」为不同成员创建独立账号；不同账号的会话、产物与发送任务严格隔离。', 'csm-help'));
+    state.loginDraft = state.loginDraft || { username: '', password: '' };
+    const lg = make('div', '', 'csm-form-grid');
+    const uIn = make('input');
+    uIn.placeholder = '用户名，例如 xubinbin';
+    uIn.value = state.loginDraft.username;
+    uIn.oninput = e => { state.loginDraft.username = e.target.value; };
+    const pIn = make('input');
+    pIn.type = 'password';
+    pIn.placeholder = '至少 8 位密码';
+    pIn.value = state.loginDraft.password;
+    pIn.oninput = e => { state.loginDraft.password = e.target.value; };
+    const ul = make('label', '', 'csm-field');
+    ul.append(make('span', '登录用户名', 'csm-field-label'), uIn);
+    const pl = make('label', '', 'csm-field');
+    pl.append(make('span', '登录密码', 'csm-field-label'), pIn);
+    lg.append(ul, pl);
+    loginCard.append(lg);
+    const lActions = make('div', '', 'csm-actions-right');
+    const lBtn = btn(state.busyAction === 'loginPwd' ? '正在登录…' : '用账号密码登录并启用同步', async () => {
+      if (!state.loginDraft.username.trim() || !state.loginDraft.password) {
+        state.banner = { kind: 'warn', text: '请填写登录用户名和密码' };
+        draw();
+        return;
+      }
+      state.busyAction = 'loginPwd';
+      state.banner = null;
+      draw();
+      try {
+        const pwd = state.loginDraft.password;
+        state.loginDraft.password = '';
+        state.cfg = await call('cloudSyncLoginPassword', { username: state.loginDraft.username.trim(), password: pwd, serverUrl: state.cfg?.serverUrl });
+        state.settingsDraft = null;
+        state.banner = { kind: 'ok', text: `已登录数据账号 ${state.cfg.accountId || '当前账号'}，令牌已保存在本机（0600），网页发来的消息将由本机自动接收执行` };
+        state.tab = 'library';
+        await loadSessions({ resetPage: true });
+      } catch (err) {
+        state.banner = { kind: 'err', text: `登录失败：${err.message || err}` };
+      } finally {
+        state.busyAction = '';
+        draw();
+      }
+    });
+    lBtn.className = 'csm-btn csm-btn-primary';
+    lBtn.disabled = Boolean(state.busyAction);
+    lActions.append(lBtn);
+    loginCard.append(lActions);
+    wrap.append(loginCard);
     return wrap;
   }
 

@@ -3,8 +3,32 @@ import { call } from '../api.mjs';
 import { agentLogo } from '../agent-logos.mjs';
 import { mentionToken, insertHandoffMention, removeHandoffMention } from '../handoff-mentions.mjs';
 import { refreshMentionHighlight } from './mention-highlight.mjs';
+import { handoffGroupKey } from '../../../src/handoff-target-rules.mjs';
 
-const GROUP_TITLES = { session: '已接入会话', new: '新建智能体会话', a2a: '外部 A2A 智能体' };
+const TYPE_TAB_LABELS = { codex: 'Codex', doubao: '豆包', ruyi: '如意', workbuddy: 'WorkBuddy', a2a: '外部 A2A' };
+
+function buildAllGroups(cached) {
+  const sessions = cached?.sessions || [];
+  const newOptions = cached?.newOptions || [];
+  const a2a = cached?.a2aAgents || [];
+  const types = [];
+  for (const t of ['codex', 'doubao', 'ruyi']) {
+    if (sessions.some(s => s.agentType === t) || newOptions.some(n => n.agentType === t)) types.push(t);
+  }
+  for (const s of sessions) if (s.agentType && !types.includes(s.agentType)) types.push(s.agentType);
+  const groups = types.map(t => ({
+    tabKey: t,
+    title: (TYPE_TAB_LABELS[t] || t) + ' 智能体',
+    items: [...newOptions.filter(n => n.agentType === t), ...sessions.filter(s => s.agentType === t)],
+  })).filter(g => g.items.length);
+  if (a2a.length) groups.push({ tabKey: 'a2a', title: '外部 A2A 智能体', items: a2a });
+  return groups;
+}
+
+function targetTabKey(target) {
+  if (!target) return '';
+  return target.kind === 'a2a' ? 'a2a' : String(target.agentType || '');
+}
 
 let activePopoverCleanup = null;
 
@@ -18,6 +42,7 @@ export function createHandoffController({ onDone, onError, onDraftChange } = {})
       drafts.set(sessionId, {
         targets: [], workdir: '', docPathsText: '',
         includeContext: true, needReceipt: true, injectCli: false, isolateWorktree: false,
+        acceptTask: true, activeTab: 'all',
         optionsCollapsed: false,
         pickerOpen: false, query: '', a2aUrl: '', a2aBusy: false, _activeIndex: 0,
       });
@@ -73,6 +98,15 @@ export function createHandoffController({ onDone, onError, onDraftChange } = {})
   function toggleTargetWithMention(draft, target) {
     const key = `${target.kind}:${target.ref}`;
     const wasSelected = draft.targets.some(t => `${t.kind}:${t.ref}` === key);
+    if (!wasSelected) {
+      // 同一智能体（同类型或同一 A2A 地址）只允许保留一个会话：选新项时自动替换同组旧项并清理旧 @ 提及
+      const gk = handoffGroupKey(target);
+      const replaced = gk ? draft.targets.filter(t => handoffGroupKey(t) === gk) : [];
+      for (const old of replaced) {
+        draft.targets = draft.targets.filter(t => !(t.kind === old.kind && t.ref === old.ref));
+        removeAutoMention(draft, old.label);
+      }
+    }
     if (!toggleTarget(draft, target)) return false;
     draft._autoMentions ||= new Map();
     if (wasSelected) {
@@ -97,7 +131,7 @@ export function createHandoffController({ onDone, onError, onDraftChange } = {})
     if (idx >= 0) draft.targets.splice(idx, 1);
     else {
       if (draft.targets.length >= 5) {
-        onError?.('单次最多同时选择 5 个交接目标');
+        onError?.('单次最多同时选择 5 个不同的智能体（同一智能体限选 1 个会话）');
         return false;
       }
       draft.targets.push({
@@ -131,7 +165,9 @@ export function createHandoffController({ onDone, onError, onDraftChange } = {})
   function flatTargets(draft) {
     const cached = targetsCache.get(`${draft._sourceSessionId}|${draft.query}`);
     if (!cached) return [];
-    return [...(cached.sessions || []), ...(cached.newOptions || []), ...(cached.a2aAgents || [])];
+    const tab = draft.activeTab || 'all';
+    const groups = tab === 'all' ? buildAllGroups(cached) : buildAllGroups(cached).filter(g => g.tabKey === tab);
+    return groups.flatMap(g => g.items);
   }
 
   function applyHighlight(panel, { scroll = false } = {}) {
@@ -273,6 +309,7 @@ export function createHandoffController({ onDone, onError, onDraftChange } = {})
       draft.pickerOpen = true;
       const target = { kind: 'a2a', ref: saved?.url || clean, label: saved?.name || saved?.card?.name || clean, agentType: 'a2a' };
       toggleTargetWithMention(draft, target);
+      draft.activeTab = 'all';
       draft.a2aEditorOpen = false;
       await loadTargets(draft._sourceSessionId, draft, { force: true });
     } catch (error) {
@@ -289,6 +326,7 @@ export function createHandoffController({ onDone, onError, onDraftChange } = {})
     optsHead.append(make('span', '交接设置', 'mw-handoff-options-title'));
     if (draft.optionsCollapsed) {
       const summaryParts = [];
+      summaryParts.push(draft.acceptTask !== false ? '默认接受' : '先确认再执行');
       if (String(draft.workdir || '').trim()) summaryParts.push('自定义目录');
       summaryParts.push(draft.includeContext ? '携带上下文' : '不带上下文');
       summaryParts.push(draft.needReceipt ? '回执写回' : '不写回执');
@@ -346,6 +384,7 @@ export function createHandoffController({ onDone, onError, onDraftChange } = {})
         l.append(c, text);
         checks.append(l);
       };
+      addCheck('默认接受这个任务', '对方收到后立即开始执行，无需先回复确认', draft.acceptTask !== false, v => { draft.acceptTask = v; });
       addCheck('携带上下文与文档', '附带压缩历史与交接说明书', draft.includeContext, v => { draft.includeContext = v; });
       addCheck('回执写回当前会话', '目标完成后在本会话生成回执卡片', draft.needReceipt, v => { draft.needReceipt = v; });
       addCheck('唤醒原会话继续处理', '回执发给当前会话 CLI，额外消耗一轮 token', draft.injectCli, v => { draft.injectCli = v; });
@@ -503,29 +542,58 @@ export function createHandoffController({ onDone, onError, onDraftChange } = {})
     const groupsHost = make('div', '', 'mw-handoff-picker-groups');
     const cacheKey = `${session.id}|${draft.query}`;
     const cached = targetsCache.get(cacheKey);
+    const allGroups = buildAllGroups(cached);
+    const activeTab = draft.activeTab || 'all';
+
+    const tabBar = make('div', '', 'mw-handoff-agent-tabs');
+    tabBar.setAttribute('role', 'tablist');
+    tabBar.setAttribute('aria-label', '按智能体分组');
     if (cached) {
-      const groups = [
-        ['session', cached.sessions || []],
-        ['new', cached.newOptions || []],
-        ['a2a', cached.a2aAgents || []],
+      const tabs = [
+        { tabKey: 'all', label: '全部', count: allGroups.reduce((n, g) => n + g.items.length, 0), hasSelected: draft.targets.length > 0 },
+        ...allGroups.map(g => ({
+          tabKey: g.tabKey, label: TYPE_TAB_LABELS[g.tabKey] || g.tabKey, count: g.items.length,
+          hasSelected: draft.targets.some(t => targetTabKey(t) === g.tabKey),
+        })),
       ];
+      for (const tb of tabs) {
+        const tabBtn = btn('', () => {
+          if ((draft.activeTab || 'all') === tb.tabKey) return;
+          draft.activeTab = tb.tabKey;
+          draft._activeIndex = 0;
+          refreshPicker(session);
+        });
+        tabBtn.type = 'button';
+        tabBtn.className = 'mw-handoff-agent-tab' + (activeTab === tb.tabKey ? ' is-active' : '');
+        tabBtn.dataset.tabKey = tb.tabKey;
+        tabBtn.setAttribute('role', 'tab');
+        tabBtn.setAttribute('aria-selected', String(activeTab === tb.tabKey));
+        tabBtn.append(make('span', tb.label, 'mw-handoff-tab-label'), make('span', String(tb.count), 'mw-handoff-tab-count'));
+        if (tb.hasSelected) tabBtn.append(make('span', '', 'mw-handoff-tab-dot'));
+        tabBar.append(tabBtn);
+      }
+    }
+
+    if (cached) {
+      const groups = activeTab === 'all' ? allGroups : allGroups.filter(g => g.tabKey === activeTab);
       let renderedAny = false;
-      for (const [kind, list] of groups) {
-        if (!list.length) continue;
+      for (const group of groups) {
+        if (!group.items.length) continue;
         renderedAny = true;
-        const group = make('div', '', 'mw-handoff-group');
+        const groupEl = make('div', '', 'mw-handoff-group');
         const groupTitle = make('div', '', 'mw-handoff-group-title');
-        groupTitle.append(
-          make('span', GROUP_TITLES[kind]),
-          make('span', String(list.length), 'mw-handoff-group-count'),
-        );
-        group.append(groupTitle);
-        for (const item of list) {
-          group.append(optionRow(item, draft, session.id, () => {
+        const metaRight = make('span', '', 'mw-handoff-group-meta');
+        const selectedInGroup = group.items.filter(it => draft.targets.some(t => handoffGroupKey(t) === handoffGroupKey(it))).length;
+        metaRight.append(make('span', `共 ${group.items.length} 项`, 'mw-handoff-group-count'));
+        if (selectedInGroup > 0) metaRight.append(make('span', `已选 ${selectedInGroup}`, 'mw-handoff-group-picked'));
+        groupTitle.append(make('span', group.title), metaRight);
+        groupEl.append(groupTitle);
+        for (const item of group.items) {
+          groupEl.append(optionRow(item, draft, session.id, () => {
             draft._rerender?.();
           }));
         }
-        groupsHost.append(group);
+        groupsHost.append(groupEl);
       }
       if (!renderedAny) groupsHost.append(make('p', '没有匹配的交接目标，可尝试清空搜索词或添加外部 A2A 智能体。', 'muted mw-handoff-picker-empty'));
     } else {
@@ -582,9 +650,9 @@ export function createHandoffController({ onDone, onError, onDraftChange } = {})
     a2aToggle.type = 'button';
     a2aToggle.className = 'mw-handoff-a2a-toggle';
     a2aToggle.setAttribute('aria-expanded', String(Boolean(draft.a2aEditorOpen)));
-    leftFootMain.append(a2aToggle, make('span', '↑↓ 移动 · Enter 勾选', 'muted mw-handoff-picker-hint'));
+    leftFootMain.append(a2aToggle, make('span', '同智能体限选1个 · ↑↓ 移动 · Enter 勾选', 'muted mw-handoff-picker-hint'));
     leftFoot.append(leftFootMain);
-    leftCol.append(toolRow, groupsHost, leftFoot);
+    leftCol.append(toolRow, tabBar, groupsHost, leftFoot);
 
     // 右栏：完整交接设置（同一张卡片内展示，消除右侧空白与上下重复面板）
     const settingsBody = make('div', '', 'mw-handoff-picker-settings-body');
@@ -608,6 +676,7 @@ export function createHandoffController({ onDone, onError, onDraftChange } = {})
       ? { start: prevActive.selectionStart, end: prevActive.selectionEnd }
       : null;
     const prevOptAria = prevActive?.closest?.('.mw-handoff-options') ? prevActive.getAttribute('aria-label') : null;
+    const prevTabKey = prevActive?.closest?.('.mw-handoff-agent-tab') ? prevActive.dataset.tabKey : null;
     unmountPickerPortal();
 
     const { panel, search } = buildPickerPanel(session, draft);
@@ -663,6 +732,10 @@ export function createHandoffController({ onDone, onError, onDraftChange } = {})
       const match = [...panel.querySelectorAll('.mw-handoff-options [aria-label]')].find(el => el.getAttribute('aria-label') === prevOptAria);
       if (match) { try { match.focus({ preventScroll: true }); } catch {} }
     }
+    if (prevTabKey) {
+      const tabMatch = [...panel.querySelectorAll('.mw-handoff-agent-tab')].find(el => el.dataset.tabKey === prevTabKey);
+      if (tabMatch) { try { tabMatch.focus({ preventScroll: true }); } catch {} }
+    }
 
     const cached = targetsCache.get(`${session.id}|${draft.query}`);
     if (!cached || (checkFresh && Date.now() - (draft._targetsAt || 0) > 3000)) {
@@ -701,6 +774,7 @@ export function createHandoffController({ onDone, onError, onDraftChange } = {})
         needReceipt: draft.needReceipt,
         injectCli: draft.injectCli,
         isolateWorktree: Boolean(draft.isolateWorktree),
+        acceptTask: draft.acceptTask !== false,
       });
       draft.targets = [];
       draft._autoMentions?.clear();

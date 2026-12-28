@@ -49,9 +49,12 @@ export function createCloudSyncService({
   agentChat,
   homeDir = process.env.AGENTHUB_HOME || join(homedir(), '.agenthub'),
   log = (...args) => console.log('[cloud-sync]', ...args),
+  onSessionsChanged = null,
 } = {}) {
   const cfgFile = join(homeDir, 'cloud-sync.json');
   let timer = null;
+  let webSendTimer = null;
+  let webSendRunning = false;
   let tickRunning = false;
   let cachedClient = null;
   let cachedClientSig = '';
@@ -68,6 +71,7 @@ export function createCloudSyncService({
     autoPull: true,
     redactSecrets: true,
     intervalSec: 60,
+    webSendPollMs: 4000,
     lastPushAt: 0,
     lastPullAt: 0,
     lastError: '',
@@ -152,6 +156,7 @@ export function createCloudSyncService({
       lastError: cfg.lastError || '',
       lastResult: cfg.lastResult || null,
       timerActive: Boolean(timer),
+      webSendPollActive: Boolean(webSendTimer),
       localMirror: mirror,
     };
   }
@@ -231,11 +236,104 @@ export function createCloudSyncService({
   }
 
   function startTimer() {
-    if (timer) { clearInterval(timer); timer = null; }
+    stopTimer();
     const sec = Math.max(15, Number(cfg.intervalSec) || 60);
     timer = setInterval(() => { tick().catch(err => log('自动同步异常', err?.message)); }, sec * 1000);
     timer.unref?.();
+    const pollMs = cfg.webSendPollMs === 0 ? 0 : Math.max(1500, Number(cfg.webSendPollMs) || 4000);
+    if (pollMs > 0 && cfg.token) {
+      webSendTimer = setInterval(() => { pollWebSends().catch(err => log('网页消息轮询异常', String(err?.message || err).slice(0, 120))); }, pollMs);
+      webSendTimer.unref?.();
+    }
     return timer;
+  }
+
+  function stopTimer() {
+    if (timer) { clearInterval(timer); timer = null; }
+    if (webSendTimer) { clearInterval(webSendTimer); webSendTimer = null; }
+  }
+
+  function isBusySendError(err) {
+    if (err?.fromQueueGate || Number(err?.status) === 409 || err?.code === 'chat-busy') return true;
+    return /正在处理|处理中|已排队|chat-busy/i.test(String(err?.message || ''));
+  }
+
+  async function pushSingleSessionNow(sessionId) {
+    if (!cfg.token || !sessionId) return null;
+    try {
+      return await pushLocalSessionsToCloud({
+        mw, client: getClient(),
+        device: { deviceId: cfg.deviceId, name: cfg.deviceName, platform: cfg.platform || process.platform },
+        redactEnabled: cfg.redactSecrets !== false,
+        maxSessionsPerRun: 3,
+        onlySessionIds: [sessionId],
+      });
+    } catch (err) {
+      log('网页消息结果回推失败（本地回复已保留，后台自动同步会补推）', err?.message || err);
+      return null;
+    }
+  }
+
+  async function executeOneWebTask(task) {
+    const taskId = String(task?.id || '');
+    const body = String(task?.body || '').trim();
+    if (!taskId || !body || typeof agentChat?.sendMessage !== 'function') {
+      if (taskId) await getClient().completeWebSend({ id: taskId, ok: false, error: '桌面 Hub 未启用会话直聊通道' }).catch(() => {});
+      return;
+    }
+    // 只执行本地真实存在的会话（mw.agentSession 会自动处理会话别名重定向）
+    let local = null;
+    try { local = mw.agentSession({ id: task.originId }); } catch {}
+    if (!local?.session) {
+      await getClient().completeWebSend({ id: taskId, ok: false, error: '该会话尚未同步到本机本地表，请先在桌面端打开一次该会话后再重发' }).catch(() => {});
+      return;
+    }
+    const localId = local.session.id;
+    let res = null;
+    try {
+      res = await agentChat.sendMessage({ id: localId, body, queue: false });
+    } catch (err) {
+      if (isBusySendError(err)) {
+        await getClient().completeWebSend({ id: taskId, requeue: true }).catch(() => {});
+        return;
+      }
+      const msg = String(err?.message || err || '发送失败').slice(0, 500);
+      await getClient().completeWebSend({ id: taskId, ok: false, error: msg }).catch(() => {});
+      await pushSingleSessionNow(localId);
+      try { onSessionsChanged?.({ reason: 'cloud-web-send', sessionId: localId }); } catch {}
+      return;
+    }
+    const reply = String(res?.reply?.body ?? res?.reply ?? '').slice(0, 12000);
+    // 先把新消息推上云端再回报 completed，网页看到完成时立即能拉到真实回复
+    await pushSingleSessionNow(res?.sessionId || res?.session?.id || localId);
+    await getClient().completeWebSend({ id: taskId, ok: true, result: reply || '已完成' }).catch(() => {});
+    try { onSessionsChanged?.({ reason: 'cloud-web-send', sessionId: localId }); } catch {}
+  }
+
+  async function pollWebSends() {
+    if (webSendRunning) return { skipped: true };
+    if (!cfg.token || cfg.webSendPollMs === 0 || typeof agentChat?.sendMessage !== 'function') return { skipped: true };
+    webSendRunning = true;
+    try {
+      const out = await getClient().claimWebSends(cfg.deviceId, 2);
+      const tasks = Array.isArray(out?.tasks) ? out.tasks : [];
+      for (const t of tasks) await executeOneWebTask(t);
+      return { claimed: tasks.length };
+    } finally {
+      webSendRunning = false;
+    }
+  }
+
+  async function loginWithPassword({ username, password, serverUrl } = {}) {
+    const url = String(serverUrl || cfg.serverUrl || DEFAULT_RELAY).trim().replace(/\/+$/, '');
+    const temp = createCloudHttpClient({ baseUrl: url, token: '' });
+    const res = await temp.login(String(username || '').trim(), String(password || ''));
+    const saved = await saveConfig({ token: res.token, accountId: res.accountId, serverUrl: url });
+    return { ok: true, config: saved, account: { accountId: res.accountId, username: res.username, displayName: res.displayName, role: res.role } };
+  }
+
+  async function changePassword({ oldPassword, newPassword } = {}) {
+    return getClient().changeCloudPassword(String(oldPassword || ''), String(newPassword || ''));
   }
 
   async function searchSessions({ query = '', agentType = '', deviceId = '', limit = 60, offset = 0, source = 'cloud' } = {}) {
@@ -294,12 +392,12 @@ export function createCloudSyncService({
   }
 
   return {
-    publicConfig, saveConfig, syncNow, searchSessions, getMessages,
+    publicConfig, saveConfig, syncNow, searchSessions, getMessages, loginWithPassword, changePassword, pollWebSends,
     previewResume: args => resumeManager.previewResume(args),
     executeResume: args => resumeManager.executeResume(args),
     sendWithPendingRecovery: args => resumeManager.sendWithPendingRecovery(args),
     startTimer,
-    stopTimer: () => { if (timer) { clearInterval(timer); timer = null; } },
+    stopTimer,
     tick,
   };
 }

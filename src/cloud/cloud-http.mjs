@@ -56,6 +56,19 @@ export function createCloudHttpHandler({
 } = {}) {
   if (!store) throw new Error('createCloudHttpHandler requires store');
   const buckets = new Map(); // ip -> { count, resetAt }
+  const loginBuckets = new Map(); // key(ip|username 或 ip) -> { count, resetAt }
+
+  function loginRateOk(key, max) {
+    const now = Date.now();
+    const b = loginBuckets.get(key);
+    if (!b || now > b.resetAt) {
+      loginBuckets.set(key, { count: 1, resetAt: now + 60_000 });
+      if (loginBuckets.size > 10000) for (const [k, v] of loginBuckets) if (now > v.resetAt) loginBuckets.delete(k);
+      return true;
+    }
+    b.count += 1;
+    return b.count <= max;
+  }
 
   function rateCheck(ip) {
     const now = Date.now();
@@ -109,6 +122,24 @@ export function createCloudHttpHandler({
       const ip = String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || 'local').split(',')[0].trim();
       if (!rateCheck(ip)) { writeJson(res, 429, { ok: false, error: '请求过于频繁，请稍后再试' }); return true; }
 
+      // 匿名账号密码登录：独立严格限流，绝不打印明文密码或返回的 token
+      if (pathname === '/cloud/v1/auth/login' && method === 'POST') {
+        const buf = await readBody(req, 32 * 1024);
+        let payload = {};
+        try { payload = JSON.parse(buf.toString('utf8')); } catch { writeJson(res, 400, { ok: false, error: '请求 JSON 格式错误' }); return true; }
+        const u = String(payload?.username || '').trim().toLowerCase().slice(0, 64);
+        if (!loginRateOk(`u:${ip}|${u}`, 8) || !loginRateOk(`ip:${ip}`, 30)) {
+          writeJson(res, 429, { ok: false, error: '登录尝试过于频繁，请 1 分钟后再试' });
+          return true;
+        }
+        const acc = store.loginWithPassword({ username: u, password: String(payload?.password || '') });
+        if (!acc) { writeJson(res, 401, { ok: false, error: '用户名或密码错误（或账号已停用）' }); return true; }
+        const label = '登录:' + (String(payload?.deviceLabel || '').trim() || 'web').slice(0, 60);
+        const issued = store.issueToken({ accountId: acc.accountId, label });
+        writeJson(res, 200, { ok: true, token: issued.token, accountId: acc.accountId, username: acc.username, displayName: acc.displayName, role: acc.role });
+        return true;
+      }
+
       const authHeader = String(req.headers.authorization || '');
       const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
       const auth = store.authenticate(token);
@@ -119,7 +150,76 @@ export function createCloudHttpHandler({
       const accountId = auth.accountId;
 
       if (pathname === '/cloud/v1/me' && method === 'GET') {
-        writeJson(res, 200, { ok: true, accountId, label: auth.label, serverTime: Date.now() });
+        writeJson(res, 200, { ok: true, accountId, label: auth.label, role: auth.role || 'user', username: auth.username || '', displayName: auth.displayName || '', serverTime: Date.now() });
+        return true;
+      }
+      if (pathname === '/cloud/v1/auth/logout' && method === 'POST') {
+        store.revokeToken({ token });
+        writeJson(res, 200, { ok: true });
+        return true;
+      }
+      if (pathname === '/cloud/v1/accounts/bootstrap' && method === 'POST') {
+        const payload = JSON.parse((await readBody(req, 32 * 1024)).toString('utf8') || '{}');
+        const acc = store.bootstrapAdmin({ accountId, username: payload?.username, password: payload?.password, displayName: payload?.displayName });
+        writeJson(res, 200, { ok: true, account: acc });
+        return true;
+      }
+      if (pathname === '/cloud/v1/accounts/password' && method === 'POST') {
+        const payload = JSON.parse((await readBody(req, 32 * 1024)).toString('utf8') || '{}');
+        const r = store.changePassword({ accountId, oldPassword: String(payload?.oldPassword || ''), newPassword: String(payload?.newPassword || '') });
+        writeJson(res, 200, r);
+        return true;
+      }
+      if (pathname === '/cloud/v1/accounts' && method === 'GET') {
+        const isAdmin = auth.role === 'admin';
+        const out = store.listAccounts({ accountId, isAdmin });
+        writeJson(res, 200, { ok: true, ...out });
+        return true;
+      }
+      if (pathname === '/cloud/v1/accounts' && method === 'POST') {
+        if (auth.role !== 'admin') { writeJson(res, 403, { ok: false, error: '需要管理员权限才能创建账号' }); return true; }
+        const payload = JSON.parse((await readBody(req, 32 * 1024)).toString('utf8') || '{}');
+        const acc = store.createAccount({ username: payload?.username, password: payload?.password, accountId: payload?.accountId, displayName: payload?.displayName, role: payload?.role });
+        writeJson(res, 200, { ok: true, account: acc });
+        return true;
+      }
+      if (pathname === '/cloud/v1/accounts/update' && method === 'POST') {
+        if (auth.role !== 'admin') { writeJson(res, 403, { ok: false, error: '需要管理员权限才能管理账号' }); return true; }
+        const payload = JSON.parse((await readBody(req, 32 * 1024)).toString('utf8') || '{}');
+        const targetAccountId = String(payload?.targetAccountId || '');
+        const acc = payload?.action === 'reset-password'
+          ? store.adminResetAccountPassword({ targetAccountId, newPassword: payload?.newPassword || payload?.password, revokeTokens: payload?.revokeTokens !== false })
+          : store.adminUpdateAccount({ actorAccountId: accountId, targetAccountId, password: payload?.password, role: payload?.role, status: payload?.status, displayName: payload?.displayName, revokeTokens: Boolean(payload?.revokeTokens) });
+        writeJson(res, 200, { ok: true, account: acc });
+        return true;
+      }
+      // 网页发消息与桌面 Hub 认领执行（全部强制绑定当前 token 的 account_id）
+      if (pathname === '/cloud/v1/send' && method === 'POST') {
+        const payload = JSON.parse((await readBody(req, 128 * 1024)).toString('utf8') || '{}');
+        const out = store.enqueueSendTask({ accountId, deviceId: payload?.deviceId, originId: payload?.originId, body: payload?.body, clientMsgId: payload?.clientMsgId });
+        writeJson(res, 200, { ok: true, ...out });
+        return true;
+      }
+      if (pathname === '/cloud/v1/send-tasks' && method === 'GET') {
+        const out = store.listSendTasks({
+          accountId,
+          deviceId: url.searchParams.get('deviceId') || '',
+          originId: url.searchParams.get('originId') || '',
+          limit: Number(url.searchParams.get('limit') || 30),
+        });
+        writeJson(res, 200, { ok: true, ...out });
+        return true;
+      }
+      if (pathname === '/cloud/v1/send-tasks/claim' && method === 'POST') {
+        const payload = JSON.parse((await readBody(req, 32 * 1024)).toString('utf8') || '{}');
+        const out = store.claimSendTasks({ accountId, deviceId: payload?.deviceId, limit: payload?.limit });
+        writeJson(res, 200, { ok: true, ...out });
+        return true;
+      }
+      if (pathname === '/cloud/v1/send-tasks/complete' && method === 'POST') {
+        const payload = JSON.parse((await readBody(req, 128 * 1024)).toString('utf8') || '{}');
+        const out = store.completeSendTask({ accountId, id: payload?.id, ok: Boolean(payload?.ok), result: String(payload?.result || ''), error: String(payload?.error || ''), requeue: Boolean(payload?.requeue) });
+        writeJson(res, 200, out);
         return true;
       }
       if (pathname === '/cloud/v1/stats' && method === 'GET') {

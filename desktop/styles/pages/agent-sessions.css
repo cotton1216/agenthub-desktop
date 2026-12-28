@@ -858,6 +858,46 @@
 }
 .mw-handoff-picker .mw-handoff-picker-search:focus { outline: none; border-color: var(--blue-solid); }
 
+.mw-handoff-picker .mw-handoff-agent-tabs {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.mw-handoff-picker button.mw-handoff-agent-tab {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  padding: 8px 10px 7px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 500;
+  box-shadow: none;
+  cursor: pointer;
+}
+.mw-handoff-picker button.mw-handoff-agent-tab:hover { background: var(--surface-2); color: var(--text); }
+.mw-handoff-picker button.mw-handoff-agent-tab.is-active {
+  border-bottom-color: var(--blue-solid);
+  color: var(--text);
+  font-weight: 600;
+  background: transparent;
+}
+.mw-handoff-picker .mw-handoff-tab-count { font-size: 10px; color: var(--muted); font-weight: 400; }
+.mw-handoff-picker .mw-handoff-tab-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--blue-solid); flex: none; }
+.mw-handoff-picker .mw-handoff-group-meta { display: inline-flex; align-items: center; gap: 8px; }
+.mw-handoff-picker .mw-handoff-group-picked { color: var(--blue-solid); font-size: 10px; font-weight: 600; }
+
 /* 候选列表：唯一内部滚动区，分组标题吸顶，行间细线分隔，圆角归零杜绝孤立灰块 */
 .mw-handoff-picker .mw-handoff-picker-groups {
   flex: 1 1 auto;

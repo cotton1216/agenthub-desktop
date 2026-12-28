@@ -108,7 +108,7 @@ else {
       onChanged:info=>notifySessionsChanged(info?.reason||'chat',info||{}),
       onEnabledChanged:enabled=>{if(!enabled)codexWatcher?.stop();else startCodexWatcher();},
     });
-    cloudSyncService = createCloudSyncService({ mw, agentChat, homeDir: home });
+    cloudSyncService = createCloudSyncService({ mw, agentChat, homeDir: home, onSessionsChanged: info => notifySessionsChanged(info?.reason || 'cloud-web-send', info || {}) });
     cloudSyncService.startTimer();
     try{agentChat.reconcileOrphanProgress?.();}catch(error){console.warn('[agenthub] 清理残留执行状态卡片失败：',error?.message||error);}
     wecomDelivery=createWecomDelivery({mw,agentChat,codexBus,onChanged:info=>notifySessionsChanged('wecom-delivered',info)});

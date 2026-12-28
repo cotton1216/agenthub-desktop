@@ -10,9 +10,9 @@ export function createCloudHttpClient({ baseUrl, token, timeoutMs = 45_000, fetc
   const base = String(baseUrl || '').trim().replace(/\/+$/, '');
   if (!base) throw new Error('云端服务地址不能为空');
 
-  async function req(pathname, { method = 'GET', body, headers = {}, timeout = timeoutMs, raw = false } = {}) {
+  async function req(pathname, { method = 'GET', body, headers = {}, timeout = timeoutMs, raw = false, anon = false } = {}) {
     const h = { ...headers };
-    if (token) h.Authorization = `Bearer ${token}`;
+    if (token && !anon) h.Authorization = `Bearer ${token}`;
     if (body !== undefined && !raw) h['content-type'] = 'application/json';
     let res;
     try {
@@ -46,6 +46,10 @@ export function createCloudHttpClient({ baseUrl, token, timeoutMs = 45_000, fetc
     baseUrl: base,
     me: () => req('/cloud/v1/me'),
     stats: () => req('/cloud/v1/stats'),
+    login: (username, password) => req('/cloud/v1/auth/login', { method: 'POST', body: { username, password }, anon: true }),
+    claimWebSends: (deviceId, limit = 3) => req('/cloud/v1/send-tasks/claim', { method: 'POST', body: { deviceId, limit } }),
+    completeWebSend: payload => req('/cloud/v1/send-tasks/complete', { method: 'POST', body: payload }),
+    changeCloudPassword: (oldPassword, newPassword) => req('/cloud/v1/accounts/password', { method: 'POST', body: { oldPassword, newPassword } }),
     push: payload => req('/cloud/v1/push', { method: 'POST', body: payload, timeout: 90_000 }),
     listSessions: ({ query = '', agentType = 'all', deviceId = '', limit = 100, offset = 0 } = {}) =>
       req(`/cloud/v1/sessions?query=${encodeURIComponent(query)}&agentType=${encodeURIComponent(agentType)}&deviceId=${encodeURIComponent(deviceId)}&limit=${limit}&offset=${offset}`),

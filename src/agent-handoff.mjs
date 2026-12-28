@@ -5,8 +5,9 @@ import { createTaskWorktree, inspectWorktreeDiff, removeWorktreeIfSafe, worktree
 import { isAbsolute, join, resolve } from 'node:path';
 import { Fault } from './store.mjs';
 import { AGENT_TYPE_LABELS } from './agent-session-chat.mjs';
+import { findDuplicateGroupKey, HANDOFF_ACCEPT_TASK_PROMPT, HANDOFF_ACCEPT_TASK_DOC_LINE } from './handoff-target-rules.mjs';
 
-const CHATABLE = new Set(['codex', 'doubao']);
+const CHATABLE = new Set(['codex', 'doubao', 'ruyi']);
 
 function isDir(p) {
   try { return Boolean(p) && statSync(p).isDirectory(); } catch { return false; }
@@ -72,7 +73,7 @@ function readDocExcerpts(docPaths, workdir, maxTotal = 7000) {
   return parts;
 }
 
-function buildDocMarkdown({ handoff, sourceSession, compressed, docPaths, excerpts }) {
+function buildDocMarkdown({ handoff, sourceSession, compressed, docPaths, excerpts, acceptTask = true }) {
   const lines = [
     '# Agent 会话交接文档',
     '',
@@ -82,6 +83,7 @@ function buildDocMarkdown({ handoff, sourceSession, compressed, docPaths, excerp
     `- 工作目录：\`${handoff.workdir || ''}\``,
     `- 生成时间：${new Date(handoff.created_at || Date.now()).toISOString()}`,
     `- 回执要求：${handoff.need_receipt ? '完成后将结果作为回执返回原会话' : '仅执行，不强制回执'}`,
+    `- 任务授权方式：${acceptTask ? HANDOFF_ACCEPT_TASK_DOC_LINE : '先确认任务范围与前置条件后执行'}`,
     '',
     '## 一、交接任务指令',
     '',
@@ -98,7 +100,7 @@ function buildDocMarkdown({ handoff, sourceSession, compressed, docPaths, excerp
     lines.push('## 四、相关文档内容摘录', '');
     for (const item of excerpts) lines.push(`### ${item.path}`, '', '```text', item.excerpt, '```', '');
   }
-  lines.push('---', '请基于以上背景执行交接任务，并在最终回复中给出清晰、可核对的结果与产出文件路径。');
+  lines.push('---', acceptTask ? `请${HANDOFF_ACCEPT_TASK_DOC_LINE}。完成后给出清晰、可核对的结果与产出文件路径。` : '请先确认任务范围与前置条件后再执行，并在最终回复中给出清晰、可核对的结果。');
   return lines.join('\n');
 }
 
@@ -134,7 +136,7 @@ export function createAgentHandoff({
     if (!id) throw new Fault(400, '交接目标缺少会话 ID');
     let session;
     try { session = mw.agentSession({ id: String(id) }).session; } catch { throw new Fault(404, '交接目标会话不存在：' + id); }
-    if (!CHATABLE.has(session.agent_type)) throw new Fault(400, `「${session.title}」为 ${AGENT_TYPE_LABELS[session.agent_type] || session.agent_type} 类型，暂不支持直接交接；请选择 Codex/豆包会话或外部 A2A 智能体`);
+    if (!CHATABLE.has(session.agent_type)) throw new Fault(400, `「${session.title}」为 ${AGENT_TYPE_LABELS[session.agent_type] || session.agent_type} 类型，暂不支持直接交接；请选择 Codex/豆包/如意会话或外部 A2A 智能体`);
     return session;
   }
 
@@ -335,12 +337,13 @@ export function createAgentHandoff({
       .map(s => String(s || '').trim()).filter(Boolean).slice(0, 20).map(s => s.length > 500 ? s.slice(0, 500) : s);
     const includeContext = options.includeContext !== false;
     const needReceipt = options.needReceipt !== false;
+    const acceptTask = options.acceptTask !== false;
     const injectCli = Boolean(options.injectCli);
     const compressed = includeContext ? compressHistory(sourceDetail.messages, { budgetChars: 4500 }) : '';
     const excerpts = readDocExcerpts(docPaths, workdir, 6500);
 
-    const jobs = [];
-    const createdRows = [];
+    // 先完整解析并校验全部目标，确保任一目标不合法或同一智能体重复时零副作用返回 400
+    const prepared = [];
     for (const target of selectedTargets) {
       const targetKind = ['session', 'new', 'a2a'].includes(target?.kind) ? target.kind : null;
       if (!targetKind) throw new Fault(400, '交接目标缺少有效 kind');
@@ -353,7 +356,7 @@ export function createAgentHandoff({
         if (s.id === sourceSession.id) throw new Fault(400, '不能交接给当前会话自身，可选择「新建会话」或外部 A2A 智能体');
         targetRef = s.id; targetSessionId = s.id; targetLabel = targetLabel || s.title; targetAgentType = s.agent_type;
       } else if (targetKind === 'new') {
-        targetAgentType = targetAgentType === 'doubao' ? 'doubao' : 'codex';
+        targetAgentType = targetAgentType === 'doubao' || String(target.ref || '').startsWith('new:doubao') ? 'doubao' : 'codex';
         targetRef = targetRef || `new:${targetAgentType}`;
         targetLabel = targetLabel || `新建 ${targetAgentType === 'doubao' ? '豆包' : 'Codex'} 会话`;
       } else if (targetKind === 'a2a') {
@@ -362,6 +365,17 @@ export function createAgentHandoff({
         targetLabel = targetLabel || targetRef;
         targetAgentType = 'a2a';
       }
+      prepared.push({ kind: targetKind, ref: targetRef, agentType: targetAgentType, targetKind, targetRef, targetLabel, targetAgentType, targetSessionId });
+    }
+    if (findDuplicateGroupKey(prepared)) {
+      throw new Fault(400, '同一个智能体一次只能选择一个会话（或新建项）；可以选择多个不同智能体同时交接');
+    }
+
+    const jobs = [];
+    const createdRows = [];
+    for (const p of prepared) {
+      const { targetKind, targetRef, targetLabel, targetAgentType, targetSessionId: preparedSessionId } = p;
+      let targetSessionId = preparedSessionId;
 
       let handoff = mw.createHandoffRecord({
         fromSessionId: sourceSession.id, fromLabel: sourceSession.title,
@@ -380,7 +394,7 @@ export function createAgentHandoff({
           throw err;
         }
       }
-      const docMarkdown = buildDocMarkdown({ handoff, sourceSession, compressed: includeContext ? compressed : '', docPaths, excerpts });
+      const docMarkdown = buildDocMarkdown({ handoff, sourceSession, compressed: includeContext ? compressed : '', docPaths, excerpts, acceptTask });
       const docPath = join(ensureDir(), `${handoff.id}.md`);
       writeFileSync(docPath, docMarkdown, { mode: 0o600 });
       mw.updateHandoffRecord(handoff.id, { docPath });
@@ -390,7 +404,7 @@ export function createAgentHandoff({
         `本次任务执行工作目录：${handoff.workdir || workdir}`,
         ...(wtInfo ? [`（已启用独立工作树隔离，请只在此目录内修改代码，不要改动原工作目录）`, `工作树分支：${wtInfo.branch}（基于提交 ${wtInfo.baseCommit.slice(0, 12)}）`] : [`源会话工作目录：${workdir}`]),
       ].join('\n');
-      const inlineParts = [text, docRefBlock];
+      const inlineParts = acceptTask ? [HANDOFF_ACCEPT_TASK_PROMPT, text, docRefBlock] : [text, docRefBlock];
       if (includeContext && compressed) inlineParts.push('来源会话背景摘要：\n' + compressed.slice(0, 4200));
       if (docPaths.length) inlineParts.push('相关文档路径（相对路径基于上述工作目录解析）：\n' + docPaths.map(p => `- ${p}`).join('\n'));
       if (excerpts.length) {
@@ -403,7 +417,7 @@ export function createAgentHandoff({
       mw.appendSessionMessages(sourceSession.id, [{
         role: 'user', body: text, kind: 'handoff',
         externalId: `local:handoff-card-${handoff.id}`,
-        meta: { handoffId: handoff.id, targetKind, targetRef, targetLabel, targetAgentType, workdir: handoff.workdir || workdir, ...(wtInfo ? { worktree: wtInfo } : {}), docPaths, needReceipt, status: 'running' },
+        meta: { handoffId: handoff.id, targetKind, targetRef, targetLabel, targetAgentType, workdir: handoff.workdir || workdir, ...(wtInfo ? { worktree: wtInfo } : {}), docPaths, needReceipt, acceptTask, status: 'running' },
       }]);
       createdRows.push(mw.getHandoff(handoff.id));
       jobs.push(executeOne(mw.getHandoff(handoff.id), { prompt: boundedPrompt, docMarkdown }));
@@ -433,10 +447,15 @@ export function createAgentHandoff({
     return { canceled: false, id: key };
   }
 
-  async function retry({ id } = {}) {
+  async function retry({ id, wait = true } = {}) {
     const handoff = mw.getHandoff(String(id || ''));
     if (!handoff) throw new Fault(404, '交接记录不存在');
     if (handoff.status === 'running' && controllers.has(handoff.id)) throw new Fault(409, '该交接仍在执行中，无需重复重试');
+    let acceptTask = false;
+    try {
+      const docPath = handoff.doc_path;
+      if (docPath && existsSync(docPath)) acceptTask = readFileSync(docPath, 'utf8').slice(0, 4000).includes(HANDOFF_ACCEPT_TASK_DOC_LINE);
+    } catch {}
     return start({
       sourceSessionId: handoff.from_session,
       body: handoff.body,
@@ -448,8 +467,10 @@ export function createAgentHandoff({
       docPaths: handoff.doc_paths || [],
       includeContext: handoff.include_context !== false,
       needReceipt: handoff.need_receipt !== false,
+      acceptTask,
       injectCli: Boolean(handoff.inject_cli),
       isolateWorktree: Boolean(mw.getHandoffWorktreeInfo?.(handoff.id)),
+      wait,
     });
   }
 

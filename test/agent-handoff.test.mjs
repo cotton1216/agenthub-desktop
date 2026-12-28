@@ -8,6 +8,7 @@ import { createAgentSessionChat } from '../src/agent-session-chat.mjs';
 import { createAgentHandoff, compressHistory } from '../src/agent-handoff.mjs';
 import { createA2aClient } from '../src/a2a-client.mjs';
 import { Fault } from '../src/store.mjs';
+import { handoffGroupKey, findDuplicateGroupKey } from '../src/handoff-target-rules.mjs';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -235,4 +236,99 @@ test('Codex 写锁 409 在直聊与交接回执中给出场景化文案（不含
   assert.match(mw.getHandoff(newId).reply, /锁释放后重试成功回复/);
   assert.ok(mw.agentSession({ id: srcA.id }).messages.some(m => m.kind === 'receipt' && m.meta?.handoffId === newId && m.meta.status === 'completed'));
   await assert.rejects(() => handoff.retry({ id: 'not-exist-id' }), err => err.status === 404);
+});
+
+
+test('默认接受任务：提示词与交接文档携带执行授权，关闭后走确认口径，重试保留原设置', async t => {
+  const { srcA, makeSession, handoff, turnCalls, mw } = setup(t);
+  const b = makeSession('acc-b', '默认接受执行体');
+
+  const r1 = await handoff.start({
+    sourceSessionId: srcA.id,
+    body: '默认授权改造任务',
+    targets: [{ kind: 'session', ref: b.id, label: b.title, agentType: 'codex' }],
+    injectCli: false, wait: true,
+  });
+  assert.equal(r1.handoffs.length, 1);
+  const doc1 = readFileSync(mw.getHandoff(r1.handoffs[0].id).doc_path, 'utf8');
+  assert.ok(doc1.includes('默认接受本任务并立即执行'));
+  assert.ok(turnCalls.some(c => c.prompt.includes('【默认接受任务】')));
+
+  const before = turnCalls.length;
+  const r2 = await handoff.start({
+    sourceSessionId: srcA.id,
+    body: 'FAIL_TASK 仅出方案待确认',
+    acceptTask: false,
+    targets: [{ kind: 'session', ref: b.id, label: b.title, agentType: 'codex' }],
+    injectCli: false, wait: true,
+  });
+  const doc2 = readFileSync(mw.getHandoff(r2.handoffs[0].id).doc_path, 'utf8');
+  assert.ok(doc2.includes('先确认任务范围与前置条件'));
+  const promptsForR2 = turnCalls.slice(before).map(c => c.prompt).filter(p => p.includes('仅出方案待确认'));
+  assert.ok(promptsForR2.length > 0);
+  assert.ok(promptsForR2.every(p => !p.includes('【默认接受任务】')), 'acceptTask=false 时注入提示不含默认接受段');
+
+  // retry 失败任务保留 acceptTask=false
+  await handoff.retry({ id: r2.handoffs[0].id });
+  const lastPrompts = turnCalls.slice(before).map(c => c.prompt).filter(p => p.includes('仅出方案待确认'));
+  assert.ok(lastPrompts.length >= 2);
+  assert.ok(lastPrompts.every(p => !p.includes('【默认接受任务】')), '重试后仍保持不默认接受');
+});
+
+test('同一智能体一次只能选一个会话（或新建项），跨智能体可多选；后端校验零落库副作用；如意纳入可交接类型', async t => {
+  const { srcA, makeSession, handoff, mw } = setup(t);
+  const s1 = makeSession('same-codex-1', 'Codex 会话一');
+  const s2 = makeSession('same-codex-2', 'Codex 会话二');
+
+  assert.equal(handoffGroupKey({ kind: 'new', ref: 'new:codex' }), 'type:codex');
+  assert.equal(handoffGroupKey({ kind: 'session', agentType: 'codex', ref: s1.id }), 'type:codex');
+  assert.equal(findDuplicateGroupKey([{ agentType: 'codex', kind: 'new', ref: 'new:codex' }, { agentType: 'codex', kind: 'session', ref: s1.id }]), 'type:codex');
+
+  const countHandoffs = () => mw.listHandoffs({ limit: 200 }).length;
+  const beforeCount = countHandoffs();
+
+  // 1) 两个新建同类型重复 → 400 且零落库
+  await assert.rejects(
+    handoff.start({ sourceSessionId: srcA.id, body: '重复新建测试', targets: [{ kind: 'new', ref: 'new:codex' }, { kind: 'new', ref: 'new:codex' }], injectCli: false, wait: true }),
+    err => err.status === 400 && /同一个智能体一次只能选择一个会话/.test(err.message),
+  );
+  // 2) 同一 Codex 下两个不同会话 + 一个有效目标排在最后 → 先全部校验，绝不落前半段
+  await assert.rejects(
+    handoff.start({
+      sourceSessionId: srcA.id,
+      body: '同组重复混合测试',
+      targets: [
+        { kind: 'session', ref: s1.id, label: s1.title, agentType: 'codex' },
+        { kind: 'session', ref: s2.id, label: s2.title, agentType: 'codex' },
+      ],
+      injectCli: false, wait: true,
+    }),
+    err => err.status === 400 && /同一个智能体/.test(err.message),
+  );
+  assert.equal(countHandoffs(), beforeCount, '任何重复同组目标都在写库/建 worktree 前被拦截');
+
+  // 3) 跨智能体（Codex + 豆包）可同时交接
+  const ok = await handoff.start({
+    sourceSessionId: srcA.id,
+    body: '跨智能体并行派发',
+    targets: [
+      { kind: 'new', ref: 'new:codex', label: '新建 Codex' },
+      { kind: 'new', ref: 'new:doubao', label: '新建豆包' },
+    ],
+    injectCli: false, wait: true,
+  });
+  assert.equal(ok.handoffs.length, 2, '不同智能体允许同时选择');
+
+  // 4) 如意会话出现在候选 targets 中且允许作为交接目标（不被 CHATABLE 拒绝）
+  const ruyiSess = mw.upsertExternalSession({ agentType: 'ruyi', externalId: 'ruyi-ext-1', title: '如意远程会话', cwd: srcA.cwd || '' });
+  const cand = handoff.targets({ sourceSessionId: srcA.id });
+  assert.ok(cand.sessions.some(x => x.ref === ruyiSess.id), '候选列表包含如意会话');
+  const ruyiHandoff = await handoff.start({
+    sourceSessionId: srcA.id,
+    body: '如意交接只验证受理入队',
+    targets: [{ kind: 'session', ref: ruyiSess.id, label: ruyiSess.title, agentType: 'ruyi' }],
+    injectCli: false, wait: true,
+  });
+  assert.equal(ruyiHandoff.handoffs.length, 1);
+  assert.ok(['completed', 'failed'].includes(mw.getHandoff(ruyiHandoff.handoffs[0].id).status));
 });

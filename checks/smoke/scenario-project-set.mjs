@@ -726,12 +726,13 @@ async function runAgentSessionsPage(ctx) {
   await run("document.querySelector('.mw-handoff-mention-btn').click()");
   await wait(() => run("document.querySelector('.mw-handoff-picker .mw-handoff-options') !== null"));
   assert.equal(await run("document.querySelectorAll('.mw-handoff-options .mw-handoff-field').length"), 2, '交接设置包含工作目录与相关文档字段');
-  assert.equal(await run("document.querySelectorAll('.mw-handoff-options .mw-handoff-check input[type=checkbox]').length"), 4, '交接设置包含 4 个选项卡片');
+  assert.equal(await run("document.querySelectorAll('.mw-handoff-options .mw-handoff-check input[type=checkbox]').length"), 5, '交接设置包含 5 个选项卡片');
+  assert.ok(await run("document.querySelector('.mw-handoff-options .mw-handoff-check input[aria-label=\"默认接受这个任务\"]')?.checked === true"), '默认勾选「默认接受这个任务」');
   await run("document.querySelector('.mw-handoff-options-toggle').click()");
-  assert.equal(await run("document.querySelector('.mw-handoff-options .mw-handoff-field') === null"), true, '收起后隐藏交接字段');
-  assert.ok(await run("document.querySelector('.mw-handoff-options-summary')?.textContent.includes('携带上下文')"), '收起后显示选项摘要');
-  await run("document.querySelector('.mw-handoff-options-toggle').click()");
-  assert.equal(await run("document.querySelectorAll('.mw-handoff-options .mw-handoff-field').length"), 2, '再次展开恢复交接字段');
+  await wait(() => run("document.querySelector('.mw-handoff-options .mw-handoff-field') === null && document.querySelector('.mw-handoff-options-summary')?.textContent.includes('携带上下文')"));
+  assert.ok(true, '收起后隐藏交接字段并显示选项摘要');
+  await run("document.querySelector('.mw-handoff-options-toggle')?.click()");
+  await wait(() => run("document.querySelectorAll('.mw-handoff-options .mw-handoff-field').length === 2"));
   // 在工作目录输入框内按 Enter 不应误勾选当前高亮候选
   const chipsBeforeEnter = await run("document.querySelectorAll('.mw-handoff-chip').length");
   await run("document.querySelector('.mw-handoff-options [aria-label=\"交接工作目录\"]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))");
@@ -809,6 +810,42 @@ async function runAgentSessionsPage(ctx) {
   await run("document.querySelector('.mw-handoff-target-option[data-kind=\"new\"][data-ref=\"new:codex\"]').click()");
   await run("document.querySelector('.mw-handoff-picker-cancel')?.click()");
   assert.equal(await run("document.querySelectorAll('.mw-handoff-chip').length"), 1, '恢复 smoke 后续交接所需目标');
+
+  // 智能体 Tab 分组 + 同一智能体单会话替换 + 跨智能体多选共存
+  await run(`(() => { if (!document.querySelector('.mw-handoff-picker')) document.querySelector('.mw-handoff-mention-btn')?.click(); })()`);
+  await wait(() => run(`document.querySelector('.mw-handoff-picker') !== null && document.querySelectorAll('.mw-handoff-agent-tab').length >= 2`));
+  await run(`document.querySelector('.mw-handoff-picker-clear')?.click()`);
+  await run(`document.querySelector('.mw-handoff-agent-tab[data-tab-key="all"]')?.click()`);
+  await wait(() => run(`[...document.querySelectorAll('.mw-handoff-group')].some(g => g.querySelector('.mw-handoff-target-option[data-kind="session"]') && g.querySelector('.mw-handoff-target-option[data-kind="new"]'))`));
+  const sameGroupRefs = await run(`(() => {
+    const g = [...document.querySelectorAll('.mw-handoff-group')].find(g => g.querySelector('.mw-handoff-target-option[data-kind="session"]') && g.querySelector('.mw-handoff-target-option[data-kind="new"]'));
+    return { sess: g.querySelector('.mw-handoff-target-option[data-kind="session"]').dataset.ref, fresh: g.querySelector('.mw-handoff-target-option[data-kind="new"]').dataset.ref };
+  })()`);
+  await run(`document.querySelector('.mw-handoff-target-option[data-ref=${JSON.stringify(sameGroupRefs.sess)}]')?.click()`);
+  await run(`document.querySelector('.mw-handoff-target-option[data-ref=${JSON.stringify(sameGroupRefs.fresh)}]')?.click()`);
+  assert.equal(await run(`document.querySelectorAll('.mw-handoff-chip').length`), 1, '同一智能体分组内切换会话/新建项只保留 1 个目标');
+  assert.equal(await run(`document.querySelector('.mw-handoff-target-option[data-ref=${JSON.stringify(sameGroupRefs.sess)}]')?.getAttribute('aria-pressed')`), 'false', '同组旧目标已取消选中');
+  assert.equal(await run(`document.querySelector('.mw-handoff-target-option[data-ref=${JSON.stringify(sameGroupRefs.fresh)}]')?.getAttribute('aria-pressed')`), 'true', '同组新目标已选中');
+
+  await run(`document.querySelector('.mw-handoff-agent-tab[data-tab-key="codex"]')?.click()`);
+  await wait(() => run(`document.querySelector('.mw-handoff-agent-tab[data-tab-key="codex"]')?.getAttribute('aria-selected') === 'true'`));
+  await run(`(() => {
+    const other = [...document.querySelectorAll('.mw-handoff-target-option[data-kind="new"]')].find(el => el.dataset.ref !== ${JSON.stringify(sameGroupRefs.fresh)});
+    if (other) other.click();
+  })()`);
+  assert.equal(await run(`document.querySelectorAll('.mw-handoff-chip').length`), 2, '选择另一智能体 Tab 的新建项后跨组共存为 2 个目标');
+  await run(`document.querySelector('.mw-handoff-agent-tab[data-tab-key="all"]')?.click()`);
+  await wait(() => run(`document.querySelector('.mw-handoff-agent-tab[data-tab-key="all"]')?.getAttribute('aria-selected') === 'true' && document.querySelectorAll('.mw-handoff-chip').length === 2`));
+  assert.equal(await run(`document.querySelector('.mw-handoff-options .mw-handoff-check input[aria-label="默认接受这个任务"]')?.checked`), true);
+  if (ctx.screenshot) {
+    await ctx.screenshot('docs/修复记录/assets/20261228-交接Tab分组与同智能体替换.png');
+  }
+  await run(`document.querySelector('.mw-handoff-picker-clear')?.click()`);
+  await run(`document.querySelector('.mw-handoff-target-option[data-kind="new"][data-ref="new:codex"]')?.click()`);
+  await run(`document.querySelector('.mw-handoff-picker-cancel')?.click()`);
+  await wait(() => run(`document.querySelectorAll('.mw-handoff-chip').length === 1 && document.querySelector('.mw-handoff-picker') === null && document.querySelector('.mw-agent-session-input') !== null`));
+  await run(`(() => { const t=document.querySelector('.mw-agent-session-input'); if (t) { t.value='保留草稿正文'; t.dispatchEvent(new Event('input')); } })()`);
+  await wait(() => run(`document.querySelector('.mw-agent-session-input')?.value === '保留草稿正文'`));
 
   const sourceSessionId = await run("document.querySelector('.mw-handoff-bar')?.dataset.sessionId");
   assert.ok(sourceSessionId, '获取交接来源会话 ID');

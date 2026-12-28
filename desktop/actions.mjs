@@ -207,6 +207,8 @@ export function createDesktopActions({
       mwAgentSessionSend:data=>(cloudSyncService?cloudSyncService.sendWithPendingRecovery(data||{}):agentChat.sendMessage(data)).catch(error=>{if(error?.status===499)return{interrupted:true,...mw.agentSession({id:data?.id})};throw error;}),
       cloudSyncGetConfig:(data={})=>cloudSyncService?cloudSyncService.publicConfig({revealToken:Boolean(data.revealToken)}):null,
       cloudSyncSaveConfig:async data=>{if(!cloudSyncService)throw new Fault(503,'云同步服务未初始化');return cloudSyncService.saveConfig(data||{});},
+      cloudSyncLoginPassword:async data=>{if(!cloudSyncService)throw new Fault(503,'云同步服务未初始化');const r=await cloudSyncService.loginWithPassword(data||{});notifySessionsChanged?.('cloud-sync-auth');return r.config;},
+      cloudSyncChangePassword:async data=>{if(!cloudSyncService)throw new Fault(503,'云同步服务未初始化');return cloudSyncService.changePassword(data||{});},
       cloudSyncNow:async data=>{if(!cloudSyncService)throw new Fault(503,'云同步服务未初始化');const r=await cloudSyncService.syncNow(data||{});notifySessionsChanged?.('cloud-sync');return r;},
       cloudSyncSearchSessions:async data=>{if(!cloudSyncService)throw new Fault(503,'云同步服务未初始化');return cloudSyncService.searchSessions(data||{});},
       cloudSyncGetMessages:async data=>{if(!cloudSyncService)throw new Fault(503,'云同步服务未初始化');return cloudSyncService.getMessages(data||{});},

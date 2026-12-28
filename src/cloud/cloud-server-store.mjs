@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual, scryptSync } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
@@ -127,6 +127,38 @@ export function createCloudServerStore({
       created_at INTEGER NOT NULL,
       PRIMARY KEY(account_id, sha256)
     );
+    CREATE TABLE IF NOT EXISTS cloud_accounts(
+      account_id TEXT PRIMARY KEY,
+      username TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      display_name TEXT NOT NULL DEFAULT '',
+      role TEXT NOT NULL DEFAULT 'user',
+      status TEXT NOT NULL DEFAULT 'active',
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      last_login_at INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS idx_cloud_accounts_username ON cloud_accounts(username, status);
+    CREATE TABLE IF NOT EXISTS cloud_send_tasks(
+      id TEXT PRIMARY KEY,
+      account_id TEXT NOT NULL,
+      device_id TEXT NOT NULL,
+      origin_id TEXT NOT NULL,
+      body TEXT NOT NULL,
+      client_msg_id TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'queued',
+      attempts INTEGER NOT NULL DEFAULT 0,
+      not_before INTEGER NOT NULL DEFAULT 0,
+      result TEXT NOT NULL DEFAULT '',
+      error TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL,
+      claimed_at INTEGER NOT NULL DEFAULT 0,
+      finished_at INTEGER NOT NULL DEFAULT 0,
+      updated_at INTEGER NOT NULL,
+      UNIQUE(account_id, client_msg_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_cloud_send_claim ON cloud_send_tasks(account_id, device_id, status, not_before, created_at);
+    CREATE INDEX IF NOT EXISTS idx_cloud_send_web_list ON cloud_send_tasks(account_id, device_id, origin_id, created_at DESC);
   `);
   try { chmodSync(filePath, 0o600); } catch {}
 
@@ -157,7 +189,9 @@ export function createCloudServerStore({
     const h = tokenHashOf(raw);
     const row = one('SELECT token_hash,account_id,label FROM cloud_tokens WHERE token_hash=? AND revoked=0', h);
     if (!row || !safeEq(row.token_hash, h)) return null;
-    return { accountId: row.account_id, label: row.label };
+    const acct = one('SELECT account_id,username,display_name,role,status FROM cloud_accounts WHERE account_id=?', row.account_id);
+    if (acct && acct.status !== 'active') return null;
+    return { accountId: row.account_id, label: row.label, role: acct?.role || 'user', username: acct?.username || '', displayName: acct?.display_name || '' };
   }
 
   function revokeToken({ token = '', tokenHash = '' } = {}) {
@@ -483,9 +517,259 @@ export function createCloudServerStore({
     };
   }
 
+  // ==================== 多用户账号（用户名 + 密码）与严格账号隔离 ====================
+  const USERNAME_RE = /^[a-z0-9_.@-]{2,64}$/;
+  const ACCOUNT_ID_RE = /^[A-Za-z0-9_.@-]{1,80}$/;
+  const DUMMY_SALT = '0123456789abcdef0123456789abcdef';
+
+  function hashPassword(password) {
+    const pwd = String(password || '');
+    if (pwd.length < 8 || pwd.length > 128) throw Object.assign(new Error('密码长度需在 8~128 位之间'), { status: 400 });
+    const salt = randomBytes(16).toString('hex');
+    const digest = scryptSync(pwd, salt, 32).toString('hex');
+    return `s1:${salt}:${digest}`;
+  }
+
+  function verifyPassword(password, stored) {
+    const parts = String(stored || '').split(':');
+    const salt = parts[0] === 's1' ? parts[1] : DUMMY_SALT;
+    const expectedHex = parts[0] === 's1' ? parts[2] : '';
+    const actual = scryptSync(String(password || ''), salt || DUMMY_SALT, 32);
+    if (!expectedHex || expectedHex.length !== actual.length * 2) {
+      // 用户不存在时也完成一次 scrypt 计算，避免时间侧信道泄露账号是否存在
+      if (!stored) scryptSync(String(password || ''), DUMMY_SALT, 32);
+      return false;
+    }
+    const expected = Buffer.from(expectedHex, 'hex');
+    return expected.length === actual.length && timingSafeEqual(expected, actual);
+  }
+
+  function normUsername(raw) {
+    const u = String(raw || '').trim().toLowerCase();
+    if (!USERNAME_RE.test(u)) throw Object.assign(new Error('用户名需为 2~64 位小写字母、数字或 _ . @ -'), { status: 400 });
+    return u;
+  }
+
+  function mapAccountPublic(r) {
+    if (!r) return null;
+    return {
+      accountId: r.account_id, username: r.username, displayName: r.display_name || '',
+      role: r.role, status: r.status, createdAt: Number(r.created_at), updatedAt: Number(r.updated_at), lastLoginAt: Number(r.last_login_at || 0),
+    };
+  }
+
+  function countAdmins() {
+    return Number(one("SELECT COUNT(*) AS c FROM cloud_accounts WHERE role='admin' AND status='active'")?.c || 0);
+  }
+
+  function createAccount({ username, password, accountId = '', displayName = '', role = 'user' } = {}) {
+    const u = normUsername(username);
+    const accId = accountId ? String(accountId).trim() : u;
+    if (!ACCOUNT_ID_RE.test(accId)) throw Object.assign(new Error('accountId 只能包含字母数字 _ . @ -'), { status: 400 });
+    const r = role === 'admin' ? 'admin' : (role === 'user' ? 'user' : (() => { throw Object.assign(new Error('角色只能是 admin 或 user'), { status: 400 }); })());
+    const ph = hashPassword(password);
+    if (one('SELECT account_id FROM cloud_accounts WHERE username=?', u)) {
+      throw Object.assign(new Error('该用户名已存在'), { status: 409 });
+    }
+    if (one('SELECT account_id FROM cloud_accounts WHERE account_id=?', accId)) {
+      throw Object.assign(new Error('该数据账号已绑定其它登录名'), { status: 409 });
+    }
+    const ts = now();
+    run('INSERT INTO cloud_accounts(account_id,username,password_hash,display_name,role,status,created_at,updated_at,last_login_at) VALUES(?,?,?,?,?,?,?,?,0)',
+      accId, u, ph, clip(displayName, 80).trim(), r, 'active', ts, ts);
+    return mapAccountPublic(one('SELECT * FROM cloud_accounts WHERE account_id=?', accId));
+  }
+
+  function loginWithPassword({ username, password } = {}) {
+    const u = String(username || '').trim().toLowerCase();
+    const row = USERNAME_RE.test(u) ? one('SELECT * FROM cloud_accounts WHERE username=?', u) : null;
+    const ok = verifyPassword(password, row?.password_hash || '');
+    if (!row || !ok || row.status !== 'active') return null;
+    run('UPDATE cloud_accounts SET last_login_at=? WHERE account_id=?', now(), row.account_id);
+    return { accountId: row.account_id, username: row.username, displayName: row.display_name || '', role: row.role };
+  }
+
+  function bootstrapAdmin({ accountId, username, password, displayName = '' } = {}) {
+    return tx(() => {
+      if (countAdmins() > 0) throw Object.assign(new Error('管理员已初始化，请由现有管理员创建账号'), { status: 409 });
+      const u = normUsername(username);
+      const accId = String(accountId || '').trim();
+      if (!ACCOUNT_ID_RE.test(accId)) throw Object.assign(new Error('无效的目标账号'), { status: 400 });
+      const ph = hashPassword(password);
+      const ts = now();
+      const byUser = one('SELECT * FROM cloud_accounts WHERE username=?', u);
+      const byAcc = one('SELECT * FROM cloud_accounts WHERE account_id=?', accId);
+      if (byUser && byUser.account_id !== accId) throw Object.assign(new Error('该用户名已被其它数据账号占用'), { status: 409 });
+      const target = byAcc || byUser;
+      if (target) {
+        run('UPDATE cloud_accounts SET username=?,password_hash=?,display_name=COALESCE(NULLIF(?,\'\'),display_name),role=\'admin\',status=\'active\',updated_at=? WHERE account_id=?',
+          u, ph, clip(displayName, 80).trim(), ts, target.account_id);
+      } else {
+        run('INSERT INTO cloud_accounts(account_id,username,password_hash,display_name,role,status,created_at,updated_at,last_login_at) VALUES(?,?,?,?,?,?,?,?,0)',
+          accId, u, ph, clip(displayName, 80).trim(), 'admin', 'active', ts, ts);
+      }
+      return mapAccountPublic(one('SELECT * FROM cloud_accounts WHERE account_id=?', accId));
+    });
+  }
+
+  // 供环境变量预置管理员（幂等）：不存在则创建，存在则按参数确保角色为 admin
+  function ensureAdminAccount({ accountId, username, password, displayName = '' } = {}) {
+    const u = normUsername(username);
+    const accId = String(accountId || u).trim();
+    const existing = one('SELECT * FROM cloud_accounts WHERE username=?', u) || one('SELECT * FROM cloud_accounts WHERE account_id=?', accId);
+    const ph = hashPassword(password);
+    const ts = now();
+    if (existing) {
+      run('UPDATE cloud_accounts SET password_hash=?,role=\'admin\',status=\'active\',updated_at=? WHERE account_id=?', ph, ts, existing.account_id);
+      return mapAccountPublic(one('SELECT * FROM cloud_accounts WHERE account_id=?', existing.account_id));
+    }
+    run('INSERT INTO cloud_accounts(account_id,username,password_hash,display_name,role,status,created_at,updated_at,last_login_at) VALUES(?,?,?,?,?,?,?,?,0)',
+      accId, u, ph, clip(displayName, 80).trim(), 'admin', 'active', ts, ts);
+    return mapAccountPublic(one('SELECT * FROM cloud_accounts WHERE account_id=?', accId));
+  }
+
+  function getAccountRow(accountId) {
+    return one('SELECT * FROM cloud_accounts WHERE account_id=?', String(accountId || ''));
+  }
+
+  function listAccounts({ accountId = '', isAdmin = false } = {}) {
+    const rows = isAdmin
+      ? all('SELECT * FROM cloud_accounts ORDER BY created_at ASC LIMIT 500')
+      : (getAccountRow(accountId) ? [getAccountRow(accountId)] : []);
+    return { accounts: rows.map(mapAccountPublic), adminExists: countAdmins() > 0 };
+  }
+
+  function changePassword({ accountId, oldPassword, newPassword }) {
+    const row = getAccountRow(accountId);
+    if (!row) throw Object.assign(new Error('当前账号尚未设置登录密码（可通过管理员初始化或令牌继续使用）'), { status: 400 });
+    if (!verifyPassword(oldPassword, row.password_hash)) throw Object.assign(new Error('原密码不正确'), { status: 400 });
+    run('UPDATE cloud_accounts SET password_hash=?,updated_at=? WHERE account_id=?', hashPassword(newPassword), now(), row.account_id);
+    return { ok: true };
+  }
+
+  function adminUpdateAccount({ actorAccountId, targetAccountId, password, role, status, displayName, revokeTokens = false } = {}) {
+    const acc = String(targetAccountId || '');
+    const row = getAccountRow(acc);
+    if (!row) throw Object.assign(new Error('账号不存在'), { status: 404 });
+    const nextRole = role !== undefined ? (role === 'admin' || role === 'user' ? role : null) : row.role;
+    if (!nextRole) throw Object.assign(new Error('角色只能是 admin 或 user'), { status: 400 });
+    const nextStatus = status !== undefined ? (status === 'active' || status === 'disabled' ? status : null) : row.status;
+    if (!nextStatus) throw Object.assign(new Error('状态只能是 active 或 disabled'), { status: 400 });
+    if (acc === String(actorAccountId) && (nextRole !== 'admin' || nextStatus !== 'active')) {
+      throw Object.assign(new Error('不能降级或停用自己的管理员账号'), { status: 400 });
+    }
+    const ph = password ? hashPassword(password) : row.password_hash;
+    run('UPDATE cloud_accounts SET password_hash=?,role=?,status=?,display_name=?,updated_at=? WHERE account_id=?',
+      ph, nextRole, nextStatus, displayName !== undefined ? clip(displayName, 80).trim() : row.display_name, now(), acc);
+    if (revokeTokens) run('UPDATE cloud_tokens SET revoked=1 WHERE account_id=?', acc);
+    return mapAccountPublic(getAccountRow(acc));
+  }
+
+  function adminResetAccountPassword({ targetAccountId, newPassword, revokeTokens = true } = {}) {
+    const acc = String(targetAccountId || '');
+    if (!getAccountRow(acc)) throw Object.assign(new Error('账号不存在'), { status: 404 });
+    run('UPDATE cloud_accounts SET password_hash=?,updated_at=? WHERE account_id=?', hashPassword(newPassword), now(), acc);
+    if (revokeTokens) run('UPDATE cloud_tokens SET revoked=1 WHERE account_id=?', acc);
+    return mapAccountPublic(getAccountRow(acc));
+  }
+
+  // ==================== 网页消息发送任务队列（account_id + device_id 双重隔离） ====================
+  const WEB_SEND_TYPES = new Set(['codex', 'doubao', 'ruyi']);
+
+  function mapSendTask(r) {
+    if (!r) return null;
+    return {
+      id: r.id, deviceId: r.device_id, originId: r.origin_id, body: r.body,
+      clientMsgId: r.client_msg_id, status: r.status, attempts: Number(r.attempts || 0),
+      result: r.result || '', error: r.error || '', notBefore: Number(r.not_before || 0),
+      createdAt: Number(r.created_at), claimedAt: Number(r.claimed_at || 0), finishedAt: Number(r.finished_at || 0), updatedAt: Number(r.updated_at),
+    };
+  }
+
+  function enqueueSendTask({ accountId, deviceId, originId, body, clientMsgId } = {}) {
+    const did = String(deviceId || '').trim();
+    const oid = String(originId || '').trim();
+    const text = String(body || '').trim();
+    const cmid = String(clientMsgId || '').trim();
+    if (!did || !oid || did.length > 64 || oid.length > 200) throw Object.assign(new Error('缺少有效的目标设备或会话标识'), { status: 400 });
+    if (!text || text.length > 20000) throw Object.assign(new Error('消息内容需为 1~20000 字'), { status: 400 });
+    if (!/^[A-Za-z0-9_.:-]{8,120}$/.test(cmid)) throw Object.assign(new Error('clientMsgId 格式无效'), { status: 400 });
+
+    const sess = one('SELECT agent_type,title FROM cloud_sessions WHERE account_id=? AND device_id=? AND origin_id=?', accountId, did, oid);
+    if (!sess) throw Object.assign(new Error('云端会话不存在或不属于当前账号'), { status: 404 });
+    if (!WEB_SEND_TYPES.has(sess.agent_type)) {
+      throw Object.assign(new Error('该类型会话暂不支持网页直接发消息（WorkBuddy 仅支持只读，或可在桌面端跨机恢复）'), { status: 400 });
+    }
+    const existing = one('SELECT * FROM cloud_send_tasks WHERE account_id=? AND client_msg_id=?', accountId, cmid);
+    if (existing) return { task: mapSendTask(existing), deduped: true };
+
+    const ts = now();
+    const id = randomBytes(12).toString('hex');
+    run(`INSERT INTO cloud_send_tasks(id,account_id,device_id,origin_id,body,client_msg_id,status,attempts,not_before,result,error,created_at,claimed_at,finished_at,updated_at)
+         VALUES(?,?,?,?,?,?, 'queued',0,0,'','',?,0,0,?)`, id, accountId, did, oid, text, cmid, ts, ts);
+    return { task: mapSendTask(one('SELECT * FROM cloud_send_tasks WHERE id=?', id)), deduped: false };
+  }
+
+  function claimSendTasks({ accountId, deviceId, limit = 3 } = {}) {
+    const did = String(deviceId || '').trim();
+    if (!did) throw Object.assign(new Error('缺少 deviceId'), { status: 400 });
+    const ts = now();
+    const lim = Math.max(1, Math.min(10, Math.floor(Number(limit) || 3)));
+    return tx(() => {
+      // 过期队列清理：24 小时未投递的 queued、20 分钟未回报的 running（前 3 次尝试自动回队）
+      run("UPDATE cloud_send_tasks SET status='failed',error='超过 24 小时未被目标电脑接收，消息已过期',finished_at=?,updated_at=? WHERE account_id=? AND status='queued' AND created_at<?", ts, ts, accountId, ts - 86400000);
+      const stale = all("SELECT id,attempts FROM cloud_send_tasks WHERE account_id=? AND status='running' AND claimed_at<?", accountId, ts - 20 * 60000);
+      for (const s of stale) {
+        if (Number(s.attempts) < 3) run("UPDATE cloud_send_tasks SET status='queued',not_before=?,claimed_at=0,updated_at=? WHERE id=? AND account_id=?", ts + 30000, ts, s.id, accountId);
+        else run("UPDATE cloud_send_tasks SET status='failed',error='目标电脑执行超时未回报结果',finished_at=?,updated_at=? WHERE id=? AND account_id=?", ts, ts, s.id, accountId);
+      }
+      const rows = all("SELECT * FROM cloud_send_tasks WHERE account_id=? AND device_id=? AND status='queued' AND not_before<=? ORDER BY created_at ASC LIMIT ?", accountId, did, ts, lim);
+      const claimed = [];
+      for (const r of rows) {
+        const up = run("UPDATE cloud_send_tasks SET status='running',claimed_at=?,attempts=attempts+1,updated_at=? WHERE id=? AND account_id=? AND status='queued'", ts, ts, r.id, accountId);
+        if (Number(up.changes) === 1) claimed.push(mapSendTask(one('SELECT * FROM cloud_send_tasks WHERE id=?', r.id)));
+      }
+      return { tasks: claimed, serverTime: ts };
+    });
+  }
+
+  function completeSendTask({ accountId, id, ok = false, result = '', error = '', requeue = false } = {}) {
+    const row = one('SELECT * FROM cloud_send_tasks WHERE id=? AND account_id=?', String(id || ''), accountId);
+    if (!row) throw Object.assign(new Error('发送任务不存在'), { status: 404 });
+    if (row.status !== 'running') return { ok: true, task: mapSendTask(row), ignored: true };
+    const ts = now();
+    if (requeue && Number(row.attempts) < 15) {
+      run("UPDATE cloud_send_tasks SET status='queued',not_before=?,claimed_at=0,error='会话忙，稍后自动重试',updated_at=? WHERE id=? AND account_id=?", ts + 12000, ts, row.id, accountId);
+      return { ok: true, requeued: true };
+    }
+    const finalOk = Boolean(ok) && !requeue;
+    run('UPDATE cloud_send_tasks SET status=?,result=?,error=?,finished_at=?,updated_at=? WHERE id=? AND account_id=?',
+      finalOk ? 'completed' : 'failed', finalOk ? clip(result, 12000) : '', finalOk ? '' : clip(error || '目标电脑执行失败', 1000), ts, ts, row.id, accountId);
+    return { ok: true, task: mapSendTask(one('SELECT * FROM cloud_send_tasks WHERE id=?', row.id)) };
+  }
+
+  function listSendTasks({ accountId, deviceId = '', originId = '', limit = 30 } = {}) {
+    const conds = ['account_id=?'];
+    const args = [accountId];
+    if (deviceId) { conds.push('device_id=?'); args.push(clip(deviceId, 64)); }
+    if (originId) { conds.push('origin_id=?'); args.push(clip(originId, 200)); }
+    const lim = Math.max(1, Math.min(100, Math.floor(Number(limit) || 30)));
+    const rows = all(`SELECT * FROM cloud_send_tasks WHERE ${conds.join(' AND ')} ORDER BY created_at DESC LIMIT ?`, ...args, lim);
+    return { tasks: rows.map(mapSendTask) };
+  }
+
+  function pruneSendTasks() {
+    const cutoff = now() - 7 * 86400000;
+    run("DELETE FROM cloud_send_tasks WHERE status IN ('completed','failed') AND finished_at>0 AND finished_at<?", cutoff);
+  }
+
   return {
     db, issueToken, authenticate, revokeToken, listTokens,
     pushSessions, listSessions, listArtifacts, getArtifactPreview, getMessages, pullChanges, pruneChanges, stats,
-    putBlob, getBlob, close: () => { try { db.close(); } catch {} },
+    putBlob, getBlob,
+    createAccount, loginWithPassword, bootstrapAdmin, ensureAdminAccount, getAccountRow, listAccounts, countAdmins,
+    changePassword, adminUpdateAccount, adminResetAccountPassword,
+    enqueueSendTask, claimSendTasks, completeSendTask, listSendTasks, pruneSendTasks,
+    close: () => { try { db.close(); } catch {} },
   };
 }
