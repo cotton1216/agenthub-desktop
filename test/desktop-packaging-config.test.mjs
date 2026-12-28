@@ -43,4 +43,12 @@ test('GitHub Actions 双平台 workflow 配置存在且覆盖 mac/win 与手动�
   assert.match(wf, /npm ci/);
   assert.match(wf, /node --test test\/desktop-packaging-config\.test\.mjs/, 'Windows 门禁须运行跨平台打包配置单测');
   assert.match(wf, /if: matrix\.platform == 'win'/, '打包配置单测须绑定 win 矩阵分支');
+
+  const releaseSection = wf.slice(wf.indexOf('  release:'));
+  const checkoutIndex = releaseSection.indexOf('actions/checkout@');
+  const downloadIndex = releaseSection.indexOf('actions/download-artifact@');
+  assert.ok(checkoutIndex >= 0, 'Release 任务必须检出代码，供 gh release --generate-notes 读取 Git 历史');
+  assert.ok(downloadIndex >= 0 && checkoutIndex < downloadIndex, 'Release 任务须先检出代码再下载产物');
+  assert.match(releaseSection, /fetch-depth: 0/, 'Release 任务需完整历史以生成发布说明');
+  assert.match(releaseSection, /GH_REPO: \$\{\{ github\.repository \}\}/, 'Release 任务需显式指定 GitHub 仓库');
 });

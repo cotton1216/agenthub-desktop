@@ -1,0 +1,46 @@
+# Windows 打包任务失败：Release 阶段缺少 Git 检出
+
+日期：2026-12-28
+
+## 症状
+
+用户反馈 Windows 打包出错。核查 GitHub Actions Run #2（`v0.1.1`，commit `66d25a1`）后确认：
+
+- `win` 构建任务状态为 **succeeded**，已生成并上传 `agenthub-win` 产物（约 115 MB）。
+- `mac` 构建任务也成功并上传 `agenthub-mac`、`agenthub-mac-zip`。
+- 整个 Run 最终失败在 `发布 GitHub Release（打 v* tag 时）` 任务。
+
+失败日志：
+
+```text
+Run gh release create "$TAG_NAME" release-assets/* --title "AgentHub $TAG_NAME" --generate-notes \
+failed to run git: fatal: not a git repository (or any of the parent directories): .git
+Error: Process completed with exit code 1.
+```
+
+## 根因
+
+`release` job 只下载了构建产物，没有执行 `actions/checkout`。`gh release create --generate-notes` 需要在 Git 仓库中读取当前 tag 与历史提交来生成 Release Notes，因此在空的 runner 工作目录中失败；后续 `gh release upload` 兜底也无法完成首次 Release 创建。
+
+Windows 安装包本身没有打包失败，失败的是 tag 发布收尾步骤。
+
+## 改动
+
+- 在 `release` job 下载产物前增加 `actions/checkout@v4`，并设置 `fetch-depth: 0` 获取完整 tag/提交历史。
+- 为 Release 步骤显式设置 `GH_REPO: ${{ github.repository }}`，避免仓库识别依赖工作目录推断。
+- 扩充 `test/desktop-packaging-config.test.mjs`：断言 Release job 必须先检出代码、使用完整历史并显式声明 `GH_REPO`，防止后续调整 workflow 时回归。
+
+## 验证
+
+- `node --test test/desktop-packaging-config.test.mjs`：2/2 通过。
+- YAML 解析校验通过，`release` job 仍为 `build` 之后的独立发布任务。
+- `npm test` 并行执行时出现 2 个既有子进程/超时时序用例失败（Codex interrupt、live-turn interrupt）；将 `test/codex-app-server.test.mjs` 与 `test/live-turn-interrupt.test.mjs` 单独重跑，7/7 通过，确认与本次 workflow 改动无关。
+- GitHub Actions 历史记录确认 Windows 构建步骤、NSIS 打包和 artifact 上传均成功。
+
+![Release 任务缺少 Git 检出导致失败](./assets/20261228-Windows发布任务缺少检出.png)
+
+## 风险与回滚
+
+- 改动仅影响打 `v*` tag 后的 Release 发布任务，不影响 Windows/macOS 安装包构建与 artifact 上传。
+- 若 `fetch-depth: 0` 导致私有仓拉取变慢，可改为默认深度检出并在需要时由 `gh` 生成说明；但当前完整历史能最稳定支持 `--generate-notes`。
+- 回滚本次提交即可恢复原 workflow；已上传的 Actions artifact 不受影响。
