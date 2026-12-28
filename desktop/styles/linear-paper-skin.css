@@ -725,10 +725,65 @@ html.is-header-collapsed .app-header .app-header-toggle { margin-left: auto; wid
   border-radius: 0 8px 8px 0;
 }
 
-/* 输入区 */
+/* 输入区：悬浮圆角卡片，通信态中性、交接态靛蓝描边 */
 .mw-agent-composer,
 .mw-agent-session-composer {
   background: var(--surface);
+}
+.mw-agent-session-composer {
+  position: sticky;
+  bottom: 10px;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 12px 12px;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 2px 12px var(--shadow-soft);
+}
+.mw-agent-session-composer.is-handoff {
+  border-color: var(--line-accent);
+}
+.mw-agent-session-composer.is-readonly-type {
+  background: var(--surface-2);
+}
+.mw-agent-session-composer-head {
+  margin-bottom: 0;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+.mw-agent-session-composer-head .muted {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mw-agent-session-input {
+  min-height: 62px;
+  margin-top: 0;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2);
+  line-height: 1.55;
+  transition: border-color .12s ease, background-color .12s ease, box-shadow .12s ease;
+}
+.mw-agent-session-input:focus {
+  outline: none;
+  border-color: var(--line-focus);
+  background: var(--surface);
+  box-shadow: 0 0 0 3px var(--surface-accent-soft);
+}
+.mw-agent-session-composer-foot {
+  margin-top: 0;
+}
+.mw-agent-session-send {
+  min-height: 30px;
+  padding: 5px 16px;
+  border-radius: 8px;
+  font-size: 12px;
 }
 button[type="submit"] {
   background: var(--blue-solid);

@@ -14,6 +14,7 @@ export function createHandoffController({ onDone, onError } = {}) {
       drafts.set(sessionId, {
         targets: [], workdir: '', docPathsText: '',
         includeContext: true, needReceipt: true, injectCli: false, isolateWorktree: false,
+        optionsCollapsed: false,
         pickerOpen: false, query: '', a2aUrl: '', a2aBusy: false, _activeIndex: 0,
       });
     }
@@ -165,7 +166,7 @@ export function createHandoffController({ onDone, onError } = {}) {
     const key = `${target.kind}:${target.ref}`;
     if (draft.targets.some(t => `${t.kind}:${t.ref}` === key)) {
       row.classList.add('is-selected');
-      row.append(make('span', '已选', 'mw-handoff-selected-tag'));
+      row.append(make('span', '✓ 已选', 'mw-handoff-selected-tag'));
     }
     return row;
   }
@@ -194,7 +195,7 @@ export function createHandoffController({ onDone, onError } = {}) {
     const draft = getDraft(session.id);
     draft._sourceSessionId = session.id;
     draft._rerender = rerender;
-    const wrap = make('div', '', 'mw-handoff-bar');
+    const wrap = make('div', '', 'mw-handoff-bar' + (draft.pickerOpen ? ' is-picker-open' : ''));
     wrap.dataset.sessionId = session.id;
 
     // 点击弹层、@ 按钮、输入框或交接选项区以外的地方时，在冒泡阶段关闭弹层（不影响被点击按钮自身的 click）
@@ -231,7 +232,11 @@ export function createHandoffController({ onDone, onError } = {}) {
       const chips = make('div', '', 'mw-handoff-chips');
       for (const target of draft.targets) {
         const chip = make('span', '', 'mw-handoff-chip');
-        chip.append(agentLogo(target.agentType || (target.kind === 'a2a' ? 'a2a' : 'other'), { size: 12 }), document.createTextNode(target.label));
+        chip.title = target.subtitle ? `${target.label} · ${target.subtitle}` : target.label;
+        chip.append(
+          agentLogo(target.agentType || (target.kind === 'a2a' ? 'a2a' : 'other'), { size: 12 }),
+          make('span', target.label, 'mw-handoff-chip-label'),
+        );
         const remove = btn('×', () => { draft.targets = draft.targets.filter(t => !(t.kind === target.kind && t.ref === target.ref)); rerender(); });
         remove.type = 'button';
         remove.className = 'mw-handoff-chip-remove';
@@ -241,7 +246,7 @@ export function createHandoffController({ onDone, onError } = {}) {
       }
       topRow.append(chips);
     } else {
-      topRow.append(make('span', '可 @ 其他会话或 A2A 智能体，携带工作目录、文档与上下文交接', 'muted mw-handoff-tip'));
+      topRow.append(make('span', '选择会话或 A2A 智能体，携带上下文与文档交接任务', 'muted mw-handoff-tip'));
     }
     wrap.append(topRow);
 
@@ -267,7 +272,6 @@ export function createHandoffController({ onDone, onError } = {}) {
         }, 200);
       });
       const toolRow = make('div', '', 'mw-handoff-picker-toolbar');
-      toolRow.append(make('span', '↑↓ 移动 · Enter 勾选/取消 · Esc 取消', 'muted mw-handoff-picker-hint'));
       const toolBtns = make('span', '', 'mw-handoff-picker-tool-btns');
       const clearBtn = btn('清空已选', () => { draft.targets = []; rerender(); });
       clearBtn.type = 'button';
@@ -278,9 +282,8 @@ export function createHandoffController({ onDone, onError } = {}) {
       cancelBtn.className = 'mw-handoff-picker-cancel';
       cancelBtn.title = '关闭选择器（Esc 同效），保留已选目标与输入内容';
       toolBtns.append(clearBtn, cancelBtn);
-      toolRow.append(toolBtns);
+      toolRow.append(search, toolBtns);
       panel.append(toolRow);
-      panel.append(search);
 
       const groupsHost = make('div', '', 'mw-handoff-picker-groups');
       const cacheKey = `${session.id}|${draft.query}`;
@@ -341,46 +344,79 @@ export function createHandoffController({ onDone, onError } = {}) {
       copySelfBtn.className = 'mw-handoff-copy-a2a';
       statusRow.append(selfLabel, copySelfBtn);
       panel.append(statusRow);
+      panel.append(make('div', '↑↓ 选择 · Enter 勾选/取消 · Esc 关闭', 'muted mw-handoff-picker-hint'));
       applyHighlight(panel);
 
       wrap.append(panel);
     }
 
     if (draft.targets.length) {
-      const opts = make('div', '', 'mw-handoff-options');
-      const grid = make('div', '', 'mw-handoff-options-grid');
-      const workdirInput = make('input');
-      workdirInput.type = 'text';
-      workdirInput.placeholder = '工作目录（默认：' + (session.cwd || '本机默认目录') + '）';
-      workdirInput.value = draft.workdir || '';
-      workdirInput.setAttribute('aria-label', '交接工作目录');
-      workdirInput.addEventListener('input', () => { draft.workdir = workdirInput.value; });
-      const docInput = make('input');
-      docInput.type = 'text';
-      docInput.placeholder = '相关文档路径（可选，逗号或换行分隔）';
-      docInput.className = 'mw-handoff-docpaths-input';
-      docInput.value = draft.docPathsText || '';
-      docInput.setAttribute('aria-label', '交接相关文档路径');
-      docInput.addEventListener('input', () => { draft.docPathsText = docInput.value; });
-      grid.append(workdirInput, docInput);
-      opts.append(grid);
+      const opts = make('section', '', 'mw-handoff-options');
+      const optsHead = make('div', '', 'mw-handoff-options-head');
+      optsHead.append(make('span', '交接设置', 'mw-handoff-options-title'));
+      if (draft.optionsCollapsed) {
+        const summaryParts = [];
+        if (String(draft.workdir || '').trim()) summaryParts.push('自定义目录');
+        summaryParts.push(draft.includeContext ? '携带上下文' : '不带上下文');
+        summaryParts.push(draft.needReceipt ? '回执写回' : '不写回执');
+        if (draft.injectCli) summaryParts.push('唤醒本会话');
+        if (draft.isolateWorktree) summaryParts.push('独立工作树');
+        optsHead.append(make('span', summaryParts.join(' · '), 'mw-handoff-options-summary'));
+      }
+      const toggleBtn = btn(draft.optionsCollapsed ? '展开' : '收起', () => {
+        draft.optionsCollapsed = !draft.optionsCollapsed;
+        rerender();
+      });
+      toggleBtn.type = 'button';
+      toggleBtn.className = 'mw-handoff-options-toggle';
+      toggleBtn.setAttribute('aria-expanded', String(!draft.optionsCollapsed));
+      toggleBtn.title = draft.optionsCollapsed ? '展开交接选项' : '收起交接选项，保留已选设置';
+      optsHead.append(toggleBtn);
+      opts.append(optsHead);
 
-      const checks = make('div', '', 'mw-handoff-checks');
-      const addCheck = (label, checked, onToggle, hint = '') => {
-        const l = make('label', '', 'mw-handoff-check');
-        if (hint) l.title = hint;
-        const c = make('input');
-        c.type = 'checkbox';
-        c.checked = checked;
-        c.addEventListener('change', () => { onToggle(c.checked); rerender(); });
-        l.append(c, document.createTextNode(' ' + label));
-        checks.append(l);
-      };
-      addCheck('携带压缩历史与交接文档', draft.includeContext, v => { draft.includeContext = v; });
-      addCheck('需要回执（写回当前会话）', draft.needReceipt, v => { draft.needReceipt = v; });
-      addCheck('唤醒原会话模型继续处理（额外消耗一轮 token）', draft.injectCli, v => { draft.injectCli = v; }, '勾选后回执会作为消息发送给当前会话的 CLI 让模型继续执行；不勾选则只在本会话展示回执卡片。');
-      addCheck('独立工作树隔离执行（Git worktree，防并行互踩，脏仓库拒绝）', Boolean(draft.isolateWorktree), v => { draft.isolateWorktree = v; });
-      opts.append(checks);
+      if (!draft.optionsCollapsed) {
+        const fields = make('div', '', 'mw-handoff-fields');
+        const addField = (labelText, input) => {
+          const field = make('label', '', 'mw-handoff-field');
+          field.append(make('span', labelText, 'mw-handoff-field-label'), input);
+          fields.append(field);
+        };
+        const workdirInput = make('input');
+        workdirInput.type = 'text';
+        workdirInput.placeholder = '默认：' + (session.cwd || '本机默认目录');
+        workdirInput.value = draft.workdir || '';
+        workdirInput.setAttribute('aria-label', '交接工作目录');
+        workdirInput.addEventListener('input', () => { draft.workdir = workdirInput.value; });
+        const docInput = make('input');
+        docInput.type = 'text';
+        docInput.placeholder = '可选，多个路径用逗号或换行分隔';
+        docInput.className = 'mw-handoff-docpaths-input';
+        docInput.value = draft.docPathsText || '';
+        docInput.setAttribute('aria-label', '交接相关文档路径');
+        docInput.addEventListener('input', () => { draft.docPathsText = docInput.value; });
+        addField('工作目录', workdirInput);
+        addField('相关文档', docInput);
+        opts.append(fields);
+
+        const checks = make('div', '', 'mw-handoff-checks');
+        const addCheck = (title, desc, checked, onToggle) => {
+          const l = make('label', '', 'mw-handoff-check');
+          const c = make('input');
+          c.type = 'checkbox';
+          c.checked = checked;
+          c.setAttribute('aria-label', title);
+          c.addEventListener('change', () => { onToggle(c.checked); rerender(); });
+          const text = make('span', '', 'mw-handoff-check-text');
+          text.append(make('strong', title), make('span', desc, 'mw-handoff-check-desc'));
+          l.append(c, text);
+          checks.append(l);
+        };
+        addCheck('携带上下文与文档', '附带压缩历史与交接说明书', draft.includeContext, v => { draft.includeContext = v; });
+        addCheck('回执写回当前会话', '目标完成后在本会话生成回执卡片', draft.needReceipt, v => { draft.needReceipt = v; });
+        addCheck('唤醒原会话继续处理', '回执发给当前会话 CLI，额外消耗一轮 token', draft.injectCli, v => { draft.injectCli = v; });
+        addCheck('独立工作树隔离执行', 'Git worktree 防并行互踩，脏仓库会拒绝', Boolean(draft.isolateWorktree), v => { draft.isolateWorktree = v; });
+        opts.append(checks);
+      }
       wrap.append(opts);
     }
 

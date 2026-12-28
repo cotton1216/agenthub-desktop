@@ -745,16 +745,23 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     box.dataset.sessionId = session.id;
     const chatable = CHATABLE_TYPES.has(session.agent_type);
     const targetsCount = handoffCtrl.targetCount(session.id);
+    if (targetsCount > 0) box.classList.add('is-handoff');
     const activeTurn = hasRunningTurn(detail?.session?.id === session.id ? detail.messages : [], sendingFor, session.id);
 
     const head = make('div', '', 'mw-agent-session-composer-head');
+    const headMeta = make('span', chatable
+      ? session.agent_type === 'ruyi'
+        ? '本机如意 ACP 通道续接 · 执行过程实时同步'
+        : `本机 ${typeLabel(session.agent_type)} CLI 续接 · 执行过程实时同步`
+      : `当前支持 Codex、豆包与如意直接对话；${typeLabel(session.agent_type)} 可通过 @ 交接给其他智能体`, 'muted');
+    if (chatable) {
+      headMeta.title = session.agent_type === 'ruyi'
+        ? `通过如意 ACP 通道续接（ID：${session.external_id}），执行过程实时同步`
+        : `通过本机 ${typeLabel(session.agent_type)} CLI 续接（ID：${session.external_id}），执行过程实时同步`;
+    }
     head.append(
       make('strong', targetsCount ? `交接给 ${targetsCount} 个智能体目标` : (chatable ? '与该会话通信' : '智能体交接')),
-      make('span', chatable
-        ? session.agent_type === 'ruyi'
-          ? `通过如意 ACP 通道续接（ID：${session.external_id.slice(0, 10)}…），执行过程实时同步`
-          : `通过本机 ${typeLabel(session.agent_type)} CLI 续接（ID：${session.external_id.slice(0, 10)}…），执行过程实时同步`
-        : `当前支持 Codex、豆包与如意直接对话；${typeLabel(session.agent_type)} 可通过 @ 交接给其他智能体`, 'muted'),
+      headMeta,
     );
     box.append(head);
 
@@ -792,10 +799,13 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
       }
     });
     const footer = make('div', '', 'mw-agent-session-composer-foot');
+    const handoffDraft = handoffCtrl.getDraft(session.id);
     const statusText = activeTurn
       ? '对方正在通过本机 CLI 思考与回复（执行过程实时同步中），可随时打断…'
       : targetsCount
-        ? `将携带上下文与交接文档派发给 ${targetsCount} 个目标，${handoffCtrl.getDraft(session.id).needReceipt ? '回执会写回当前会话' : '结果记录在本会话卡片'}`
+        ? `派发给 ${targetsCount} 个目标 · ${handoffDraft.needReceipt
+          ? (handoffDraft.injectCli ? '回执写回并唤醒本会话' : '回执写回本会话')
+          : '结果仅记录在本会话'}`
         : (chatable ? '回复来自真实 CLI 执行，不伪造送达。' : '请选择上方 @ 交接目标后派发任务');
     const status = make('span', statusText, 'muted mw-agent-session-send-status');
     const actions = make('span', '', 'mw-agent-session-actions');

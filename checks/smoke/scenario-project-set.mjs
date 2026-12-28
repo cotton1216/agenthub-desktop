@@ -615,6 +615,21 @@ async function runAgentSessionsPage(ctx) {
   assert.equal(await run("document.querySelector('.mw-handoff-picker') === null"), true, 'Esc 在输入框上也能关闭交接弹层');
   assert.equal(await run("document.querySelectorAll('.mw-handoff-chip').length"), 1, 'Esc 取消弹层保留已选目标 chip');
   assert.equal(await run("document.querySelector('.mw-agent-session-input').value"), '保留草稿正文', 'Esc 取消不丢失已输入草稿');
+
+  // 交接设置面板：字段标签化 + 选项卡片 + 折叠/展开交互
+  assert.equal(await run("document.querySelectorAll('.mw-handoff-options .mw-handoff-field').length"), 2, '交接设置包含工作目录与相关文档字段');
+  assert.equal(await run("document.querySelectorAll('.mw-handoff-options .mw-handoff-check input[type=checkbox]').length"), 4, '交接设置包含 4 个选项卡片');
+  await run("document.querySelector('.mw-handoff-options-toggle').click()");
+  assert.equal(await run("document.querySelector('.mw-handoff-options .mw-handoff-field') === null"), true, '收起后隐藏交接字段');
+  assert.ok(await run("document.querySelector('.mw-handoff-options-summary')?.textContent.includes('携带上下文')"), '收起后显示选项摘要');
+  await run("document.querySelector('.mw-handoff-options-toggle').click()");
+  assert.equal(await run("document.querySelectorAll('.mw-handoff-options .mw-handoff-field').length"), 2, '再次展开恢复交接字段');
+  if (ctx.screenshot) {
+    await run("(() => { const t=document.querySelector('.mw-agent-session-input'); t.value=''; t.dispatchEvent(new Event('input')); })()");
+    await run("document.querySelector('.mw-agent-session-composer')?.scrollIntoView({ block: 'end' })");
+    await ctx.screenshot('docs/修复记录/assets/20261228-会话交接交互改版.png');
+    await run("(() => { const t=document.querySelector('.mw-agent-session-input'); t.value='保留草稿正文'; t.dispatchEvent(new Event('input')); })()");
+  }
   if (ctx.screenshot) {
     await run("document.querySelector('.mw-handoff-mention-btn').click()");
     await wait(() => run("document.querySelectorAll('.mw-handoff-target-option').length >= 4"));
