@@ -11,6 +11,7 @@ import { agentSessionsPage } from './pages/agent-sessions.mjs';
 import { board } from './pages/board.mjs';
 import { plan } from './pages/plan.mjs';
 import { showIndex, setIndexTab } from './pages/index.mjs';
+import { worktreesPage } from './pages/worktrees.mjs';
 import { noticesPage } from './pages/notices.mjs';
 import { closeThreadDialog } from './thread-dialog.mjs';
 import { DEFAULT_MENU_ORDER, normalizeMenuOrder } from './menu-order.mjs';
@@ -18,6 +19,7 @@ import { DEFAULT_MENU_ORDER, normalizeMenuOrder } from './menu-order.mjs';
 // 侧栏仅展示当前定型的核心菜单；其余页面保留路由能力供内部弹窗、旧链接与测试访问
 const PAGES = [
   ['agentSessions', 'Agent 会话', () => agentSessionsPage({ title: 'Agent 会话' })],
+  ['worktrees', '工作区看板', () => worktreesPage()],
   ['notices', '消息', noticesPage],
   ['index', 'Agents 列表', () => showIndex()],
 ];
@@ -43,6 +45,7 @@ const MENU_ICONS = {
   plan: ['M3 4h7v4H3z', 'M14 4h7v4h-7z', 'M14 16h7v4h-7z', 'M10 6h4', 'M17.5 8v8'],
   rules: ['M5 4a2 2 0 0 1 2-2h9l3 3v15a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2z', 'M14 3v4h4', 'M9 11h6', 'M9 15h6'],
   index: ['M6 3h8l4 4v14H6z', 'M14 3v4h4', 'M9 12h6', 'M9 16h4'],
+  worktrees: ['M4 4h7v6H4z', 'M13 4h7v6h-7z', 'M4 14h7v6H4z', 'M13 14h7v6h-7z'],
 };
 
 function menuIcon(key) {

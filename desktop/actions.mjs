@@ -9,6 +9,7 @@ import { Fault, required } from '../src/store.mjs';
 import { createCodexModelCatalog } from '../src/agent-session-model-catalog.mjs';
 import { resolveDataHome } from '../src/data-home.mjs';
 import { hubEnv } from '../src/env-compat.mjs';
+import { scanWorktreeBoard, filterWorktreeBoard, defaultWorktreesRoot } from '../src/worktree-board.mjs';
 
 /**
  * 桌面端 IPC 动作表工厂（从 main.mjs 抽离，供 Electron IPC 与移动端白名单调用器共用同一套 handler）。
@@ -25,6 +26,8 @@ export function createDesktopActions({
     minIntervalMs: 4000,
   });
   const modelCatalog = createCodexModelCatalog({ cacheDir: resolveDataHome({ env: process.env }) });
+  // 工作区看板：git 扫描较重（数百个目录），默认 60s 内复用同一份结果，force 可强制重扫
+  let worktreeBoardCache = null;
   let activeRun;
     const workspacePath = async path => {
       if (path == null) return null;
@@ -124,7 +127,7 @@ export function createDesktopActions({
       },
       mwThreads:id=>mw.threads(id), mwThreadOpen:data=>mw.openThread(data), mwThreadMembers:data=>mw.threadMembers(data),
       mwThreadRead:data=>mw.threadRead(data), mwThreadSend:data=>{const result=mw.threadSend(data);bridge.wake();return result;},
-      mwMessages:data=>mw.messages(data), mwMessage:data=>{const result=mw.message(data);bridge.wake();return result;}, mwProgress:data=>mw.progress(data), mwInbox:data=>mw.inbox(data),
+      mwMessages:data=>mw.messages(data), mwMessage:data=>{const result=mw.message(data);bridge.wake();return result;}, mwProgress:data=>mw.progress(data), mwInbox:data=>mw.inbox(data),mwWorktreeBoard:async data=>{const root=data?.root||defaultWorktreesRoot();const maxAge=Math.max(0,Number(data?.maxAgeMs??60000));const hit=worktreeBoardCache&&worktreeBoardCache.root===root&&Date.now()-worktreeBoardCache.at<maxAge&&!data?.force;const board=hit?worktreeBoardCache.board:await scanWorktreeBoard({root});worktreeBoardCache={root,at:Date.now(),board};return filterWorktreeBoard(board,data?.keyword);},
       mwBindCli:data=>{const result=mw.bindCli(data);bridge.cancel(data.session);return result;},
       mwBindAllCli:async data=>{
         const adapter=data?.adapter;

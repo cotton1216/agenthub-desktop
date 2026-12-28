@@ -1,4 +1,4 @@
-export const DEFAULT_MENU_ORDER = ['agentSessions', 'notices', 'index'];
+export const DEFAULT_MENU_ORDER = ['agentSessions', 'worktrees', 'notices', 'index'];
 
 export function normalizeMenuOrder(saved, defaults = DEFAULT_MENU_ORDER) {
   const source = Array.isArray(saved) ? saved : [];
