@@ -110,7 +110,15 @@
   font-size: 12px;
   color: var(--muted);
 }
-.mw-agent-session-pane-head strong { color: var(--text-strong); font-size: 13px; }
+.mw-agent-session-pane-head strong {
+  color: var(--text-strong);
+  font-size: 13px;
+  white-space: nowrap;
+  flex: 0 0 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mw-agent-session-pane-head .mw-agent-pane-tools { min-width: 0; }
 .mw-agent-session-count {
   padding: 1px 8px;
   border: 1px solid var(--line);

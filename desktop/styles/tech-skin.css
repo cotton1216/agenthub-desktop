@@ -516,9 +516,12 @@ dialog,
   --flow-magenta: rgba(219, 39, 119, .26);
 }
 
-/* 6.1 极光：三层彩色光带在内容之下缓慢漂移（z-index:-1，透过网格缝隙可见） */
-body::before {
-  content: "";
+/* 6.1 极光：三层彩色光带在内容之下缓慢漂移（z-index:-1，透过网格缝隙可见）。
+   注意：必须是真实 DOM 元素（index.html 里的 .mw-aurora），不能用 body::before 伪元素——
+   负 z-index 的 body 伪元素会并入根层，动画每帧触发整窗重绘，在 1150 行会话列表等长页面上
+   表现为持续 ~100ms 长任务与滚动掉帧；真实 fixed 元素会被 Chromium 提升为独立合成层，
+   同样的动画实测空闲/滚动长任务归零。 */
+.mw-aurora {
   position: fixed;
   inset: 0;
   z-index: -1;
@@ -531,7 +534,7 @@ body::before {
   animation: mwAuroraDrift 46s ease-in-out infinite alternate;
 }
 
-:root[data-theme="light"] body::before {
+:root[data-theme="light"] .mw-aurora {
   opacity: .62;
 }
 
@@ -680,7 +683,7 @@ button[type="submit"]::after,
 
 /* 6.9 无障碍：尊重减少动效偏好 */
 @media (prefers-reduced-motion: reduce) {
-  body::before,
+  .mw-aurora,
   .app-header::before,
   [class*="is-active"]::before,
   button[type="submit"]::after,
@@ -703,7 +706,7 @@ button[type="submit"]::after,
 
 /* 6.10 移动窄屏降低发光与模糊开销 */
 @media (max-width: 760px) {
-  body::before { opacity: .62; }
+  .mw-aurora { opacity: .62; }
   .app-header::before { animation-duration: 9s; }
 }
 

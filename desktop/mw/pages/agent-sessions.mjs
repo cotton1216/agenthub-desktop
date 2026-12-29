@@ -181,16 +181,17 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
       + '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>' + chevron + '</svg>';
   }
+  function paintListToggleButton(b) {
+    b.setAttribute('aria-expanded', String(!listCollapsed));
+    b.setAttribute('aria-label', listCollapsed ? '展开会话列表' : '收起会话列表，聚焦消息区');
+    b.title = listCollapsed ? '展开会话列表' : '收起会话列表，聚焦消息区（偏好自动保存）';
+    const icon = b.querySelector('.mw-agent-list-toggle-icon');
+    if (icon) icon.innerHTML = listToggleIconSvg(listCollapsed);
+    const text = b.querySelector('.mw-agent-list-toggle-text');
+    if (text) text.textContent = listCollapsed ? '展开列表' : '收起列表';
+  }
   function syncListToggleButtons() {
-    page.querySelectorAll('.mw-agent-list-toggle-btn').forEach(b => {
-      b.setAttribute('aria-expanded', String(!listCollapsed));
-      b.setAttribute('aria-label', listCollapsed ? '展开会话列表' : '收起会话列表，聚焦消息区');
-      b.title = listCollapsed ? '展开会话列表' : '收起会话列表，聚焦消息区（偏好自动保存）';
-      const icon = b.querySelector('.mw-agent-list-toggle-icon');
-      if (icon) icon.innerHTML = listToggleIconSvg(listCollapsed);
-      const text = b.querySelector('.mw-agent-list-toggle-text');
-      if (text) text.textContent = listCollapsed ? '展开列表' : '收起列表';
-    });
+    page.querySelectorAll('.mw-agent-list-toggle-btn').forEach(paintListToggleButton);
     body.querySelector('.mw-agent-sessions-layout')?.classList.toggle('is-list-collapsed', listCollapsed);
   }
   function toggleListCollapsed() {
@@ -205,6 +206,8 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     b.className = 'mw-agent-list-toggle-btn';
     b.append(make('span', '', 'mw-agent-list-toggle-icon'));
     b.append(make('span', '', 'mw-agent-list-toggle-text'));
+    // 列表头按钮可能在 drawBody 重绘时新建，创建即按当前状态绘制，避免等待下一次 sync
+    paintListToggleButton(b);
     return b;
   }
   const topListToggle = createListToggleButton();
@@ -1086,11 +1089,13 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     let manualHeight = 0;
     try { manualHeight = Math.max(0, Number(localStorage.getItem(COMPOSER_H_KEY)) || 0); } catch {}
     let applyingHeight = false;
+    let lastAppliedHeight = 0;
     const applyComposerHeight = () => {
       applyingHeight = true;
       input.style.height = 'auto';
       const contentH = Math.min(Math.max(input.scrollHeight, COMPOSER_MIN_H), COMPOSER_AUTO_MAX_H);
       const target = Math.min(COMPOSER_MAX_H, Math.max(manualHeight || COMPOSER_MIN_H, contentH));
+      lastAppliedHeight = target;
       input.style.height = `${target}px`;
       refreshMentionHighlight(input);
       requestAnimationFrame(() => { applyingHeight = false; });
@@ -1100,8 +1105,12 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
       const composerResizeObserver = new ResizeObserver(() => {
         if (applyingHeight) return;
         const h = Math.round(input.getBoundingClientRect().height);
+        // 忽略本组件程序化设置高度触发的回显（含重建后的首次回调），
+        // 只有与最近应用高度不同的变化才视为用户拖拽，避免默认高度覆盖已持久化的拖拽值。
+        if (lastAppliedHeight && Math.abs(h - lastAppliedHeight) <= 1) return;
         if (h >= COMPOSER_MIN_H - 2) {
           manualHeight = h;
+          lastAppliedHeight = h;
           try { localStorage.setItem(COMPOSER_H_KEY, String(h)); } catch {}
           refreshMentionHighlight(input);
         }
@@ -1282,7 +1291,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
       unreadFilterCheck.checked = unreadOnly;
       hideEmptyFilterCheck.checked = hideEmpty;
       const listTools = make('div', '', 'mw-agent-pane-tools');
-      listTools.append(createListToggleButton());
+      // 收起/展开列表的开关只保留顶部工具条一个，避免列表头重复且挤占「全部会话」标题
       if ((state.unreadSummary?.unreadMessages || 0) > 0) {
         const readAllBtn = btn('全部已读', markAllRead);
         readAllBtn.className = 'mw-agent-read-all-btn';
