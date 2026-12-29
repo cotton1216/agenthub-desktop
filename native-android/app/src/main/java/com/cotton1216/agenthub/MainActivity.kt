@@ -441,10 +441,14 @@ class MainActivity : AppCompatActivity(), HubClient.Listener {
         // 多个回调/重建场景下避免叠出多个更新弹窗
         if (updateDialog?.isShowing == true) return
         pendingUpdate = info
+        var choseDownload = false
         val dlg = AlertDialog.Builder(this)
             .setTitle("发现新版本 v${info.versionName}")
             .setMessage(info.notes.ifEmpty { "原生客户端体验优化与问题修复。" })
-            .setPositiveButton("立即下载更新") { _, _ -> startDownload(info) }
+            .setPositiveButton("立即下载更新") { _, _ ->
+                choseDownload = true
+                startDownload(info)
+            }
             .apply {
                 if (!info.force) {
                     setNegativeButton("稍后再说") { _, _ ->
@@ -456,7 +460,14 @@ class MainActivity : AppCompatActivity(), HubClient.Listener {
             .setCancelable(!info.force)
             .create()
         updateDialog = dlg
-        dlg.setOnDismissListener { if (updateDialog === dlg) updateDialog = null }
+        dlg.setOnDismissListener {
+            if (updateDialog === dlg) updateDialog = null
+            // 静默弹窗被返回键 / 点外部 / 系统销毁关闭时也记住该版本，避免下次冷启动复弹；
+            // 用户主动点「立即下载」、手动检查触发或强制更新不做静默记忆。
+            if (!choseDownload && !manual && !info.force) {
+                UpdateManager.markDismissed(info.versionCode)
+            }
+        }
         dlg.show()
     }
 
