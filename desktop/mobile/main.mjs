@@ -28,6 +28,11 @@ const state = {
   detail: null,
   loadingDetail: false,
   notices: null,
+  board: null,
+  boardView: 'project',
+  boardLoading: false,
+  boardError: '',
+  boardExpanded: new Set(),
   sendingIds: new Set(),
   syncing: false,
   toast: '',
@@ -723,6 +728,7 @@ const TAB_ICONS = {
   sessions: svgWrap('<path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5c-1.4 0-2.8-.3-4-.9L3 20.5l1.4-5.5A8.5 8.5 0 1 1 21 11.5z"/>'),
   notices: svgWrap('<path d="M18 8a6 6 0 0 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/>'),
   me: svgWrap('<circle cx="12" cy="8" r="4"/><path d="M5 21a7 7 0 0 1 14 0"/>'),
+  board: svgWrap('<rect x="3" y="4" width="5" height="16" rx="1.4"/><rect x="9.5" y="4" width="5" height="10" rx="1.4"/><rect x="16" y="4" width="5" height="6" rx="1.4"/>'),
 };
 const PIN_ICON_SVG = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"/><path d="M9 3.5h6l-1.2 6.5 3.7 2.5H6.5l3.7-2.5L9 3.5z"/></svg>';
 
@@ -771,12 +777,14 @@ function tabbar() {
       state.detail = null;
       if (key === 'notices' && !state.notices?.rows) refreshNoticesQuiet(); else draw();
       if (key === 'notices') refreshNoticesQuiet();
+      if (key === 'board' && !state.board) loadBoard();
     },
   }, [el('span', { class: 'm-tab-icon', html: TAB_ICONS[icon] || '' }), el('span', { text: label }), b]);
 
   return el('nav', { class: 'm-tabbar', 'aria-label': '移动端主导航' }, [
     item('sessions', 'sessions', '会话', badge(unread)),
     item('notices', 'notices', '通知', badge(noticeUnread)),
+    item('board', 'board', '进展', null),
     item('me', 'me', '我的', null),
   ]);
 }
@@ -800,6 +808,7 @@ function draw() {
   }
   if (state.screen === 'detail') { drawDetail(); return; }
   if (state.tab === 'notices' || state.screen === 'notices') { drawNotices(); return; }
+  if (state.tab === 'board' || state.screen === 'board') { drawBoard(); return; }
   if (state.tab === 'me' || state.screen === 'me') { drawMe(); return; }
   drawSessions();
 }
@@ -1692,6 +1701,249 @@ async function sendMessage() {
 }
 
 // ---------------- 通知与我的 ----------------
+
+// ---------- 项目进展（只读看板，数据源为桌面端 git 探针） ----------
+const BOARD_STAGES = ['doing', 'review', 'done', 'stuck'];
+const BOARD_STAGE_TITLES = { doing: '在做', review: '待合并', done: '已完成', stuck: '停滞' };
+const BOARD_STAGE_HINTS = { doing: '手上还在改，没提交', review: '改完了，等合并进主干', done: '已并入 main/dev', stuck: '久未推进，可收尾' };
+const BOARD_KIND_TITLES = { feat: '需求', fix: '缺陷' };
+const BOARD_PREVIEW = { project: 6, stage: 8 };
+
+function boardCleanSubject(text) {
+  return String(text || '').replace(/^(feat|fix|hotfix|bugfix|feature|docs|chore|refactor|test|ci|build|style|perf|release)(\([^)]*\))?[:：]\s*/i, '').trim();
+}
+
+function boardHeadline(item) {
+  const subjects = (item.subjects || []).map(boardCleanSubject).filter(Boolean);
+  const preferred = (item.subjects || []).map(boardCleanSubject)
+    .find((text, i) => text && /^(feat|fix)/i.test(String((item.subjects || [])[i] || '')));
+  const text = preferred || subjects[0] || item.title || item.feature || item.repo || '未命名事项';
+  return text.length > 64 ? `${text.slice(0, 64)}…` : text;
+}
+
+/** 有没有真正干过活：有改动、有自有提交，或读得到非占位的提交记录 */
+function boardHasWork(item) {
+  if (Number(item.dirty || 0) > 0 || Number(item.own || 0) > 0) return true;
+  return (item.subjects || []).some(text => !/^(initial commit|orphan|root commit)$/i.test(String(text || '').trim()));
+}
+
+function boardRelative(ts) {
+  let n = Number(ts);
+  if (!n) return '';
+  if (n < 1e12) n *= 1000; // 桌面端 lastCommit 可能是秒级时间戳
+  const diff = Math.max(0, Date.now() - n);
+  if (diff < 60_000) return '刚刚';
+  const mins = Math.floor(diff / 60_000);
+  if (mins < 60) return `${mins} 分钟前`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours} 小时前`;
+  const days = Math.floor(hours / 24);
+  if (days < 45) return `${days} 天前`;
+  return `${Math.round(days / 30)} 个月前`;
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {}
+  const area = document.createElement('textarea');
+  area.value = text;
+  area.style.position = 'fixed';
+  area.style.opacity = '0';
+  document.body.append(area);
+  area.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch {}
+  area.remove();
+  return ok;
+}
+
+async function loadBoard(force = false) {
+  if (!transport?.connected) { state.boardError = '桌面端未连接'; draw(); return; }
+  state.boardLoading = true;
+  state.boardError = '';
+  draw();
+  try {
+    state.board = await transport.call('mwWorktreeBoard', force ? { force: true } : {});
+  } catch (err) {
+    state.boardError = err?.message || '读取失败';
+  } finally {
+    state.boardLoading = false;
+    if ((state.tab === 'board' || state.screen === 'board') && state.screen !== 'detail') draw();
+  }
+}
+
+function boardCard(item) {
+  const kindText = BOARD_KIND_TITLES[item.kind];
+  const reason = item.stage === 'review'
+    ? (Number(item.ahead) > 0 ? '还没推到远端' : '等合并进主干')
+    : item.stage === 'doing' ? '有改动没提交' : '';
+  return el('button', {
+    type: 'button',
+    class: `m-board-card is-${item.stage}`,
+    onClick: async () => {
+      const ok = await copyText(item.path || '');
+      toast(ok ? `已复制路径：${item.path}` : (item.path || '没有路径'));
+    },
+  }, [
+    el('div', { class: 'm-board-card-top' }, [
+      el('span', { class: `m-board-stage is-${item.stage}`, text: BOARD_STAGE_TITLES[item.stage] || '事项' }),
+      kindText ? el('span', { class: `m-board-kind is-${item.kind}`, text: kindText }) : null,
+      item.repoShort ? el('span', { class: 'm-board-repo', text: item.repoShort }) : null,
+    ]),
+    el('b', { class: 'm-board-card-title', text: boardHeadline(item) }),
+    el('div', { class: 'm-board-card-meta' }, [
+      el('span', { class: 'm-board-time', text: boardRelative(item.lastCommit) }),
+      Number(item.weekCommits) > 0 ? el('span', { class: 'm-board-chip', text: `本周 ${item.weekCommits} 次提交` }) : null,
+      reason ? el('span', { class: 'm-board-reason', text: reason }) : null,
+    ]),
+  ]);
+}
+
+function boardSection(key, title, summary, list, tone, preview) {
+  const expandedKey = `board:${state.boardView}:${key}`;
+  const isExpanded = state.boardExpanded.has(expandedKey);
+  const visible = isExpanded ? list : list.slice(0, preview);
+  return el('section', { class: 'm-board-group' + (tone ? ` is-${tone}` : '') }, [
+    el('div', { class: 'm-board-group-head' }, [
+      el('div', { class: 'm-board-group-name' }, [
+        tone ? el('i', { class: `m-board-dot is-${tone}` }) : null,
+        el('b', { text: title }),
+        el('span', { class: 'm-board-group-summary', text: summary }),
+      ]),
+    ]),
+    el('div', { class: 'm-board-items' }, visible.map(boardCard)),
+    list.length > visible.length
+      ? el('button', {
+          type: 'button',
+          class: 'm-board-more',
+          text: `＋ 还有 ${list.length - visible.length} 项`,
+          onClick: () => { state.boardExpanded.add(expandedKey); draw(); },
+        })
+      : (isExpanded
+          ? el('button', {
+              type: 'button',
+              class: 'm-board-more',
+              text: '收起',
+              onClick: () => { state.boardExpanded.delete(expandedKey); draw(); },
+            })
+          : null),
+  ]);
+}
+
+function boardProjectView(items) {
+  const byRepo = new Map();
+  for (const item of items) {
+    const key = item.repo || '其它';
+    if (!byRepo.has(key)) byRepo.set(key, []);
+    byRepo.get(key).push(item);
+  }
+  const groups = [...byRepo.entries()].map(([repo, list]) => {
+    list.sort((a, b) => (Number(b.weekCommits) - Number(a.weekCommits)) || (Number(b.lastCommit) - Number(a.lastCommit)));
+    const week = list.reduce((sum, item) => sum + Number(item.weekCommits || 0), 0);
+    const doing = list.filter(item => item.stage === 'doing').length;
+    const review = list.filter(item => item.stage === 'review').length;
+    return { repo, list, week, doing, review, lastCommit: Math.max(...list.map(item => Number(item.lastCommit) || 0)) };
+  }).sort((a, b) => (b.week - a.week) || (b.lastCommit - a.lastCommit));
+
+  return groups.map(group => {
+    const summary = [];
+    if (group.week) summary.push(`本周 ${group.week} 次提交`);
+    if (group.doing) summary.push(`在做 ${group.doing}`);
+    if (group.review) summary.push(`待合并 ${group.review}`);
+    if (!summary.length) summary.push(`${group.list.length} 项`);
+    return boardSection(group.repo, group.repo, summary.join(' · '), group.list, '', BOARD_PREVIEW.project);
+  });
+}
+
+function boardStageView(items) {
+  const lanes = el('div', { class: 'm-board-lanes' }, BOARD_STAGES.map(stage => {
+    const list = items
+      .filter(item => item.stage === stage)
+      .sort((a, b) => (Number(b.weekCommits) - Number(a.weekCommits)) || (Number(b.lastCommit) - Number(a.lastCommit)));
+    return boardSection(stage, BOARD_STAGE_TITLES[stage], `${list.length} 项 · ${BOARD_STAGE_HINTS[stage]}`, list, stage, BOARD_PREVIEW.stage);
+  }));
+  return [el('div', { class: 'm-board-lanes-wrap' }, [lanes])];
+}
+
+function drawBoard() {
+  const board = state.board;
+  const stats = board?.stats || {};
+  const items = board
+    ? BOARD_STAGES.flatMap(stage => board.stages?.[stage] || []).filter(boardHasWork)
+    : [];
+
+  const switchBar = el('div', { class: 'm-board-switch' }, [
+    el('button', {
+      type: 'button',
+      class: 'm-board-switch-btn' + (state.boardView === 'project' ? ' is-active' : ''),
+      text: '项目视角',
+      onClick: () => {
+        if (state.boardView === 'project') return;
+        state.boardView = 'project';
+        state.boardExpanded.clear();
+        draw();
+      },
+    }),
+    el('button', {
+      type: 'button',
+      class: 'm-board-switch-btn' + (state.boardView === 'stage' ? ' is-active' : ''),
+      text: '进度视角',
+      onClick: () => {
+        if (state.boardView === 'stage') return;
+        state.boardView = 'stage';
+        state.boardExpanded.clear();
+        draw();
+      },
+    }),
+  ]);
+
+  // 统计与进度视角列数保持一致：只算真正有事项的工作树，避免出现“停滞 60”但列里只有 2 项
+  const counts = {};
+  BOARD_STAGES.forEach(stage => { counts[stage] = items.filter(it => it.stage === stage).length; });
+
+  const headParts = [];
+  if (board) {
+    headParts.push(el('div', { class: 'm-board-sub', text: `${items.length} 项在办 · 共 ${board.total} 个工作树 · 本周 ${stats.weekCommits || 0} 次提交` }));
+    headParts.push(el('div', { class: 'm-board-statline' }, [
+      el('span', { class: 'm-board-stat is-doing', text: `在做 ${counts.doing || 0}` }),
+      el('span', { class: 'm-board-stat is-review', text: `待合并 ${counts.review || 0}` }),
+      el('span', { class: 'm-board-stat is-done', text: `已完成 ${counts.done || 0}` }),
+      el('span', { class: 'm-board-stat is-stuck', text: `停滞 ${counts.stuck || 0}` }),
+    ]));
+  }
+
+  let content;
+  if (state.boardError) {
+    content = [el('div', { class: 'm-empty', text: `读取失败：${state.boardError}` })];
+  } else if (!board) {
+    content = [el('div', { class: 'm-loading', text: state.boardLoading ? '正在统计本机工作树…' : '点右上角刷新读取进展' })];
+  } else if (!items.length) {
+    content = [el('div', { class: 'm-empty', text: '还没有可展示的事项' })];
+  } else {
+    content = state.boardView === 'stage' ? boardStageView(items) : boardProjectView(items);
+  }
+
+  const page = el('div', { class: 'm-page' }, [
+    topbar({
+      title: '项目进展',
+      actions: [el('button', {
+        type: 'button',
+        class: 'm-btn-small',
+        text: state.boardLoading ? '统计中…' : '刷新',
+        disabled: state.boardLoading,
+        onClick: () => loadBoard(true),
+      })],
+    }),
+    el('div', { id: 'mBanner', class: 'm-banner', hidden: state.conn === 'online' }, [el('span', { class: 'm-banner-text' })]),
+    el('div', { class: 'm-board-toolbar' }, [switchBar, ...headParts]),
+    el('main', { class: 'm-scroll-body m-board-body' }, content),
+    tabbar(),
+  ]);
+  app.replaceChildren(page);
+  drawBanner();
+}
 
 function drawNotices() {
   const data = state.notices?.rows ? state.notices : { rows: [], unread: 0 };

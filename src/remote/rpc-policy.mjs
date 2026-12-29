@@ -46,6 +46,8 @@ export const MOBILE_RPC_METHODS = new Set([
   'mwAutomationHubDelete',
   'mwAutomationHubRunNow',
   'mwAutomationTargetSessions',
+  // 项目进展看板：只读，不接收 root（固定扫描本机 ~/worktrees）
+  'mwWorktreeBoard',
 ]);
 
 const sanitizeAutomationSchedule = s => {
@@ -165,6 +167,13 @@ const ARG_SANITIZERS = {
   mwAutomationHubDelete: arg => ({ id: String(arg?.id || '').slice(0, 64) }),
   mwAutomationHubRunNow: arg => ({ id: String(arg?.id || '').slice(0, 64) }),
   mwAutomationTargetSessions: arg => ({ query: String(arg?.query || '').slice(0, 100) }),
+  mwWorktreeBoard: arg => ({
+    ...(arg?.force ? { force: true } : {}),
+    ...(arg?.keyword ? { keyword: String(arg.keyword).slice(0, 120) } : {}),
+    ...(Number.isFinite(Number(arg?.maxAgeMs))
+      ? { maxAgeMs: Math.min(3_600_000, Math.max(0, Math.floor(Number(arg.maxAgeMs)))) }
+      : {}),
+  }),
 };
 
 /**
