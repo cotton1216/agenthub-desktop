@@ -174,11 +174,22 @@ export function createCloudSyncService({
           restored,
         };
       } catch (err) {
+        const rawMsg = String(err?.message || err);
+        // 真机探针实测的两类可预期失败：fork 血缘父文件缺失、目标机缺少同名 provider 配置
+        let hint = '';
+        if (/missing source rollout|paginated history lineage|lineage/i.test(rawMsg)) {
+          hint = '该会话是分叉/续接会话，云端缺少关联的父 rollout 或分页链，已改用 canonical 恢复包';
+        } else if (/modelProviderNotConfigured|model provider|provider.*not.*config/i.test(rawMsg)) {
+          hint = '目标机 Codex 缺少该会话使用的 model provider 配置（如自定义 provider），已改用 canonical 恢复包；同机回放请先在 Codex 配置好同一 provider';
+        }
+        const fileHint = restored.pageCount > 1
+          ? `已重建 ${restored.pageCount} 个分页到 ${restored.files?.[0]?.filePath || restored.filePath} 等目录`
+          : `raw rollout 已重建到 ${restored.filePath}`;
         return {
           handled: false,
-          reason: `raw rollout 已重建到 ${restored.filePath}，但官方续接首发失败：${err?.message || err}`,
+          reason: `${hint ? `${hint}；` : ''}${fileHint}，但官方续接首发失败：${rawMsg}`,
           restored,
-          error: String(err?.message || err),
+          error: rawMsg,
         };
       }
     },

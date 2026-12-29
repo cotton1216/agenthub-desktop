@@ -2,7 +2,7 @@
 
 - 日期：2026-12-29
 - 分支：`feat/canonical-session-storage`（从 `origin/main` 66be78e 切出）
-- 状态：M1/M2/M3a/M3b/M3c 已落地（本地双模 + 云端 canonical 镜像 + raw 按需上云 + 恢复分叉；全量 302 单测通过）；M3 剩余网页 blocks 渲染与 raw 回放真机验证，M4 多端读取切换与 GC 待做
+- 状态：M1/M2/M3a/M3b/M3c 已落地（本地双模 + 云端 canonical 镜像 + raw 按需上云 + 恢复分叉含多分页完整链；全量 306 单测通过；协议级 E2E 已用真实 codex app-server 验证分页会话 resume 成功）；M3 剩余网页 blocks 渲染与桌面 GUI 端到端验收，M4 多端读取切换与 GC 待做
 - 关联：`docs/架构/20261225-AgentHub多智能体调度与ACP-A2A接入设计.md`、`src/mw/database.mjs`、`src/mw/canonical-store.mjs`
 
 ## 1. 要解决的问题
@@ -162,8 +162,9 @@ mw_agent_session / mw_agent_message / mw_agent_tool_block
 - [x] **M2**：豆包导出 stdout、如意 JSONL 的 raw 捕获；通用/替换/追加/本地更新/外部历史各写路径投影；启动后台回填；preload 放行。
 - [x] **M3a**：云端 canonical blocks 镜像往返（`mw_cloud_message.blocks` + 服务端分级截断 + 客户端脱敏，扁平 body 保留兼容；`test/cloud-canonical.test.mjs`）。
 - [x] **M3b**：raw 按需上云/下载（`cloud_raw_sources/events` 两表、账号配额 512MB、4 个鉴权路由、`src/cloud/raw-sync.mjs`、默认关闭 + 推送前 `redactSecrets`、桌面手动卡片；`test/cloud-raw.test.mjs`）。
-- [x] **M3c**：恢复链路分叉（`recovery-package.mjs` blocks 渲染；`src/cloud/raw-restore.mjs` Codex rollout 重建落盘 + 不覆盖/0600/meta 校验；`resume-manager` 的 `mode=auto|raw|canonical` 与 `rawRestorer` 注入，失败自动回退 canonical 包；桌面向导恢复方式选择；`test/cloud-raw-restore.test.mjs` 8 例）。
-- [ ] **M3 收尾**：云端网页控制台 blocks 渲染（CSP/白名单约束不变）；Codex app-server 发现重建 rollout 的真机验证（必要时补 state 索引或改官方 fork seed）；如意 raw 回放（`JsonlSessionPersistence` + `buildForkSeed`）；raw 脱敏/不脱敏开关与告知。
+- [x] **M3c**：恢复链路分叉（`recovery-package.mjs` blocks 渲染；`src/cloud/raw-restore.mjs` Codex rollout 重建落盘 + 不覆盖/0600/meta 校验；`resume-manager` 的 `mode=auto|raw|canonical` 与 `rawRestorer` 注入，失败自动回退 canonical 包；桌面向导恢复方式选择；`test/cloud-raw-restore.test.mjs` 12 例）。
+- [x] **M3c 补丁（真机探针后）**：同一 thread 的**全部 rollout 分页**按 `externalId` 聚合恢复；`mw_raw_source`/`cloud_raw_sources` 新增仅 basename 的 `source_name` 列（旧库 ALTER 平滑迁移，服务端严格拒绝路径分隔符），恢复时保留原始文件名与 `sessions/YYYY/MM/DD/` 日期目录（续页后缀 UUID 只存在于文件名，无法从事件内容重建）；内容相同幂等复用、不同追加 `-restored-N`；service 钩子对分页血缘缺失/`modelProviderNotConfigured` 给出可解释原因并自动回退 canonical。
+- [ ] **M3 收尾**：云端网页控制台 blocks 渲染（CSP/白名单约束不变）；桌面 GUI 端到端验收（隔离 `COMPERE_HOME`+`CODEX_HOME`+本地 relay，见待办文档验证手册）；**fork 父链依赖**（分叉会话引用另一 thread 的父 rollout，当前只恢复目标 thread 分页，缺父文件时 app-server 报 `missing source rollout`，自动回退 canonical；后续可解析血缘一并恢复）；常驻 app-server 已启动后投放文件的发现时效（若复用旧进程未识别，需在 raw 首发前重启 codex 总线）；如意 raw 回放（`JsonlSessionPersistence` + `buildForkSeed`）；raw 脱敏/不脱敏开关与告知。
 - [ ] **M4**：桌面/Android/Web 详情逐步切 canonical 读取；raw 保留期 GC 与开关；真机/CDP 验收与发版文档。
 
 ### 9.1 M3c 恢复分叉数据流
@@ -174,13 +175,15 @@ mw_agent_session / mw_agent_message / mw_agent_tool_block
 云端 raw 源 cloud_raw_*（脱敏事件）─┘        │
                                             ├─ mode=auto/raw 且 rawRestorer 可用
                                             │    → restoreCodexRawForResume
-                                            │      listRawSources 匹配 externalId
-                                            │      → downloadRawSourceToLocal（幂等）
+                                            │      listRawSources 按 externalId 匹配【全部分页】
+                                            │      → 逐页 downloadRawSourceToLocal（幂等）
                                             │      → reconstructJsonl + session_meta 校验
-                                            │      → 原子写 ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl（不覆盖，0600）
+                                            │      → 按 source_name 原文件名/日期目录原子写
+                                            │        ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl
+                                            │        （同内容幂等复用，异内容 -restored-N，0600，绝不覆盖）
                                             │      → mw.upsertExternalSession(codex:<threadId>)
                                             │      → agentChat.sendMessage → app-server thread/resume
-                                            │    失败/不支持（含如意）→ 自动回退 ↓
+                                            │    失败/不支持（含如意/fork 父链缺失/provider 缺失）→ 自动回退 ↓
                                             └─ canonical（默认跨平台路径）
                                                  buildRecoveryPackage（blocks 紧凑渲染 + 摘要 + 最近原文）
                                                  → agentChat.createSession（全新独立 ID，不传源 cliSession）
@@ -188,8 +191,14 @@ mw_agent_session / mw_agent_message / mw_agent_tool_block
 ```
 
 - raw 回放是唯一允许恢复原始 session id 的路径，且仅限同平台（Codex→Codex）；跨平台一律 canonical 新建会话。
-- 云端 raw 为**脱敏后**事件流；服务端不存本机绝对路径（`source_path` 不上云），恢复文件路径由目标机 `CODEX_HOME`/`~/.codex` 重新推导。
+- 云端 raw 为**脱敏后**事件流；服务端不存本机绝对路径（`source_path` 不上云），只存仅 basename 的 `source_name`（严格字符集、拒绝路径分隔符），恢复日期目录由文件名时间戳 `rollout-YYYY-MM-DDTHH-MM-SS-` 推导，目标根目录由 `CODEX_HOME`/`~/.codex` 推导。
 - 恢复链接 `mw_cloud_resume_link` 新增 `mode/raw_file/upstream_session_id` 语义（复用既有列，`note` 记录文件路径，无需迁移）。
+- **真机协议探针结论（codex-cli 0.180.0，2026-12-29）**：
+  1. app-server `thread/resume` 会扫描 `CODEX_HOME/sessions/` 发现投放的 rollout，无需写 `thread_history_1.sqlite` 投影库；
+  2. 分页会话（续页文件名带 `_<pageUuid>`、首行 `history_base` 边界）必须**整链同目录恢复**，缺任一页报 `invalid paginated history lineage ... missing source rollout`；续页后缀 UUID 是纯文件系统页 ID，不出现在事件内容中，因此必须靠 `source_name` 保留；
+  3. 自定义 `model_provider`（如 `custom`）要求目标 `CODEX_HOME/config.toml` 有同名 provider 配置，否则 `modelProviderNotConfigured`；同机回放天然满足，跨机需目标机自备；
+  4. fork/续接会话还要求父 thread 的 rollout 同在（血缘），当前未自动恢复父链，失败安全回退 canonical；
+  5. 探针与 Hub 代码 E2E（临时 relay + 双临时 Hub 库 + 真实 app-server）均已验证分页两页恢复后 `thread/resume` 返回 `initialTurnsPage` 等历史游标。
 
 ## 10. 风险与回滚
 

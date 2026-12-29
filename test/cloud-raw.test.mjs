@@ -55,6 +55,10 @@ test('raw 上云/下载端到端：openMw 捕获 → 推送脱敏 → 云端分�
     assert.equal(sources.sources.length, 1);
     assert.equal(sources.sources[0].sourceId, sourceId);
     assert.equal(sources.sources[0].eventCount, 3);
+    // M3c：仅上传 basename，保留文件名供跨机还原分页链；绝不上传绝对路径
+    assert.equal(sources.sources[0].sourceName, 'rollout-1.jsonl');
+    assert.equal('sourcePath' in sources.sources[0], false);
+    assert.equal(mwA.mwRawGetSource({ sourceId }).source_name, 'rollout-1.jsonl');
     const page1 = relay.cloudStore.getRawEvents({ accountId: 'acc-raw-a', sourceId, afterLine: 0, limit: 2 });
     assert.equal(page1.events.length, 2);
     assert.equal(page1.hasMore, true);
@@ -97,6 +101,7 @@ test('raw 上云/下载端到端：openMw 捕获 → 推送脱敏 → 云端分�
     assert.equal(pulled.results[0].downloadedEvents, 3);
     const localSource = mwB.mwRawGetSource({ sourceId });
     assert.ok(localSource, '下载后源 ID 与云端一致（跨机恢复关联键）');
+    assert.equal(localSource.source_name, 'rollout-1.jsonl', '下载后保留原始文件名');
     const localEvents = mwB.mwRawListEvents({ sourceId, afterLine: 0, limit: 500 }).events;
     assert.equal(localEvents.length, 3);
     assert.equal(localEvents[0].line_no, 1);
@@ -131,15 +136,18 @@ test('raw 服务端：配额预检整批拒绝、非法 sourceId 400、prepare �
 
       const prepared = store.prepareRawSources({
         accountId: 'acc-q',
-        sources: [{ sourceId: RAW_ID, agentType: 'codex', format: 'jsonl', externalId: 's1', eventCount: 1 }],
+        sources: [{ sourceId: RAW_ID, agentType: 'codex', format: 'jsonl', externalId: 's1', sourceName: 'rollout-2026-12-24T10-34-39-s1.jsonl', eventCount: 1 }],
       });
       assert.equal(prepared.sources[0].exists, false);
-      // 再次 prepare 走更新
+      assert.equal(store.listRawSources({ accountId: 'acc-q' }).sources[0].sourceName, 'rollout-2026-12-24T10-34-39-s1.jsonl');
+      // 再次 prepare 走更新；非法 sourceName（路径穿越）被清空而不是原样存储
       const again = store.prepareRawSources({
         accountId: 'acc-q',
-        sources: [{ sourceId: RAW_ID, agentType: 'codex', format: 'jsonl', externalId: 's1', eventCount: 2 }],
+        sources: [{ sourceId: RAW_ID, agentType: 'codex', format: 'jsonl', externalId: 's1', sourceName: '../../etc/evil.jsonl', eventCount: 2 }],
       });
       assert.equal(again.sources[0].exists, true);
+      // 非法 sourceName（路径穿越）被丢弃，不覆盖已存的合法文件名
+      assert.equal(store.listRawSources({ accountId: 'acc-q' }).sources[0].sourceName, 'rollout-2026-12-24T10-34-39-s1.jsonl');
 
       assert.throws(
         () => store.putRawEvents({ accountId: 'acc-q', sourceId: RAW_ID, events: [{ lineNo: 1, payload: 'x'.repeat(500) }] }),

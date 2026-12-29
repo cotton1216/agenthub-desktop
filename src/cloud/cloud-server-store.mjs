@@ -167,6 +167,7 @@ export function createCloudServerStore({
       agent_type TEXT NOT NULL DEFAULT '',
       format TEXT NOT NULL DEFAULT '',
       external_id TEXT NOT NULL DEFAULT '',
+      source_name TEXT NOT NULL DEFAULT '',
       source_sha256 TEXT NOT NULL DEFAULT '',
       event_count INTEGER NOT NULL DEFAULT 0,
       total_bytes INTEGER NOT NULL DEFAULT 0,
@@ -203,6 +204,11 @@ export function createCloudServerStore({
   const cloudMessageCols = all('PRAGMA table_info(cloud_messages)').map(c => c.name);
   if (!cloudMessageCols.includes('blocks_json')) {
     db.exec('ALTER TABLE cloud_messages ADD COLUMN blocks_json TEXT');
+  }
+  // M3c：raw 源文件名（仅 basename，用于跨机还原分页 rollout 文件名/日期目录；旧库平滑加列）
+  const rawSourceCols = all('PRAGMA table_info(cloud_raw_sources)').map(c => c.name);
+  if (rawSourceCols.length && !rawSourceCols.includes('source_name')) {
+    db.exec("ALTER TABLE cloud_raw_sources ADD COLUMN source_name TEXT NOT NULL DEFAULT ''");
   }
 
   const tokenHashOf = token => sha256Hex(String(token || ''));
@@ -611,6 +617,13 @@ export function createCloudServerStore({
 
   // ==================== M3b 原始层 raw 上云（账号隔离、体积配额、幂等分批） ====================
   const RAW_SOURCE_ID_RE = /^raw:[A-Za-z0-9_-]{1,40}:[A-Za-z0-9]{8,80}$/;
+  // 只接受纯文件名（拒绝任何路径分隔符/穿越片段），用于跨机还原分页链；
+  // 云端输入不可信，不做 basename 提取（避免 ../../x 被洗成合法文件名）
+  function safeCloudSourceName(name) {
+    const base = String(name || '').trim();
+    if (!base || base === '.' || base === '..' || /[\\/]/.test(base)) return '';
+    return /^[A-Za-z0-9._-]{1,200}$/.test(base) ? base : '';
+  }
   const RAW_MAX_EVENTS_PER_BATCH = 200;
   const RAW_MAX_EVENT_CHARS = 2_000_000;
   const RAW_MAX_BATCH_CHARS = 6_000_000;
@@ -638,19 +651,22 @@ export function createCloudServerStore({
         const agentType = clip(item?.agentType || item?.agent_type || 'unknown', 40);
         const format = clip(item?.format || 'generic-text', 80);
         const externalId = clip(item?.externalId || item?.external_id || '', 300);
+        const sourceName = safeCloudSourceName(item?.sourceName || item?.source_name);
         const sourceSha = clip(item?.sourceSha256 || item?.sha256 || '', 128);
         const eventCount = Math.max(0, Math.floor(Number(item?.eventCount || item?.event_count) || 0));
         if (!existing) {
           run(
-            `INSERT INTO cloud_raw_sources(account_id,source_id,agent_type,format,external_id,source_sha256,event_count,total_bytes,payload_version,created_at,updated_at)
-             VALUES (?,?,?,?,?,?,?,0,1,?,?)`,
-            accountId, sourceId, agentType, format, externalId, sourceSha, eventCount, ts, ts,
+            `INSERT INTO cloud_raw_sources(account_id,source_id,agent_type,format,external_id,source_name,source_sha256,event_count,total_bytes,payload_version,created_at,updated_at)
+             VALUES (?,?,?,?,?,?,?,?,0,1,?,?)`,
+            accountId, sourceId, agentType, format, externalId, sourceName, sourceSha, eventCount, ts, ts,
           );
         } else {
           run(
-            `UPDATE cloud_raw_sources SET agent_type=?,format=?,external_id=?,source_sha256=?,event_count=?,updated_at=?
+            `UPDATE cloud_raw_sources SET agent_type=?,format=?,external_id=?,
+               source_name=COALESCE(NULLIF(?, ''), source_name),
+               source_sha256=?,event_count=?,updated_at=?
              WHERE account_id=? AND source_id=?`,
-            agentType, format, externalId, sourceSha, eventCount, ts, accountId, sourceId,
+            agentType, format, externalId, sourceName, sourceSha, eventCount, ts, accountId, sourceId,
           );
         }
         out.push({ sourceId, exists: Boolean(existing), eventCount });
@@ -719,6 +735,7 @@ export function createCloudServerStore({
     if (!r) return null;
     return {
       sourceId: r.source_id, agentType: r.agent_type, format: r.format, externalId: r.external_id,
+      sourceName: r.source_name || '',
       sourceSha256: r.source_sha256, eventCount: Number(r.event_count || 0), totalBytes: Number(r.total_bytes || 0),
       payloadVersion: Number(r.payload_version || 1), createdAt: Number(r.created_at || 0), updatedAt: Number(r.updated_at || 0),
     };

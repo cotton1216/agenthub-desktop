@@ -57,11 +57,19 @@ function stableDedupeKey(role, externalId, seq, text) {
  * @param {boolean} [opts.jsonLines=true] 为 true 时逐行解析事件索引字段；false 时整段作为 line_no=1
  * @returns {{sourceId:string, inserted:number, eventCount:number, sha256:string}}
  */
+/** 只保留文件名（禁止路径分隔符与 ..），用于跨机回放时还原原始 rollout 文件名/日期目录 */
+export function safeRawSourceName(name) {
+  const base = String(name || '').split(/[\\/]/).pop().trim();
+  if (!base || base === '.' || base === '..') return '';
+  return /^[A-Za-z0-9._-]{1,200}$/.test(base) ? base : '';
+}
+
 export function captureRawText(ctx, opts = {}) {
   const { one, write } = ctx;
   const agentType = String(opts.agentType || 'unknown');
   const format = String(opts.format || 'generic-text');
   const sourcePath = String(opts.sourcePath || '');
+  const sourceName = safeRawSourceName(opts.sourceName || sourcePath);
   const externalId = String(opts.externalId || '');
   const originalText = typeof opts.text === 'string' ? opts.text : '';
   // 单源原始文本上限 2000 万字符，防止异常导出撑爆本机 SQLite；截断处加标记
@@ -76,9 +84,9 @@ export function captureRawText(ctx, opts = {}) {
   const existing = one('SELECT id,event_count FROM mw_raw_source WHERE id=?', sourceId);
   if (!existing) {
     write(
-      `INSERT INTO mw_raw_source(id,agent_type,format,external_id,source_path,source_mtime,source_size,sha256,event_count,captured_at,parser_version)
-       VALUES (?,?,?,?,?,?,?,?,0,?,?)`,
-      sourceId, agentType, format, externalId, sourcePath,
+      `INSERT INTO mw_raw_source(id,agent_type,format,external_id,source_path,source_name,source_mtime,source_size,sha256,event_count,captured_at,parser_version)
+       VALUES (?,?,?,?,?,?,?,?,?,0,?,?)`,
+      sourceId, agentType, format, externalId, sourcePath, sourceName,
       Number(opts.mtime) || 0, Number(opts.size) || Buffer.byteLength(text, 'utf8'),
       fileHash, now, String(opts.parserVersion || CANONICAL_PARSER_VERSION),
     );
@@ -392,16 +400,18 @@ export function upsertRawSource(ctx, source = {}) {
   if (!id || id.length > 200) throw new Error('无效的 raw sourceId');
   const existing = one('SELECT id FROM mw_raw_source WHERE id=?', id);
   const now = Date.now();
+  const sourceName = safeRawSourceName(source.sourceName || source.source_name || '');
   if (!existing) {
     write(
-      `INSERT INTO mw_raw_source(id,agent_type,format,external_id,source_path,source_mtime,source_size,sha256,event_count,captured_at,parser_version)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+      `INSERT INTO mw_raw_source(id,agent_type,format,external_id,source_path,source_name,source_mtime,source_size,sha256,event_count,captured_at,parser_version)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
       id,
       String(source.agentType || source.agent_type || 'unknown').slice(0, 40),
       String(source.format || 'generic-text').slice(0, 80),
       String(source.externalId || source.external_id || '').slice(0, 300),
-      // 云端不保存本机绝对路径；下载后留空，恢复时按 external_id/cwd 重新定位
+      // 云端不保存本机绝对路径；下载后留空，恢复时按 source_name/external_id 重新定位
       '',
+      sourceName,
       Number(source.sourceMtime || source.source_mtime) || 0,
       Number(source.totalBytes || source.source_size || source.sourceSize) || 0,
       String(source.sourceSha256 || source.sha256 || '').slice(0, 128),
@@ -411,10 +421,11 @@ export function upsertRawSource(ctx, source = {}) {
     );
   } else {
     write(
-      `UPDATE mw_raw_source SET agent_type=?,format=?,external_id=?,sha256=?,event_count=?,parser_version=? WHERE id=?`,
+      `UPDATE mw_raw_source SET agent_type=?,format=?,external_id=?,source_name=COALESCE(NULLIF(?, ''), source_name),sha256=?,event_count=?,parser_version=? WHERE id=?`,
       String(source.agentType || source.agent_type || 'unknown').slice(0, 40),
       String(source.format || 'generic-text').slice(0, 80),
       String(source.externalId || source.external_id || '').slice(0, 300),
+      sourceName,
       String(source.sourceSha256 || source.sha256 || '').slice(0, 128),
       Number(source.eventCount || source.event_count) || 0,
       String(source.parserVersion || source.parser_version || CANONICAL_PARSER_VERSION),

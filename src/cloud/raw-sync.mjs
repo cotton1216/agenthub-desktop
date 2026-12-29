@@ -84,6 +84,7 @@ export async function pushRawSourcesToCloud({
         agentType: src.agent_type,
         format: src.format,
         externalId: src.external_id,
+        sourceName: src.source_name || '',
         sourceSha256: src.sha256,
         eventCount: src.event_count,
       }]);

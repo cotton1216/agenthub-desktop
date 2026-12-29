@@ -1,16 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, existsSync, readFileSync, statSync, mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdtempSync, rmSync, existsSync, readFileSync, statSync, mkdirSync, readdirSync } from 'node:fs';
+import { join, basename } from 'node:path';
 import { tmpdir, homedir } from 'node:os';
 
 import { buildRecoveryPackage, renderBlocksCompact } from '../src/cloud/recovery-package.mjs';
 import {
   matchRawSource,
+  matchRawSources,
+  parseRolloutFileName,
   reconstructJsonl,
   parseCodexSessionMeta,
   codexRolloutTargetPath,
   writeRestoredCodexRollout,
+  writeRestoredCodexRolloutPage,
   restoreCodexRawForResume,
 } from '../src/cloud/raw-restore.mjs';
 import { createResumeManager } from '../src/cloud/resume-manager.mjs';
@@ -186,6 +189,103 @@ test('restoreCodexRawForResume：非 codex / 云端无源 / 成功下载重建�
   assert.equal(statSync(ok.filePath).mode & 0o777, 0o600);
   assert.ok(ok.filePath.includes(codexHome));
   void downloaded;
+  rmSync(codexHome, { recursive: true, force: true });
+});
+
+test('matchRawSources：同一 externalId 返回全部分页；无 externalId 时同类型唯一源兜底，多源不猜', () => {
+  const sources = [
+    { sourceId: 'raw:codex:p1', agentType: 'codex', externalId: 'thread-1' },
+    { sourceId: 'raw:codex:p2', agentType: 'codex', externalId: 'thread-1' },
+    { sourceId: 'raw:codex:other', agentType: 'codex', externalId: 'thread-2' },
+  ];
+  const pages = matchRawSources(sources, { agentType: 'codex', externalId: 'thread-1' });
+  assert.deepEqual(pages.map(s => s.sourceId).sort(), ['raw:codex:p1', 'raw:codex:p2']);
+  assert.deepEqual(matchRawSources(sources, { agentType: 'codex', externalId: 'nope' }), []);
+  assert.equal(matchRawSources([{ sourceId: 'x', agentType: 'codex' }], { agentType: 'codex' }).length, 1);
+  assert.equal(matchRawSources([{ sourceId: 'x', agentType: 'codex' }, { sourceId: 'y', agentType: 'codex' }], { agentType: 'codex' }).length, 0);
+});
+
+test('parseRolloutFileName：兼容首页与带分页后缀文件名，拒绝路径穿越与非法名', () => {
+  const first = parseRolloutFileName('rollout-2026-12-24T10-34-39-01a2a5e6-8d02-7db0-9b0a-97dce8b4483b.jsonl');
+  assert.equal(first.dateDir, join('2026', '12', '24'));
+  const page = parseRolloutFileName('rollout-2026-12-24T10-41-01-01a2a5e6-8d02-7db0-9b0a-97dce8b4483b_01a2a5ec-5eb2-7ae0-9a93-96a08dd115dd.jsonl');
+  assert.ok(page);
+  assert.equal(page.dateDir, join('2026', '12', '24'));
+  assert.equal(parseRolloutFileName('../../etc/evil.jsonl'), null);
+  assert.equal(parseRolloutFileName('evil.jsonl'), null);
+  assert.equal(parseRolloutFileName(''), null);
+});
+
+test('writeRestoredCodexRolloutPage：非法 sourceName 不允许穿越，回退生成文件名且仍在 codexHome 内', () => {
+  const codexHome = tempDir('codex-trav');
+  const events = [codexEvent(1, META_LINE), codexEvent(2, RESP_LINE)];
+  const r = writeRestoredCodexRolloutPage({
+    events, codexHome, sourceName: '../../../../tmp/evil.jsonl', now: Date.parse('2026-12-29T10:20:30+08:00'),
+  });
+  assert.ok(r.filePath.startsWith(codexHome));
+  assert.ok(basename(r.filePath).startsWith('rollout-'));
+  assert.equal(existsSync(r.filePath), true);
+  rmSync(codexHome, { recursive: true, force: true });
+});
+
+test('restoreCodexRawForResume：同一 thread 多分页按原始文件名/日期目录完整恢复，重复执行幂等复用', async () => {
+  const codexHome = tempDir('codex-pages');
+  const threadId = '01a2a5e6-8d02-7db0-9b0a-97dce8b4483b';
+  const page1Name = `rollout-2026-12-24T10-34-39-${threadId}.jsonl`;
+  const page2Name = `rollout-2026-12-24T10-41-01-${threadId}_01a2a5ec-5eb2-7ae0-9a93-96a08dd115dd.jsonl`;
+  const meta1 = JSON.stringify({ type: 'session_meta', timestamp: '2026-12-24T02:34:39.000Z', payload: { id: threadId, cwd: '/Users/binny/proj' } });
+  const meta2 = JSON.stringify({
+    type: 'session_meta', timestamp: '2026-12-24T02:41:01.000Z',
+    payload: { id: threadId, cwd: '/Users/binny/proj', history_base: { thread_id: threadId, end_ordinal_exclusive: 62, end_byte_offset: 217692 } },
+  });
+  const pages = {
+    'raw:codex:p1': { name: page1Name, events: [{ lineNo: 1, payload: meta1 }, { lineNo: 2, payload: RESP_LINE }] },
+    'raw:codex:p2': { name: page2Name, events: [{ lineNo: 1, payload: meta2 }, { lineNo: 2, payload: RESP_LINE }] },
+  };
+  const sources = Object.entries(pages).map(([sourceId, p]) => ({
+    sourceId, agentType: 'codex', externalId: threadId, format: 'codex-rollout-jsonl',
+    sourceName: p.name, eventCount: p.events.length,
+  }));
+  const stored = new Map();
+  const mw = {
+    mwRawListEvents: ({ sourceId }) => ({
+      events: (stored.get(sourceId) || []).map(e => ({ line_no: e.lineNo, payload: e.payload })),
+    }),
+    mwRawUpsertSource: () => ({}),
+    mwRawInsertEvents: ({ sourceId, events }) => { stored.set(sourceId, events); return { inserted: events.length }; },
+  };
+  const client = {
+    listRawSources: async () => ({ sources }),
+    getRawEvents: async ({ sourceId }) => {
+      const p = pages[sourceId];
+      return {
+        source: { sourceId, eventCount: p.events.length, sourceName: p.name },
+        events: p.events, nextAfterLine: p.events.length, hasMore: false, maxLine: p.events.length,
+      };
+    },
+  };
+  const source = { session: { agentType: 'codex', sourceExternalId: threadId, title: '分页会话' } };
+
+  const r = await restoreCodexRawForResume({ mw, client, source, codexHome });
+  assert.equal(r.supported, true, r.reason);
+  assert.equal(r.pageCount, 2);
+  assert.equal(r.files.length, 2);
+  assert.equal(r.sessionId, threadId);
+  const dir = join(codexHome, 'sessions', '2026', '12', '24');
+  const f1 = join(dir, page1Name);
+  const f2 = join(dir, page2Name);
+  assert.ok(existsSync(f1), '首页应按原始文件名落盘');
+  assert.ok(existsSync(f2), '续页应按原始文件名落盘');
+  assert.equal(readFileSync(f1, 'utf8'), reconstructJsonl(pages['raw:codex:p1'].events));
+  assert.equal(readFileSync(f2, 'utf8'), reconstructJsonl(pages['raw:codex:p2'].events));
+  assert.equal(statSync(f1).mode & 0o777, 0o600);
+
+  // 再次恢复：内容一致幂等复用同一路径，不产生 -restored 副本
+  const r2 = await restoreCodexRawForResume({ mw, client, source, codexHome });
+  assert.equal(r2.files.every(f => f.reused), true);
+  assert.equal(r2.files[0].filePath, f1);
+  assert.equal(r2.files[1].filePath, f2);
+  assert.deepEqual(readdirSync(dir).sort(), [page1Name, page2Name].sort());
   rmSync(codexHome, { recursive: true, force: true });
 });
 

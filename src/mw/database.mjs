@@ -176,6 +176,7 @@ export function openDatabase(filename) {
       format TEXT NOT NULL,
       external_id TEXT NOT NULL DEFAULT '',
       source_path TEXT NOT NULL DEFAULT '',
+      source_name TEXT NOT NULL DEFAULT '',
       source_mtime INTEGER NOT NULL DEFAULT 0,
       source_size INTEGER NOT NULL DEFAULT 0,
       sha256 TEXT NOT NULL DEFAULT '',
@@ -271,6 +272,11 @@ export function openDatabase(filename) {
   const cloudMessageColumns = db.prepare('PRAGMA table_info(mw_cloud_message)').all();
   if (!cloudMessageColumns.some(column => column.name === 'blocks')) {
     db.exec('ALTER TABLE mw_cloud_message ADD COLUMN blocks TEXT');
+  }
+  // M3c：raw 源保留原始文件名（仅 basename，绝不上传绝对路径），供跨机按原文件名/日期目录回放分页链
+  const rawSourceColumns = db.prepare('PRAGMA table_info(mw_raw_source)').all();
+  if (rawSourceColumns.length && !rawSourceColumns.some(column => column.name === 'source_name')) {
+    db.exec("ALTER TABLE mw_raw_source ADD COLUMN source_name TEXT NOT NULL DEFAULT ''");
   }
   return db;
 }
