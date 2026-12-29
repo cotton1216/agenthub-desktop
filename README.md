@@ -7,7 +7,7 @@
 <p align="center"><em>统一管理 Codex、豆包、WorkBuddy、如意的本机多智能体协作中枢</em></p>
 
 <p align="center">
-  <img alt="Desktop" src="https://img.shields.io/badge/桌面端-v0.1.2-3D6FE0?style=flat-square&logo=electron&logoColor=white" />
+  <img alt="Desktop" src="https://img.shields.io/badge/桌面端-v0.1.3-3D6FE0?style=flat-square&logo=electron&logoColor=white" />
   <img alt="Android" src="https://img.shields.io/badge/Android-v1.3.44%20(250)-3DDC84?style=flat-square&logo=android&logoColor=white" />
   <img alt="Node.js" src="https://img.shields.io/badge/Node.js-%3E%3D22.13-339933?style=flat-square&logo=nodedotjs&logoColor=white" />
   <img alt="Platforms" src="https://img.shields.io/badge/平台-macOS%20%7C%20Windows%20%7C%20Android%20%7C%20iOS-6C5CE7?style=flat-square" />
@@ -129,9 +129,9 @@ docs/                 架构方案、修复记录、备忘录与 README 素材
 ### GitHub 云端自动打包（推荐）
 
 - **手动触发**：仓库 GitHub 页面 → `Actions` → 「桌面安装包构建」→ `Run workflow`（选择 `main`）。避免每次 push 都消耗私有库 macOS 计费分钟。
-- **打 tag 自动打包并发布 Release**：推送 `v*` 标签（如 `git tag v0.1.2 && git push origin v0.1.2`）自动并行执行：
-  - `macos-latest`：先跑全量 `npm test` 门禁与 `npm run build`，再构建 **Apple Silicon（arm64）+ Intel（x64）** 的 `.dmg` 与 `.zip`（如 `Compere-0.1.2-mac-arm64.dmg`）。
-  - `windows-latest`：跑跨平台打包配置门禁并构建 **Windows x64** NSIS 安装包（如 `Compere-Setup-0.1.2-win-x64.exe`）。
+- **打 tag 自动打包并发布 Release**：推送 `v*` 标签（如 `git tag v0.1.3 && git push origin v0.1.3`）自动并行执行：
+  - `macos-latest`：先跑全量 `npm test` 门禁与 `npm run build`，再构建 **Apple Silicon（arm64）+ Intel（x64）** 的 `.dmg` 与 `.zip`（如 `Compere-0.1.3-mac-arm64.dmg`）。
+  - `windows-latest`：跑跨平台打包配置门禁并构建 **Windows x64** NSIS 安装包（如 `Compere-Setup-0.1.3-win-x64.exe`）。
 - **产物获取**：手动触发在 workflow 运行页底部 `Artifacts` 下载（保留 30 天）；打 `v*` tag 触发在全部平台构建成功后自动创建同名 GitHub Release 并上传附件。
 - **未签名说明**：当前默认 `CSC_IDENTITY_AUTO_DISCOVERY=false`、`notarize: false`。后续要免提示分发，可在 Settings → Secrets and variables → Actions 配入 Apple Developer ID 证书（`CSC_LINK`/`CSC_KEY_PASSWORD` 与公证参数）并调整 workflow。
 
