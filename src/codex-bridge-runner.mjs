@@ -10,6 +10,7 @@ import {
   KNOWN_FORK_IDS_KEY,
   normalizeKnownForkIds,
   readForkMapData,
+  rememberKnownForkId,
   shouldArchiveForkOnReturn,
   shouldAutoArchiveFork,
   writeForkMapData,
@@ -31,7 +32,9 @@ function friendlyThreadError(error, threadId) {
   const shortId = String(threadId || '').slice(0, 8);
   const raw = rpcErrorMessage(error);
   if (isActiveWriterError(error)) {
-    return new Fault(409, 'Codex 会话 ' + shortId + ' 占用写锁（写锁由 Codex 桌面或其他客户端后台进程以 OS 文件锁常驻持有，仅切走标签页不会释放写锁；持久分支代执行也未成功）。可直接点「重试」，或改绑 auto 新线程重试绕过桌面占用（新线程与桌面原会话不共享后续消息）。');
+    const fault = new Fault(409, 'Codex 会话 ' + shortId + ' 占用写锁（写锁由 Codex 桌面或其他客户端后台进程以 OS 文件锁常驻持有，仅切走标签页不会释放写锁；持久分支代执行也未成功）。可直接点「重试」，或改绑 auto 新线程重试绕过桌面占用（新线程与桌面原会话不共享后续消息）。');
+    fault.code = 'codex-lock-busy';
+    return fault;
   }
   if (isThreadNotFoundError(error)) {
     return new Fault(404, '找不到 Codex 会话 ' + shortId + ' 的本地记录，请解绑后改填 auto 自动新建独立线程。');
@@ -77,10 +80,10 @@ export function createCodexBridgeRunner({ env = process.env, clientFactory = nul
     }, { timeoutMs: 60_000 });
   }
 
-  async function resumeThread(activeClient, threadId, workdir, { signal, lockStrategy = 'fork', model = '' } = {}) {
+  async function resumeThread(activeClient, threadId, workdir, { signal, lockStrategy = 'fork', model = '', queueTimeoutMs = 0, onLockWait = null } = {}) {
     if (lockStrategy === 'queue') {
-      // 排队等锁模式：最长等待 DEFAULT_LOCK_QUEUE_MS 并指数退避，适合等待短暂 turn 结束。
-      const budget = DEFAULT_LOCK_QUEUE_MS;
+      // 排队等锁模式：最长等待 queueTimeoutMs（默认 DEFAULT_LOCK_QUEUE_MS）并指数退避，适合等待短暂 turn 结束。
+      const budget = Math.max(1000, Number(queueTimeoutMs) || DEFAULT_LOCK_QUEUE_MS);
       const startedAt = Date.now();
       let delay = 1500;
       let lastErr = null;
@@ -89,11 +92,20 @@ export function createCodexBridgeRunner({ env = process.env, clientFactory = nul
         try { return await resumeThreadOnce(activeClient, threadId, workdir, model); } catch (error) {
           if (!isActiveWriterError(error)) throw friendlyThreadError(error, threadId);
           lastErr = error;
-          await sleepAbortable(Math.min(delay, 8000), signal);
+          const waitedMs = Date.now() - startedAt;
+          try { onLockWait?.({ waitedMs, budgetMs: budget }); } catch {}
+          const remaining = budget - (Date.now() - startedAt);
+          if (remaining <= 0) break;
+          await sleepAbortable(Math.min(delay, 8000, remaining), signal);
           delay = Math.min(Math.round(delay * 1.5), 8000);
         }
       }
-      throw friendlyThreadError(lastErr || new Fault(409, 'active writer'), threadId);
+      const shortId = String(threadId || '').slice(0, 8);
+      const fault = new Fault(409, 'Codex 会话 ' + shortId + ' 正被 Codex 桌面端或其它客户端占用写锁，等待 '
+        + Math.round(budget / 1000) + ' 秒后仍未释放。请在 Codex 桌面端关闭该会话标签页（必要时退出 Codex 桌面）后点重试；'
+        + 'Hub 不会在 Codex 侧边栏新建会话。');
+      fault.code = 'codex-lock-busy';
+      throw fault;
     }
     for (let attempt = 0; attempt < RESUME_RETRY_TIMES; attempt++) {
       if (signal?.aborted) throw new Fault(499, String(signal.reason || '执行已中止'));
@@ -166,6 +178,25 @@ export function createCodexBridgeRunner({ env = process.env, clientFactory = nul
       await activeClient.call('thread/name/set', { threadId: forkId, name: branchTitle }, { timeoutMs: 15_000 });
     } catch {}
     saveForkBranch(threadId, forkId);
+    return forkId;
+  }
+
+  /**
+   * 临时分支（ephemeral:true）：不写入 Codex 线程目录、不在桌面侧边栏显示、不命名「手机分支」，
+   * 仅用于 Hub 直聊在原线程被桌面写锁占用时一次性代跑；forkId 只进同步黑名单，跑完即弃。
+   */
+  async function forkEphemeralThread(activeClient, threadId, workdir) {
+    const forked = await activeClient.call('thread/fork', {
+      threadId,
+      cwd: workdir,
+      approvalPolicy: 'never',
+      sandbox: 'workspace-write',
+      ephemeral: true,
+      excludeTurns: true,
+    }, { timeoutMs: 60_000 });
+    const forkId = forked?.thread?.id;
+    if (!forkId) throw new Fault(502, 'Codex thread/fork（临时分支）未返回分支 ID');
+    rememberKnownForkId(forkMapFile, forkId);
     return forkId;
   }
 
@@ -283,10 +314,13 @@ export function createCodexBridgeRunner({ env = process.env, clientFactory = nul
 
   /**
    * Codex 桥接轮次执行器：复用常驻 codex app-server 进程，按线程 resume/start + turn/start 执行。
-   * 写锁策略（COMPERE_CODEX_LOCK_STRATEGY，兼容旧 AGENTHUB_CODEX_LOCK_STRATEGY）：
-   * - 'fork'（默认）：原线程被桌面/其它客户端常驻 OS flock 写锁占用时，自动 thread/fork 临时分支（ephemeral:true）
-   *   继承完整历史代执行并回写原会话，无需用户手动关闭 Codex 桌面标签页；
-   * - 'queue'：最长等待 60 秒退避重试写锁释放；
+   * 写锁策略（COMPERE_CODEX_LOCK_STRATEGY，兼容旧 AGENTHUB_CODEX_LOCK_STRATEGY；直聊默认由调用方传 chat-auto）：
+   * - 'chat-auto'（Hub 直聊默认）：先按 queueTimeoutMs（默认 15s）退避等待原线程写锁释放，
+   *   超时后用 ephemeral:true 临时分支代跑（不进 Codex 侧边栏、不建持久「手机分支」），回复归属原会话；
+   * - 'ephemeral-fork'：不等待，直接用 ephemeral 临时分支代跑；
+   * - 'fork'（CLI 桥接默认/旧行为）：原线程被桌面/其它客户端常驻 OS flock 写锁占用时，fork 持久正式分支
+   *   （ephemeral:false，命名「· 手机分支」）继承完整历史代执行并回写原会话，跨轮复用；
+   * - 'queue'：最长等待 queueTimeoutMs（默认 60s）退避重试写锁释放，超时抛 codex-lock-busy，不建分支；
    * - 'error'：保持旧行为直接报 409（供改绑 auto 兜底链路使用）。
    */
   const threadQueues = new Map();
@@ -309,11 +343,13 @@ export function createCodexBridgeRunner({ env = process.env, clientFactory = nul
   async function runCodexTurnInner({
     bin, cliSession, workdir, prompt, threadTitle, timeoutMs = DEFAULT_TIMEOUT_MS,
     idleTimeoutMs = 0, timeoutStatus = 502, onEvent = null, signal, contextFallback = '', lockStrategy,
-    model = '', effort = '',
+    model = '', effort = '', queueTimeoutMs = 0, onLockWait = null,
   }) {
     if (!bin || typeof bin !== 'string') throw new Fault(400, '未找到 Codex CLI');
     if (signal?.aborted) throw new Fault(499, String(signal.reason || '执行已中止'));
     const strategy = String(lockStrategy || hubEnv('AGENTHUB_CODEX_LOCK_STRATEGY', env) || 'fork').toLowerCase();
+    const queueBudgetMs = Math.max(1000, Number(queueTimeoutMs)
+      || (strategy === 'chat-auto' ? 15_000 : DEFAULT_LOCK_QUEUE_MS));
     const activeClient = getClient(bin, workdir);
     await activeClient.ensureReady();
 
@@ -345,8 +381,15 @@ export function createCodexBridgeRunner({ env = process.env, clientFactory = nul
       return { text, cliSession: threadId };
     }
 
+    const waitForLock = strategy === 'queue' || strategy === 'chat-auto';
     try {
-      await resumeThread(activeClient, threadId, workdir, { signal, lockStrategy: strategy === 'queue' ? 'queue' : 'default', model });
+      await resumeThread(activeClient, threadId, workdir, {
+        signal,
+        lockStrategy: waitForLock ? 'queue' : 'default',
+        queueTimeoutMs: queueBudgetMs,
+        onLockWait,
+        model,
+      });
       // 原线程恢复直连成功：顺手归档此前代跑遗留的闲置持久分支，让桌面侧边栏回到干净状态
       if (shouldArchiveForkOnReturn(env)) {
         const entry = readForkMap()[threadId];
@@ -360,7 +403,8 @@ export function createCodexBridgeRunner({ env = process.env, clientFactory = nul
       }
     } catch (error) {
       if (signal?.aborted || error?.status === 499) throw new Fault(499, String(signal?.reason || '执行已中止'));
-      if (isActiveWriterError(error) && strategy === 'fork') {
+      const lockError = isActiveWriterError(error) || error?.code === 'codex-lock-busy';
+      if (lockError && strategy === 'fork') {
         const knownEntry = readForkMap()[threadId];
         const knownForkId = (knownEntry && !knownEntry.archived ? knownEntry.forkId : '') || '';
         let forkId = null;
@@ -411,7 +455,45 @@ export function createCodexBridgeRunner({ env = process.env, clientFactory = nul
           }
         }
       }
-      throw friendlyThreadError(error, threadId);
+
+      // 直聊默认策略 chat-auto（或显式 ephemeral-fork）：
+      // 排队等锁超时后只用 ephemeral 临时分支代跑——不进 Codex 桌面侧边栏、不命名「手机分支」、
+      // 不建立持久复用映射；回复对外仍归属原 threadId，Hub 侧消息完整挂在原会话。
+      if (lockError && (strategy === 'chat-auto' || strategy === 'ephemeral-fork')) {
+        let forkId = '';
+        try {
+          forkId = await forkEphemeralThread(activeClient, threadId, workdir);
+          emitLine({ type: 'thread.started', thread_id: threadId, forkThreadId: forkId, ephemeral: true });
+          const { text } = await executeTurnOnThread(activeClient, {
+            execThreadId: forkId,
+            workdir,
+            model,
+            effort,
+            prompt: buildPromptWithFallback(prompt, contextFallback),
+            timeoutMs,
+            idleTimeoutMs,
+            timeoutStatus,
+            onEvent,
+            signal,
+          });
+          try { await activeClient.call('thread/archive', { threadId: forkId }, { timeoutMs: 8000 }); } catch {}
+          return { text, cliSession: threadId, viaFork: true, ephemeralFork: true, forkThreadId: forkId };
+        } catch (forkErr) {
+          if (signal?.aborted) throw new Fault(499, String(signal?.reason || '执行已中止'));
+          if (forkId) { try { await activeClient.call('thread/archive', { threadId: forkId }, { timeoutMs: 5000 }); } catch {} }
+          const fault = friendlyThreadError(forkErr, threadId);
+          if (isActiveWriterError(forkErr) || error?.code === 'codex-lock-busy') {
+            fault.code = 'codex-lock-busy';
+            fault.message = 'Codex 桌面端正在占用该会话写锁，临时分支代跑也未能启动。请在 Codex 桌面关闭该会话标签页（必要时退出 Codex）后点重试；Hub 不会在 Codex 侧边栏新建会话。';
+          }
+          throw fault;
+        }
+      }
+
+      if (error?.code === 'codex-lock-busy') throw error;
+      const friendly = friendlyThreadError(error, threadId);
+      if (lockError) friendly.code = 'codex-lock-busy';
+      throw friendly;
     }
 
     emitLine({ type: 'thread.started', thread_id: threadId });

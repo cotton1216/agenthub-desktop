@@ -321,13 +321,13 @@ test('豆包未缓存会话并发 openSession 共用同一次 --export 单飞任
   assert.equal(results[0].messages.length, 2);
 });
 
-test('Codex 写锁 fork 代执行结果回写原会话并持久化 meta.forked 标记', async t => {
+test('Codex 直聊默认 chat-auto 锁策略；fork 代执行结果回写原会话并持久化 meta 标记', async t => {
   let seenArgs = null;
   const codexBus = {
     isThreadBusy: () => null,
     async runTurn(args) {
       seenArgs = args;
-      return { text: '通过临时分支完成的回复', cliSession: args.cliSession, viaFork: true, forkThreadId: 'fork-temp-99' };
+      return { text: '通过临时分支完成的回复', cliSession: args.cliSession, viaFork: true, ephemeralFork: true, forkThreadId: 'fork-temp-99' };
     },
   };
   const { db, chat } = setup(t, { codexBus });
@@ -338,10 +338,28 @@ test('Codex 写锁 fork 代执行结果回写原会话并持久化 meta.forked �
   assert.ok(sess, '存在已同步 Codex 会话');
   const res = await chat.sendMessage({ id: sess.id, body: '测试 fork 代执行' });
   assert.equal(res.reply, '通过临时分支完成的回复');
+  assert.equal(seenArgs.lockStrategy, 'chat-auto', '直聊默认排队等待+ephemeral 兜底，不自动建持久手机分支');
+  assert.ok(Number(seenArgs.queueTimeoutMs) >= 5000, '排队等待预算应透传（默认 15s）');
+  assert.equal(typeof seenArgs.onLockWait, 'function', '等待锁期间应有进度回调');
   assert.ok(String(seenArgs.contextFallback || '').length > 0 || typeof seenArgs.contextFallback === 'string', '向总线透传 contextFallback 字段');
   const detail = db.agentSession({ id: sess.id });
   const replyMsg = detail.messages.find(m => m.body === '通过临时分支完成的回复');
   assert.ok(replyMsg, '回复落库到原会话');
   assert.equal(replyMsg.meta?.forked, true, 'meta.forked 已持久化供 UI 显示分支代执行标签');
+  assert.equal(replyMsg.meta?.ephemeralFork, true, 'ephemeral 临时分支标记持久化');
   assert.equal(replyMsg.meta?.forkThreadId, 'fork-temp-99');
+});
+
+test('Codex 直聊可显式覆盖锁策略（如 queue）并透传', async t => {
+  let seenArgs = null;
+  const codexBus = {
+    isThreadBusy: () => null,
+    async runTurn(args) { seenArgs = args; return { text: 'ok', cliSession: args.cliSession }; },
+  };
+  const { db, chat } = setup(t, { codexBus });
+  await chat.toggleSync({ enabled: true });
+  await chat.syncAll();
+  const sess = db.agentSessions().sessions.find(s => s.agent_type === 'codex');
+  await chat.sendMessage({ id: sess.id, body: '排队发送', lockStrategy: 'queue' });
+  assert.equal(seenArgs.lockStrategy, 'queue');
 });

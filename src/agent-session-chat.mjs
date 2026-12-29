@@ -689,7 +689,7 @@ export function createAgentSessionChat({
     return () => externalSignal.removeEventListener('abort', forward);
   }
 
-  async function executeSendTurn({ id, body, workdir, signal, userKind, userMeta, attachments, cliSessionOverride } = {}) {
+  async function executeSendTurn({ id, body, workdir, signal, userKind, userMeta, attachments, cliSessionOverride, lockStrategy } = {}) {
     const text = typeof body === 'string' ? body.trim() : '';
     const files = Array.isArray(attachments)
       ? attachments.filter(a => a && typeof a.path === 'string' && a.path).slice(0, 9)
@@ -789,6 +789,23 @@ export function createAgentSessionChat({
       },
     });
 
+    // Hub 直聊默认 chat-auto：先等原线程写锁释放，超时只用 ephemeral 临时分支代跑，
+    // 绝不在 Codex 桌面侧边栏创建持久「· 手机分支」会话。可用环境变量回退旧策略。
+    const codexLockStrategy = String(lockStrategy || hubEnv('COMPERE_CODEX_CHAT_LOCK_STRATEGY', env) || 'chat-auto').toLowerCase();
+    const codexLockWaitMs = Number(hubEnv('COMPERE_CODEX_CHAT_LOCK_WAIT_MS', env)) || 15_000;
+    const onCodexLockWait = viaCodexBus ? info => {
+      try {
+        const waitedSec = Math.round((info?.waitedMs || 0) / 1000);
+        const budgetSec = Math.round((info?.budgetMs || codexLockWaitMs) / 1000);
+        mw.updateLocalMessage(liveExternalId, {
+          body: `⏳ 原会话正被 Codex 桌面端占用写锁，正在等待释放（已等 ${waitedSec}s / 上限 ${budgetSec}s）…\n`
+            + '超时将自动改用不会出现在 Codex 侧边栏的临时分支代跑，回复仍写回本会话，不会新建可见会话。',
+          kind: 'progress',
+          meta: { turnId, status: 'running', steps: [], lockWaiting: true, lockWaitAt: Date.now(), startedAt },
+        });
+        emitLive(false);
+      } catch {}
+    } : null;
     try {
       const invokeTurn = viaCodexBus
         ? args => codexBus.runTurn({ ...args, source: 'chat', label: session.title })
@@ -813,6 +830,7 @@ export function createAgentSessionChat({
         onEvent: tracker.onLine,
         // 仅供写锁自动 fork 临时分支时补充最近 Hub 轮次上下文（平时直连原线程不消费）。
         contextFallback: (viaCodexBus || viaRuyiAcp) ? buildHubContextFallback(detail.messages, `local:turn-user-${turnId}`) : '',
+        ...(viaCodexBus ? { lockStrategy: codexLockStrategy, queueTimeoutMs: codexLockWaitMs, onLockWait: onCodexLockWait } : {}),
       };
       let result;
       try {
@@ -848,7 +866,11 @@ export function createAgentSessionChat({
         status: 'completed',
         durationMs,
         ...(result && typeof result === 'object' && result.viaFork
-          ? { forked: true, forkThreadId: String(result.forkThreadId || '') }
+          ? {
+              forked: true,
+              forkThreadId: String(result.forkThreadId || ''),
+              ephemeralFork: Boolean(result.ephemeralFork),
+            }
           : {}),
       });
       if (viaRuyiAcp && !controller.signal.aborted) {

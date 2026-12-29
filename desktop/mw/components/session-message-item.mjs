@@ -197,7 +197,13 @@ export function renderSessionMessage({ message, session, typeLabel, fmtTime, han
   }
 
   metaLine.append(message.role === 'user' ? labelPill('用户', 'user') : typePill(session.agent_type));
-  if (meta.forked) metaLine.append(make('span', '分支代执行', 'mw-fork-pill'));
+  if (meta.forked) {
+    const forkPill = make('span', meta.ephemeralFork ? '临时分支代执行' : '分支代执行', 'mw-fork-pill');
+    forkPill.title = meta.ephemeralFork
+      ? '原会话正被 Codex 桌面端占用写锁，已在不显示于 Codex 侧边栏的临时分支代执行，回复已回写本会话'
+      : '原会话正被 Codex 桌面端占用写锁，已在带完整上下文的分支代执行并回写本会话';
+    metaLine.append(forkPill);
+  }
   if (message.meta?.status && ['interrupted', 'failed'].includes(message.meta.status)) metaLine.append(statusBadge(message.meta.status));
   if (message.at) metaLine.append(make('time', fmtTime(message.at)));
   item.append(metaLine, messageContent(message, session));
