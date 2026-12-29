@@ -1,4 +1,4 @@
-import { buildArtifactGroups } from './artifact-groups.mjs';
+import { buildArtifactGroups, mergeArtifactRows } from './artifact-groups.mjs';
 
 export const CLOUD_CONSOLE_HTML = `<!DOCTYPE html>
 <html lang="zh-CN">
@@ -378,8 +378,9 @@ button, input, select { font:inherit; }
 `;
 
 export const CLOUD_CONSOLE_JS = `(function(){
-  // 与 Node 单测共用同一份分组纯函数（自包含，toString 注入后在浏览器内可用）
+  // 与 Node 单测共用同一份纯函数（自包含，toString 注入后在浏览器内可用）
   var buildArtifactGroups = ${buildArtifactGroups.toString()};
+  var mergeArtifactRows = ${mergeArtifactRows.toString()};
   var TOKEN_KEY = 'ah_cloud_token';
   var token = sessionStorage.getItem(TOKEN_KEY) || localStorage.getItem(TOKEN_KEY) || '';
   var baseUrl = '';
@@ -388,8 +389,8 @@ export const CLOUD_CONSOLE_JS = `(function(){
   var loginMode = 'password';
   var sendState = { tasks: {}, completedHandled: {}, dismissed: {}, timer: null, sending: false, seededFor: '' };
   var acctUi = { accounts: [], adminExists: false, resetFor: '', message: '' };
-  // activeGroup: '' = 首次自动选最近项目；'__all__' = 全部项目折叠总览；其它 = 具体项目 key
-  var artState = { query: '', kind: 'all', items: [], total: 0, timer: null, activeGroup: '' };
+  // activeGroup: '' 与 '__all__' 都表示全部项目折叠总览；其它值为具体项目分组 key
+  var artState = { query: '', kind: 'all', items: [], total: 0, timer: null, activeGroup: '', reqSeq: 0 };
   var blobCache = {}; // sha -> { url, blob } 或 Promise
   var blobLoads = {}; // sha -> Promise
 
@@ -685,21 +686,45 @@ export const CLOUD_CONSOLE_JS = `(function(){
       try { window.history.pushState({ view: state.view }, '', hash); } catch(e) {}
     }
   }
+  var ART_PAGE_SIZE = 300;
+  var ART_MAX_ITEMS = 5000;
+  // 服务端单页硬上限 300；循环 offset 拉全量，保证 Tab 计数与项目覆盖不被截断
+  function fetchAllArtifacts(){
+    var kind = artState.kind, query = artState.query;
+    var all = [];
+    var offset = 0;
+    var total = 0;
+    function nextPage(){
+      var qs = 'limit=' + ART_PAGE_SIZE + '&offset=' + offset + '&kind=' + encodeURIComponent(kind) + '&query=' + encodeURIComponent(query);
+      return apiFetch('/cloud/v1/artifacts?' + qs).then(function(r){
+        var rows = (r && r.artifacts) || [];
+        total = Number(r && r.total) || 0;
+        all = mergeArtifactRows(all, rows);
+        offset += rows.length;
+        if(rows.length && offset < total && all.length < ART_MAX_ITEMS) return nextPage();
+        return { items: all, total: total };
+      });
+    }
+    return nextPage();
+  }
   function loadArtifacts(){
-    var qs = 'limit=300&kind=' + encodeURIComponent(artState.kind) + '&query=' + encodeURIComponent(artState.query);
+    var seq = ++artState.reqSeq;
     $('artGroups').innerHTML = '<p class="muted">正在加载云端产物…</p>';
-    return apiFetch('/cloud/v1/artifacts?' + qs).then(function(r){
-      artState.items = r.artifacts || [];
-      artState.total = r.total || 0;
+    return fetchAllArtifacts().then(function(res){
+      if(seq !== artState.reqSeq) return; // 搜索 / 筛选快速切换时丢弃过期响应
+      artState.items = res.items;
+      artState.total = res.total;
       renderArtifactGroups();
-    }).catch(function(e){ $('artGroups').innerHTML = '<p class="error-text">' + esc(e.message) + '</p>'; });
+    }).catch(function(e){
+      if(seq !== artState.reqSeq) return;
+      $('artGroups').innerHTML = '<p class="error-text">' + esc(e.message) + '</p>';
+    });
   }
   function artActiveGroupKey(groups){
     var wanted = artState.activeGroup;
     if(wanted === '__all__') return '__all__';
     if(wanted && groups.some(function(g){ return g.key === wanted; })) return wanted;
-    // 首次进入默认聚焦最近更新的项目；筛选 / 搜索后原项目无结果时回退「全部项目」折叠总览
-    if(!wanted) return groups.length ? groups[0].key : '__all__';
+    // 首次进入默认「全部项目」折叠总览（最新一组默认展开）；筛选 / 搜索后原项目无结果也回退总览
     return '__all__';
   }
   function artGroupHeadInner(g){

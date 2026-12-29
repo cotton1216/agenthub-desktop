@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import { buildArtifactGroups } from '../src/cloud/artifact-groups.mjs';
+import { buildArtifactGroups, mergeArtifactRows } from '../src/cloud/artifact-groups.mjs';
 import { CLOUD_CONSOLE_HTML, CLOUD_CONSOLE_JS, CLOUD_CONSOLE_CSS } from '../src/cloud/cloud-console-assets.mjs';
 
 test('buildArtifactGroups：按 cwd 分组、会话去重、按最近更新降序', () => {
@@ -53,7 +53,33 @@ test('buildArtifactGroups：兼容 Windows 路径分隔符，缺省时间归零'
   assert.equal(groups[0].sessionCount, 1);
 });
 
-test('云端产物库模板：项目 Tab 分组结构、折叠样式与无内联事件，且不回退返回导航', () => {
+test('mergeArtifactRows：分页结果按 设备/会话/sha/名/seq 去重并保序追加', () => {
+  const p1 = [
+    { deviceId: 'd1', originId: 's1', sha256: 'a', name: 'a.md', seq: 1 },
+    { deviceId: 'd1', originId: 's1', sha256: 'b', name: 'b.md', seq: 2 },
+  ];
+  const p2 = [
+    { deviceId: 'd1', originId: 's1', sha256: 'b', name: 'b.md', seq: 2 }, // 跨页重复
+    { deviceId: 'd1', originId: 's2', sha256: 'c', name: 'c.png', seq: 3 },
+  ];
+  const merged = mergeArtifactRows(p1, p2);
+  assert.equal(merged.length, 3);
+  assert.deepEqual(merged.map(x => x.sha256), ['a', 'b', 'c']);
+  // 同内容哈希但来自不同会话，视为不同产物
+  const cross = mergeArtifactRows(
+    [{ deviceId: 'd1', originId: 's1', sha256: 'x', name: 'x' }],
+    [{ deviceId: 'd2', originId: 's9', sha256: 'x', name: 'x' }],
+  );
+  assert.equal(cross.length, 2);
+});
+
+test('mergeArtifactRows：空输入与缺页安全', () => {
+  assert.deepEqual(mergeArtifactRows([], []), []);
+  assert.deepEqual(mergeArtifactRows(null, undefined), []);
+  assert.equal(mergeArtifactRows([{ sha256: 'a' }], null).length, 1);
+});
+
+test('云端产物库模板：项目 Tab、分页全量、折叠样式与无内联事件，且不回退返回导航', () => {
   assert.ok(CLOUD_CONSOLE_HTML.includes('id="artTabs"'), '产物库必须有项目 Tab 栏容器');
   assert.ok(CLOUD_CONSOLE_JS.includes('renderArtifactTabs'), 'JS 渲染项目 Tab');
   assert.ok(CLOUD_CONSOLE_JS.includes('data-group'), 'Tab 按钮带 data-group 标识');
@@ -63,6 +89,11 @@ test('云端产物库模板：项目 Tab 分组结构、折叠样式与无内联
   assert.ok(CLOUD_CONSOLE_CSS.includes('.art-tabs'), 'Tab 栏样式存在');
   assert.ok(CLOUD_CONSOLE_CSS.includes('.art-tab.active'), 'Tab 选中态样式存在');
   assert.ok(CLOUD_CONSOLE_CSS.includes('.art-group-fold'), '折叠面板样式存在');
+
+  // 分页拉全量，保证 Tab 计数与项目覆盖不受单页 300 上限截断
+  assert.ok(CLOUD_CONSOLE_JS.includes('fetchAllArtifacts'), '前端分页拉取全部产物');
+  assert.ok(CLOUD_CONSOLE_JS.includes('offset='), '分页请求携带 offset');
+  assert.ok(CLOUD_CONSOLE_JS.includes('mergeArtifactRows'), '分页合并去重复用纯函数');
 
   // 既有 PR#8 返回导航约束不得回退
   assert.ok(CLOUD_CONSOLE_HTML.includes('id="artBackBtn"'), '保留返回会话库按钮');

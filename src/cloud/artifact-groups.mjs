@@ -58,3 +58,26 @@ export function buildArtifactGroups(items) {
     maxAt: g.maxAt,
   }));
 }
+
+// 分页拉取产物时合并多页结果，按 设备 + 会话 + 内容哈希 + 文件名 + 序号 去重，
+// 避免翻页期间有新产物写入导致跨页重复。必须自包含（会被 toString 注入浏览器）。
+export function mergeArtifactRows(existing, incoming) {
+  const seen = new Set();
+  const out = [];
+  const push = (it) => {
+    const r = it && typeof it === 'object' ? it : {};
+    const key = [
+      r.deviceId == null ? '' : String(r.deviceId),
+      r.originId == null ? '' : String(r.originId),
+      r.sha256 == null ? '' : String(r.sha256),
+      r.name == null ? '' : String(r.name),
+      r.seq == null ? '' : String(r.seq),
+    ].join('|');
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(r);
+  };
+  (Array.isArray(existing) ? existing : []).forEach(push);
+  (Array.isArray(incoming) ? incoming : []).forEach(push);
+  return out;
+}
