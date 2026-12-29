@@ -161,6 +161,22 @@ else {
       try { const st = mw.agentSessions(); if (st.enabled && st.autoSyncMs > 0) agentSyncer.tickNow(); } catch {}
     }, 3000);
     initialSyncTimer.unref?.();
+    // 双模存储：启动后后台分批把存量会话投影到 canonical 适配层（每批独立事务，不阻塞 UI/同步）
+    if (hubEnv('AGENTHUB_CANONICAL_BACKFILL') !== '0') {
+      let backfillBatches = 0;
+      const runCanonicalBackfill = () => {
+        if (backfillBatches >= 50) return;
+        let result = null;
+        try { result = mw.mwCanonicalBackfill({ limit: 100 }); }
+        catch (error) { console.warn('[compere] canonical 回填失败：', error?.message || error); return; }
+        if (result?.remaining > 0 && backfillBatches < 50) {
+          backfillBatches += 1;
+          setTimeout(runCanonicalBackfill, 1500).unref?.();
+        }
+      };
+      const canonicalBackfillTimer = setTimeout(runCanonicalBackfill, 12000);
+      canonicalBackfillTimer.unref?.();
+    }
     // 热会话高频同步：默认每 20 秒只查活跃会话与近期文件变化（COMPERE_HOT_SYNC_INTERVAL_MS 可调，0 关闭）
     const hotIntervalRaw = Number(hubEnv('AGENTHUB_HOT_SYNC_INTERVAL_MS'));
     const hotSyncMs = Number.isFinite(hotIntervalRaw) && hotIntervalRaw >= 0 ? (hotIntervalRaw || 0) : 20_000;

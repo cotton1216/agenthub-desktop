@@ -191,7 +191,11 @@ export function exportDoubaoHistory({ bin, cliSession, workdir, env = process.en
       if (failure) return rejectPromise(failure);
       if (code !== 0) return rejectPromise(new Fault(502, `豆包会话导出失败（退出码 ${code}），请确认已登录`));
       try {
-        resolvePromise(parseDoubaoExport(Buffer.concat(chunks).toString('utf8')));
+        const stdout = Buffer.concat(chunks).toString('utf8');
+        const parsed = parseDoubaoExport(stdout);
+        // 保留 CLI 原始导出文本挂在数组上，供原始层留存（不影响 Array.isArray 判定）
+        try { if (Array.isArray(parsed)) parsed.rawText = stdout; } catch {}
+        resolvePromise(parsed);
       } catch (error) {
         rejectPromise(error);
       }
@@ -449,6 +453,16 @@ export function createAgentSessionChat({
       const bin = resolve('doubao', env);
       const cwd = validWorkdir([sessionRow.cwd, fallbackWorkdir, homedir()]);
       const raw = await runExport({ bin, cliSession: sessionRow.external_id, workdir: cwd, env });
+      try {
+        const rawText = Array.isArray(raw) ? raw.rawText : '';
+        if (rawText) {
+          mw.mwRawCaptureText?.({
+            agentType: 'doubao', format: 'doubao-export-json',
+            externalId: sessionRow.external_id, sourcePath: sessionRow.source_path || '',
+            mtime: Date.now(), size: Buffer.byteLength(rawText), text: rawText, jsonLines: false,
+          });
+        }
+      } catch {}
       const cleaned = (Array.isArray(raw) ? raw : []).filter(m => m && (m.role === 'user' || m.role === 'assistant') && String(m.body ?? '').trim());
       const before = mw.agentSession({ id: sessionRow.id });
       const meta = readDoubaoMeta(sessionRow.external_id);
@@ -588,6 +602,7 @@ export function createAgentSessionChat({
           signature: found.signature,
           messages: found.messages,
           toolEvents: found.toolEvents || [],
+          rawText: found.rawText,
         }, { force: true });
         return mw.agentSession({ id: detail.session.id, includeTools });
       })();
@@ -1095,7 +1110,7 @@ export function createAgentSessionChat({
                 signature: item.signature,
                 loadMessages: kind === 'workbuddy'
                   ? () => readWorkBuddySessionMessages(item.sourcePath)
-                  : () => { const r = readRuyiSessionById(item.externalId, { env }); return { messages: r?.messages || [], toolEvents: r?.toolEvents || [] }; },
+                  : () => { const r = readRuyiSessionById(item.externalId, { env }); return { messages: r?.messages || [], toolEvents: r?.toolEvents || [], rawText: r?.rawText || '' }; },
               });
               if (r.changed) stats.localChanged++;
             } catch {}

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { statSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { Fault } from '../store.mjs';
 import { createBodySearchIndex } from './body-search-index.mjs';
@@ -91,6 +91,13 @@ import {
   parseCodexSessionTail,
 } from '../codex-sessions.mjs';
 import { defaultForkMapFile, loadKnownCodexForkIds } from '../codex-fork-map.mjs';
+import {
+  CANONICAL_PARSER_VERSION,
+  backfillCanonicalSessions,
+  captureRawText,
+  getCanonicalSession,
+  projectSessionToCanonical,
+} from './canonical-store.mjs';
 
 const PROVIDER = 'codex';
 const ENABLED_KEY = 'agent_sync:codex:enabled';
@@ -639,6 +646,25 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFil
           result.skipped++;
           continue;
         }
+        // 原始层：把本次解析的 rollout 文件原样留存（超 20MB 的尾部解析文件跳过全文留存，避免双倍内存/IO）
+        for (const seg of parsedSegments) {
+          if (seg.file.size > MAX_CODEX_FILE_BYTES) continue;
+          try {
+            captureRawText(ctx, {
+              agentType: PROVIDER,
+              format: 'codex-rollout-jsonl',
+              externalId: parsed.externalId,
+              sourcePath: seg.file.path,
+              mtime: seg.file.mtime,
+              size: seg.file.size,
+              parserVersion: PARSER_VERSION,
+              text: readFileSync(seg.file.path, 'utf8'),
+            });
+          } catch (error) {
+            result.rawErrors = result.rawErrors || [];
+            if (result.rawErrors.length < 5) result.rawErrors.push({ file: basename(seg.file.path), message: error.message });
+          }
+        }
         const id = `${PROVIDER}:${parsed.externalId}`;
         if (!codexTitle && titleIndex.byId.has(parsed.externalId)) codexTitle = titleIndex.byId.get(parsed.externalId);
         const localRows = all(`SELECT role,body,at,external_id,kind,meta FROM mw_agent_message WHERE session=? AND external_id LIKE ? ORDER BY seq`, id, LOCAL_EXTERNAL_PREFIX + '%');
@@ -694,6 +720,7 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFil
           });
           writeToolBlocks(id, parsed.toolEvents);
           write('UPDATE mw_agent_session SET message_count=?,updated_at=MAX(COALESCE(updated_at,0),?) WHERE id=?', seq, parsed.updatedAt || now, id);
+          projectSessionToCanonical(ctx, id);
         });
         result.synced++;
         result.syncedIds.push(id);
@@ -936,6 +963,18 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFil
       const rawLoaded = typeof entry.loadMessages === 'function' ? entry.loadMessages() : entry.messages;
       const rawMessages = Array.isArray(rawLoaded) ? rawLoaded : rawLoaded?.messages;
       const toolEvents = entry.toolEvents || (!Array.isArray(rawLoaded) ? rawLoaded?.toolEvents : null) || [];
+      // 原始层：如意 JSONL（解压后）等本地文件形态原样留存，供跨机恢复回放
+      const rawText = entry.rawText || (!Array.isArray(rawLoaded) ? rawLoaded?.rawText : '') || '';
+      if (rawText) {
+        try {
+          captureRawText(ctx, {
+            agentType,
+            format: agentType === 'ruyi' ? 'ruyi-jsonl' : 'workbuddy-json',
+            externalId: cleanId, sourcePath, mtime: sourceMtime, size: sourceSize,
+            parserVersion: signature, text: rawText,
+          });
+        } catch {}
+      }
       const startedAt = Number(entry.startedAt) || null;
       const cleanMessages = [];
       for (const m of (Array.isArray(rawMessages) ? rawMessages : [])) {
@@ -982,6 +1021,7 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFil
         });
         writeToolBlocks(id, toolEvents);
         write('UPDATE mw_agent_session SET message_count=?,updated_at=MAX(COALESCE(updated_at,0),?) WHERE id=?', totalSeq, updatedAt, id);
+        projectSessionToCanonical(ctx, id);
       });
       return { id, changed: true, titleChanged: !existing || existing.title !== titleState.title, messageCount: totalSeq };
     },
@@ -1023,6 +1063,7 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFil
         }
         const explicitUpdatedAt = Number(updatedAt) > 0 ? Number(updatedAt) : 0;
         write('UPDATE mw_agent_session SET message_count=?,synced_at=?,last_read_seq=MIN(last_read_seq,?),updated_at=CASE WHEN ? > 0 THEN ? WHEN ? THEN ? ELSE updated_at END WHERE id=?', seq, now, seq, explicitUpdatedAt, explicitUpdatedAt, touchUpdated ? 1 : 0, now, id);
+        projectSessionToCanonical(ctx, id);
       });
       return detailOf(id);
     },
@@ -1047,6 +1088,7 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFil
           );
         }
         write('UPDATE mw_agent_session SET message_count=?,updated_at=? WHERE id=?', seq, now, id);
+        projectSessionToCanonical(ctx, id);
       });
       return detailOf(id);
     },
@@ -1062,6 +1104,7 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFil
         hasAt ? 1 : 0, hasAt ? Number(at) : 0, externalId,
       );
       if (hasAt) write('UPDATE mw_agent_session SET updated_at=MAX(COALESCE(updated_at,0),?) WHERE id=?', Number(at), row.session);
+      try { projectSessionToCanonical(ctx, row.session); } catch {}
       return row.session;
     },
 
@@ -1098,10 +1141,45 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFil
       setSetting(String(key), value);
     },
 
+    /** 原始层文本留存（豆包导出/如意 JSONL 等适配层之外的平台原始形态） */
+    mwRawCaptureText(data = {}) {
+      const text = String(data?.text ?? '');
+      if (!text) return { inserted: 0 };
+      return captureRawText(ctx, {
+        agentType: String(data?.agentType || 'unknown').slice(0, 40),
+        format: String(data?.format || 'generic-text').slice(0, 80),
+        externalId: String(data?.externalId || '').slice(0, 300),
+        sourcePath: String(data?.sourcePath || ''),
+        mtime: Number(data?.mtime) || 0,
+        size: Number(data?.size) || Buffer.byteLength(text, 'utf8'),
+        parserVersion: String(data?.parserVersion || CANONICAL_PARSER_VERSION),
+        text,
+        jsonLines: data?.jsonLines !== false,
+      });
+    },
+
+    /** 存量会话回填 canonical 适配层（分批，每会话独立事务）；桌面启动后后台调用 */
+    mwCanonicalBackfill(data = {}) {
+      const limit = Math.min(1000, Math.max(1, Number(data?.limit) || 200));
+      const agentType = typeof data?.agentType === 'string' ? data.agentType.slice(0, 40) : '';
+      return backfillCanonicalSessions(ctx, { limit, agentType });
+    },
+
+    /** 读取会话的 canonical 统一结构（云端同步/多端适配/诊断） */
+    mwCanonicalSession(data = {}) {
+      const id = typeof data?.id === 'string' ? data.id : '';
+      if (!id) throw new Fault(400, '无效的会话 ID');
+      const canonical = getCanonicalSession(ctx, id);
+      if (!canonical) throw new Fault(404, '适配结构不存在，可先执行 mwCanonicalBackfill');
+      return canonical;
+    },
+
     clearAgentSessions() {
       tx(() => {
         write('DELETE FROM mw_agent_message');
         write('DELETE FROM mw_agent_session');
+        write('DELETE FROM mw_raw_event');
+        write('DELETE FROM mw_raw_source');
         setSetting(ENABLED_KEY, '0');
         write('DELETE FROM mw_setting WHERE key=?', LAST_SYNC_KEY);
       });
