@@ -22,6 +22,7 @@ const STAGE_HINT = {
 const KIND_CLASS = { feat: 'is-feat', fix: 'is-fix', docs: 'is-docs', other: 'is-other' };
 
 const GROUP_PREVIEW = 4;
+const LANE_PREVIEW = 8;
 
 function relativeTime(epochSeconds) {
   const at = Number(epochSeconds || 0) * 1000;
@@ -55,8 +56,9 @@ function stripPrefix(text, len) {
   return value.length > len ? value.slice(0, len - 1) + '…' : value;
 }
 
-function itemNode(item) {
-  const node = make('button', '', 'mw-wb-item');
+function itemNode(item, opts = {}) {
+  const compact = opts.compact === true;
+  const node = make('button', '', `mw-wb-item${compact ? ' is-compact' : ''}`);
   node.type = 'button';
   node.dataset.stage = item.stage;
   node.title = `${item.path}\n分支：${item.detached ? 'HEAD (detached)' : item.branch || '—'}\n点击复制完整路径`;
@@ -78,10 +80,12 @@ function itemNode(item) {
   const progressText = otherSubject
     ? otherSubject.replace(/^(feat|fix|hotfix|bugfix|feature|docs|chore|refactor|test|ci|build|style|perf|release)(\([^)]*\))?[:：]\s*/i, '').trim()
     : (item.stageReason || '还没有提交记录');
-  const progress = make('p', '', 'mw-wb-item-progress');
-  progress.append(make('i', otherSubject ? '前一步' : '当前状态', 'mw-wb-progress-label'));
-  progress.append(make('span', progressText, 'mw-wb-progress-text'));
-  node.append(progress);
+  if (!compact) {
+    const progress = make('p', '', 'mw-wb-item-progress');
+    progress.append(make('i', otherSubject ? '前一步' : '当前状态', 'mw-wb-progress-label'));
+    progress.append(make('span', progressText, 'mw-wb-progress-text'));
+    node.append(progress);
+  }
 
   const meta = make('div', '', 'mw-wb-item-meta');
   meta.append(make('span', relativeTime(item.lastCommit), 'mw-wb-time'));
@@ -115,6 +119,12 @@ function allItems(board) {
   const list = [];
   for (const stage of STAGE_ORDER) for (const item of board?.stages?.[stage] || []) list.push(item);
   return list;
+}
+
+/** 有没有真正干过活：有自有提交、有未提交改动、或能读到提交记录 */
+function hasWork(item) {
+  if (Number(item.dirty || 0) > 0 || Number(item.own || 0) > 0) return true;
+  return (item.subjects || []).some(text => !/^(initial commit|orphan|root commit)$/i.test(String(text || '').trim()));
 }
 
 function isActive(item) {
@@ -153,7 +163,6 @@ export function worktreesPage() {
   page.append(head, toolbar, groupsWrap, foot);
 
   function matches(item) {
-    if (activeOnly && !isActive(item)) return false;
     if (keyword) {
       const query = keyword.toLowerCase();
       const hay = [item.title, item.feature, item.repo, item.branch, item.path, item.latestSubject, item.name, ...(item.subjects || [])];
@@ -207,15 +216,19 @@ export function worktreesPage() {
     }
     toolbar.append(switcher);
 
-    const toggle = make('button', '', `mw-wb-toggle${activeOnly ? ' is-on' : ''}`);
-    toggle.type = 'button';
-    toggle.textContent = activeOnly ? '只看本周动过的' : '显示全部事项';
-    toggle.onclick = () => {
-      activeOnly = !activeOnly;
-      render();
-    };
-    toolbar.append(toggle);
-    toolbar.append(make('span', '阶段与进度按本机 git 状态推导；已完成 = 已并入主干（main/dev）', 'mw-wb-hint'));
+    if (viewMode === 'project') {
+      const toggle = make('button', '', `mw-wb-toggle${activeOnly ? ' is-on' : ''}`);
+      toggle.type = 'button';
+      toggle.textContent = activeOnly ? '只看本周动过的' : '显示全部事项';
+      toggle.onclick = () => {
+        activeOnly = !activeOnly;
+        render();
+      };
+      toolbar.append(toggle);
+    }
+    toolbar.append(make('span', viewMode === 'stage'
+      ? '四列即四个阶段，按本机 git 状态推导；已完成 = 已并入主干（main/dev）'
+      : '阶段与进度按本机 git 状态推导；已完成 = 已并入主干（main/dev）', 'mw-wb-hint'));
   }
 
   function sectionFor(key, title, summary, list, tone) {
@@ -285,17 +298,54 @@ export function worktreesPage() {
     }
   }
 
-  /** 进度视角：按阶段分行，一眼看卡在哪一环 */
+  /** 进度视角：四列泳道，一眼看这件事卡在哪一环 */
   function renderByStage(items) {
+    const lanes = make('div', '', 'mw-wb-lanes');
     for (const stage of STAGE_ORDER) {
       const list = items
         .filter(item => item.stage === stage)
         .sort((a, b) => (Number(b.weekCommits) - Number(a.weekCommits)) || (Number(b.lastCommit) - Number(a.lastCommit)));
-      if (!list.length) continue;
-      const repos = new Set(list.map(item => item.repo)).size;
-      const summary = [`${list.length} 项`, `${repos} 个项目`, STAGE_HINT[stage]].filter(Boolean).join(' · ');
-      groupsWrap.append(sectionFor(stage, STAGE_TITLES[stage], summary, list, stage));
+
+      const lane = make('section', '', `mw-wb-lane is-${stage}`);
+      const head = make('div', '', 'mw-wb-lane-head');
+      const name = make('div', '', 'mw-wb-lane-name');
+      name.append(make('i', '', `mw-wb-group-dot is-${stage}`));
+      name.append(make('b', STAGE_TITLES[stage]));
+      head.append(name);
+      head.append(make('span', String(list.length), 'mw-wb-lane-count'));
+      lane.append(head);
+      lane.append(make('p', STAGE_HINT[stage] || '', 'mw-wb-lane-hint'));
+
+      const body = make('div', '', 'mw-wb-lane-body');
+      const expandedKey = `lane:${stage}`;
+      const isExpanded = expanded.has(expandedKey);
+      const visible = isExpanded ? list : list.slice(0, LANE_PREVIEW);
+      if (!list.length) body.append(make('p', '这里暂时没有事项', 'mw-wb-lane-empty'));
+      for (const item of visible) body.append(itemNode(item, { compact: true }));
+      lane.append(body);
+
+      if (list.length > visible.length) {
+        const more = make('button', '', 'mw-wb-more');
+        more.type = 'button';
+        more.textContent = `＋ 还有 ${list.length - visible.length} 项`;
+        more.onclick = () => {
+          expanded.add(expandedKey);
+          renderGroups();
+        };
+        lane.append(more);
+      } else if (isExpanded && list.length > LANE_PREVIEW) {
+        const collapse = make('button', '', 'mw-wb-more');
+        collapse.type = 'button';
+        collapse.textContent = '收起';
+        collapse.onclick = () => {
+          expanded.delete(expandedKey);
+          renderGroups();
+        };
+        lane.append(collapse);
+      }
+      lanes.append(lane);
     }
+    groupsWrap.append(lanes);
   }
 
   function renderGroups() {
@@ -303,6 +353,7 @@ export function worktreesPage() {
     if (!board) return;
     const items = allItems(board)
       .filter(item => stageFilter === 'all' || item.stage === stageFilter)
+      .filter(item => viewMode === 'stage' ? hasWork(item) : (!activeOnly || isActive(item)))
       .filter(matches);
 
     if (!items.length) {
