@@ -58,6 +58,7 @@ export function openCloudSyncModal({ initialKey = '', onOpenLocalSession = null 
       cwdMapText: '',
       recentRounds: 8,
       initialPrompt: '',
+      mode: 'auto', // auto：同平台优先 raw 回放，失败回退 canonical 恢复包；raw：强制原始回放；canonical：仅上下文包
     },
     resumePreview: null,
     resumeResult: null,
@@ -254,10 +255,12 @@ export function openCloudSyncModal({ initialKey = '', onOpenLocalSession = null 
       const r = await call('cloudSyncExecuteResume', {
         key: cur.key, targetAdapter: adapter, workdir: state.resumeForm.workdir || cur.cwd || '',
         cwdMap: parseCwdMap(state.resumeForm.cwdMapText), recentRounds: Number(state.resumeForm.recentRounds) || 8,
-        initialPrompt: state.resumeForm.initialPrompt || '',
+        initialPrompt: state.resumeForm.initialPrompt || '', mode: state.resumeForm.mode || 'auto',
       });
       state.resumeResult = r;
-      if (r.ok && r.sent) {
+      if (r.ok && r.sent && r.mode === 'raw') {
+        state.banner = { kind: 'ok', text: `原始事件流回放成功（raw）：已在本机重建 Codex rollout 并经官方通道续接会话 ${r.sessionId}，完整历史可继续使用。${r.warnings?.length ? ' 注意：' + r.warnings.join('；') : ''}` };
+      } else if (r.ok && r.sent) {
         state.banner = { kind: 'ok', text: `恢复成功！已在本机新建 ${TYPE_LABEL[adapter]} 独立会话并发送上下文与首条指令（新会话 ID 与源机完全独立）。` };
       } else {
         state.banner = { kind: 'warn', text: `恢复会话已在本机创建（${r.sessionId}），但首次上下文发送未成功：${r.error}。系统已保留恢复包，您打开该会话后再发任意消息会自动携带完整上下文重试。` };
@@ -711,6 +714,24 @@ export function openCloudSyncModal({ initialKey = '', onOpenLocalSession = null 
     card.append(make('div', '恢复到哪个智能体（在本机新建底层会话）：', 'csm-field-label csm-mt'));
     card.append(targetGrid);
 
+    const modeRow = make('div', '', 'csm-field');
+    modeRow.append(make('span', '恢复方式', 'csm-field-label'));
+    const modeSelect = make('select', '', 'csm-select');
+    for (const [val, label, desc] of [
+      ['auto', '自动（推荐）', '同平台 Codex 且云端有 raw 原始事件时，优先完整回放原始会话；否则自动改用上下文恢复包'],
+      ['raw', '仅原始事件回放（raw）', '强制重建本机 rollout 并走官方 resume；云端未上传 raw 或类型不支持时会直接报错'],
+      ['canonical', '仅上下文恢复包', '跨平台通用：新建独立会话，注入早期摘要 + 最近原文 + 工具块摘要，不恢复原始会话 ID'],
+    ]) {
+      const opt = document.createElement('option');
+      opt.value = val;
+      opt.textContent = `${label} — ${desc}`;
+      if ((state.resumeForm.mode || 'auto') === val) opt.selected = true;
+      modeSelect.append(opt);
+    }
+    modeSelect.onchange = e => { state.resumeForm.mode = e.target.value; };
+    modeRow.append(modeSelect);
+    card.append(modeRow);
+
     const wdRow = make('div', '', 'csm-field');
     wdRow.append(make('span', '本机工作目录（必须在当前用户主目录下且已存在）', 'csm-field-label'));
     const wdInline = make('div', '', 'csm-inline');
@@ -786,7 +807,7 @@ export function openCloudSyncModal({ initialKey = '', onOpenLocalSession = null 
           const r = await call('cloudSyncExecuteResume', {
             sessionId: state.resumeForm.localSessionId, targetAdapter: activeTarget, workdir: state.resumeForm.workdir,
             cwdMap: parseCwdMap(state.resumeForm.cwdMapText), recentRounds: Number(state.resumeForm.recentRounds) || 8,
-            initialPrompt: state.resumeForm.initialPrompt,
+            initialPrompt: state.resumeForm.initialPrompt, mode: state.resumeForm.mode || 'auto',
           });
           state.resumeResult = r;
           state.banner = r.ok ? { kind: 'ok', text: `本机跨智能体交接成功：${r.sessionId}` } : { kind: 'warn', text: `已创建会话 ${r.sessionId}，但首发未完成：${r.error}（后续在该会话发消息会自动补发上下文）` };
@@ -800,14 +821,15 @@ export function openCloudSyncModal({ initialKey = '', onOpenLocalSession = null 
     const right = make('div', '', 'csm-resume-preview');
     const pCard = make('div', '', 'csm-card is-grow');
     pCard.append(make('h3', '2. 恢复包预览与执行结果'));
-    pCard.append(make('p', '原理：在目标机用官方通道新建底层会话（不复用源机 sessionId / rollout 文件，避免写锁冲突），把「早期摘要 + 最近原文 + 路径映射」作为上下文注入。', 'csm-help'));
+    pCard.append(make('p', '自动模式下，同平台 Codex 且云端已上传 raw 原始事件时，会先在本机重建 rollout 并走官方通道完整回放；否则在目标机新建独立会话，把「早期摘要 + 最近原文（含工具块摘要）+ 路径映射」作为上下文注入，不复用源机 sessionId / rollout 文件，避免写锁冲突。', 'csm-help'));
 
     const pv = state.resumePreview;
     if (pv) {
       const statsBar = make('div', '', 'csm-stat-pills');
       for (const [label, val] of [
         ['有效历史', `${pv.stats.totalMessages} 条`], ['早期摘要', `${pv.stats.summaryChars} 字`],
-        ['最近原文', `${pv.stats.recentMessages} 条`], ['恢复包总长', `${pv.stats.packageChars} 字`],
+        ['最近原文', `${pv.stats.recentMessages} 条`], ['工具块消息', `${pv.stats.blocksMessages || 0} 条`],
+        ['恢复包总长', `${pv.stats.packageChars} 字`],
       ]) {
         const pill = make('span', '', 'csm-stat-pill');
         pill.append(make('small', label), make('strong', val));

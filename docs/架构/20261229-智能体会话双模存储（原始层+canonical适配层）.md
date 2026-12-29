@@ -2,7 +2,7 @@
 
 - 日期：2026-12-29
 - 分支：`feat/canonical-session-storage`（从 `origin/main` 66be78e 切出）
-- 状态：M1/M2 已落地（本地双模 + 单测 290 全过）；M3 云端与恢复回放待做
+- 状态：M1/M2/M3a/M3b/M3c 已落地（本地双模 + 云端 canonical 镜像 + raw 按需上云 + 恢复分叉；全量 302 单测通过）；M3 剩余网页 blocks 渲染与 raw 回放真机验证，M4 多端读取切换与 GC 待做
 - 关联：`docs/架构/20261225-AgentHub多智能体调度与ACP-A2A接入设计.md`、`src/mw/database.mjs`、`src/mw/canonical-store.mjs`
 
 ## 1. 要解决的问题
@@ -160,8 +160,36 @@ mw_agent_session / mw_agent_message / mw_agent_tool_block
 
 - [x] **M1**：5 张表 schema + `canonical-store.mjs`（捕获/投影/回填/读取）+ Codex 全链路 + 单测。
 - [x] **M2**：豆包导出 stdout、如意 JSONL 的 raw 捕获；通用/替换/追加/本地更新/外部历史各写路径投影；启动后台回填；preload 放行。
-- [ ] **M3**：云端 canonical 镜像（`mw_cloud_*`/`cloud-server-store.mjs`/`cloud-sync.mjs` 改推 blocks，保留扁平 body 兼容）；raw 按需加密上传下载与脱敏；恢复链路分叉（同平台 raw 回放 writer、跨平台 canonical 恢复包）。
+- [x] **M3a**：云端 canonical blocks 镜像往返（`mw_cloud_message.blocks` + 服务端分级截断 + 客户端脱敏，扁平 body 保留兼容；`test/cloud-canonical.test.mjs`）。
+- [x] **M3b**：raw 按需上云/下载（`cloud_raw_sources/events` 两表、账号配额 512MB、4 个鉴权路由、`src/cloud/raw-sync.mjs`、默认关闭 + 推送前 `redactSecrets`、桌面手动卡片；`test/cloud-raw.test.mjs`）。
+- [x] **M3c**：恢复链路分叉（`recovery-package.mjs` blocks 渲染；`src/cloud/raw-restore.mjs` Codex rollout 重建落盘 + 不覆盖/0600/meta 校验；`resume-manager` 的 `mode=auto|raw|canonical` 与 `rawRestorer` 注入，失败自动回退 canonical 包；桌面向导恢复方式选择；`test/cloud-raw-restore.test.mjs` 8 例）。
+- [ ] **M3 收尾**：云端网页控制台 blocks 渲染（CSP/白名单约束不变）；Codex app-server 发现重建 rollout 的真机验证（必要时补 state 索引或改官方 fork seed）；如意 raw 回放（`JsonlSessionPersistence` + `buildForkSeed`）；raw 脱敏/不脱敏开关与告知。
 - [ ] **M4**：桌面/Android/Web 详情逐步切 canonical 读取；raw 保留期 GC 与开关；真机/CDP 验收与发版文档。
+
+### 9.1 M3c 恢复分叉数据流
+
+```
+云端镜像 mw_cloud_message.blocks ──┐
+                                  ├─→ resume-manager.executeResume({mode})
+云端 raw 源 cloud_raw_*（脱敏事件）─┘        │
+                                            ├─ mode=auto/raw 且 rawRestorer 可用
+                                            │    → restoreCodexRawForResume
+                                            │      listRawSources 匹配 externalId
+                                            │      → downloadRawSourceToLocal（幂等）
+                                            │      → reconstructJsonl + session_meta 校验
+                                            │      → 原子写 ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl（不覆盖，0600）
+                                            │      → mw.upsertExternalSession(codex:<threadId>)
+                                            │      → agentChat.sendMessage → app-server thread/resume
+                                            │    失败/不支持（含如意）→ 自动回退 ↓
+                                            └─ canonical（默认跨平台路径）
+                                                 buildRecoveryPackage（blocks 紧凑渲染 + 摘要 + 最近原文）
+                                                 → agentChat.createSession（全新独立 ID，不传源 cliSession）
+                                                 → cloud_resume_pending 注入首发
+```
+
+- raw 回放是唯一允许恢复原始 session id 的路径，且仅限同平台（Codex→Codex）；跨平台一律 canonical 新建会话。
+- 云端 raw 为**脱敏后**事件流；服务端不存本机绝对路径（`source_path` 不上云），恢复文件路径由目标机 `CODEX_HOME`/`~/.codex` 重新推导。
+- 恢复链接 `mw_cloud_resume_link` 新增 `mode/raw_file/upstream_session_id` 语义（复用既有列，`note` 记录文件路径，无需迁移）。
 
 ## 10. 风险与回滚
 

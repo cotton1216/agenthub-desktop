@@ -4,7 +4,9 @@ import { randomUUID } from 'node:crypto';
 import { networkInterfaces, homedir } from 'node:os';
 import { createCloudHttpClient, pushLocalSessionsToCloud, pullCloudSessionsToLocal } from './cloud-client.mjs';
 import { pushRawSourcesToCloud, pullRawSourcesToLocal, downloadRawSourceToLocal } from './raw-sync.mjs';
+import { restoreCodexRawForResume } from './raw-restore.mjs';
 import { createResumeManager } from './resume-manager.mjs';
+import { defaultCodexHome } from '../codex-sessions.mjs';
 import { hubEnv } from '../env-compat.mjs';
 
 const DEFAULT_RELAY = 'https://ah-relay.kfxh.work';
@@ -136,6 +138,48 @@ export function createCloudSyncService({
         }
         const k = mw.upsertCloudMirrorSession(out.session);
         mw.upsertCloudMirrorMessages(k, allMsgs, { fullSnapshot: true });
+      }
+    },
+    // M3c 同平台 raw 回放：下载原始事件 → 重建 Codex rollout → 建本地会话行 → 官方 app-server thread/resume 首发。
+    // 任何一步不可用（非 Codex / 云端无 raw / 重建失败 / 官方续接失败）都返回 handled:false，
+    // 由 resume-manager 自动回退到 canonical 上下文恢复包，绝不阻断恢复。
+    rawRestorer: async ({ source, plan, userPrompt }) => {
+      if (plan.adapter !== 'codex' || source.session.agentType !== 'codex') {
+        return { handled: false, reason: '仅 Codex 同平台支持 raw 原始回放，已改用 canonical 恢复包' };
+      }
+      const client = getClient();
+      const restored = await restoreCodexRawForResume({
+        mw,
+        client,
+        source,
+        codexHome: defaultCodexHome(process.env, homedir()),
+      });
+      if (!restored.supported) return { handled: false, reason: restored.reason };
+
+      const row = mw.upsertExternalSession({
+        agentType: 'codex',
+        externalId: restored.sessionId,
+        title: source.session.title || `Codex 会话 ${restored.sessionId.slice(0, 8)}`,
+        cwd: plan.wd.path,
+        updatedAt: Date.now(),
+      });
+      try {
+        const sent = await agentChat.sendMessage({ id: row.id, body: userPrompt });
+        return {
+          handled: true,
+          sessionId: row.id,
+          sent: true,
+          reply: sent?.reply || '',
+          session: sent?.session || row,
+          restored,
+        };
+      } catch (err) {
+        return {
+          handled: false,
+          reason: `raw rollout 已重建到 ${restored.filePath}，但官方续接首发失败：${err?.message || err}`,
+          restored,
+          error: String(err?.message || err),
+        };
       }
     },
   });

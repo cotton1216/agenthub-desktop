@@ -15,6 +15,66 @@ function cleanForPackage(text) {
     .trim();
 }
 
+/**
+ * M3c：把 canonical blocks 渲染成恢复包内的紧凑文本。
+ * blocks 是跨平台统一结构（含思考/工具调用/工具结果/附件/进度），比纯 body 信息更完整；
+ * 渲染结果仍统一过 cleanForPackage（脱敏 + 富媒体卡片清洗）。
+ */
+export function renderBlocksCompact(blocks, { perBlockChars = 700, totalChars = 3200 } = {}) {
+  if (!Array.isArray(blocks) || !blocks.length) return '';
+  const parts = [];
+  const clip = (v, n = perBlockChars) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
+  for (const b of blocks.slice(0, 80)) {
+    const p = b?.payload && typeof b.payload === 'object' ? b.payload : {};
+    switch (b.block_type || b.type) {
+      case 'text':
+        if (p.text) parts.push(clip(p.text, totalChars));
+        break;
+      case 'thinking':
+        if (p.text) parts.push(`[思考] ${clip(p.text)}`);
+        break;
+      case 'tool_call': {
+        const args = p.arguments ?? p.args ?? p.input ?? p.parameters ?? '';
+        const argsText = typeof args === 'string' ? args : JSON.stringify(args);
+        const name = b.name || p.name || p.tool || '';
+        parts.push(`[工具调用${name ? ' · ' + name : ''}] ${clip(argsText)}`);
+        break;
+      }
+      case 'tool_result': {
+        const out = p.output ?? p.result ?? p.content ?? p.text ?? p.error ?? '';
+        const outText = typeof out === 'string' ? out : JSON.stringify(out);
+        parts.push(`[工具结果] ${clip(outText)}`);
+        break;
+      }
+      case 'attachment':
+        parts.push(`[附件${b.name || p.name ? ' · ' + (b.name || p.name) : ''}${p.mime ? ' · ' + p.mime : ''}] ${clip(p.src || p.url || '', 200)}`);
+        break;
+      case 'system_note':
+        if (p.text || p.title) parts.push(`[系统] ${clip([p.title, p.text].filter(Boolean).join(' '))}`);
+        break;
+      case 'progress': {
+        const steps = Array.isArray(p.steps) ? p.steps : [];
+        if (steps.length) {
+          const tail = steps.slice(-4).map(s => clip(s.title || s.name || s.text || '', 120)).filter(Boolean).join(' → ');
+          parts.push(`[进度] ${tail}`);
+        } else if (p.text || p.title) {
+          parts.push(`[进度] ${clip([p.title, p.text].filter(Boolean).join(' '))}`);
+        }
+        break;
+      }
+      default:
+        if (p.text) parts.push(clip(p.text));
+    }
+  }
+  return parts.join('\n').slice(0, totalChars);
+}
+
+function messageContent(m) {
+  const blocksText = renderBlocksCompact(m?.blocks);
+  if (blocksText) return blocksText;
+  return cleanForPackage(m?.body);
+}
+
 function pickOlderDigest(older, charBudget) {
   const items = [];
   const seen = new Set();
@@ -89,13 +149,16 @@ export function buildRecoveryPackage({
   const warnings = [];
 
   const filtered = [];
+  let blocksMessages = 0;
   for (const m of messages || []) {
     if (m.kind === 'progress' || !['user', 'assistant'].includes(m.role)) continue;
-    const body = cleanForPackage(m.body);
+    const hasBlocks = Array.isArray(m.blocks) && m.blocks.length > 0;
+    if (hasBlocks) blocksMessages += 1;
+    const body = cleanForPackage(messageContent(m));
     if (!body) continue;
     const prev = filtered[filtered.length - 1];
     if (prev && prev.role === m.role && prev.body === body) continue;
-    filtered.push({ role: m.role, body, at: Number(m.at) || 0 });
+    filtered.push({ role: m.role, body, at: Number(m.at) || 0, blocks: hasBlocks });
   }
 
   const rounds = Math.max(2, Math.min(30, Number(recentRounds) || 8));
@@ -183,6 +246,7 @@ export function buildRecoveryPackage({
       summaryChars: summary.length,
       packageChars: text.length,
       truncatedRecent,
+      blocksMessages,
     },
     warnings,
   };
