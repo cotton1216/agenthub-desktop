@@ -121,6 +121,75 @@ test('资产准备：data:image、本地图片与正文本地产物上传并改�
   }
 });
 
+test('资产准备：dataDir/mobile-uploads 托管目录内的隐藏路径图片可上云，其他隐藏目录与凭据文件仍拒绝', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ah-assets-managed-'));
+  try {
+    const home = join(dir, 'home');
+    const dataDir = join(home, '.compere'); // 与真实 ~/.compere 一致，本身是隐藏目录
+    const uploads = join(dataDir, 'mobile-uploads', '789d75aa');
+    const projectDir = join(dir, 'demo-project');
+    const otherHidden = join(projectDir, '.private');
+    mkdirSync(uploads, { recursive: true });
+    mkdirSync(otherHidden, { recursive: true });
+    mkdirSync(projectDir, { recursive: true });
+    const png = makeTestPng(160, 90, [10, 200, 90]);
+    writeFileSync(join(uploads, 'shot.jpg'), png); // 手机上传，扩展名 jpg 但内容为 PNG，魔数嗅探可识别
+    writeFileSync(join(otherHidden, 'secret.png'), png);
+    writeFileSync(join(uploads, 'id_rsa'), Buffer.from('-----BEGIN RSA PRIVATE KEY-----\nxxxxxxxx\n'));
+
+    const uploadsMap = new Map();
+    const detail = {
+      session: { cwd: projectDir },
+      messages: [{
+        seq: 10, role: 'user', body: '图里有什么', at: 1798537746000,
+        meta: { images: [{ src: join(uploads, 'shot.jpg'), name: '图片-1798537746722.jpg', mime: 'image/jpeg' }] },
+      }],
+    };
+
+    // 1) 不传 dataDir：维持默认严格策略，.compere 隐藏段导致读不到，不改写 meta
+    const strict = await prepareSessionCloudAssets({
+      detail, cwd: projectDir, uploadBlob: async () => { throw new Error('不应上传'); },
+    });
+    assert.equal(strict.metaBySeq.size, 0, '默认策略下隐藏目录中的手机图片不上传');
+
+    // 2) 传入 dataDir：托管目录放行并上传改写为 cloud-blob
+    const uploaded = new Map();
+    const ready = await prepareSessionCloudAssets({
+      detail, cwd: projectDir, dataDir,
+      uploadBlob: async (sha, buffer, mime) => { uploaded.set(sha, { buffer, mime }); return { sha256: sha }; },
+    });
+    assert.equal(uploaded.size, 1, 'mobile-uploads 内图片上传 1 个 blob');
+    const mt = ready.metaBySeq.get(10);
+    assert.ok(mt, 'seq10 meta 被改写');
+    assert.match(mt.images[0].src, /^cloud-blob:[a-f0-9]{64}$/);
+    assert.equal(mt.images[0].name, '图片-1798537746722.jpg');
+    assert.equal(ready.artifacts.length, 1);
+
+    // 3) 会话 cwd 下的其他隐藏目录不因托管根而放行
+    const detail2 = {
+      session: { cwd: projectDir },
+      messages: [{ seq: 1, role: 'user', body: '', meta: { images: [{ src: join(otherHidden, 'secret.png') }] } }],
+    };
+    const again = await prepareSessionCloudAssets({
+      detail: detail2, cwd: projectDir, dataDir,
+      uploadBlob: async () => { throw new Error('不应上传其他隐藏目录'); },
+    });
+    assert.equal(again.metaBySeq.size, 0, '非托管隐藏目录仍拒绝');
+
+    // 4) readSafeLocalFile：显式 allowedRoots 放行托管目录；凭据命名即使在托管目录内仍拦截
+    assert.equal(readSafeLocalFile(join(uploads, 'shot.jpg'), projectDir), null, '无 allowedRoots 默认拒绝隐藏段');
+    const allowed = readSafeLocalFile(join(uploads, 'shot.jpg'), projectDir, { allowedRoots: [join(dataDir, 'mobile-uploads')] });
+    assert.ok(allowed && allowed.name === 'shot.jpg', 'allowedRoots 放行托管图片');
+    assert.equal(
+      readSafeLocalFile(join(uploads, 'id_rsa'), projectDir, { allowedRoots: [join(dataDir, 'mobile-uploads')] }),
+      null,
+      '凭据命名文件仍被拦截'
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('端到端 HTTP 推送：产物与图片上服务器、增量跳过、账号隔离、预览安全与静态资源约束', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'ah-assets-http-'));
   const relay = createRelayServer({ hostKey: 'cloud-assets-test', publicDir: null, cloudSync: { dir }, log: () => {} });

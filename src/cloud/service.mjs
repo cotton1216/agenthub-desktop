@@ -269,6 +269,7 @@ export function createCloudSyncService({
               device: { deviceId: cfg.deviceId, name: cfg.deviceName, platform: cfg.platform || process.platform },
               redactEnabled: cfg.redactSecrets !== false,
               maxSessionsPerRun: maxSessions,
+              dataDir: homeDir,
             });
             cfg.lastPushAt = Date.now();
           } catch (err) { result.error = err?.message || String(err); }
@@ -397,6 +398,7 @@ export function createCloudSyncService({
         redactEnabled: cfg.redactSecrets !== false,
         maxSessionsPerRun: 3,
         onlySessionIds: [sessionId],
+        dataDir: homeDir,
       });
     } catch (err) {
       log('网页消息结果回推失败（本地回复已保留，后台自动同步会补推）', err?.message || err);

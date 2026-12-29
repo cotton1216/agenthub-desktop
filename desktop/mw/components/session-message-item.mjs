@@ -20,7 +20,7 @@ function messageContent(message, session) {
       wrap.append(det);
     }
   }
-  const gallery = renderMessageImages(meta.images);
+  const gallery = renderMessageImages(meta.images, session?.id || '', wrap);
   if (gallery) wrap.append(gallery);
   if (text) {
     const body = renderRichText(text, 'mw-agent-message-body');

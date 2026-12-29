@@ -299,7 +299,11 @@ export function createDesktopActions({
         const r=await logoCache.getLogo({type:data?.type||'other',url:data?.url||''});
         return r;
       },
-      mwAgentSessionImage:data=>imageCache.load({src:data?.src||'',sessionId:data?.sessionId||''}),
+      // 远程手机 RPC 经 createMobileRpcInvoker 传入第二参 meta（含 mobileDeviceId）；本地 IPC 只有 data
+      mwAgentSessionImage:(data,meta)=>imageCache.load(
+        {src:data?.src||'',sessionId:data?.sessionId||''},
+        {remote:Boolean(meta?.mobileDeviceId)}
+      ),
       mwA2aAgents:async data=>{
         const action=data?.action||'list';
         if(action==='list')return{agents:mw.listA2aAgents(),server:a2aServer?.info()||{running:false},card:a2aServer?.card()||null};

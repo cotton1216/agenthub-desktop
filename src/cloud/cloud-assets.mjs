@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, isAbsolute, resolve } from 'node:path';
+import { basename, isAbsolute, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseDataImageUrl, sniffRasterMime, extForMime } from '../image-safety.mjs';
 import { redactSecrets } from './redact.mjs';
@@ -14,7 +14,9 @@ import { redactSecrets } from './redact.mjs';
  * - 全程预算受控（默认单次运行最多上传 32MB 新 blob），未传完资产标 assetDone=false 留给下一轮补齐。
  */
 
-export const CLOUD_ASSET_VERSION = 2;
+// v3：放行 dataDir/mobile-uploads 等 Hub 托管目录内的附件（此前 .compere 隐藏段导致手机上传图片无法上云），
+// 升级版本号强制全量快照一次，把历史消息里漏传的图片补齐。
+export const CLOUD_ASSET_VERSION = 3;
 export const MAX_ASSET_FILE_BYTES = 8 * 1024 * 1024; // 单文件 8MB（低于服务端 12MB 路由上限）
 export const DEFAULT_ASSET_BUDGET_BYTES = 32 * 1024 * 1024; // 单轮全机新增上传字节预算
 export const MAX_SESSION_ARTIFACTS = 80;
@@ -125,8 +127,21 @@ function decodeLocalPath(raw) {
   return value.trim();
 }
 
-/** 安全解析并读取本地普通文件；拒绝隐藏目录/文件、凭据命名与超限文件 */
-export function readSafeLocalFile(rawPath, cwd, { maxBytes = MAX_ASSET_FILE_BYTES } = {}) {
+function isInsidePath(child, parent) {
+  if (!child || !parent) return false;
+  const c = resolve(child);
+  const p = resolve(parent);
+  return c === p || c.startsWith(p.endsWith(sep) ? p : p + sep);
+}
+function realRoot(root) { try { return realpathSync(root); } catch { return resolve(root); } }
+
+/**
+ * 安全解析并读取本地普通文件；默认拒绝隐藏目录/文件、凭据命名与超限文件。
+ * allowedRoots 为 Hub 托管目录（如 <dataDir>/mobile-uploads）时，其内部文件可豁免“隐藏段”拦截
+ * （.compere 本身是隐藏目录，但手机上传的附件就落在 .compere/mobile-uploads 下）；
+ * 凭据命名、node_modules/.git 与大小/魔数校验仍然保留。
+ */
+export function readSafeLocalFile(rawPath, cwd, { maxBytes = MAX_ASSET_FILE_BYTES, allowedRoots = [] } = {}) {
   const decoded = decodeLocalPath(rawPath);
   if (!decoded || decoded.includes('\0') || decoded.length > 1024) return null;
   const abs = isAbsolute(decoded) ? decoded : (cwd ? resolve(cwd, decoded) : null);
@@ -135,11 +150,14 @@ export function readSafeLocalFile(rawPath, cwd, { maxBytes = MAX_ASSET_FILE_BYTE
   try { real = realpathSync(abs); st = statSync(real); } catch { return null; }
   if (!st.isFile() || st.size < 8 || st.size > maxBytes) return null;
 
-  // 隐藏目录或隐藏文件一律不传（覆盖 .ssh/.env/.git/.codex 等）
+  const managedAllowed = Array.isArray(allowedRoots) && allowedRoots.length > 0 &&
+    allowedRoots.some(root => root && isInsidePath(real, realRoot(root)));
+
+  // 隐藏目录或隐藏文件默认不传（覆盖 .ssh/.env/.git/.codex 等）；Hub 托管上传目录豁免
   const home = homedir();
   const checkRel = real.startsWith(home + '/') ? real.slice(home.length + 1) : real.slice(1);
   const parts = checkRel.split(/[\\/]+/).filter(Boolean);
-  if (parts.some(seg => seg.startsWith('.'))) return null;
+  if (parts.some(seg => seg.startsWith('.')) && !managedAllowed) return null;
   const base = basename(real);
   if (/secret|password|credential|token\.json$|^id_(?:rsa|ed25519)|\.pem$|\.key$/i.test(base)) return null;
   if (real.includes('/node_modules/') || real.includes('/.git/')) return null;
@@ -157,7 +175,7 @@ function decodeDataImage(src) {
 
 const LINK_RE = /(!?)\[([^\]\n]{0,300})\]\(([^)\n]+)\)/g;
 
-function extractFromBody(body, cwd, sink) {
+function extractFromBody(body, cwd, sink, allowedRoots = []) {
   for (const seg of splitOutsideFences(body)) {
     if (seg.code) continue;
     let m;
@@ -175,7 +193,7 @@ function extractFromBody(body, cwd, sink) {
       const cleanDestForExt = dest.split(/[?#]/)[0];
       const ext = extOf(cleanDestForExt);
       if (IMAGE_EXTS.has(ext)) {
-        const local = readSafeLocalFile(dest, cwd);
+        const local = readSafeLocalFile(dest, cwd, { allowedRoots });
         if (!local) continue;
         let buf;
         try { buf = readFileSync(local.path); } catch { continue; }
@@ -183,7 +201,7 @@ function extractFromBody(body, cwd, sink) {
         if (!sniffed || !RASTER_MIMES.has(sniffed)) continue;
         sink.push({ type: 'body-image', dest, label, buffer: buf, mime: sniffed, name: cleanAssetName(local.name, label || '图片') });
       } else if (!isBang && EXT_INFO[ext]) {
-        const local = readSafeLocalFile(dest, cwd);
+        const local = readSafeLocalFile(dest, cwd, { allowedRoots });
         if (!local) continue;
         sink.push({ type: 'body-file', dest, label, ext, info: EXT_INFO[ext], path: local.path, name: cleanAssetName(local.name, label || ext) });
       }
@@ -197,6 +215,8 @@ function extractFromBody(body, cwd, sink) {
 export async function prepareSessionCloudAssets({
   detail,
   cwd = '',
+  dataDir = '',
+  allowedRoots = null,
   redactEnabled = true,
   uploadBlob,
   budget = { usedBytes: 0, maxBytes: DEFAULT_ASSET_BUDGET_BYTES, quotaFull: false },
@@ -210,6 +230,10 @@ export async function prepareSessionCloudAssets({
 
   const rawMsgs = Array.isArray(detail.messages) ? detail.messages : [];
   const effectiveCwd = cwd || detail?.session?.cwd || '';
+  // Hub 托管目录（手机/桌面上传附件）默认豁免隐藏段拦截；显式传入 allowedRoots 时以其为准
+  const managedRoots = Array.isArray(allowedRoots) && allowedRoots.length
+    ? allowedRoots
+    : (dataDir ? [join(dataDir, 'mobile-uploads'), join(dataDir, 'images')] : []);
   let complete = true;
 
   const doUpload = async (sha, buffer, mime) => {
@@ -253,7 +277,7 @@ export async function prepareSessionCloudAssets({
             cand = { buffer: decoded.buffer, mime: decoded.mime, name: cleanAssetName(im?.name, `图片-${seq}.${ext}`) };
           }
         } else if (isLocalPathRef(src)) {
-          const local = readSafeLocalFile(src, effectiveCwd);
+          const local = readSafeLocalFile(src, effectiveCwd, { allowedRoots: managedRoots });
           if (local) {
             try {
               const buf = readFileSync(local.path);
@@ -283,7 +307,7 @@ export async function prepareSessionCloudAssets({
     // 2) 正文中的本地 Markdown 图片与本地文件链接
     const body = String(m.body ?? m.text ?? '');
     const candidates = [];
-    extractFromBody(body, effectiveCwd, candidates);
+    extractFromBody(body, effectiveCwd, candidates, managedRoots);
     const destMap = new Map();
     const uniqueBySha = new Map(); // dest -> { sha, kind, name }
     for (const cand of candidates) {

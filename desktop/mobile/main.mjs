@@ -1499,13 +1499,39 @@ function messageNode(m) {
     : null;
   const node = el('article', { class: cls }, [head, ...(origin ? [origin] : []), body]);
 
-  // meta.images 内联图片画廊
-  const gallery = Array.isArray(m.meta?.images) ? m.meta.images.filter(x => /^data:image\/(?:png|jpeg|webp|gif);base64,/.test(x?.src || '')) : [];
-  if (gallery.length) {
+  // meta.images 图片画廊：data: 直接显示；本机路径（如手机上传到 mobile-uploads）走 mwAgentSessionImage 水合，失败可点击重试
+  const metaImages = Array.isArray(m.meta?.images)
+    ? m.meta.images.map(x => (typeof x === 'string' ? { src: x } : x)).filter(x => x && x.src)
+    : [];
+  if (metaImages.length) {
     const g = el('div', { class: 'm-img-gallery' });
-    for (const item of gallery.slice(0, 4)) {
-      g.append(el('img', { src: item.src, alt: '会话图片', class: 'm-msg-img', onClick: () => openLightbox(item.src) }));
-    }
+    const sid = state.detail?.session?.id || '';
+    metaImages.slice(0, 9).forEach(item => {
+      const src = String(item.src || '');
+      const name = item.name || '会话图片';
+      if (/^data:image\/(?:png|jpeg|webp|gif);base64,/.test(src)) {
+        g.append(el('img', { src, alt: name, class: 'm-msg-img', onClick: () => openLightbox(src) }));
+        return;
+      }
+      const slot = el('div', { class: 'm-img-loading', text: '图片加载中…' });
+      g.append(slot);
+      const render = url => {
+        if (!slot.isConnected) return;
+        if (url) {
+          slot.replaceWith(el('img', { src: url, alt: name, class: 'm-msg-img', onClick: () => openLightbox(url) }));
+        } else {
+          slot.className = 'm-img-retry';
+          slot.textContent = '图片暂不可用，点击重试';
+          slot.addEventListener('click', function retry() {
+            slot.removeEventListener('click', retry);
+            slot.className = 'm-img-loading';
+            slot.textContent = '图片加载中…';
+            loadRemoteImage(src, sid).then(render);
+          });
+        }
+      };
+      loadRemoteImage(src, sid).then(render);
+    });
     node.append(g);
   }
 
@@ -1525,12 +1551,18 @@ function messageNode(m) {
   return node;
 }
 
-async function loadRemoteImage(src, sessionId) {
+function loadRemoteImage(src, sessionId) {
   const key = `${sessionId}:${src}`;
-  if (imageCache.has(key)) return imageCache.get(key);
+  const cached = imageCache.get(key);
+  if (typeof cached === 'string') return Promise.resolve(cached); // 仅缓存成功 dataUrl；失败删除以便点击重试
+  if (cached instanceof Promise) return cached;                 // 同 key 在途请求去重
   const p = transport.call('mwAgentSessionImage', { src, sessionId })
-    .then(r => { imageCache.set(key, r?.dataUrl || ''); return r?.dataUrl || ''; })
-    .catch(() => { imageCache.set(key, ''); return ''; });
+    .then(r => {
+      const url = r?.dataUrl || '';
+      if (url) imageCache.set(key, url); else imageCache.delete(key);
+      return url;
+    })
+    .catch(() => { imageCache.delete(key); return ''; });
   imageCache.set(key, p);
   return p;
 }
