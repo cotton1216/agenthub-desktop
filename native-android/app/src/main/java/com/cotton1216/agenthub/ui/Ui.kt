@@ -125,6 +125,7 @@ fun fileBadgeStyle(name: String): Triple<String, Int, Int> = when (name.substrin
     "ppt", "pptx" -> Triple("PPT", Color.parseColor("#F59E0B"), Color.WHITE)
     "doc", "docx" -> Triple("DOC", Color.parseColor("#3B82F6"), Color.WHITE)
     "zip", "rar", "7z", "tar", "gz" -> Triple("ZIP", Color.parseColor("#8B5CF6"), Color.WHITE)
+    "mp4", "m4v", "mov", "3gp", "3g2", "mkv", "webm", "avi" -> Triple("视频", Color.parseColor("#7C3AED"), Color.WHITE)
     "md", "txt" -> Triple("TXT", Color.parseColor("#475569"), Color.WHITE)
     "html", "htm" -> Triple("HTML", Color.parseColor("#0EA5E9"), Color.WHITE)
     else -> Triple(name.substringAfterLast('.', "").uppercase().take(4).ifEmpty { "FILE" }, Color.parseColor("#64748B"), Color.WHITE)

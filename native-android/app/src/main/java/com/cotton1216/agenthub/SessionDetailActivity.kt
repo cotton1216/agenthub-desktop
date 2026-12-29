@@ -2,9 +2,12 @@ package com.cotton1216.agenthub
 
 import android.Manifest
 import android.app.AlertDialog
+import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
+import android.provider.MediaStore
 import android.speech.RecognitionListener
 import android.view.MotionEvent
 import android.view.inputmethod.InputMethodManager
@@ -28,12 +31,17 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import android.widget.FrameLayout
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.widget.NestedScrollView
+import com.bumptech.glide.Glide
+import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.cotton1216.agenthub.ui.WorkspaceLabel
 import com.cotton1216.agenthub.model.MessageItem
 import com.cotton1216.agenthub.net.HubClient
@@ -153,15 +161,27 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
     )
 
     private val pendingFiles = mutableListOf<PendingFile>()
-    private val MAX_FILE_BYTES = 30L * 1024L * 1024L
+    private val MAX_FILE_BYTES = 100L * 1024L * 1024L
     private val CHUNK_BYTES = 512 * 1024
 
-    private val pickImages = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
-        if (!uris.isNullOrEmpty()) prepareAttachments(uris)
-    }
+    // 相册：系统 Photo Picker，图片 + 视频多选（最多 9 个）
+    private val pickMedia = registerForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(9)
+    ) { uris -> if (!uris.isNullOrEmpty()) prepareAttachments(uris) }
+    // 文件：SAF 多选（PDF / Office / 压缩包 / 任意类型，含视频）
     private val pickFiles = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (!uris.isNullOrEmpty()) prepareAttachments(uris)
     }
+    // 拍照 / 拍视频：系统相机写入 FileProvider 输出文件
+    private val takeCapture = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        handleCaptureResult(result.resultCode, result.data)
+    }
+    // 相机运行时权限（声明了 CAMERA 的机型上，先授权再拉起相机更稳；录像音频由系统相机 App 负责，不申请 RECORD_AUDIO）
+    private val requestCameraPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
+        startCapture(captureKind)
+    }
+    private var captureKind: String = "photo"
+    private var captureFile: File? = null
 
     private val pollRunnable = object : Runnable {
         override fun run() {
@@ -835,13 +855,183 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
     }
 
     private fun showAttachMenu() {
-        AlertDialog.Builder(this)
-            .setTitle("发送附件（已支持图片、PDF、表格、PPT 等）")
-            .setItems(arrayOf("选择图片（可多选）", "选择文件（文档 / PDF / Excel / PPT 等）")) { _, which ->
-                if (which == 0) pickImages.launch("image/*") else pickFiles.launch(arrayOf("*/*"))
+        val dialog = BottomSheetDialog(this)
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundBg(colorRes(R.color.ah_surface), dp(22).toFloat())
+            setPadding(dp(16), dp(8), dp(16), dp(16))
+        }
+        // 顶部拖拽条
+        sheet.addView(View(this).apply {
+            background = roundBg(colorRes(R.color.ah_line), dp(2).toFloat())
+        }, LinearLayout.LayoutParams(dp(40), dp(4)).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            bottomMargin = dp(12)
+        })
+        sheet.addView(TextView(this).apply {
+            text = "发送附件"
+            textSize = 16f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(colorRes(R.color.ah_text))
+        })
+        sheet.addView(TextView(this).apply {
+            text = "拍照、拍视频，或从相册 / 文件选择 · 单个 ≤100MB，最多 9 个"
+            textSize = 11.5f
+            setTextColor(colorRes(R.color.ah_muted))
+            setPadding(0, dp(3), 0, dp(14))
+        })
+
+        val night = isNight()
+        val cameraTint = colorRes(R.color.ah_accent)
+        val videoTint = if (night) Color.parseColor("#A78BFA") else Color.parseColor("#7C3AED")
+        val galleryTint = if (night) Color.parseColor("#34D399") else Color.parseColor("#059669")
+        val fileTint = if (night) Color.parseColor("#60A5FA") else Color.parseColor("#2563EB")
+
+        val actions = listOf(
+            AttachAction(R.drawable.ic_attach_camera, "拍照", cameraTint) {
+                dialog.dismiss(); ensureCameraThen("photo")
+            },
+            AttachAction(R.drawable.ic_attach_video, "拍视频", videoTint) {
+                dialog.dismiss(); ensureCameraThen("video")
+            },
+            AttachAction(R.drawable.ic_attach_gallery, "相册", galleryTint) {
+                dialog.dismiss()
+                pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+            },
+            AttachAction(R.drawable.ic_attach_file, "文件", fileTint) {
+                dialog.dismiss(); pickFiles.launch(arrayOf("*/*"))
+            },
+        )
+        val grid = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        actions.forEach { a ->
+            grid.addView(buildAttachAction(a), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        sheet.addView(grid)
+
+        sheet.addView(View(this).apply {
+            setBackgroundColor(colorRes(R.color.ah_line))
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)).apply {
+            topMargin = dp(12); bottomMargin = dp(4)
+        })
+        sheet.addView(TextView(this).apply {
+            text = "取消"
+            textSize = 14f
+            setTextColor(colorRes(R.color.ah_muted))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(10), 0, dp(4))
+            setOnClickListener { dialog.dismiss() }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        dialog.setContentView(sheet)
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        dialog.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)?.setBackgroundColor(Color.TRANSPARENT)
+        dialog.behavior.state = com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED
+        dialog.behavior.skipCollapsed = true
+        dialog.show()
+    }
+
+    private data class AttachAction(val iconRes: Int, val label: String, val tint: Int, val onClick: () -> Unit)
+
+    private fun buildAttachAction(a: AttachAction): View {
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(2), dp(8), dp(2), dp(8))
+            isClickable = true
+            isFocusable = true
+            val tv = android.util.TypedValue()
+            context.theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, tv, true)
+            setBackgroundResource(tv.resourceId)
+            setOnClickListener { a.onClick() }
+        }
+        val box = FrameLayout(this).apply {
+            background = roundBg(withAlpha(a.tint, 26), dp(16).toFloat())
+        }
+        val icon = ImageView(this).apply {
+            setImageResource(a.iconRes)
+            imageTintList = android.content.res.ColorStateList.valueOf(a.tint)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(13), dp(13), dp(13), dp(13))
+        }
+        box.addView(icon, FrameLayout.LayoutParams(dp(52), dp(52)))
+        col.addView(box)
+        col.addView(TextView(this).apply {
+            text = a.label
+            textSize = 12f
+            setTextColor(colorRes(R.color.ah_text))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(7), 0, 0)
+        })
+        return col
+    }
+
+    private fun ensureCameraThen(kind: String) {
+        val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        if (granted) startCapture(kind) else {
+            captureKind = kind
+            requestCameraPermission.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    private fun startCapture(kind: String) {
+        try {
+            val dir = File(cacheDir, "captures").apply { mkdirs() }
+            val isVideo = kind == "video"
+            val ts = System.currentTimeMillis()
+            val file = File(dir, if (isVideo) "VID_$ts.mp4" else "IMG_$ts.jpg")
+            captureKind = kind
+            captureFile = file
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+            val intent = Intent(if (isVideo) MediaStore.ACTION_VIDEO_CAPTURE else MediaStore.ACTION_IMAGE_CAPTURE).apply {
+                putExtra(MediaStore.EXTRA_OUTPUT, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                clipData = ClipData.newUri(contentResolver, "capture", uri)
             }
-            .setNegativeButton("取消", null)
-            .show()
+            takeCapture.launch(intent)
+        } catch (e: Exception) {
+            Toast.makeText(this, "无法启动相机：${e.message ?: "未找到可用相机应用"}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun handleCaptureResult(resultCode: Int, data: Intent?) {
+        val file = captureFile
+        val kind = captureKind
+        captureFile = null
+        if (resultCode != RESULT_OK) {
+            file?.delete()
+            return
+        }
+        if (file != null && file.exists() && file.length() > 0L) {
+            if (file.length() > MAX_FILE_BYTES) {
+                Toast.makeText(this, "文件超过 ${MAX_FILE_BYTES / 1024 / 1024}MB 上限", Toast.LENGTH_LONG).show()
+                file.delete()
+                return
+            }
+            val mime = if (kind == "video") guessMime(file.name) else "image/jpeg"
+            addLocalPending(file, file.name, file.length(), mime)
+            return
+        }
+        // 部分机型相机不写 EXTRA_OUTPUT，而是通过 data.data 返回缩略图
+        val uri = data?.data
+        if (uri != null) {
+            prepareAttachments(listOf(uri))
+        } else {
+            Toast.makeText(this, "未获取到拍摄内容", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun addLocalPending(file: File, name: String, size: Long, mime: String) {
+        if (pendingFiles.size >= 9) {
+            Toast.makeText(this, "一次最多发送 9 个附件", Toast.LENGTH_SHORT).show()
+            file.delete()
+            return
+        }
+        pendingFiles.add(PendingFile(file, name, size, mime))
+        renderPendingBar()
     }
 
     private fun prepareAttachments(uris: List<Uri>) {
@@ -868,7 +1058,7 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
                             while (n > 0) {
                                 out.write(buf, 0, n)
                                 copied += n
-                                if (copied > MAX_FILE_BYTES) throw IllegalArgumentException("超过 30MB 上限")
+                                if (copied > MAX_FILE_BYTES) throw IllegalArgumentException("超过 ${MAX_FILE_BYTES / 1024 / 1024}MB 上限")
                                 n = ins.read(buf)
                             }
                         }
@@ -882,21 +1072,43 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             runOnUiThread {
                 pendingFiles.addAll(added)
                 renderPendingBar()
-                errors.firstOrNull()?.let { Toast.makeText(this, "部分文件未添加：$it（限 30MB 内）", Toast.LENGTH_LONG).show() }
+                errors.firstOrNull()?.let { Toast.makeText(this, "部分文件未添加：$it（单个 ≤${MAX_FILE_BYTES / 1024 / 1024}MB）", Toast.LENGTH_LONG).show() }
             }
         }.start()
     }
 
     private fun queryDisplayName(uri: Uri): String {
-        var name = ""
-        try {
-            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-                if (c.moveToFirst()) name = c.getString(0).orEmpty()
-            }
-        } catch (_: Exception) {}
+        var name = queryColumn(uri, OpenableColumns.DISPLAY_NAME)
+        // 部分机型系统 Photo Picker 的 OpenableColumns 返回纯数字 media id（如 1000000088.mp4），
+        // 再尝试同一授权 URI 上的 MediaStore 显示名列
+        val idOnly = { n: String ->
+            val base = n.substringBeforeLast('.', n)
+            base.isNotEmpty() && base.all { it.isDigit() }
+        }
+        if (name.isBlank() || idOnly(name)) {
+            val mediaName = queryColumn(uri, MediaStore.MediaColumns.DISPLAY_NAME)
+            if (mediaName.isNotBlank() && !idOnly(mediaName)) name = mediaName
+        }
         name = File(name.replace('\\', '/')).name.trim()
-        if (name.isEmpty() || name.startsWith("image:")) name = "图片-${System.currentTimeMillis()}.jpg"
+        if (name.isEmpty() || name.startsWith("image:") || idOnly(name)) {
+            val mime = contentResolver.getType(uri).orEmpty().lowercase()
+            val ext = when {
+                mime.startsWith("video/") -> "mp4"
+                mime.startsWith("image/") -> "jpg"
+                else -> "bin"
+            }
+            val kind = if (mime.startsWith("video/")) "视频" else if (mime.startsWith("image/")) "图片" else "附件"
+            name = "$kind-${System.currentTimeMillis()}-${UUID.randomUUID().toString().take(4)}.$ext"
+        }
         return name.take(120)
+    }
+
+    private fun queryColumn(uri: Uri, column: String): String = try {
+        contentResolver.query(uri, arrayOf(column), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0).orEmpty() else ""
+        }.orEmpty()
+    } catch (_: Exception) {
+        ""
     }
 
     private fun guessMime(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {
@@ -913,6 +1125,14 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
         "png" -> "image/png"
         "jpg", "jpeg" -> "image/jpeg"
         "webp" -> "image/webp"
+        "heic", "heif" -> "image/heic"
+        "mp4" -> "video/mp4"
+        "m4v" -> "video/x-m4v"
+        "mov" -> "video/quicktime"
+        "3gp", "3g2" -> "video/3gpp"
+        "mkv" -> "video/x-matroska"
+        "webm" -> "video/webm"
+        "avi" -> "video/x-msvideo"
         else -> "application/octet-stream"
     }
 
@@ -926,11 +1146,37 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
                 background = roundBg(colorRes(R.color.ah_bg), dp(8).toFloat(), colorRes(R.color.ah_line), dp(1))
                 setPadding(dp(8), dp(6), dp(6), dp(6))
             }
-            val (tag, _, _) = fileBadgeStyle(pf.name)
-            itemBox.addView(TextView(this).apply {
-                text = tag; textSize = 10f; setTypeface(typeface, Typeface.BOLD)
-                setTextColor(colorRes(R.color.ah_accent))
-            }, layoutParams().apply { marginEnd = dp(5) })
+            val isImage = pf.mime.startsWith("image/") || isImageFileName(pf.name, pf.mime)
+            val isVideo = pf.mime.startsWith("video/") ||
+                Regex("(?i)\\.(mp4|m4v|mov|3gp|3g2|mkv|webm|avi)$").containsMatchIn(pf.name)
+            if (isImage || isVideo) {
+                val thumb = FrameLayout(this).apply {
+                    background = roundBg(colorRes(R.color.ah_surface_2), dp(8).toFloat())
+                }
+                val iv = ImageView(this).apply {
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    Glide.with(this).load(pf.localFile).centerCrop().into(this)
+                }
+                thumb.addView(iv, FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+                ))
+                if (isVideo) {
+                    thumb.addView(TextView(this).apply {
+                        text = "▶"; textSize = 11f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+                        background = roundBg(Color.parseColor("#99000000"), dp(9).toFloat())
+                        setPadding(dp(5), dp(2), dp(5), dp(2))
+                    }, FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { gravity = Gravity.CENTER })
+                }
+                itemBox.addView(thumb, LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(6) })
+            } else {
+                val (tag, _, _) = fileBadgeStyle(pf.name)
+                itemBox.addView(TextView(this).apply {
+                    text = tag; textSize = 10f; setTypeface(typeface, Typeface.BOLD)
+                    setTextColor(colorRes(R.color.ah_accent))
+                }, layoutParams().apply { marginEnd = dp(5) })
+            }
             itemBox.addView(TextView(this).apply {
                 text = pf.name
                 textSize = 12f
@@ -951,6 +1197,19 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             })
             pendingRow.addView(itemBox, layoutParams().apply { marginEnd = dp(8) })
         }
+        refreshStateBar()
+    }
+
+    /** 顶部状态条：发送/执行/待发附件计数；待发数量变化时立即刷新，不必等下一次详情轮询 */
+    private fun refreshStateBar() {
+        if (!::stateBarTv.isInitialized) return
+        stateBarTv.text = when {
+            uploading -> stateBarTv.text
+            sending -> "消息发送中，回复实时同步…"
+            isSessionRunningNow -> "正在执行，可直接点「插话」或输入内容后点「插话」"
+            else -> if (pendingFiles.isNotEmpty()) "已选 ${pendingFiles.size} 个附件，点「发送」发送" else ""
+        }
+        stateBarTv.visibility = if (stateBarTv.text.isNullOrEmpty() || compactTinyMode) View.GONE else View.VISIBLE
     }
 
     private fun typePillView(): View {
@@ -1510,16 +1769,8 @@ class SessionDetailActivity : AppCompatActivity(), HubClient.Listener {
             updateToolsBtn()
             val runningProgressAts = sortedList.filter { it.isRunningProgress }.map { it.at }
             val running = SessionListAndChatLogic.computeDetailRunning(serverBusy, runningProgressAts, sending, System.currentTimeMillis())
-            run {
-                stateBarTv.text = when {
-                    uploading -> stateBarTv.text
-                    sending -> "消息发送中，回复实时同步…"
-                    running -> "正在执行，可直接点「插话」或输入内容后点「插话」"
-                    else -> if (pendingFiles.isNotEmpty()) "已选 ${pendingFiles.size} 个附件，点「发送」发送" else ""
-                }
-                stateBarTv.visibility = if (stateBarTv.text.isNullOrEmpty() || compactTinyMode) View.GONE else View.VISIBLE
-            }
             isSessionRunningNow = running
+            refreshStateBar()
             updateButtons(running)
 
             renderMessageItems(sortedList, if (showTools) tools else emptyList(), scrollBottom = scrollBottom, keepScroll = true)

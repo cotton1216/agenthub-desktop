@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, existsSync, truncateSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { createMobileUploadManager, resolveVerifiedAttachments, sanitizeUploadName } from '../src/remote/mobile-upload.mjs';
+import { createMobileUploadManager, resolveVerifiedAttachments, sanitizeUploadName, MAX_ATTACHMENT_BYTES } from '../src/remote/mobile-upload.mjs';
 import { createMobileRpcInvoker } from '../src/remote/rpc-policy.mjs';
 
 function makeTmp(t) {
@@ -86,5 +86,33 @@ test('createMobileRpcInvoker 支持分块上传并拦截伪造附件后透传给
   await assert.rejects(
     () => invoke('mwAgentSessionSend', { id: 's1', body: 'hack', clientMsgId: 'c2', attachments: [{ name: 'p', path: '/etc/passwd', size: 3 }] }),
     /不在允许的上传目录/
+  );
+});
+
+test('默认单文件上限 100MB，视频 mime 原样保留且校验边界一致', t => {
+  const root = makeTmp(t);
+  const rootDir = join(root, 'mobile-uploads');
+  mkdirSync(rootDir, { recursive: true });
+  const mgr = createMobileUploadManager({ rootDir });
+  assert.equal(mgr.maxFileBytes, MAX_ATTACHMENT_BYTES);
+  assert.equal(MAX_ATTACHMENT_BYTES, 100 * 1024 * 1024);
+
+  // 稀疏文件：stat 大小即 100MB，但不实际占用磁盘
+  const sparse = (p, size) => { writeFileSync(p, Buffer.alloc(0)); truncateSync(p, size); };
+  const clip = join(rootDir, 'clip.mp4');
+  sparse(clip, MAX_ATTACHMENT_BYTES);
+  const ok = resolveVerifiedAttachments(
+    [{ name: 'clip.mp4', path: clip, size: MAX_ATTACHMENT_BYTES, mime: 'video/mp4' }],
+    rootDir,
+  );
+  assert.equal(ok.length, 1);
+  assert.equal(ok[0].mime, 'video/mp4');
+  assert.equal(ok[0].size, MAX_ATTACHMENT_BYTES);
+
+  const over = join(rootDir, 'big.mov');
+  sparse(over, MAX_ATTACHMENT_BYTES + 1);
+  assert.throws(
+    () => resolveVerifiedAttachments([{ name: 'big.mov', path: over, size: MAX_ATTACHMENT_BYTES + 1, mime: 'video/quicktime' }], rootDir),
+    /大小/,
   );
 });

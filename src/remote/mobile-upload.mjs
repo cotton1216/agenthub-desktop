@@ -4,6 +4,9 @@ import { basename, extname, join, sep } from 'node:path';
 const UPLOAD_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif|svg)$/i;
 
+/** 单个移动端附件大小上限：照片 / 短视频 / 文档统一 100MB（分片上传，服务端只落盘并把路径交给智能体，不整文件读入内存） */
+export const MAX_ATTACHMENT_BYTES = 100 * 1024 * 1024;
+
 function fault(status, message) {
   const err = new Error(message);
   err.status = status;
@@ -46,7 +49,9 @@ export function resolveVerifiedAttachments(attachments, rootDir) {
       throw fault(403, '附件路径不在允许的上传目录内，请重新上传文件');
     }
     const st = statSync(real);
-    if (!st.isFile() || st.size <= 0 || st.size > 50 * 1024 * 1024) throw fault(400, '附件大小不合法（需为 1B ~ 50MB 的文件）');
+    if (!st.isFile() || st.size <= 0 || st.size > MAX_ATTACHMENT_BYTES) {
+      throw fault(400, `附件大小不合法（需为 1B ~ ${Math.floor(MAX_ATTACHMENT_BYTES / 1024 / 1024)}MB 的文件）`);
+    }
     return {
       name: sanitizeUploadName(raw?.name || basename(real)),
       path: real,
@@ -62,7 +67,7 @@ export function resolveVerifiedAttachments(attachments, rootDir) {
  */
 export function createMobileUploadManager({
   rootDir,
-  maxFileBytes = 30 * 1024 * 1024,
+  maxFileBytes = MAX_ATTACHMENT_BYTES,
   maxChunkBytes = 1024 * 1024,
   ttlMs = 30 * 60 * 1000,
   now = () => Date.now(),
