@@ -1,3 +1,5 @@
+import { buildArtifactGroups } from './artifact-groups.mjs';
+
 export const CLOUD_CONSOLE_HTML = `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -86,6 +88,7 @@ export const CLOUD_CONSOLE_HTML = `<!DOCTYPE html>
           </div>
         </div>
       </div>
+      <div id="artTabs" class="art-tabs" role="tablist" aria-label="按项目分组切换" hidden></div>
       <div id="artGroups" class="art-groups"><p class="muted">正在加载云端产物…</p></div>
     </section>
   </section>
@@ -272,6 +275,28 @@ button, input, select { font:inherit; }
 .art-lib-title-box p { margin:0; font-size:12.5px; }
 .art-lib-controls { display:flex; flex-direction:column; gap:10px; align-items:flex-end; }
 .art-lib-controls input { width:min(380px, 80vw); padding:9px 13px; border-radius:10px; border:1px solid var(--border); background:var(--panel); color:var(--text); outline:none; }
+/* 产物库项目 Tab：横向可滚动，选中项品牌紫实底 */
+.art-tabs { display:flex; gap:8px; overflow-x:auto; padding:2px 2px 12px; margin:0 0 18px; scrollbar-width:thin; scrollbar-color:var(--border) transparent; -webkit-overflow-scrolling:touch; }
+.art-tabs::-webkit-scrollbar { height:6px; }
+.art-tabs::-webkit-scrollbar-track { background:transparent; }
+.art-tabs::-webkit-scrollbar-thumb { background:var(--border); border-radius:999px; }
+.art-tab { flex:0 0 auto; display:inline-flex; align-items:center; gap:8px; max-width:280px; padding:7px 13px; border-radius:999px; border:1px solid var(--border); background:var(--panel); color:var(--muted); font-size:12.5px; font-weight:600; line-height:1.2; cursor:pointer; transition:background .15s ease,border-color .15s ease,color .15s ease,box-shadow .15s ease; }
+.art-tab:hover { border-color:var(--accent); color:var(--text); }
+.art-tab:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.art-tab.active { background:var(--accent); border-color:var(--accent); color:#fff; box-shadow:0 6px 18px rgba(143,124,255,.28); }
+.art-tab-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.art-tab-count { flex:0 0 auto; font-size:11px; font-weight:700; line-height:1; padding:3px 7px; border-radius:999px; background:var(--panel2); color:var(--muted); }
+.art-tab.active .art-tab-count { background:rgba(255,255,255,.22); color:#fff; }
+/* 「全部项目」视图下的折叠分组 */
+.art-group-head > div:first-child { min-width:0; flex:1 1 auto; }
+.art-group-meta { flex:0 0 auto; display:inline-flex; align-items:center; gap:6px; flex-wrap:wrap; }
+.art-group-time { white-space:nowrap; }
+.art-group-fold > summary.art-group-head { list-style:none; cursor:pointer; margin-bottom:0; padding-bottom:0; border-bottom:none; }
+.art-group-fold > summary.art-group-head::-webkit-details-marker { display:none; }
+.art-group-fold > summary.art-group-head::before { content:'▸'; flex:0 0 auto; display:inline-block; color:var(--muted); font-size:11px; transition:transform .16s ease,color .16s ease; margin-right:2px; }
+.art-group-fold[open] > summary.art-group-head { margin-bottom:14px; padding-bottom:11px; border-bottom:1px solid var(--border); }
+.art-group-fold[open] > summary.art-group-head::before { transform:rotate(90deg); color:var(--accent); }
+.art-group-fold > summary.art-group-head:hover .art-group-name { color:var(--accent); }
 .art-groups { display:flex; flex-direction:column; gap:20px; }
 .art-group { background:var(--panel); border:1px solid var(--border); border-radius:16px; padding:16px 18px 18px; }
 .art-group-head { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:14px; padding-bottom:11px; border-bottom:1px solid var(--border); flex-wrap:wrap; }
@@ -353,6 +378,8 @@ button, input, select { font:inherit; }
 `;
 
 export const CLOUD_CONSOLE_JS = `(function(){
+  // 与 Node 单测共用同一份分组纯函数（自包含，toString 注入后在浏览器内可用）
+  var buildArtifactGroups = ${buildArtifactGroups.toString()};
   var TOKEN_KEY = 'ah_cloud_token';
   var token = sessionStorage.getItem(TOKEN_KEY) || localStorage.getItem(TOKEN_KEY) || '';
   var baseUrl = '';
@@ -361,7 +388,8 @@ export const CLOUD_CONSOLE_JS = `(function(){
   var loginMode = 'password';
   var sendState = { tasks: {}, completedHandled: {}, dismissed: {}, timer: null, sending: false, seededFor: '' };
   var acctUi = { accounts: [], adminExists: false, resetFor: '', message: '' };
-  var artState = { query: '', kind: 'all', items: [], total: 0, timer: null };
+  // activeGroup: '' = 首次自动选最近项目；'__all__' = 全部项目折叠总览；其它 = 具体项目 key
+  var artState = { query: '', kind: 'all', items: [], total: 0, timer: null, activeGroup: '' };
   var blobCache = {}; // sha -> { url, blob } 或 Promise
   var blobLoads = {}; // sha -> Promise
 
@@ -666,31 +694,57 @@ export const CLOUD_CONSOLE_JS = `(function(){
       renderArtifactGroups();
     }).catch(function(e){ $('artGroups').innerHTML = '<p class="error-text">' + esc(e.message) + '</p>'; });
   }
+  function artActiveGroupKey(groups){
+    var wanted = artState.activeGroup;
+    if(wanted === '__all__') return '__all__';
+    if(wanted && groups.some(function(g){ return g.key === wanted; })) return wanted;
+    // 首次进入默认聚焦最近更新的项目；筛选 / 搜索后原项目无结果时回退「全部项目」折叠总览
+    if(!wanted) return groups.length ? groups[0].key : '__all__';
+    return '__all__';
+  }
+  function artGroupHeadInner(g){
+    var timeHtml = g.maxAt ? '<span class="art-group-time muted small" title="最近更新">' + esc(fmtTime(g.maxAt)) + '</span>' : '';
+    return '<div><div class="art-group-name"><span class="art-folder" aria-hidden="true">📁</span><span class="art-group-title-text">' + esc(g.title) + '</span></div>' +
+      (g.cwd ? '<div class="art-group-cwd" title="' + esc(g.cwd) + '">' + esc(g.cwd) + '</div>' : '<div class="art-group-cwd">未关联工作目录，按来源会话分组</div>') + '</div>' +
+      '<div class="art-group-meta"><span class="badge accent">' + g.items.length + ' 个产物</span> <span class="badge">' + g.sessionCount + ' 个会话</span>' + timeHtml + '</div>';
+  }
+  function renderArtGroupSection(g, open, collapsible){
+    var grid = '<div class="art-grid">' + g.items.map(function(it){ return renderArtCard(it, true); }).join('') + '</div>';
+    if(collapsible){
+      return '<details class="art-group art-group-fold"' + (open ? ' open' : '') + '><summary class="art-group-head">' + artGroupHeadInner(g) + '</summary>' + grid + '</details>';
+    }
+    return '<section class="art-group art-group-single"><div class="art-group-head">' + artGroupHeadInner(g) + '</div>' + grid + '</section>';
+  }
+  function renderArtifactTabs(groups, activeKey){
+    var tabs = [{ key: '__all__', label: '全部项目', count: artState.items.length, title: '按项目折叠浏览全部产物' }]
+      .concat(groups.map(function(g){ return { key: g.key, label: g.title, count: g.items.length, title: g.cwd || g.title }; }));
+    $('artTabs').innerHTML = tabs.map(function(t){
+      return '<button type="button" role="tab" aria-selected="' + (t.key === activeKey ? 'true' : 'false') + '" class="art-tab' + (t.key === activeKey ? ' active' : '') + '" data-group="' + esc(t.key) + '" title="' + esc(t.title || t.label) + '">' +
+        '<span class="art-tab-name">' + esc(t.label) + '</span><span class="art-tab-count">' + t.count + '</span></button>';
+    }).join('');
+  }
   function renderArtifactGroups(){
     var items = artState.items;
+    var tabsEl = $('artTabs');
     if(!items.length){
+      tabsEl.hidden = true;
+      tabsEl.innerHTML = '';
       $('artGroups').innerHTML = '<div class="empty-detail" style="margin-top:48px">暂未找到云端产物。<br><span style="font-size:12px">桌面端自动同步每轮会回补已上传的图片与文档；升级桌面端并开启云端自动同步后，稍候点「刷新云端」即可看到。</span></div>';
       return;
     }
-    var map = {};
-    var order = [];
-    items.forEach(function(it){
-      var k = it.cwd ? ('cwd:' + it.cwd) : ('sess:' + it.deviceId + ':' + it.originId);
-      if(!map[k]){
-        map[k] = { key: k, cwd: it.cwd || '', title: cwdShortName(it.cwd) || it.sessionTitle || '未关联项目目录', items: [], sessions: {}, maxAt: 0 };
-        order.push(map[k]);
-      }
-      map[k].items.push(it);
-      map[k].sessions[it.deviceId + ':' + it.originId] = true;
-      if(it.updatedAt > map[k].maxAt) map[k].maxAt = it.updatedAt;
-    });
-    order.sort(function(a, b){ return b.maxAt - a.maxAt; });
-    $('artGroups').innerHTML = order.map(function(g){
-      return '<section class="art-group"><div class="art-group-head"><div><div class="art-group-name"><span>📁</span><span>' + esc(g.title) + '</span></div>' +
-        (g.cwd ? '<div class="art-group-cwd">' + esc(g.cwd) + '</div>' : '<div class="art-group-cwd">未关联工作目录，按来源会话分组</div>') + '</div>' +
-        '<div class="art-group-meta"><span class="badge accent">' + g.items.length + ' 个产物</span> <span class="badge">' + Object.keys(g.sessions).length + ' 个会话</span></div></div>' +
-        '<div class="art-grid">' + g.items.map(function(it){ return renderArtCard(it, true); }).join('') + '</div></section>';
-    }).join('') + (artState.total > items.length ? '<p class="muted" style="text-align:center">仅显示前 ' + items.length + ' 个产物，可用搜索或类型筛选缩小范围（共 ' + artState.total + ' 个）。</p>' : '');
+    var groups = buildArtifactGroups(items);
+    var activeKey = artActiveGroupKey(groups);
+    artState.activeGroup = activeKey;
+    tabsEl.hidden = false;
+    renderArtifactTabs(groups, activeKey);
+    var hint = artState.total > items.length ? '<p class="muted" style="text-align:center">仅显示前 ' + items.length + ' 个产物，可用搜索或类型筛选缩小范围（共 ' + artState.total + ' 个）。</p>' : '';
+    if(activeKey === '__all__'){
+      // 全部项目：折叠面板，最近更新的一组默认展开，避免所有项目纵向堆成超长列表
+      $('artGroups').innerHTML = groups.map(function(g, i){ return renderArtGroupSection(g, i === 0, true); }).join('') + hint;
+    } else {
+      var current = groups.filter(function(g){ return g.key === activeKey; })[0] || groups[0];
+      $('artGroups').innerHTML = renderArtGroupSection(current, true, false) + hint;
+    }
     hydrateBlobs($('artifactsView'));
   }
 
@@ -1055,6 +1109,12 @@ export const CLOUD_CONSOLE_JS = `(function(){
   window.addEventListener('hashchange', function(){
     var want = window.location.hash === '#/artifacts' ? 'artifacts' : 'sessions';
     if(want !== state.view) setMainView(want, { push:false });
+  });
+  $('artTabs').addEventListener('click', function(ev){
+    var b = ev.target.closest('button[data-group]'); if(!b) return;
+    artState.activeGroup = b.dataset.group || '__all__';
+    renderArtifactGroups();
+    var artScroll = $('artifactsView'); if(artScroll) artScroll.scrollTop = 0;
   });
   $('artKindFilters').addEventListener('click', function(ev){
     var b = ev.target.closest('button[data-kind]'); if(!b) return;
