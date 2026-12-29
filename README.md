@@ -8,7 +8,7 @@
 
 <p align="center">
   <img alt="Desktop" src="https://img.shields.io/badge/桌面端-v0.1.2-3D6FE0?style=flat-square&logo=electron&logoColor=white" />
-  <img alt="Android" src="https://img.shields.io/badge/Android-v1.3.42%20(248)-3DDC84?style=flat-square&logo=android&logoColor=white" />
+  <img alt="Android" src="https://img.shields.io/badge/Android-v1.3.43%20(249)-3DDC84?style=flat-square&logo=android&logoColor=white" />
   <img alt="Node.js" src="https://img.shields.io/badge/Node.js-%3E%3D22.13-339933?style=flat-square&logo=nodedotjs&logoColor=white" />
   <img alt="Platforms" src="https://img.shields.io/badge/平台-macOS%20%7C%20Windows%20%7C%20Android%20%7C%20iOS-6C5CE7?style=flat-square" />
   <a href="#下载与安装"><img alt="下载" src="https://img.shields.io/badge/立即下载-公网直链安装包-FF6B35?style=flat-square" /></a>
@@ -53,7 +53,7 @@ npm run desktop
 
 | 平台 | 下载 / 获取方式 | 要求与说明 |
 | --- | --- | --- |
-| Android（推荐） | [下载 AgentHub-Native-1.3.42.apk](https://ah-relay.kfxh.work/dl/AgentHub-Native-1.3.42.apk) | Android 8.0+（API 26+）；支持 App 内检查更新与覆盖安装保留配对 |
+| Android（推荐） | [下载 AgentHub-Native-1.3.43.apk](https://ah-relay.kfxh.work/dl/AgentHub-Native-1.3.43.apk) | Android 8.0+（API 26+）；支持 App 内检查更新与覆盖安装保留配对 |
 | Windows | 仓库 **Actions** 页手动运行「桌面安装包构建」下载 Artifacts，或推送 `v*` tag 自动发布 | Windows 10/11 x64，NSIS 安装包；Actions 产物保留 30 天 |
 | macOS | 同上：Actions Artifacts 或推送 `v*` tag 自动发布 | macOS 11+（Apple Silicon arm64 / Intel x64 `.dmg`） |
 | iOS（原生） | Xcode 打开 `native-ios/AgentHub.xcodeproj` 编译安装 | iOS 17+，SwiftUI 原生工程；真机签名见 `native-ios/README.md` |
@@ -64,16 +64,16 @@ npm run desktop
 <details>
 <summary>校验 Android 安装包完整性（SHA-256）</summary>
 
-当前公网 `v1.3.42 (248)` 安装包 SHA-256：
+当前公网 `v1.3.43 (249)` 安装包 SHA-256：
 
 ```text
-f4babe6bf51bf8043b9b533cb9ef3bd93bda6113e8175200dfd03720ccc7cf85
+c2da52b585d38a6a6627267fb3ceff008d87d0bf36ba4f9f03127de8910d0d19
 ```
 
 macOS / Linux 校验命令：
 
 ```bash
-shasum -a 256 AgentHub-Native-1.3.42.apk
+shasum -a 256 AgentHub-Native-1.3.43.apk
 ```
 
 </details>
@@ -166,7 +166,7 @@ npm run dist:win   # 生成 dist/Compere-Setup-<版本>-win-x64.exe
 
 纯 Kotlin View（不嵌 WebView），包名 `com.cotton1216.agenthub`：
 
-- 公网下载直链：`https://ah-relay.kfxh.work/dl/AgentHub-Native-1.3.42.apk`；覆盖安装保留已配对信息，支持 App 内检查更新（拉取 `native-android-version.json` 比对 `versionCode`、SHA-256 校验后调系统安装器，或「我的 → 检查更新」手动触发；静默检查在途合并、成功 24h 节流、失败退避并记忆「稍后再说」）。
+- 公网下载直链：`https://ah-relay.kfxh.work/dl/AgentHub-Native-1.3.43.apk`；覆盖安装保留已配对信息，支持 App 内检查更新（拉取 `native-android-version.json` 比对 `versionCode`、SHA-256 校验后调系统安装器，或「我的 → 检查更新」手动触发；静默检查在途合并、成功 24h 节流、失败退避并记忆「稍后再说」）。
 - 界面体验：QQ 风会话列表（圆形官方 Logo、未读红点、置顶高亮）+ 微信式详情聊天气泡（我的消息与时间靠右、气泡 `wrap_content` 自适应宽度；智能体消息靠左、官方 Logo 圆头像）；展开卡片跨刷新保持展开；输入栏左侧「＋」发送图片/文档/表格/PDF/PPT 附件，右侧发送（执行中可「插话」），语音输入直接使用键盘自带语音。
 - 构建：`cd native-android && ./gradlew testDebugUnitTest assembleRelease`（建议 JDK 17/21，默认用 `android/app/agenthub-dev.keystore` 签名）。详见 `native-android/README.md`。
 
