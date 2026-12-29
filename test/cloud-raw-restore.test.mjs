@@ -112,13 +112,14 @@ test('writeRestoredCodexRollout：按日期目录原子落盘 0600、字节一�
   assert.equal(statSync(r1.filePath).mode & 0o777, 0o600);
   assert.equal(readFileSync(r1.filePath, 'utf8'), reconstructJsonl(events));
 
-  // 同一 sessionId 再次恢复：不得覆盖，生成 -restored-1 后缀，旧文件保持不变
+  // 同一 sessionId 再次恢复：随机后缀生成新文件，绝不覆盖旧文件
   const before = readFileSync(r1.filePath, 'utf8');
   const r2 = writeRestoredCodexRollout({ events, codexHome, now: fixedNow });
   assert.notEqual(r2.filePath, r1.filePath);
-  assert.ok(r2.filePath.includes('-restored-1.jsonl'));
+  assert.ok(r2.filePath.endsWith('.jsonl'));
   assert.equal(readFileSync(r1.filePath, 'utf8'), before);
   assert.ok(existsSync(r2.filePath));
+  assert.equal(readFileSync(r2.filePath, 'utf8'), reconstructJsonl(events));
 
   // 坏 meta：抛 422，且不创建任何文件
   const badHome = tempDir('codex-bad');

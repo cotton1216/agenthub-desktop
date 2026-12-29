@@ -61,11 +61,13 @@ export function codexRolloutTargetPath({ codexHome = join(homedir(), '.codex'), 
   const d = new Date(now);
   const dayDir = join(codexHome, 'sessions', String(d.getFullYear()), pad2(d.getMonth() + 1), pad2(d.getDate()));
   const stamp = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}-${pad2(d.getMinutes())}-${pad2(d.getSeconds())}`;
-  const safeId = String(sessionId || randomUUID()).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24) || randomUUID().slice(0, 8);
-  let file = join(dayDir, `rollout-${stamp}-${safeId}.jsonl`);
+  const safeId = String(sessionId || randomUUID()).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40) || randomUUID();
+  // 对齐本机 Codex 实际命名：rollout-<时间戳>-<session_meta.id>_<uuid>.jsonl
+  const stem = `rollout-${stamp}-${safeId}_${randomUUID()}`;
+  let file = join(dayDir, `${stem}.jsonl`);
   let n = 1;
   while (existsSync(file)) {
-    file = join(dayDir, `rollout-${stamp}-${safeId}-restored-${n}.jsonl`);
+    file = join(dayDir, `${stem}-restored-${n}.jsonl`);
     n += 1;
   }
   return file;
