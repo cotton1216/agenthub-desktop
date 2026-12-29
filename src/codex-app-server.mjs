@@ -53,7 +53,7 @@ export function createCodexAppServerClient({
 
   const rejectAllPending = error => {
     for (const item of pending.values()) {
-      clearTimeout(item.timer);
+      item.cleanup?.();
       item.reject(error);
     }
     pending.clear();
@@ -70,8 +70,25 @@ export function createCodexAppServerClient({
     }
   };
 
-  const rawRequest = (method, params, timeoutMs) => new Promise((resolve, reject) => {
+  const rawRequest = (method, params, timeoutMs, signal) => new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Fault(499, String(signal.reason || 'Codex app-server 请求已取消')));
+      return;
+    }
+
     let id;
+    let timer = null;
+    let onAbort = null;
+    const entry = {
+      resolve,
+      reject,
+      timer,
+      cleanup: () => {
+        if (timer) clearTimeout(timer);
+        if (onAbort && signal) signal.removeEventListener('abort', onAbort);
+      },
+    };
+
     try {
       id = nextId++;
       writeMessage({ jsonrpc: '2.0', id, method, params });
@@ -79,13 +96,24 @@ export function createCodexAppServerClient({
       reject(error);
       return;
     }
-    const timer = setTimeout(() => {
+
+    timer = setTimeout(() => {
       if (!pending.has(id)) return;
       pending.delete(id);
+      entry.cleanup();
       reject(new Fault(502, 'Codex app-server 请求超时（' + method + '）'));
     }, Math.max(1000, timeoutMs || DEFAULT_HANDSHAKE_TIMEOUT_MS));
     timer.unref?.();
-    pending.set(id, { resolve, reject, timer });
+    entry.timer = timer;
+
+    onAbort = () => {
+      if (!pending.has(id)) return;
+      pending.delete(id);
+      entry.cleanup();
+      reject(new Fault(499, String(signal.reason || 'Codex app-server 请求已取消')));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    pending.set(id, entry);
   });
 
   const handleLine = line => {
@@ -98,7 +126,7 @@ export function createCodexAppServerClient({
       const entry = pending.get(msg.id);
       if (!entry) return;
       pending.delete(msg.id);
-      clearTimeout(entry.timer);
+      entry.cleanup?.();
       if (msg.error) {
         const err = new Fault(502, rpcErrorMessage(msg.error));
         err.code = msg.error.code;
@@ -197,10 +225,11 @@ export function createCodexAppServerClient({
     return readyPromise;
   }
 
-  async function call(method, params = {}, { timeoutMs = 60_000 } = {}) {
+  async function call(method, params = {}, { timeoutMs = 60_000, signal = null } = {}) {
     await ensureReady();
+    if (signal?.aborted) throw new Fault(499, String(signal.reason || 'Codex app-server 请求已取消'));
     if (!child) throw new Fault(502, 'Codex app-server 连接已断开');
-    return rawRequest(method, params, timeoutMs);
+    return rawRequest(method, params, timeoutMs, signal);
   }
 
   function onNotification(listener) {

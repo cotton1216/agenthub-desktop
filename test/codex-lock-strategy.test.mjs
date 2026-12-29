@@ -17,8 +17,8 @@ function createMockClient({ locked = true, forkEphemeral = true } = {}) {
     async ensureReady() {},
     onNotification(fn) { listeners.add(fn); return () => listeners.delete(fn); },
     async close() {},
-    async call(method, params = {}) {
-      calls.push({ method, params });
+    async call(method, params = {}, options = {}) {
+      calls.push({ method, params, options });
       if (method === 'thread/resume') {
         if (locked && !String(params.threadId).startsWith('fork-tmp-')) {
           throw new Error(`thread ${params.threadId} already has an active writer`);
@@ -92,6 +92,54 @@ test('queue：等待超时直接抛 codex-lock-busy，绝不创建任何分支',
     err => err.status === 409 && err.code === 'codex-lock-busy',
   );
   assert.equal(mock.calls.some(c => c.method === 'thread/fork'), false);
+});
+
+test('chat-auto：手动打断可立即中止锁等待，返回 499 且不创建分支', async t => {
+  const { mock, runner } = setup(t);
+  const controller = new AbortController();
+  let lockInfo = null;
+  const run = runner.runCodexTurn({
+    bin: '/fake/codex', cliSession: 'origin-abort', workdir: '/tmp', prompt: '等待时取消',
+    timeoutMs: 5000, lockStrategy: 'chat-auto', queueTimeoutMs: 5000,
+    signal: controller.signal,
+    onLockWait: info => {
+      lockInfo = info;
+      setTimeout(() => controller.abort('用户手动打断'), 0);
+    },
+  });
+
+  await assert.rejects(run, err => err.status === 499);
+  assert.ok(lockInfo, '应先进入锁等待并给出回调');
+  assert.equal(mock.calls.some(c => c.method === 'thread/fork'), false);
+  const resumeCall = mock.calls.find(c => c.method === 'thread/resume');
+  assert.ok(resumeCall?.options?.signal, 'thread/resume 应接收可取消信号');
+  assert.equal(resumeCall.options.signal.aborted, true);
+});
+
+test('chat-auto：跳过等待信号立即转成锁忙并复用 ephemeral 临时分支代跑', async t => {
+  const { mapFile, mock, runner } = setup(t);
+  const skipController = new AbortController();
+  let lockInfo = null;
+  const run = runner.runCodexTurn({
+    bin: '/fake/codex', cliSession: 'origin-skip', workdir: '/tmp', prompt: '不等了直接代跑',
+    timeoutMs: 5000, lockStrategy: 'chat-auto', queueTimeoutMs: 5000,
+    skipLockWaitSignal: skipController.signal,
+    onLockWait: info => {
+      lockInfo = info;
+      setTimeout(() => skipController.abort('skip-lock-wait'), 0);
+    },
+  });
+
+  const result = await run;
+  assert.ok(lockInfo);
+  assert.equal(result.viaFork, true);
+  assert.equal(result.ephemeralFork, true);
+  assert.equal(result.cliSession, 'origin-skip');
+  assert.equal(mock.calls.filter(c => c.method === 'thread/fork').length, 1);
+  const resumeCall = mock.calls.find(c => c.method === 'thread/resume');
+  assert.ok(resumeCall?.options?.signal);
+  assert.equal(resumeCall.options.signal.aborted, true);
+  assert.ok(readForkMapData(mapFile)['origin-skip'] === undefined);
 });
 
 test('chat-auto：原线程可直连时不创建任何分支', async t => {

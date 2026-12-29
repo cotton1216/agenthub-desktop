@@ -73,30 +73,62 @@ export function createCodexBridgeRunner({ env = process.env, clientFactory = nul
     else signal?.addEventListener('abort', onAbort, { once: true });
   });
 
-  async function resumeThreadOnce(activeClient, threadId, workdir, model = '') {
+  const anyAbortSignal = (...signals) => {
+    const list = signals.filter(Boolean);
+    if (!list.length) return undefined;
+    if (list.length === 1) return list[0];
+    return AbortSignal.any(list);
+  };
+
+  async function resumeThreadOnce(activeClient, threadId, workdir, model = '', signal = null) {
     return activeClient.call('thread/resume', {
       threadId, cwd: workdir, excludeTurns: true, approvalPolicy: 'never', sandbox: 'workspace-write',
       ...(model ? { model } : {}),
-    }, { timeoutMs: 60_000 });
+    }, { timeoutMs: 60_000, signal });
   }
 
-  async function resumeThread(activeClient, threadId, workdir, { signal, lockStrategy = 'fork', model = '', queueTimeoutMs = 0, onLockWait = null } = {}) {
+  async function resumeThread(activeClient, threadId, workdir, {
+    signal, skipLockWaitSignal = null, lockStrategy = 'fork', model = '', queueTimeoutMs = 0, onLockWait = null,
+  } = {}) {
+    const abortFault = () => {
+      if (signal?.aborted) return new Fault(499, String(signal.reason || '执行已中止'));
+      if (skipLockWaitSignal?.aborted) {
+        const fault = new Fault(409, '已跳过等待原线程写锁，立即使用临时分支代跑');
+        fault.code = 'codex-lock-busy';
+        fault.skipLockWait = true;
+        return fault;
+      }
+      return null;
+    };
+
     if (lockStrategy === 'queue') {
       // 排队等锁模式：最长等待 queueTimeoutMs（默认 DEFAULT_LOCK_QUEUE_MS）并指数退避，适合等待短暂 turn 结束。
       const budget = Math.max(1000, Number(queueTimeoutMs) || DEFAULT_LOCK_QUEUE_MS);
+      const waitSignal = anyAbortSignal(signal, skipLockWaitSignal);
       const startedAt = Date.now();
       let delay = 1500;
       let lastErr = null;
       while (Date.now() - startedAt < budget) {
-        if (signal?.aborted) throw new Fault(499, String(signal.reason || '执行已中止'));
-        try { return await resumeThreadOnce(activeClient, threadId, workdir, model); } catch (error) {
+        const aborted = abortFault();
+        if (aborted) throw aborted;
+        try {
+          return await resumeThreadOnce(activeClient, threadId, workdir, model, waitSignal);
+        } catch (error) {
+          const abortedAfterCall = abortFault();
+          if (abortedAfterCall) throw abortedAfterCall;
           if (!isActiveWriterError(error)) throw friendlyThreadError(error, threadId);
           lastErr = error;
           const waitedMs = Date.now() - startedAt;
           try { onLockWait?.({ waitedMs, budgetMs: budget }); } catch {}
           const remaining = budget - (Date.now() - startedAt);
           if (remaining <= 0) break;
-          await sleepAbortable(Math.min(delay, 8000, remaining), signal);
+          try {
+            await sleepAbortable(Math.min(delay, 8000, remaining), waitSignal);
+          } catch (waitError) {
+            const abortedDuringSleep = abortFault();
+            if (abortedDuringSleep) throw abortedDuringSleep;
+            throw waitError;
+          }
           delay = Math.min(Math.round(delay * 1.5), 8000);
         }
       }
@@ -110,7 +142,7 @@ export function createCodexBridgeRunner({ env = process.env, clientFactory = nul
     for (let attempt = 0; attempt < RESUME_RETRY_TIMES; attempt++) {
       if (signal?.aborted) throw new Fault(499, String(signal.reason || '执行已中止'));
       try {
-        return await resumeThreadOnce(activeClient, threadId, workdir, model);
+        return await resumeThreadOnce(activeClient, threadId, workdir, model, signal);
       } catch (error) {
         if (isActiveWriterError(error) && attempt < RESUME_RETRY_TIMES - 1) {
           await sleepAbortable(RESUME_RETRY_DELAY_MS, signal);
@@ -256,6 +288,7 @@ export function createCodexBridgeRunner({ env = process.env, clientFactory = nul
       return interruptPromise;
     };
     try {
+      if (signal?.aborted) throw new Fault(499, String(signal.reason || '执行已中止'));
       const turnStart = await activeClient.call('turn/start', {
         threadId: execThreadId,
         cwd: workdir,
@@ -264,7 +297,7 @@ export function createCodexBridgeRunner({ env = process.env, clientFactory = nul
         ...(effort ? { effort } : {}),
         approvalPolicy: 'never',
         sandboxPolicy: { type: 'workspaceWrite' },
-      }, { timeoutMs: 60_000 });
+      }, { timeoutMs: 60_000, signal });
       turnId = turnStart?.turn?.id;
       if (!turnId) throw new Fault(502, 'Codex turn/start 未返回轮次 ID');
       onAbort = () => { sendInterrupt(); notifyWake(); };
@@ -343,7 +376,7 @@ export function createCodexBridgeRunner({ env = process.env, clientFactory = nul
   async function runCodexTurnInner({
     bin, cliSession, workdir, prompt, threadTitle, timeoutMs = DEFAULT_TIMEOUT_MS,
     idleTimeoutMs = 0, timeoutStatus = 502, onEvent = null, signal, contextFallback = '', lockStrategy,
-    model = '', effort = '', queueTimeoutMs = 0, onLockWait = null,
+    model = '', effort = '', queueTimeoutMs = 0, onLockWait = null, skipLockWaitSignal = null,
   }) {
     if (!bin || typeof bin !== 'string') throw new Fault(400, '未找到 Codex CLI');
     if (signal?.aborted) throw new Fault(499, String(signal.reason || '执行已中止'));
@@ -385,6 +418,7 @@ export function createCodexBridgeRunner({ env = process.env, clientFactory = nul
     try {
       await resumeThread(activeClient, threadId, workdir, {
         signal,
+        skipLockWaitSignal,
         lockStrategy: waitForLock ? 'queue' : 'default',
         queueTimeoutMs: queueBudgetMs,
         onLockWait,
@@ -496,6 +530,7 @@ export function createCodexBridgeRunner({ env = process.env, clientFactory = nul
       throw friendly;
     }
 
+    if (signal?.aborted) throw new Fault(499, String(signal.reason || '执行已中止'));
     emitLine({ type: 'thread.started', thread_id: threadId });
     const { text } = await executeTurnOnThread(activeClient, {
       execThreadId: threadId, workdir, prompt, model, effort, timeoutMs, idleTimeoutMs, timeoutStatus, onEvent, signal,

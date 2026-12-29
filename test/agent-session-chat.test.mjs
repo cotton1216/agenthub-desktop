@@ -38,7 +38,12 @@ function setup(t, overrides = {}) {
   const state = { exportCalls: 0, turnCalls: [], exportError: null, turnImpl: null };
   const chat = createAgentSessionChat({
     mw: db,
-    env: { ...process.env, AGENTHUB_WORKBUDDY_HOME: join(root, 'isolated-empty-wb'), AGENTHUB_RUYI_SESSIONS_DIR: join(root, 'isolated-empty-ruyi') },
+    env: {
+      ...process.env,
+      AGENTHUB_WORKBUDDY_HOME: join(root, 'isolated-empty-wb'),
+      AGENTHUB_RUYI_SESSIONS_DIR: join(root, 'isolated-empty-ruyi'),
+      ...(overrides.env || {}),
+    },
     resolve: adapter => `/fake/${adapter}`,
     listDoubao: overrides.listDoubao ?? (async () => [
       { adapter: 'doubao', cliSession: '10000000000000001', title: '豆包样例会话', updatedAt: 1760000000000 },
@@ -58,6 +63,15 @@ function setup(t, overrides = {}) {
     onChanged: overrides.onChanged,
   });
   return { root, codexDir, workdir, db, chat, state };
+}
+
+async function waitFor(predicate, timeoutMs = 1000) {
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < timeoutMs) {
+    if (predicate()) return;
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+  throw new Error('等待条件超时');
 }
 
 test('formatSyncSummary 生成用户期望的同步摘要格式', () => {
@@ -165,6 +179,41 @@ test('会话内直接通信：真实 CLI resume、消息落库、并发拒绝、
   assert.equal(afterDetail.messages.filter(m => m.body === 'CLI 真实回复第一条').length, 1);
   assert.equal(afterDetail.messages.length, 8, '文件已有的与本地追加的去重，未落盘的第二条及失败轮记录保留');
   assert.equal(syncedAgain.sessions.find(x => x.id === codex.id).message_count, 8);
+});
+
+test('Codex 锁等待可单独跳过：skip 信号只触发临时分支，不中止主发送信号', async t => {
+  let turnArgs = null;
+  let releaseTurn = null;
+  const codexBus = {
+    isThreadBusy: () => false,
+    async runTurn(args) {
+      turnArgs = args;
+      await new Promise(resolve => { releaseTurn = resolve; });
+      return { text: '临时分支回复', cliSession: args.cliSession, viaFork: true, ephemeralFork: true };
+    },
+  };
+  const { db, chat, workdir } = setup(t, {
+    codexBus,
+    env: { COMPERE_CODEX_TRANSPORT: 'app-server', AGENTHUB_CODEX_TRANSPORT: 'app-server' },
+  });
+  db.setAgentSync({ enabled: true });
+  db.syncAgentSessions();
+  const codex = db.agentSessions().sessions.find(s => s.agent_type === 'codex');
+
+  const sending = chat.sendMessage({ id: codex.id, body: '跳过锁等待', workdir });
+  await waitFor(() => turnArgs);
+  assert.equal(turnArgs.signal.aborted, false);
+  assert.equal(turnArgs.skipLockWaitSignal.aborted, false);
+
+  const skipped = chat.skipLockWait({ id: codex.id });
+  assert.equal(skipped.skipped, true);
+  assert.equal(turnArgs.skipLockWaitSignal.aborted, true);
+  assert.equal(turnArgs.signal.aborted, false, '跳过等待不能等同取消整轮发送');
+
+  releaseTurn();
+  const done = await sending;
+  assert.match(done.reply, /临时分支回复/);
+  assert.equal(chat.activeTurnCount(), 0);
 });
 
 test('直聊流式过程中节流推送 chat-live 事件，完成时推送 chat-live-done 与 chat', async t => {

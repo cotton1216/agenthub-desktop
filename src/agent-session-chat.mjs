@@ -729,9 +729,26 @@ export function createAgentSessionChat({
     const turnId = randomUUID();
     const liveExternalId = `local:turn-live-${turnId}`;
     const controller = new AbortController();
+    const lockSkipController = new AbortController();
     const unlink = linkAbortSignal(signal, controller);
     inFlight.add(session.id);
-    runningTurns.set(session.id, { controller, turnId });
+    runningTurns.set(session.id, {
+      controller,
+      turnId,
+      skipLockWait: () => {
+        if (lockSkipController.signal.aborted) return false;
+        lockSkipController.abort('skip-lock-wait');
+        try {
+          mw.updateLocalMessage(liveExternalId, {
+            body: '⏭️ 已跳过等待，正在继续；若原线程仍被占用，将立即改用临时分支代跑…\n回复仍会写回本会话，不会新建可见会话。',
+            kind: 'progress',
+            meta: { turnId, status: 'running', steps: [], lockWaiting: false, lockSkipped: true, startedAt },
+          });
+          emitLive(false);
+        } catch {}
+        return true;
+      },
+    });
 
     const isImgFile = f => String(f.mime || '').toLowerCase().startsWith('image/') || /\.(png|jpe?g|webp|gif)$/i.test(f.name || f.path);
     const displayBody = text || files.map(f => `${isImgFile(f) ? '[图片]' : '[文件]'} ${f.name}`).join('\n');
@@ -830,7 +847,12 @@ export function createAgentSessionChat({
         onEvent: tracker.onLine,
         // 仅供写锁自动 fork 临时分支时补充最近 Hub 轮次上下文（平时直连原线程不消费）。
         contextFallback: (viaCodexBus || viaRuyiAcp) ? buildHubContextFallback(detail.messages, `local:turn-user-${turnId}`) : '',
-        ...(viaCodexBus ? { lockStrategy: codexLockStrategy, queueTimeoutMs: codexLockWaitMs, onLockWait: onCodexLockWait } : {}),
+        ...(viaCodexBus ? {
+          lockStrategy: codexLockStrategy,
+          queueTimeoutMs: codexLockWaitMs,
+          onLockWait: onCodexLockWait,
+          skipLockWaitSignal: lockSkipController.signal,
+        } : {}),
       };
       let result;
       try {
@@ -1113,6 +1135,13 @@ export function createAgentSessionChat({
     return { interrupted: true, sessionId: id, turnId: entry.turnId };
   }
 
+  function skipLockWait({ id } = {}) {
+    const entry = runningTurns.get(String(id || ''));
+    if (!entry?.skipLockWait) return { skipped: false, sessionId: String(id || '') };
+    const skipped = entry.skipLockWait();
+    return { skipped, sessionId: id, turnId: entry.turnId };
+  }
+
   let hotSyncInFlight = null;
 
   /**
@@ -1325,7 +1354,7 @@ export function createAgentSessionChat({
     }
   } catch {}
 
-  return { syncAll, syncHot, syncRuyiNow, toggleSync, openSession, createSession, browseWorkdir, createWorkdir, continueConversation, sendMessage, sendNewSessionTurn, interrupt, listSendQueue: args => mw.listAgentSendQueue(args || {}), cancelQueuedSend: args => mw.cancelAgentSendQueue(String(args?.queueId || '')), isBusy: id => inFlight.has(id), activeTurnCount: () => runningTurns.size, reconcileOrphanProgress, runningTurns: () => [...runningTurns.entries()].map(([id, v]) => ({ sessionId: id, turnId: v.turnId })) };
+  return { syncAll, syncHot, syncRuyiNow, toggleSync, openSession, createSession, browseWorkdir, createWorkdir, continueConversation, sendMessage, sendNewSessionTurn, interrupt, skipLockWait, listSendQueue: args => mw.listAgentSendQueue(args || {}), cancelQueuedSend: args => mw.cancelAgentSendQueue(String(args?.queueId || '')), isBusy: id => inFlight.has(id), activeTurnCount: () => runningTurns.size, reconcileOrphanProgress, runningTurns: () => [...runningTurns.entries()].map(([id, v]) => ({ sessionId: id, turnId: v.turnId })) };
 }
 
 

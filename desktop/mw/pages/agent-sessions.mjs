@@ -33,6 +33,16 @@ const baseName = path => {
 };
 const totalMessages = sessions => sessions.reduce((sum, session) => sum + Number(session.message_count || 0), 0);
 
+function findLockWaitingMessage(messages) {
+  for (let i = (messages || []).length - 1; i >= 0; i -= 1) {
+    const message = messages[i];
+    if (message?.kind === 'progress' && message?.meta?.status === 'running' && message?.meta?.lockWaiting) {
+      return message;
+    }
+  }
+  return null;
+}
+
 function pinTooltip(session) {
   if (session.pinned && Number(session.pin_manual)) return '已在本机置顶（不被同步覆盖，点击取消）';
   if (session.pinned) return '置顶状态来自 Codex 同步（点击在本机取消置顶）';
@@ -774,6 +784,17 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     }
   }
 
+  async function skipLockWaitSession(id) {
+    try {
+      await call('mwAgentSessionSkipLockWait', { id });
+      await new Promise(resolve => setTimeout(resolve, 120));
+      await refreshLive({ forceBottom: false });
+    } catch (error) {
+      errors.set(id, error.message || '立即代跑失败');
+      if (page.isConnected) drawBody();
+    }
+  }
+
   function clearData() {
     fields('清空已同步的 Agent 会话', [
       ['confirm', '将删除本机 Hub 中所有已同步的 Agent 会话和消息，并关闭同步。输入“清空”确认：'],
@@ -969,7 +990,9 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     const chatable = CHATABLE_TYPES.has(session.agent_type);
     const targetsCount = handoffCtrl.targetCount(session.id);
     if (targetsCount > 0) box.classList.add('is-handoff');
-    const activeTurn = hasRunningTurn(detail?.session?.id === session.id ? detail.messages : [], sendingFor, session.id);
+    const detailMessages = detail?.session?.id === session.id ? (detail.messages || []) : [];
+    const activeTurn = hasRunningTurn(detailMessages, sendingFor, session.id);
+    const lockWaiting = Boolean(findLockWaitingMessage(detailMessages));
 
     const head = make('div', '', 'mw-agent-session-composer-head');
     const headMeta = make('span', chatable
@@ -1047,16 +1070,30 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     });
     const footer = make('div', '', 'mw-agent-session-composer-foot');
     const handoffDraft = handoffCtrl.getDraft(session.id);
-    const statusText = activeTurn
-      ? '对方正在通过本机 CLI 思考与回复（执行过程实时同步中），可随时打断…'
-      : targetsCount
-        ? `派发给 ${targetsCount} 个目标 · ${handoffDraft.needReceipt
-          ? (handoffDraft.injectCli ? '回执写回并唤醒本会话' : '回执写回本会话')
-          : '结果仅记录在本会话'}`
-        : (chatable ? '回复来自真实 CLI 执行，不伪造送达。' : '请选择上方 @ 交接目标后派发任务');
+    const statusText = lockWaiting
+      ? '原会话写锁被占用：可取消等待，或立即用 ephemeral 临时分支代跑（回复仍归属本会话）…'
+      : activeTurn
+        ? '对方正在通过本机 CLI 思考与回复（执行过程实时同步中），可随时打断…'
+        : targetsCount
+          ? `派发给 ${targetsCount} 个目标 · ${handoffDraft.needReceipt
+            ? (handoffDraft.injectCli ? '回执写回并唤醒本会话' : '回执写回本会话')
+            : '结果仅记录在本会话'}`
+          : (chatable ? '回复来自真实 CLI 执行，不伪造送达。' : '请选择上方 @ 交接目标后派发任务');
     const status = make('span', statusText, 'muted mw-agent-session-send-status');
+    if (lockWaiting) status.classList.add('is-lock-waiting');
     const actions = make('span', '', 'mw-agent-session-actions');
-    if (activeTurn) {
+    if (activeTurn && lockWaiting) {
+      const skip = btn('立即临时分支代跑', () => { void skipLockWaitSession(session.id); });
+      skip.type = 'button';
+      skip.className = 'mw-agent-session-skip-lock';
+      skip.title = '跳过剩余锁等待，立即创建不进入 Codex 侧边栏的 ephemeral 临时分支执行；回复仍写回本会话';
+      actions.append(skip);
+      const cancelWait = btn('取消等待', () => { void interruptSession(session.id); });
+      cancelWait.type = 'button';
+      cancelWait.className = 'mw-agent-session-interrupt';
+      cancelWait.title = '中止本次发送与锁等待（已产生的部分输出会保留在本会话）';
+      actions.append(cancelWait);
+    } else if (activeTurn) {
       const stop = btn('打断', () => { void interruptSession(session.id); });
       stop.type = 'button';
       stop.className = 'mw-agent-session-interrupt';

@@ -270,6 +270,7 @@ export function createDesktopActions({
       mwWecomInbox:data=>mw.wecomInbox(data),
       mwWecomMessage:id=>mw.wecomMessage(id),
       mwAgentSessionInterrupt:data=>agentChat.interrupt(data),
+      mwAgentSessionSkipLockWait:data=>agentChat.skipLockWait(data||{}),
       mwAgentSessionPin:data=>mw.setAgentSessionPin(data),
       mwAgentSessionRename:data=>{
         const r=mw.renameAgentSession(data||{});
