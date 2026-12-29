@@ -111,6 +111,9 @@ else {
       ruyiBus,
       fallbackWorkdir:()=>{try{return mw.list().find(space=>space.root)?.root||'';}catch{return '';}},
       onChanged:info=>notifySessionsChanged(info?.reason||'chat',info||{}),
+      doubaoBodyStaleMs:Number(hubEnv('AGENTHUB_DOUBAO_BODY_STALE_MS'))||undefined,
+      doubaoOpenStaleMs:Number(hubEnv('AGENTHUB_DOUBAO_OPEN_STALE_MS'))||undefined,
+      doubaoHotStaleMs:Number(hubEnv('AGENTHUB_DOUBAO_HOT_STALE_MS'))||undefined,
       onEnabledChanged:enabled=>{if(!enabled){codexWatcher?.stop();ruyiWatcher?.stop();}else{startCodexWatcher();startRuyiWatcher();}},
     });
     cloudSyncService = createCloudSyncService({ mw, agentChat, homeDir: home, onSessionsChanged: info => notifySessionsChanged(info?.reason || 'cloud-web-send', info || {}) });
@@ -195,18 +198,27 @@ else {
       const canonicalBackfillTimer = setTimeout(runCanonicalBackfill, 12000);
       canonicalBackfillTimer.unref?.();
     }
-    // 热会话高频同步：默认每 20 秒只查活跃会话与近期文件变化（COMPERE_HOT_SYNC_INTERVAL_MS 可调，0 关闭）
+    // 热会话高频同步：空闲默认每 20 秒只查活跃会话与近期文件变化（AGENTHUB_HOT_SYNC_INTERVAL_MS 可调，0 关闭）；
+    // 存在进行中直聊回合或运行中进度卡时缩短到 8 秒（AGENTHUB_HOT_SYNC_ACTIVE_MS），互动期间外部状态更快回填。
     const hotIntervalRaw = Number(hubEnv('AGENTHUB_HOT_SYNC_INTERVAL_MS'));
     const hotSyncMs = Number.isFinite(hotIntervalRaw) && hotIntervalRaw >= 0 ? (hotIntervalRaw || 0) : 20_000;
+    const hotActiveRaw = Number(hubEnv('AGENTHUB_HOT_SYNC_ACTIVE_MS'));
+    const hotActiveMs = Number.isFinite(hotActiveRaw) && hotActiveRaw > 0 ? hotActiveRaw : 8_000;
     if (hotSyncMs > 0) {
-      hotSyncTimer = setInterval(() => {
-        try {
-          const st = mw.agentSessions();
-          if (!st.enabled || st.autoSyncMs <= 0) return;
-          agentChat.syncHot().catch(() => {});
-        } catch {}
-      }, hotSyncMs);
-      hotSyncTimer.unref?.();
+      const scheduleHot = delay => {
+        hotSyncTimer = setTimeout(() => {
+          let active = false;
+          try {
+            active = (agentChat.activeTurnCount?.() || 0) > 0
+              || (mw.listRunningProgressMessages?.()?.length || 0) > 0;
+            const st = mw.agentSessions();
+            if (st.enabled && st.autoSyncMs > 0) agentChat.syncHot().catch(() => {});
+          } catch {}
+          scheduleHot(active ? hotActiveMs : hotSyncMs);
+        }, delay);
+        hotSyncTimer.unref?.();
+      };
+      scheduleHot(hotSyncMs);
     }
     const runRoot = join(home,'doubao-runs');
     const mobileStaticDir = join(app.getAppPath(),'desktop','generated','mobile-app');
@@ -271,5 +283,5 @@ app.on('before-quit',event=>{
       bridge.stop().catch(()=>{}).finally(()=>app.quit());
     }
   });
-  app.on('will-quit',()=>{automationService?.stop();remoteController?.stop().catch(()=>{});codexBus?.close();doubaoBus?.close();ruyiBus?.close();agentSyncer?.stop();if(hotSyncTimer)clearInterval(hotSyncTimer);codexWatcher?.stop();ruyiWatcher?.stop();a2aServer?.stop().catch(()=>{});wecomServer?.stop().catch(()=>{});wecomDelivery?.stop().catch(()=>{});wecomChannel?.stop();mw?.close();store?.close();});
+  app.on('will-quit',()=>{automationService?.stop();remoteController?.stop().catch(()=>{});codexBus?.close();doubaoBus?.close();ruyiBus?.close();agentSyncer?.stop();if(hotSyncTimer)clearTimeout(hotSyncTimer);codexWatcher?.stop();ruyiWatcher?.stop();a2aServer?.stop().catch(()=>{});wecomServer?.stop().catch(()=>{});wecomDelivery?.stop().catch(()=>{});wecomChannel?.stop();mw?.close();store?.close();});
 }
