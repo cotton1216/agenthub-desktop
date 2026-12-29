@@ -43,6 +43,9 @@
             android:name=".AutomationsActivity"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".NoticesActivity"
+            android:exported="false" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

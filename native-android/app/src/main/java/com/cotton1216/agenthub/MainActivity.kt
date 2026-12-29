@@ -292,17 +292,15 @@ class MainActivity : AppCompatActivity(), HubClient.Listener {
             setBackgroundColor(withAlpha(colorRes(R.color.ah_surface), 0xF2))
             labelVisibilityMode = com.google.android.material.navigation.NavigationBarView.LABEL_VISIBILITY_LABELED
             menu.add(0, 1001, 0, "会话").setIcon(R.drawable.ic_tab_chat)
-            menu.add(0, 1002, 1, "通知").setIcon(R.drawable.ic_tab_bell)
-            menu.add(0, 1005, 2, "进展").setIcon(R.drawable.ic_tab_board)
-            menu.add(0, 1004, 3, "定时").setIcon(R.drawable.ic_tab_clock)
-            menu.add(0, 1003, 4, "我的").setIcon(R.drawable.ic_tab_me)
+            menu.add(0, 1005, 1, "进展").setIcon(R.drawable.ic_tab_board)
+            menu.add(0, 1004, 2, "定时").setIcon(R.drawable.ic_tab_clock)
+            menu.add(0, 1003, 3, "我的").setIcon(R.drawable.ic_tab_me)
             setOnItemSelectedListener { item ->
                 when (item.itemId) {
                     1001 -> switchTab(0)
-                    1002 -> switchTab(1)
-                    1005 -> switchTab(2)
-                    1004 -> switchTab(3)
-                    1003 -> switchTab(4)
+                    1005 -> switchTab(1)
+                    1004 -> switchTab(2)
+                    1003 -> switchTab(3)
                 }
                 true
             }
@@ -321,9 +319,8 @@ class MainActivity : AppCompatActivity(), HubClient.Listener {
         currentTab = index
         val frag: Fragment = when (index) {
             0 -> SessionsFragment()
-            1 -> NoticesFragment()
-            2 -> BoardFragment()
-            3 -> AutomationsFragment(showBack = false)
+            1 -> BoardFragment()
+            2 -> AutomationsFragment(showBack = false)
             else -> ProfileFragment()
         }
         supportFragmentManager.beginTransaction()

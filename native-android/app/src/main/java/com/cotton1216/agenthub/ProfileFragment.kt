@@ -70,6 +70,9 @@ class ProfileFragment : Fragment() {
             col.addView(row, vmatchWrap(bottom = dp(8)))
         }
 
+        actionItem("通知与同步记录", "同步摘要、桥接失败与会话通信记录，支持全部已读") {
+            startActivity(android.content.Intent(ctx, NoticesActivity::class.java))
+        }
         actionItem("立即同步会话", "触发桌面端全量增量同步 Codex / 豆包会话") {
             hub.rpc("mwAgentSessionsSync", JSONObject(), timeoutMs = 120_000) { res ->
                 activity?.runOnUiThread {

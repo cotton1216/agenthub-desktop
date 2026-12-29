@@ -28,6 +28,7 @@ class NoticesFragment : Fragment(), HubClient.Listener {
     private lateinit var listCol: LinearLayout
     private var markAllBtn: TextView? = null
     private val reloadRunnable = Runnable { loadNotices() }
+    private val showBack: Boolean get() = arguments?.getBoolean("showBack") == true
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         val ctx = requireContext()
@@ -36,6 +37,15 @@ class NoticesFragment : Fragment(), HubClient.Listener {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(14), dp(10), dp(10), dp(6))
+        }
+        if (showBack) {
+            bar.addView(TextView(ctx).apply {
+                text = "‹ 返回"
+                textSize = 13f
+                setTextColor(colorRes(R.color.ah_accent))
+                setPadding(0, dp(4), dp(12), dp(4))
+                setOnClickListener { activity?.finish() }
+            })
         }
         bar.addView(TextView(ctx).apply {
             text = "通知与同步记录"

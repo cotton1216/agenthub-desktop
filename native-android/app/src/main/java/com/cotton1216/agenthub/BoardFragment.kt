@@ -30,13 +30,14 @@ import java.util.Locale
 
 /**
  * 项目进展：把 ~/worktrees 里的工作树翻译成「需求/缺陷做到哪一步」的人话看板。
- * 只读，两视角：项目视角（按仓库分组）/ 进度视角（在做·待合并·已完成·停滞 四列泳道）。
+ * 只读，单一矩阵：一行一个项目，每个进度状态（在做·待合并·已完成·停滞）各一条可独立横滑的行。
  */
 class BoardFragment : Fragment(), HubClient.Listener {
     private val handler = Handler(Looper.getMainLooper())
     private var board: JSONObject? = null
-    private var mode = "stage"
     private val expanded = mutableSetOf<String>()
+    private val collapsedProjects = mutableSetOf<String>()
+    private var selectedRepo = ""
     private var loading = false
     private var errorMsg: String? = null
 
@@ -44,8 +45,6 @@ class BoardFragment : Fragment(), HubClient.Listener {
     private lateinit var statRow: LinearLayout
     private lateinit var contentCol: LinearLayout
     private lateinit var scrollView: ScrollView
-    private var btnProject: TextView? = null
-    private var btnStage: TextView? = null
     private val reloadRunnable = Runnable { load() }
 
     private val stages = listOf("doing", "review", "done", "stuck")
@@ -57,6 +56,8 @@ class BoardFragment : Fragment(), HubClient.Listener {
         "stuck" to "久未推进，可收尾",
     )
     private val kindTitles = mapOf("feat" to "需求", "fix" to "缺陷")
+    private val ROW_PREVIEW = 24
+    private val COL_HEIGHT = 430
 
     private fun stageColor(stage: String): Int = when (stage) {
         "doing" -> Color.parseColor("#4C8DFF")
@@ -94,23 +95,6 @@ class BoardFragment : Fragment(), HubClient.Listener {
         })
         root.addView(bar)
 
-        // 视角切换
-        val switchRow = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(14), dp(2), dp(14), dp(4))
-        }
-        val seg = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            background = roundBg(colorRes(R.color.ah_surface_2), dp(11).toFloat(), colorRes(R.color.ah_line), dp(1))
-            setPadding(dp(3), dp(3), dp(3), dp(3))
-        }
-        btnProject = TextView(ctx).apply { setOnClickListener { switchMode("project") } }
-        btnStage = TextView(ctx).apply { setOnClickListener { switchMode("stage") } }
-        seg.addView(btnProject, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        seg.addView(btnStage, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        switchRow.addView(seg, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        root.addView(switchRow)
-
         subLine = TextView(ctx).apply {
             textSize = 12f
             setTextColor(colorRes(R.color.ah_muted))
@@ -131,7 +115,6 @@ class BoardFragment : Fragment(), HubClient.Listener {
         scrollView = ScrollView(ctx).apply { addView(contentCol) }
         root.addView(scrollView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        renderSwitchState()
         return root
     }
 
@@ -145,31 +128,6 @@ class BoardFragment : Fragment(), HubClient.Listener {
         super.onPause()
         HubClient.get(requireContext()).removeListener(this)
         handler.removeCallbacks(reloadRunnable)
-    }
-
-    private fun switchMode(next: String) {
-        if (mode == next) return
-        mode = next
-        expanded.clear()
-        renderSwitchState()
-        render()
-    }
-
-    private fun renderSwitchState() {
-        val ctx = context ?: return
-        listOf(btnProject to "project", btnStage to "stage").forEach { (btn, key) ->
-            btn ?: return@forEach
-            val active = mode == key
-            btn.text = if (key == "project") "项目视角" else "进度视角"
-            btn.textSize = 13f
-            btn.gravity = Gravity.CENTER
-            btn.setTypeface(btn.typeface, if (active) Typeface.BOLD else Typeface.NORMAL)
-            btn.setTextColor(if (active) colorRes(R.color.ah_text) else colorRes(R.color.ah_muted))
-            btn.background = if (active) roundBg(colorRes(R.color.ah_surface), dp(9).toFloat(), colorRes(R.color.ah_accent), dp(1)) else null
-            val padH = dp(10)
-            val padV = dp(7)
-            btn.setPadding(padH, padV, padH, padV)
-        }
     }
 
     private fun load() {
@@ -275,75 +233,11 @@ class BoardFragment : Fragment(), HubClient.Listener {
             })
             return
         }
-        if (mode == "stage") renderStageView(ctx, list) else renderProjectView(ctx, list)
+        renderMatrixView(ctx, list)
     }
 
-    // ---- 进度视角：四列横向泳道 ----
-    private fun renderStageView(ctx: Context, list: List<JSONObject>) {
-        val hScroll = HorizontalScrollView(ctx).apply {
-            isHorizontalScrollBarEnabled = false
-            clipToPadding = false
-            setPadding(dp(2), 0, dp(2), 0)
-        }
-        val lanes = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-        for (s in stages) {
-            val col = list
-                .filter { it.optString("stage") == s }
-                .sortedWith(compareByDescending<JSONObject> { it.optInt("weekCommits", 0) }.thenByDescending { it.optLong("lastCommit", 0) })
-            lanes.addView(lane(ctx, s, col), LinearLayout.LayoutParams(dp(268), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                rightMargin = dp(8)
-            })
-        }
-        hScroll.addView(lanes)
-        contentCol.addView(hScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-    }
-
-    private fun lane(ctx: Context, stage: String, list: List<JSONObject>): View {
-        val color = stageColor(stage)
-        val box = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            background = roundBg(withAlpha(colorRes(R.color.ah_surface), 0xE6), dp(14).toFloat(), withAlpha(color, 70), dp(1))
-            setPadding(dp(9), dp(9), dp(9), dp(9))
-        }
-        val head = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        head.addView(View(ctx).apply { background = roundBg(color, dp(4).toFloat()) }, LinearLayout.LayoutParams(dp(8), dp(8)).apply { rightMargin = dp(6) })
-        head.addView(TextView(ctx).apply {
-            text = stageTitles[stage] ?: "事项"
-            textSize = 13.5f
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(colorRes(R.color.ah_text))
-        })
-        head.addView(TextView(ctx).apply {
-            text = " ${list.size} 项"
-            textSize = 11.5f
-            setTextColor(color)
-        })
-        box.addView(head)
-        box.addView(TextView(ctx).apply {
-            text = stageHints[stage] ?: ""
-            textSize = 11f
-            setTextColor(colorRes(R.color.ah_muted))
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(2) })
-
-        val key = "stage:$stage"
-        val visible = if (expanded.contains(key)) list else list.take(8)
-        for (item in visible) box.addView(card(ctx, item), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(7) })
-        if (list.size > visible.size) box.addView(moreBtn(ctx, "＋ 还有 ${list.size - visible.size} 项") { expanded.add(key); render() })
-        else if (expanded.contains(key) && list.size > 8) box.addView(moreBtn(ctx, "收起") { expanded.remove(key); render() })
-        if (list.isEmpty()) box.addView(TextView(ctx).apply {
-            text = "这一列暂无事可做"
-            textSize = 12f
-            setTextColor(colorRes(R.color.ah_muted))
-            setPadding(0, dp(10), 0, dp(4))
-        })
-        return box
-    }
-
-    // ---- 项目视角：按仓库分组 ----
-    private fun renderProjectView(ctx: Context, list: List<JSONObject>) {
+    // ---- 项目×状态矩阵：一行一个项目，每个进度状态一条独立横滑行 ----
+    private fun renderMatrixView(ctx: Context, list: List<JSONObject>) {
         val groups = LinkedHashMap<String, MutableList<JSONObject>>()
         for (item in list) {
             val repo = item.optString("repo").ifEmpty { "其它" }
@@ -369,46 +263,182 @@ class BoardFragment : Fragment(), HubClient.Listener {
             })
             return
         }
+        if (ordered.none { it.first == selectedRepo }) selectedRepo = ordered.first().first
+
+        // 顶部项目 Tab：一个项目一个页签，下方只展示选中项目的四条状态行
+        val tabTrack = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
         for ((repo, items) in ordered) {
+            val on = repo == selectedRepo
+            tabTrack.addView(TextView(ctx).apply {
+                text = "$repo ${items.size}"
+                textSize = 12f
+                setTypeface(typeface, if (on) Typeface.BOLD else Typeface.NORMAL)
+                setTextColor(if (on) colorRes(R.color.ah_text) else colorRes(R.color.ah_muted))
+                background = roundBg(
+                    if (on) withAlpha(colorRes(R.color.ah_accent), 34) else colorRes(R.color.ah_surface),
+                    dp(14).toFloat(),
+                    if (on) withAlpha(colorRes(R.color.ah_accent), 150) else colorRes(R.color.ah_line),
+                    dp(1),
+                )
+                setPadding(dp(11), dp(6), dp(11), dp(6))
+                isClickable = true
+                setOnClickListener {
+                    if (selectedRepo == repo) return@setOnClickListener
+                    selectedRepo = repo
+                    render()
+                }
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(6) })
+        }
+        val tabsScroll = HorizontalScrollView(ctx).apply {
+            isHorizontalScrollBarEnabled = false
+            clipToPadding = false
+            addView(tabTrack)
+        }
+        contentCol.addView(tabsScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(9) })
+
+        for ((repo, items) in ordered.filter { it.first == selectedRepo }) {
             val week = items.sumOf { it.optInt("weekCommits", 0) }
             val box = LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
                 background = roundBg(withAlpha(colorRes(R.color.ah_surface), 0xE6), dp(14).toFloat(), colorRes(R.color.ah_line), dp(1))
-                setPadding(dp(10), dp(10), dp(10), dp(10))
+                clipToOutline = true
             }
-            val doing = items.count { it.optString("stage") == "doing" }
-            val review = items.count { it.optString("stage") == "review" }
-            val summary = buildList {
-                if (week > 0) add("本周 $week 次提交")
-                if (doing > 0) add("在做 $doing")
-                if (review > 0) add("待合并 $review")
-                if (isEmpty()) add("${items.size} 项")
-            }.joinToString(" · ")
+            val isCollapsed = collapsedProjects.contains(repo)
             val head = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(11), dp(9), dp(11), dp(8))
+                isClickable = true
+                setOnClickListener {
+                    if (collapsedProjects.contains(repo)) collapsedProjects.remove(repo) else collapsedProjects.add(repo)
+                    render()
+                }
+            }
+            val titleRow = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
             }
-            head.addView(TextView(ctx).apply {
+            titleRow.addView(TextView(ctx).apply {
+                text = if (isCollapsed) "▸ " else "▾ "
+                textSize = 11f
+                setTextColor(colorRes(R.color.ah_muted))
+            })
+            titleRow.addView(TextView(ctx).apply {
                 text = repo
                 textSize = 13.5f
                 setTypeface(typeface, Typeface.BOLD)
                 setTextColor(colorRes(R.color.ah_text))
             })
-            head.addView(TextView(ctx).apply {
-                text = "  $summary"
-                textSize = 11.5f
+            titleRow.addView(TextView(ctx).apply {
+                text = "  本周 $week 次提交 · 共 ${items.size} 项"
+                textSize = 11f
                 setTextColor(colorRes(R.color.ah_muted))
-            })
-            box.addView(head)
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            head.addView(titleRow)
 
-            val key = "project:$repo"
-            val visible = if (expanded.contains(key)) items else items.take(6)
-            for (item in visible) box.addView(card(ctx, item), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(7) })
-            if (items.size > visible.size) box.addView(moreBtn(ctx, "＋ 还有 ${items.size - visible.size} 项") { expanded.add(key); render() })
-            else if (expanded.contains(key) && items.size > 6) box.addView(moreBtn(ctx, "收起") { expanded.remove(key); render() })
+            val badges = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+            for (st in stages) {
+                val n = items.count { it.optString("stage") == st }
+                val c = stageColor(st)
+                badges.addView(TextView(ctx).apply {
+                    text = "${stageTitles[st]} $n"
+                    textSize = 10.5f
+                    setTextColor(if (n == 0) withAlpha(c, 0x66) else c)
+                    background = roundBg(withAlpha(c, if (n == 0) 10 else 26), dp(9).toFloat(), withAlpha(c, if (n == 0) 44 else 110), dp(1))
+                    setPadding(dp(7), dp(2), dp(7), dp(2))
+                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    rightMargin = dp(5)
+                    topMargin = dp(6)
+                })
+            }
+            head.addView(badges)
+            box.addView(head, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
-            contentCol.addView(box, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(9) })
+            if (isCollapsed) {
+                contentCol.addView(box, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
+                continue
+            }
+            val colRow = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(dp(10), dp(2), dp(10), dp(10))
+            }
+            for (st in stages) {
+                val col = items
+                    .filter { it.optString("stage") == st }
+                    .sortedWith(compareByDescending<JSONObject> { it.optInt("weekCommits", 0) }.thenByDescending { it.optLong("lastCommit", 0) })
+                colRow.addView(stageColumn(ctx, repo, st, col), LinearLayout.LayoutParams(dp(252), ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(8) })
+            }
+            val colScroll = HorizontalScrollView(ctx).apply {
+                isHorizontalScrollBarEnabled = false
+                clipToPadding = false
+                addView(colRow)
+            }
+            box.addView(colScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            contentCol.addView(box, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
         }
+    }
+
+    /** 一个状态列：列内卡片纵向独立滚动，四列横向并排 */
+    private fun stageColumn(ctx: Context, repo: String, stage: String, list: List<JSONObject>): View {
+        val color = stageColor(stage)
+        val col = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundBg(withAlpha(color, 12), dp(12).toFloat(), withAlpha(color, 64), dp(1))
+            clipToOutline = true
+        }
+        val head = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(8), dp(10), dp(6))
+        }
+        head.addView(View(ctx).apply {
+            background = roundBg(color, dp(4).toFloat())
+        }, LinearLayout.LayoutParams(dp(7), dp(7)).apply { rightMargin = dp(5) })
+        head.addView(TextView(ctx).apply {
+            text = stageTitles[stage] ?: "事项"
+            textSize = 12.5f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(if (list.isEmpty()) colorRes(R.color.ah_muted) else colorRes(R.color.ah_text))
+        })
+        head.addView(TextView(ctx).apply {
+            text = "  ${list.size}"
+            textSize = 11f
+            setTextColor(colorRes(R.color.ah_muted))
+        })
+        col.addView(head)
+
+        if (list.isEmpty()) {
+            col.addView(TextView(ctx).apply {
+                text = "暂无"
+                textSize = 11f
+                setTextColor(colorRes(R.color.ah_muted))
+                setPadding(dp(11), dp(2), dp(10), dp(12))
+            })
+            // 空列也占满列高，四列底部对齐
+            col.addView(View(ctx), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(COL_HEIGHT)))
+            return col
+        }
+
+        val inner = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(7), 0, dp(7), dp(8))
+        }
+        val key = "col:$repo:$stage"
+        val visible = if (expanded.contains(key)) list else list.take(ROW_PREVIEW)
+        for (item in visible) {
+            inner.addView(card(ctx, item, hideStage = true), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(7) })
+        }
+        if (list.size > visible.size) {
+            inner.addView(moreBtn(ctx, "＋ 还有 ${list.size - visible.size} 项") { expanded.add(key); render() })
+        } else if (expanded.contains(key) && list.size > ROW_PREVIEW) {
+            inner.addView(moreBtn(ctx, "收起") { expanded.remove(key); render() })
+        }
+        val scroll = ScrollView(ctx).apply {
+            isVerticalScrollBarEnabled = false
+            addView(inner)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(COL_HEIGHT))
+        }
+        col.addView(scroll)
+        return col
     }
 
     private fun moreBtn(ctx: Context, label: String, onClick: () -> Unit): View = TextView(ctx).apply {
@@ -446,12 +476,15 @@ class BoardFragment : Fragment(), HubClient.Listener {
         return fallback.ifEmpty { "未命名事项" }
     }
 
-    private fun card(ctx: Context, item: JSONObject): View {
+    private fun card(ctx: Context, item: JSONObject, hideStage: Boolean = false): View {
         val stage = item.optString("stage").ifEmpty { "doing" }
         val color = stageColor(stage)
         val title = headline(item)
         val kind = kindTitles[item.optString("kind")] ?: ""
-        val repoShort = item.optString("repoShort")
+        val repoShort = if (hideStage) {
+            val f = item.optString("feature").ifEmpty { item.optString("repoShort") }
+            if (f.length > 16) f.take(16) + "…" else f
+        } else item.optString("repoShort")
         val reason = if (item.optString("stage") == "review") {
             if (item.optInt("ahead", 0) > 0) "还没推到远端" else "等合并进主干"
         } else if (item.optString("stage") == "doing") "有改动没提交" else ""
@@ -477,7 +510,9 @@ class BoardFragment : Fragment(), HubClient.Listener {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        top.addView(ctx.makePill(stageTitles[stage] ?: "事项", withAlpha(color, 34), color), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(5) })
+        if (!hideStage) {
+            top.addView(ctx.makePill(stageTitles[stage] ?: "事项", withAlpha(color, 34), color), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(5) })
+        }
         if (kind.isNotEmpty()) {
             val kColor = if (item.optString("kind") == "fix") Color.parseColor("#E5484D") else Color.parseColor("#8B5CF6")
             top.addView(ctx.makePill(kind, withAlpha(kColor, 30), kColor), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(5) })
@@ -497,7 +532,8 @@ class BoardFragment : Fragment(), HubClient.Listener {
             textSize = 13.5f
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(colorRes(R.color.ah_text))
-            maxLines = 3
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
 
         val meta = buildList {
