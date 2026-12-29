@@ -232,6 +232,11 @@ test('端到端 HTTP 推送：产物与图片上服务器、增量跳过、账�
     const page = await fetch(base + '/cloud/');
     const pageText = await page.text();
     assert.ok(pageText.includes('id="artifactsBtn"') && pageText.includes('id="artifactsView"'));
+    // 产物库内容区必须有常驻返回入口，并支持 hash 路由/浏览器后退，避免“进得去出不来”
+    assert.ok(pageText.includes('id="artBackBtn"'), '产物库顶部必须有返回会话库按钮');
+    assert.ok(CLOUD_CONSOLE_JS.includes('artBackBtn'), '返回按钮已绑定点击事件');
+    assert.ok(CLOUD_CONSOLE_JS.includes("addEventListener('hashchange'") && CLOUD_CONSOLE_JS.includes('#/artifacts'), '支持 hash 路由与浏览器前进后退');
+    assert.match(CLOUD_CONSOLE_CSS, /\.art-back-bar\s*\{[^}]*position:\s*sticky/, '返回条在产物滚动时吸顶常驻');
   } finally {
     await relay.stop();
     rmSync(dir, { recursive: true, force: true });

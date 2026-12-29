@@ -66,6 +66,10 @@ export const CLOUD_CONSOLE_HTML = `<!DOCTYPE html>
       </main>
     </div>
     <section class="artifacts-view" id="artifactsView" hidden>
+      <div class="art-back-bar">
+        <button id="artBackBtn" class="primary-btn art-back-btn" type="button">← 返回会话库</button>
+        <span class="art-back-crumb">云端会话库<span class="art-back-sep">/</span><strong>产物库</strong></span>
+      </div>
       <div class="art-lib-bar">
         <div class="art-lib-title-box">
           <h2>云端产物库</h2>
@@ -119,10 +123,10 @@ button, input, select { font:inherit; }
 .primary-btn:disabled { opacity:.55; cursor:default; }
 .error-text { color:var(--danger)!important; min-height:18px; } .hint-text { color:var(--muted); font-size:12px!important; margin-top:18px; }
 .main-layout { height:100vh; display:flex; flex-direction:column; }
-.topbar { display:flex; justify-content:space-between; align-items:center; padding:14px 22px; border-bottom:1px solid var(--border); background:var(--panel); }
-.topbar-brand { display:flex; align-items:center; gap:10px; font-size:16px; }
-.brand-dot { width:10px; height:10px; border-radius:50%; background:var(--ok); box-shadow:0 0 0 4px rgba(95,211,154,.15); }
-.topbar-actions { display:flex; gap:8px; align-items:center; }
+.topbar { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; row-gap:10px; padding:14px 22px; border-bottom:1px solid var(--border); background:var(--panel); }
+.topbar-brand { display:flex; align-items:center; gap:10px; font-size:16px; min-width:0; }
+.brand-dot { width:10px; height:10px; border-radius:50%; background:var(--ok); box-shadow:0 0 0 4px rgba(95,211,154,.15); flex:0 0 auto; }
+.topbar-actions { display:flex; gap:8px; align-items:center; flex-wrap:wrap; justify-content:flex-end; }
 .ghost-btn { background:var(--panel2); color:var(--text); border:1px solid var(--border); border-radius:9px; padding:7px 14px; font-size:13px; cursor:pointer; text-decoration:none; }
 .ghost-btn:hover { border-color:var(--accent); }
 .ghost-btn.is-on { background:var(--accent-soft); color:var(--accent); border-color:rgba(143,124,255,.45); }
@@ -258,6 +262,11 @@ button, input, select { font:inherit; }
 .art-mini-btn.primary { background:var(--accent-soft); color:var(--accent); border-color:rgba(143,124,255,.3); }
 
 .artifacts-view { flex:1; min-height:0; overflow-y:auto; padding:20px 26px 50px; }
+.art-back-bar { position:sticky; top:0; z-index:8; display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin:-20px -26px 16px; padding:10px 26px; background:var(--bg); border-bottom:1px solid var(--border); }
+.art-back-bar .art-back-btn { width:auto; flex:0 0 auto; display:inline-flex; align-items:center; gap:6px; padding:8px 16px; font-size:13px; white-space:nowrap; }
+.art-back-crumb { display:inline-flex; align-items:center; gap:8px; min-width:0; font-size:12.5px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.art-back-crumb strong { color:var(--text); font-weight:600; }
+.art-back-sep { opacity:.45; }
 .art-lib-bar { display:flex; justify-content:space-between; align-items:flex-end; gap:20px; flex-wrap:wrap; margin-bottom:20px; }
 .art-lib-title-box h2 { margin:0 0 6px; font-size:20px; }
 .art-lib-title-box p { margin:0; font-size:12.5px; }
@@ -285,6 +294,14 @@ button, input, select { font:inherit; }
   .md-lb-name { display:none; } .md-lb-btn { padding:5px 8px; font-size:11px; }
   .md-lb-nav { width:38px; height:54px; font-size:26px; } .md-lb-prev { left:8px; } .md-lb-next { right:8px; }
   .art-lib-controls { align-items:flex-start; }
+  .topbar { padding:10px 14px; row-gap:8px; }
+  .topbar-actions { width:100%; justify-content:flex-start; gap:6px; }
+  .topbar-actions .ghost-btn { padding:6px 10px; font-size:12px; }
+  .topbar-brand > div { min-width:0; }
+  .topbar-brand strong { display:block; max-width:46vw; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .artifacts-view { padding:14px 14px 40px; }
+  .art-back-bar { margin:-14px -14px 14px; padding:9px 14px; }
+  .art-back-crumb { display:none; }
 }
 .login-tabs { display:flex; gap:20px; margin:14px 0 4px; border-bottom:1px solid var(--border); }
 .login-tab { background:none; border:none; border-bottom:2px solid transparent; color:var(--muted); padding:9px 2px 10px; font-size:14px; font-weight:600; cursor:pointer; }
@@ -441,6 +458,9 @@ export const CLOUD_CONSOLE_JS = `(function(){
   function showMain(){
     $('loginView').hidden = true; $('mainView').hidden = false;
     $('accountBadge').textContent = '';
+    // 支持 #/artifacts 深链与刷新保持：这里只同步视图与 hash，产物数据交给随后的 loadAll 加载，避免重复请求
+    var initialView = window.location.hash === '#/artifacts' ? 'artifacts' : 'sessions';
+    setMainView(initialView, { push:false, silent:true });
     loadAll();
   }
   function loadAll(){
@@ -617,7 +637,8 @@ export const CLOUD_CONSOLE_JS = `(function(){
     var parts = String(cwd).split(/[\\\\/]+/).filter(Boolean);
     return parts[parts.length - 1] || cwd;
   }
-  function setMainView(view){
+  function setMainView(view, opts){
+    opts = opts || {};
     state.view = view === 'artifacts' ? 'artifacts' : 'sessions';
     var isArt = state.view === 'artifacts';
     $('workspaceGrid').hidden = isArt;
@@ -625,7 +646,16 @@ export const CLOUD_CONSOLE_JS = `(function(){
     $('topTitle').textContent = isArt ? '云端产物库' : '云端会话库';
     $('artifactsBtn').textContent = isArt ? '返回会话库' : '产物库';
     $('artifactsBtn').classList.toggle('is-on', isArt);
-    if(isArt) loadArtifacts();
+    // 切换主视图时关闭图片灯箱/产物预览弹窗并复位产物滚动，避免全屏遮罩盖住返回入口
+    try { closeLightbox(); } catch(e) {}
+    try { closeArtifactModal(); } catch(e) {}
+    var artViewEl = $('artifactsView');
+    if(artViewEl) artViewEl.scrollTop = 0;
+    if(isArt && !opts.silent) loadArtifacts();
+    var hash = isArt ? '#/artifacts' : '#/sessions';
+    if(opts.push !== false && window.location.hash !== hash){
+      try { window.history.pushState({ view: state.view }, '', hash); } catch(e) {}
+    }
   }
   function loadArtifacts(){
     var qs = 'limit=300&kind=' + encodeURIComponent(artState.kind) + '&query=' + encodeURIComponent(artState.query);
@@ -1018,7 +1048,14 @@ export const CLOUD_CONSOLE_JS = `(function(){
     }
   }, true);
 
-  $('artifactsBtn').addEventListener('click', function(){ setMainView(state.view === 'artifacts' ? 'sessions' : 'artifacts'); });
+  function toggleArtifactsView(){ setMainView(state.view === 'artifacts' ? 'sessions' : 'artifacts'); }
+  $('artifactsBtn').addEventListener('click', toggleArtifactsView);
+  $('artBackBtn').addEventListener('click', function(){ setMainView('sessions'); });
+  // 浏览器前进/后退与外部 hash 变化同步视图；pushState 本身不触发 hashchange，不会形成循环
+  window.addEventListener('hashchange', function(){
+    var want = window.location.hash === '#/artifacts' ? 'artifacts' : 'sessions';
+    if(want !== state.view) setMainView(want, { push:false });
+  });
   $('artKindFilters').addEventListener('click', function(ev){
     var b = ev.target.closest('button[data-kind]'); if(!b) return;
     Array.prototype.forEach.call($('artKindFilters').children, function(c){ c.classList.remove('active'); });
