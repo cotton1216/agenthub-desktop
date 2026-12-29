@@ -159,6 +159,16 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
   let refreshingHistory = null;
   let filtering = false;
   let filterSeq = 0;
+  let lastDetailSig = '';
+  let lastListSig = '';
+  let lastDrawnDetailKey = '';
+  let detailSigStale = false;
+  let lastDetailMsgCount = 0;
+  let detailHasNew = false;
+  let lastDetailScrollAt = 0;
+  let detailScrollRaf = 0;
+  let detailIdleTimer = null;
+  let deferredDetailTimer = null;
   let statusNote = '';
   const page = make('section', '', 'mw-index-page mw-agent-sessions-page');
   const headerHost = make('div', '', 'mw-agent-session-topbar');
@@ -200,6 +210,77 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
   const noteHost = make('p', '', 'mw-agent-sessions-note');
   const body = make('div', '', 'mw-agent-sessions-body');
   page.append(headerHost, noteHost, body);
+  // 回到顶部/底部：悬浮在详情区右下角的「回到底部」按钮；用户上翻时出现，滚到底自动消失
+  const backBottom = btn('', () => scrollDetailToBottom());
+  backBottom.className = 'mw-agent-back-bottom';
+  backBottom.setAttribute('aria-label', '回到底部');
+  backBottom.setAttribute('aria-hidden', 'true');
+  backBottom.tabIndex = -1;
+  const backBottomText = make('span', '回到底部', 'mw-agent-back-bottom-text');
+  backBottom.append(make('span', '↓', 'mw-agent-back-bottom-icon'), backBottomText);
+
+  let detailStickToken = 0;
+  // 稳定贴底：content-visibility 下屏外消息是估算高度，滚到底后随着底部消息真实渲染 scrollHeight 还会变，需补几次修正
+  function stickDetailBottom(pane) {
+    if (!pane) return;
+    const token = detailStickToken;
+    scrollToBottom(pane);
+    for (const ms of [80, 220, 480]) {
+      setTimeout(() => {
+        if (token === detailStickToken && pane.isConnected) pane.scrollTop = pane.scrollHeight;
+      }, ms);
+    }
+  }
+
+  function scrollDetailToBottom() {
+    const pane = body.querySelector('.mw-agent-session-detail-pane');
+    if (!pane) return;
+    detailHasNew = false;
+    stickDetailBottom(pane);
+    updateBackBottom();
+  }
+
+  function updateBackBottom(pane = body.querySelector('.mw-agent-session-detail-pane')) {
+    const connected = pane && pane.isConnected;
+    const dist = connected ? pane.scrollHeight - pane.scrollTop - pane.clientHeight : 0;
+    const show = connected && dist > 240;
+    if (!show) detailHasNew = false;
+    backBottom.classList.toggle('is-visible', show);
+    backBottom.classList.toggle('is-new', show && detailHasNew);
+    backBottom.setAttribute('aria-hidden', show ? 'false' : 'true');
+    backBottom.tabIndex = show ? 0 : -1;
+    backBottomText.textContent = detailHasNew ? '有新消息 · 回到底部' : '回到底部';
+    if (connected) {
+      const composer = pane.querySelector('.mw-agent-session-composer');
+      const h = composer ? Math.round(composer.getBoundingClientRect().height) : 0;
+      backBottom.style.bottom = `${h ? Math.min(260, h + 18) : 18}px`;
+    }
+  }
+
+  const boundDetailPanes = new WeakSet();
+  function bindDetailPane(pane) {
+    if (!pane || boundDetailPanes.has(pane)) return;
+    boundDetailPanes.add(pane);
+    pane.addEventListener('wheel', () => { detailStickToken += 1; }, { passive: true });
+    pane.addEventListener('scroll', () => {
+      lastDetailScrollAt = performance.now();
+      if (!detailScrollRaf) {
+        detailScrollRaf = requestAnimationFrame(() => {
+          detailScrollRaf = 0;
+          updateBackBottom(pane);
+        });
+      }
+      if (detailIdleTimer) clearTimeout(detailIdleTimer);
+      detailIdleTimer = setTimeout(() => {
+        detailIdleTimer = null;
+        if (page.isConnected && detailSigStale) {
+          detailSigStale = false;
+          drawBody();
+        }
+      }, 340);
+    }, { passive: true });
+  }
+
   const handoffCtrl = createHandoffController({
     onDone: () => {
       window.dispatchEvent(new Event('mw-notices-changed'));
@@ -356,7 +437,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
       draw();
       await markViewedRead(selectedId);
       const pane = body.querySelector('.mw-agent-session-detail-pane');
-      if (pane) scrollToBottom(pane);
+      if (pane) stickDetailBottom(pane);
     } catch (error) {
       if (page.isConnected) { detailWarning = error.message; drawBody(); }
     } finally {
@@ -564,11 +645,40 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     } catch { sessionQueue = []; }
   }
 
-  function liveSignature() {
-    const msgs = (detail?.messages || []).map(m => `${m.seq}:${m.kind}:${m.body.length}:${m.body.slice(-48)}:${m.meta?.status || ''}`).join('|');
+  // 详情区的渲染签名：覆盖所有影响右侧详情 DOM 的状态。签名不变时保留详情 DOM，避免 4 秒轮询/左侧未读变化打断滚动
+  function detailRenderSignature() {
+    const onboarding = state ? (!state.enabled && !state.sessions.length) : false;
+    const msgs = (detail?.messages || []).map(m => `${m.seq}:${m.kind}:${(m.body || '').length}:${(m.body || '').slice(-48)}:${m.meta?.status || ''}`).join('|');
     const hos = [...handoffMap.values()].map(h => `${h.id}:${h.status}`).join('|') + '|q:' + sessionQueue.map(q => `${q.id}:${q.status}`).join(',');
+    return [
+      selectedId || '', onboarding ? '1' : '0', loadingDetail ? 'L' : '',
+      detailWarning || '', detail?.error || '',
+      detail?.session?.title || '', detail?.session?.pinned ? '1' : '0',
+      detail?.session?.updated_at || '', detail?.session?.message_count ?? '',
+      showToolBlocks ? 'T' : '', (detail?.toolBlocks || []).length, detail?.toolBlocksCount ?? '',
+      refreshingHistory || '', sendingFor === selectedId ? 'S' : '',
+      errors.get(selectedId || '') || '', msgs, hos,
+    ].join('~');
+  }
+
+  // 左侧会话列表的渲染签名：没变化就跳过重建 1000+ 行列表，避免后台同步刷新时反复创建 DOM 造成卡顿
+  function listRenderSig() {
+    if (!state) return '';
+    const visible = visibleSessions();
+    const bi = state.bodyIndex || {};
+    return [
+      activeType, query, pinnedOnly ? 1 : 0, unreadOnly ? 1 : 0, hideEmpty ? 1 : 0,
+      state.enabled ? 1 : 0, state.directoryExists ? 1 : 0, state.totalSessions || 0, state.lastAutoSyncAt || '',
+      state.unreadSummary?.unreadMessages || 0,
+      bodyIndexBusy ? 1 : 0, bi.enabled ? 1 : 0, bi.pending ? 1 : 0, bi.indexedSessions || 0,
+      selectedId || '',
+      visible.map(x => [x.id, x.title, x.message_count, x.pinned ? 1 : 0, x.updated_at, x.unread || 0, x.preview || '', x.snippet || '', x.cwd || '', x.pin_manual ? 1 : 0, x.source_pinned ? 1 : 0].join(':')).join('|'),
+    ].join('~~');
+  }
+
+  function liveSignature() {
     const unreadSig = (state?.sessions || []).map(x => `${x.id}:${x.unread || 0}`).join(',');
-    return `${selectedId}|${msgs}|${hos}|${errors.get(selectedId || '') || ''}|${unreadSig}`;
+    return `${selectedId}|${detailRenderSignature()}|${unreadSig}`;
   }
 
   async function refreshLive({ forceBottom = false } = {}) {
@@ -674,7 +784,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
         await loadHandoffs(sessionId);
         draw();
         const pane = body.querySelector('.mw-agent-session-detail-pane');
-        if (pane) scrollToBottom(pane);
+        if (pane) stickDetailBottom(pane);
       } else if (page.isConnected) {
         draw();
       }
@@ -1043,14 +1153,22 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     const focusRestore = activeEl && body.contains(activeEl) && (activeEl.tagName === 'TEXTAREA' || activeEl.tagName === 'INPUT')
       ? { cls: activeEl.className, aria: activeEl.getAttribute('aria-label') || '', start: activeEl.selectionStart, end: activeEl.selectionEnd, placeholder: activeEl.getAttribute('placeholder') }
       : null;
-    const oldList = body.querySelector('.mw-agent-session-list-scroll');
-    const oldDetail = body.querySelector('.mw-agent-session-detail-pane');
-    const oldDetailTop = oldDetail?.scrollTop ?? 0;
-    const oldNearBottom = !oldDetail || (oldDetail.scrollHeight - oldDetail.clientHeight - oldDetailTop < 32);
+    const oldLayout = body.querySelector('.mw-agent-sessions-layout');
+    const oldListPane = oldLayout?.querySelector('.mw-agent-session-list-pane') || body.querySelector('.mw-agent-session-list-pane');
+    const oldList = oldLayout?.querySelector('.mw-agent-session-list-scroll') || body.querySelector('.mw-agent-session-list-scroll');
+    const oldDetailPane = oldLayout?.querySelector('.mw-agent-session-detail-pane') || body.querySelector('.mw-agent-session-detail-pane');
+    const oldDetailTop = oldDetailPane?.scrollTop ?? 0;
+    const oldNearBottom = !oldDetailPane || (oldDetailPane.scrollHeight - oldDetailPane.clientHeight - oldDetailTop < 32);
     const scrollTop = oldList?.scrollTop ?? 0;
-    body.replaceChildren();
     noteHost.hidden = true;
-    if (!state) return;
+    if (!state) {
+      lastDetailSig = '';
+      lastListSig = '';
+      lastDrawnDetailKey = '';
+      detailSigStale = false;
+      body.replaceChildren();
+      return;
+    }
     autoSyncSelect.value = String(state.autoSyncMs ?? 5000);
     const noteParts = [state.enabled ? 'Codex 同步已开启' : 'Codex 同步已关闭', `本地会话表 ${state.totalSessions} 条`];
     if (state.lastAutoSyncAt) noteParts.push('最近更新：' + fmtShort(state.lastAutoSyncAt));
@@ -1066,97 +1184,154 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
 
     const isOnboarding = !state.enabled && !state.sessions.length;
     const visible = visibleSessions();
-    const layout = make('div', '', 'mw-agent-sessions-layout');
-    const listPane = make('div', '', 'mw-agent-session-list-pane');
-    const listTitle = make('div', '', 'mw-agent-session-pane-head');
-    listTitle.append(make('strong', activeType === 'all' ? '全部会话' : typeLabel(activeType) + ' 会话'));
-    unreadFilterCheck.checked = unreadOnly;
-    hideEmptyFilterCheck.checked = hideEmpty;
-    const listTools = make('div', '', 'mw-agent-pane-tools');
-    if ((state.unreadSummary?.unreadMessages || 0) > 0) {
-      const readAllBtn = btn('全部已读', markAllRead);
-      readAllBtn.className = 'mw-agent-read-all-btn';
-      listTools.append(readAllBtn);
+
+    // 详情签名没变（或用户正在滚动详情）时保留旧详情 DOM，只重绘左侧列表，避免打断滑动
+    const detailKey = `${selectedId || ''}|${isOnboarding ? '1' : '0'}`;
+    const detailSigNow = detailRenderSignature();
+    const detailScrolling = performance.now() - lastDetailScrollAt < 380;
+    const canKeep = Boolean(oldLayout && oldDetailPane && oldLayout.isConnected) && !forceBottom && lastDrawnDetailKey === detailKey;
+    const keepDetail = canKeep && (detailSigNow === lastDetailSig || detailScrolling);
+    if (keepDetail && detailSigNow !== lastDetailSig) {
+      // 滚动中先保留旧详情，停下来（或超时）后再刷新，避免重建打断惯性滚动
+      detailSigStale = true;
+      if (deferredDetailTimer) clearTimeout(deferredDetailTimer);
+      deferredDetailTimer = setTimeout(() => {
+        deferredDetailTimer = null;
+        if (page.isConnected && detailSigStale) { detailSigStale = false; drawBody(); }
+      }, 420);
     }
-    listTools.append(make('span', query || pinnedOnly || unreadOnly || hideEmpty ? `${visible.length} / ${state.totalSessions} 个` : `${visible.length} 个`, 'mw-agent-session-count'));
-    listTitle.append(listTools);
-    const listFilters = make('div', '', 'mw-agent-session-list-filters');
-    const listStats = make('div', '', 'mw-agent-list-stats');
-    for (const [label, value] of [['会话', visible.length], ['消息', totalMessages(visible)]]) {
-      const item = make('span');
-      item.append(document.createTextNode(label + ' '), make('strong', String(value)));
-      listStats.append(item);
-    }
-    listFilters.append(listStats, typeTabs);
-    const listSearchRow = make('div', '', 'mw-agent-list-search-row');
-    listSearchRow.append(searchInput, pinFilterLabel);
-    listFilters.append(listSearchRow);
-    const bi = state.bodyIndex || { enabled: false };
-    searchInput.placeholder = bi.enabled ? '搜索标题、目录、ID 或正文…' : '搜索标题、目录、ID（正文搜索未开启）…';
-    const checkRow = make('div', '', 'mw-agent-filter-check-row');
-    checkRow.append(hideEmptyFilterLabel, unreadFilterLabel);
-    const biBtn = btn(
-      bodyIndexBusy ? '索引处理中…' : (bi.enabled ? '正文索引：开' : '正文索引：关'),
-      toggleBodyIndex,
-    );
-    biBtn.type = 'button';
-    biBtn.className = 'mw-agent-body-index-btn' + (bi.enabled ? ' is-on' : '');
-    biBtn.title = bi.enabled
-      ? '本机正文全文索引已开启（仅聊天正文入索引，工具输出不入；仅存本机独立文件）。点击关闭并删除本机索引文件。此授权仅本机桌面可操作。'
-      : '默认关闭（借鉴 Orca 按电脑授权）：开启后仅在本机独立文件建立聊天正文索引，支持中文/英文全文搜索，不上传、不含工具输出。仅本机桌面可开启。';
-    biBtn.disabled = bodyIndexBusy;
-    checkRow.append(biBtn);
-    listFilters.append(checkRow);
-    if (query && !bi.enabled) {
-      const tip = make('div', '', 'mw-agent-body-index-tip');
-      tip.append(
-        document.createTextNode('当前仅匹配标题、目录和会话 ID，未搜聊天正文。'),
-        btn('开启正文索引', toggleBodyIndex),
-      );
-      listFilters.append(tip);
-    } else if (bi.enabled && bi.pending && query) {
-      listFilters.append(make('div', `正文索引后台构建中（已收录 ${bi.indexedSessions} 个会话），最新内容稍后自动可搜。`, 'mw-agent-body-index-tip'));
-    }
-    const listHeader = make('div', '', 'mw-agent-session-list-header');
-    listHeader.append(listTitle, listFilters);
-    // 固定头部 + 独立滚动列表：滚动条从列表内容区（统计/筛选栏下方）起算，不覆盖头部
-    const listScroll = make('div', '', 'mw-agent-session-list-scroll');
-    listPane.append(listHeader, listScroll);
-    if (isOnboarding) {
-      listScroll.append(make('p', '启用同步后在此展示 Codex、豆包、WorkBuddy、如意的本地历史会话。', 'muted mw-agent-session-empty'));
-    } else if (visible.length) {
-      const list = make('div', '', 'mw-agent-session-list');
-      for (const session of visible) list.append(sessionRow(session, session.id === selectedId, selectSession, togglePin));
-      listScroll.append(list);
+
+    const layout = oldLayout && oldLayout.isConnected ? oldLayout : make('div', '', 'mw-agent-sessions-layout');
+    let listPane;
+    let listScroll;
+    const listSigNow = listRenderSig();
+    const keepList = Boolean(oldLayout && oldListPane && oldList && oldList.isConnected) && listSigNow === lastListSig;
+    if (keepList) {
+      listPane = oldListPane;
+      listScroll = oldList;
     } else {
-      const empty = query || pinnedOnly || unreadOnly
-        ? `没有匹配当前搜索/筛选条件的会话（本地会话表共 ${state.totalSessions} 条；未读筛选${unreadOnly ? '已开启' : '未开启'}）。`
-        : activeType !== 'all'
-        ? `暂无 ${typeLabel(activeType)} 类型的会话记录。`
-        : (!state.directoryExists && !list.length ? '未找到 Codex 目录；若已安装豆包 / WorkBuddy / 如意，同步仍会自动收录其本地历史。' : '还没有可展示的会话，后台自动同步持续增量读取本机记录，可稍候自动收录或点右上角「刷新」查看。');
-      listScroll.append(make('p', empty, 'muted mw-agent-session-empty'));
+      listPane = make('div', '', 'mw-agent-session-list-pane');
+      const listTitle = make('div', '', 'mw-agent-session-pane-head');
+      listTitle.append(make('strong', activeType === 'all' ? '全部会话' : typeLabel(activeType) + ' 会话'));
+      unreadFilterCheck.checked = unreadOnly;
+      hideEmptyFilterCheck.checked = hideEmpty;
+      const listTools = make('div', '', 'mw-agent-pane-tools');
+      if ((state.unreadSummary?.unreadMessages || 0) > 0) {
+        const readAllBtn = btn('全部已读', markAllRead);
+        readAllBtn.className = 'mw-agent-read-all-btn';
+        listTools.append(readAllBtn);
+      }
+      listTools.append(make('span', query || pinnedOnly || unreadOnly || hideEmpty ? `${visible.length} / ${state.totalSessions} 个` : `${visible.length} 个`, 'mw-agent-session-count'));
+      listTitle.append(listTools);
+      const listFilters = make('div', '', 'mw-agent-session-list-filters');
+      const listStats = make('div', '', 'mw-agent-list-stats');
+      for (const [label, value] of [['会话', visible.length], ['消息', totalMessages(visible)]]) {
+        const item = make('span');
+        item.append(document.createTextNode(label + ' '), make('strong', String(value)));
+        listStats.append(item);
+      }
+      listFilters.append(listStats, typeTabs);
+      const listSearchRow = make('div', '', 'mw-agent-list-search-row');
+      listSearchRow.append(searchInput, pinFilterLabel);
+      listFilters.append(listSearchRow);
+      const bi = state.bodyIndex || { enabled: false };
+      searchInput.placeholder = bi.enabled ? '搜索标题、目录、ID 或正文…' : '搜索标题、目录、ID（正文搜索未开启）…';
+      const checkRow = make('div', '', 'mw-agent-filter-check-row');
+      checkRow.append(hideEmptyFilterLabel, unreadFilterLabel);
+      const biBtn = btn(
+        bodyIndexBusy ? '索引处理中…' : (bi.enabled ? '正文索引：开' : '正文索引：关'),
+        toggleBodyIndex,
+      );
+      biBtn.type = 'button';
+      biBtn.className = 'mw-agent-body-index-btn' + (bi.enabled ? ' is-on' : '');
+      biBtn.title = bi.enabled
+        ? '本机正文全文索引已开启（仅聊天正文入索引，工具输出不入；仅存本机独立文件）。点击关闭并删除本机索引文件。此授权仅本机桌面可操作。'
+        : '默认关闭（借鉴 Orca 按电脑授权）：开启后仅在本机独立文件建立聊天正文索引，支持中文/英文全文搜索，不上传、不含工具输出。仅本机桌面可开启。';
+      biBtn.disabled = bodyIndexBusy;
+      checkRow.append(biBtn);
+      listFilters.append(checkRow);
+      if (query && !bi.enabled) {
+        const tip = make('div', '', 'mw-agent-body-index-tip');
+        tip.append(
+          document.createTextNode('当前仅匹配标题、目录和会话 ID，未搜聊天正文。'),
+          btn('开启正文索引', toggleBodyIndex),
+        );
+        listFilters.append(tip);
+      } else if (bi.enabled && bi.pending && query) {
+        listFilters.append(make('div', `正文索引后台构建中（已收录 ${bi.indexedSessions} 个会话），最新内容稍后自动可搜。`, 'mw-agent-body-index-tip'));
+      }
+      const listHeader = make('div', '', 'mw-agent-session-list-header');
+      listHeader.append(listTitle, listFilters);
+      // 固定头部 + 独立滚动列表：滚动条从列表内容区（统计/筛选栏下方）起算，不覆盖头部
+      listScroll = make('div', '', 'mw-agent-session-list-scroll');
+      listPane.append(listHeader, listScroll);
+      if (isOnboarding) {
+        listScroll.append(make('p', '启用同步后在此展示 Codex、豆包、WorkBuddy、如意的本地历史会话。', 'muted mw-agent-session-empty'));
+      } else if (visible.length) {
+        const list = make('div', '', 'mw-agent-session-list');
+        for (const session of visible) list.append(sessionRow(session, session.id === selectedId, selectSession, togglePin));
+        listScroll.append(list);
+      } else {
+        const empty = query || pinnedOnly || unreadOnly
+          ? `没有匹配当前搜索/筛选条件的会话（本地会话表共 ${state.totalSessions} 条；未读筛选${unreadOnly ? '已开启' : '未开启'}）。`
+          : activeType !== 'all'
+          ? `暂无 ${typeLabel(activeType)} 类型的会话记录。`
+          : (!state.directoryExists && !list.length ? '未找到 Codex 目录；若已安装豆包 / WorkBuddy / 如意，同步仍会自动收录其本地历史。' : '还没有可展示的会话，后台自动同步持续增量读取本机记录，可稍候自动收录或点右上角「刷新」查看。');
+        listScroll.append(make('p', empty, 'muted mw-agent-session-empty'));
+      }
+    }
+    lastListSig = listSigNow;
+
+    let detailPane;
+    if (keepDetail) {
+      detailPane = oldDetailPane;
+    } else {
+      detailPane = make('div', '', 'mw-agent-session-detail-pane');
+      detailPane.dataset.sessionId = selectedId || '';
+      if (isOnboarding) detailPane.append(onboarding(state, enableSync));
+      else if (selectedId) detailPane.append(sessionDetail(detail));
+      else detailPane.append(make('p', '选择一个会话查看对话记录并直接通信。', 'muted mw-agent-session-placeholder'));
+      bindDetailPane(detailPane);
     }
 
-    const detailPane = make('div', '', 'mw-agent-session-detail-pane');
-    if (isOnboarding) detailPane.append(onboarding(state, enableSync));
-    else if (selectedId) detailPane.append(sessionDetail(detail));
-    else detailPane.append(make('p', '选择一个会话查看对话记录并直接通信。', 'muted mw-agent-session-placeholder'));
+    if (oldLayout && oldLayout.isConnected) {
+      if (keepDetail && keepList) {
+        // 左列表与右详情都没变：零 DOM 操作
+      } else if (keepDetail) {
+        if (oldListPane && oldListPane.parentNode === oldLayout) oldLayout.replaceChild(listPane, oldListPane);
+        else oldLayout.insertBefore(listPane, detailPane);
+      } else {
+        oldLayout.replaceChildren(listPane, detailPane);
+      }
+    } else {
+      layout.append(listPane, detailPane);
+      body.replaceChildren(layout);
+    }
+    if (backBottom.parentNode !== layout) layout.append(backBottom);
 
-    layout.append(listPane, detailPane);
-    body.append(layout);
-    listScroll.scrollTop = scrollTop;
-    if (selectedId) {
+    if (!keepDetail) {
+      const nextCount = (detail?.messages || []).length;
+      if (selectedId && oldDetailPane && !oldNearBottom && lastDrawnDetailKey === detailKey && nextCount > lastDetailMsgCount) detailHasNew = true;
+      lastDetailMsgCount = nextCount;
+      lastDetailSig = detailSigNow;
+      detailSigStale = false;
+    }
+    lastDrawnDetailKey = detailKey;
+
+    if (!keepList) listScroll.scrollTop = scrollTop;
+    if (selectedId && !keepDetail) {
       if (forceBottom || pinnedDetailId !== selectedId) {
         if (detail || forceBottom) {
           pinnedDetailId = selectedId;
-          scrollToBottom(detailPane);
+          stickDetailBottom(detailPane);
         }
       } else if (oldNearBottom) {
-        scrollToBottom(detailPane);
+        stickDetailBottom(detailPane);
       } else {
         detailPane.scrollTop = oldDetailTop;
       }
     }
+    requestAnimationFrame(() => updateBackBottom());
     if (focusRestore) {
       const candidates = [...body.querySelectorAll('textarea, input')];
       const target = candidates.find(el => (focusRestore.aria && el.getAttribute('aria-label') === focusRestore.aria) || (focusRestore.cls && el.className === focusRestore.cls && el.getAttribute('placeholder') === focusRestore.placeholder));

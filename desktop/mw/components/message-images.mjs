@@ -41,6 +41,8 @@ function makeZoomableImg(src, alt = '') {
   return img;
 }
 
+const mdImageCache = new Map(); // sessionId|src -> dataUrl（重建消息列表时同步挂载，避免反复请求与闪烁）
+
 export function hydrateMarkdownImages(container, sessionId) {
   if (!container) return;
   for (const slot of container.querySelectorAll('.mw-md-image-slot')) {
@@ -52,6 +54,11 @@ export function hydrateMarkdownImages(container, sessionId) {
       slot.replaceWith(makeZoomableImg(src, alt));
       continue;
     }
+    const cacheKey = `${sessionId || ''}|${src}`;
+    if (mdImageCache.has(cacheKey)) {
+      slot.replaceWith(makeZoomableImg(mdImageCache.get(cacheKey), alt || src));
+      continue;
+    }
     const wrap = make('span', '', 'mw-md-image-pending');
     wrap.textContent = '加载图片中…';
     slot.replaceWith(wrap);
@@ -59,6 +66,7 @@ export function hydrateMarkdownImages(container, sessionId) {
       .then(res => {
         const dataUrl = res?.dataUrl || '';
         if (!SAFE_DATA_IMG.test(dataUrl)) throw new Error('图片数据无效');
+        mdImageCache.set(cacheKey, dataUrl);
         wrap.replaceWith(makeZoomableImg(dataUrl, alt || src));
       })
       .catch(err => {

@@ -1612,3 +1612,54 @@ dialog.mw-image-lightbox::backdrop { background: var(--backdrop); }
 .mw-agent-title-manual-tag:hover {
   background: color-mix(in srgb, var(--accent, #0e7490) 22%, transparent);
 }
+
+/* ===== 会话滚动性能与「回到底部」 ===== */
+/* 长会话：消息块自身 containment，缩小滚动时样式/布局重算范围（不用 content-visibility，避免估算高度导致滚动跳动） */
+.mw-agent-transcript > .mw-agent-message {
+  contain: layout style;
+}
+/* 悬浮「回到底部」按钮的定位锚点 */
+.mw-agent-sessions-layout { position: relative; }
+.mw-agent-back-bottom {
+  position: absolute;
+  right: 26px;
+  bottom: 18px;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 13px;
+  border: 1px solid var(--line-accent, var(--line));
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 10px 24px -16px rgba(0, 0, 0, .55), 0 0 0 1px rgba(255, 255, 255, .04) inset;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(6px);
+  pointer-events: none;
+  transition: opacity .16s ease, transform .16s ease, visibility .16s ease, background .16s ease;
+}
+.mw-agent-back-bottom.is-visible {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+  pointer-events: auto;
+}
+.mw-agent-back-bottom.is-new {
+  color: var(--blue-solid);
+  border-color: var(--blue-solid);
+}
+.mw-agent-back-bottom:hover { background: var(--surface-2); }
+.mw-agent-back-bottom:focus-visible { outline: 2px solid var(--blue-solid); outline-offset: 2px; }
+.mw-agent-back-bottom-icon { font-size: 12px; line-height: 1; }
+
+/* 会话页主面板取消 backdrop-filter 玻璃：长消息滚动时 backdrop 模糊每帧重算，是滚动卡顿的主要来源之一 */
+.mw-agent-sessions-page.mw-index-page {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
