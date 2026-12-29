@@ -3,6 +3,7 @@ package com.cotton1216.agenthub
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Bundle
@@ -14,6 +15,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -40,6 +42,21 @@ class BoardFragment : Fragment(), HubClient.Listener {
     private var selectedRepo = ""
     private var loading = false
     private var errorMsg: String? = null
+    // 统计过程：轮询 mwWorktreeBoardProgress，显示「正在统计 42 / 275 个工作树 · wt-xxx」与进度条
+    private var progressText = "正在统计工作树…"
+    private var progressPct = -1
+    private var loadingLabel: TextView? = null
+    private var loadingBar: ProgressBar? = null
+    private var progressPolling = false
+    private var progressInflight = false
+    private val progressRunnable = object : Runnable {
+        override fun run() {
+            if (!loading) { progressPolling = false; return }
+            progressPolling = true
+            pollProgress()
+            handler.postDelayed(this, 450L)
+        }
+    }
 
     private lateinit var subLine: TextView
     private lateinit var statRow: LinearLayout
@@ -128,6 +145,9 @@ class BoardFragment : Fragment(), HubClient.Listener {
         super.onPause()
         HubClient.get(requireContext()).removeListener(this)
         handler.removeCallbacks(reloadRunnable)
+        handler.removeCallbacks(progressRunnable)
+        progressPolling = false
+        progressInflight = false
     }
 
     private fun load() {
@@ -140,10 +160,16 @@ class BoardFragment : Fragment(), HubClient.Listener {
         }
         loading = true
         errorMsg = null
+        progressText = "正在准备统计…"
+        progressPct = -1
         render()
+        handler.removeCallbacks(progressRunnable)
+        handler.postDelayed(progressRunnable, 250L)
         hub.rpc("mwWorktreeBoard", JSONObject(), timeoutMs = 40_000) { res ->
             handler.post {
                 loading = false
+                handler.removeCallbacks(progressRunnable)
+                progressPolling = false
                 val data = res.getOrNull()
                 if (data == null) {
                     errorMsg = res.exceptionOrNull()?.message ?: "读取失败"
@@ -152,6 +178,46 @@ class BoardFragment : Fragment(), HubClient.Listener {
                     errorMsg = null
                 }
                 render()
+            }
+        }
+    }
+
+    private fun pollProgress() {
+        if (progressInflight) return
+        val hub = try { HubClient.get(requireContext()) } catch (e: Exception) { return }
+        if (!hub.isOnline) return
+        progressInflight = true
+        hub.rpc("mwWorktreeBoardProgress", JSONObject(), timeoutMs = 4000) { res ->
+            handler.post {
+                progressInflight = false
+                val p = res.getOrNull() ?: return@post
+                if (!loading) return@post
+                val active = p.optBoolean("active", false)
+                val phase = p.optString("phase")
+                val done = p.optInt("done", 0)
+                val total = p.optInt("total", 0)
+                val cur = p.optString("current")
+                val text = when {
+                    !active -> "正在等待统计结果…"
+                    phase == "list" -> "正在列出工作树目录…"
+                    phase == "summary" -> "正在汇总四列状态…"
+                    total > 0 -> "正在统计 $done / $total 个工作树" + if (cur.isNotEmpty()) " · $cur" else ""
+                    else -> "正在统计…"
+                }
+                val pct = if (total > 0) (done * 100 / total).coerceIn(0, 100) else -1
+                if (text != progressText || pct != progressPct) {
+                    progressText = text
+                    progressPct = pct
+                    loadingLabel?.text = text
+                    loadingBar?.let { bar ->
+                        if (pct >= 0) {
+                            bar.isIndeterminate = false
+                            bar.progress = pct
+                        } else {
+                            bar.isIndeterminate = true
+                        }
+                    }
+                }
             }
         }
     }
@@ -186,7 +252,7 @@ class BoardFragment : Fragment(), HubClient.Listener {
         val b = board
         val list = items()
         subLine.text = when {
-            loading && b == null -> "读取中…"
+            loading && b == null -> "正在统计…"
             b == null -> "—"
             else -> {
                 val week = b.optJSONObject("stats")?.optInt("weekCommits", 0) ?: 0
@@ -223,17 +289,43 @@ class BoardFragment : Fragment(), HubClient.Listener {
             })
             return
         }
-        if (b == null) {
-            if (loading) contentCol.addView(TextView(ctx).apply {
-                text = "正在读取工作树进展…"
-                textSize = 13f
-                gravity = Gravity.CENTER
-                setTextColor(colorRes(R.color.ah_muted))
-                setPadding(0, dp(50), 0, 0)
-            })
-            return
+        if (loading) addProgressPanel(ctx, center = b == null)
+        if (b == null) return
+        if (!loading) {
+            loadingLabel = null
+            loadingBar = null
         }
         renderMatrixView(ctx, list)
+    }
+
+    /** 统计过程面板：进度文案 + 横向进度条；只更新 TextView/ProgressBar，不整页重绘 */
+    private fun addProgressPanel(ctx: Context, center: Boolean) {
+        val box = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(22), if (center) dp(50) else dp(8), dp(22), if (center) 0 else dp(8))
+            if (!center) {
+                background = roundBg(colorRes(R.color.ah_surface), dp(10).toFloat(), colorRes(R.color.ah_line), dp(1))
+            }
+        }
+        val label = TextView(ctx).apply {
+            text = progressText
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setTextColor(colorRes(R.color.ah_muted))
+        }
+        box.addView(label)
+        val bar = ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progressTintList = ColorStateList.valueOf(colorRes(R.color.ah_accent))
+            if (progressPct >= 0) { isIndeterminate = false; progress = progressPct } else { isIndeterminate = true }
+        }
+        box.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(8)).apply { topMargin = dp(10) })
+        loadingLabel = label
+        loadingBar = bar
+        contentCol.addView(box, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = if (center) 0 else dp(10)
+        })
     }
 
     // ---- 项目×状态矩阵：一行一个项目，每个进度状态一条独立横滑行 ----
