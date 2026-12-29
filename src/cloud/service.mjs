@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { networkInterfaces, homedir } from 'node:os';
 import { createCloudHttpClient, pushLocalSessionsToCloud, pullCloudSessionsToLocal } from './cloud-client.mjs';
+import { createCloudEventsClient } from './events-client.mjs';
 import { pushRawSourcesToCloud, pullRawSourcesToLocal, downloadRawSourceToLocal } from './raw-sync.mjs';
 import { restoreCodexRawForResume } from './raw-restore.mjs';
 import { createResumeManager } from './resume-manager.mjs';
@@ -62,6 +63,10 @@ export function createCloudSyncService({
   let tickRunning = false;
   let cachedClient = null;
   let cachedClientSig = '';
+  let eventsClient = null;
+  let eventsConnected = false;
+  let eventPullTimer = null;
+  let eventWebSendTimer = null;
 
   const defaults = () => ({
     serverUrl: DEFAULT_RELAY,
@@ -217,6 +222,7 @@ export function createCloudSyncService({
       lastResult: cfg.lastResult || null,
       timerActive: Boolean(timer),
       webSendPollActive: Boolean(webSendTimer),
+      eventsConnected,
       localMirror: mirror,
     };
   }
@@ -305,6 +311,56 @@ export function createCloudSyncService({
     await syncNow({ direction: 'both' });
   }
 
+  /** SSE 推送到达：合并抖动后触发一次增量拉取（60s 定时轮询仍作兜底）。 */
+  function schedulePullFromEvent() {
+    if (eventPullTimer) clearTimeout(eventPullTimer);
+    eventPullTimer = setTimeout(() => {
+      eventPullTimer = null;
+      if (cfg.enabled === false || !cfg.token) return;
+      syncNow({ direction: 'pull' }).catch(err => log('事件触发拉取失败', err?.message || err));
+    }, 1500);
+    eventPullTimer.unref?.();
+  }
+
+  /** 网页控制台发来新消息：立即认领，不必等 4s 轮询。 */
+  function scheduleWebSendPoll() {
+    if (eventWebSendTimer) clearTimeout(eventWebSendTimer);
+    eventWebSendTimer = setTimeout(() => {
+      eventWebSendTimer = null;
+      pollWebSends().catch(err => log('事件触发网页消息认领失败', String(err?.message || err).slice(0, 120)));
+    }, 300);
+    eventWebSendTimer.unref?.();
+  }
+
+  function handleCloudEvent(evt) {
+    if (!evt || typeof evt !== 'object' || !evt.reason) return;
+    if (evt.reason === 'send-task') {
+      scheduleWebSendPoll();
+      return;
+    }
+    // 本机自己推送产生的事件无需立刻再拉一遍（syncNow 推送后本就会拉取）
+    if (evt.deviceId && cfg.deviceId && evt.deviceId === cfg.deviceId) return;
+    if (['push', 'assets', 'raw', 'send-complete'].includes(evt.reason)) schedulePullFromEvent();
+  }
+
+  function startEvents() {
+    if (eventsClient || !cfg.token || cfg.enabled === false) return;
+    eventsClient = createCloudEventsClient({
+      baseUrl: cfg.serverUrl,
+      getToken: () => cfg.token,
+      onEvent: handleCloudEvent,
+      onStateChange: connected => { eventsConnected = connected; },
+      log,
+    });
+    eventsClient.start();
+  }
+
+  function stopEvents() {
+    eventsClient?.stop();
+    eventsClient = null;
+    eventsConnected = false;
+  }
+
   function startTimer() {
     stopTimer();
     const sec = Math.max(15, Number(cfg.intervalSec) || 60);
@@ -315,12 +371,16 @@ export function createCloudSyncService({
       webSendTimer = setInterval(() => { pollWebSends().catch(err => log('网页消息轮询异常', String(err?.message || err).slice(0, 120))); }, pollMs);
       webSendTimer.unref?.();
     }
+    startEvents();
     return timer;
   }
 
   function stopTimer() {
     if (timer) { clearInterval(timer); timer = null; }
     if (webSendTimer) { clearInterval(webSendTimer); webSendTimer = null; }
+    if (eventPullTimer) { clearTimeout(eventPullTimer); eventPullTimer = null; }
+    if (eventWebSendTimer) { clearTimeout(eventWebSendTimer); eventWebSendTimer = null; }
+    stopEvents();
   }
 
   function isBusySendError(err) {
