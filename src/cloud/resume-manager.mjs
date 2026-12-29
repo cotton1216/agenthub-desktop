@@ -163,6 +163,7 @@ export function createResumeManager({ mw, agentChat, homeDir = homedir(), ensure
       if (mode === 'raw') {
         const err = new Error(rawResult?.reason || 'raw 原始回放未成功，已按要求不切换恢复方式');
         err.code = 'raw_unavailable';
+        if (rawResult?.restored) err.restored = rawResult.restored;
         throw err;
       }
       if (rawResult?.reason) rawFallbackReason = rawResult.reason;

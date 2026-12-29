@@ -265,7 +265,8 @@ export function openDatabase(filename) {
     CREATE TABLE IF NOT EXISTS mw_cloud_resume_link(
       local_session_id TEXT PRIMARY KEY,source_key TEXT NOT NULL,origin_agent_type TEXT NOT NULL,target_adapter TEXT NOT NULL,
       source_cwd TEXT,target_workdir TEXT NOT NULL,package_hash TEXT NOT NULL,package_chars INTEGER NOT NULL,
-      status TEXT NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,note TEXT NOT NULL DEFAULT ''
+      status TEXT NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,note TEXT NOT NULL DEFAULT '',
+      mode TEXT NOT NULL DEFAULT 'canonical',raw_file TEXT NOT NULL DEFAULT '',upstream_session_id TEXT NOT NULL DEFAULT ''
     );
   `);
   // 云端镜像消息携带 canonical blocks（统一内容块，M3a）；云端表在 migrate() 之后创建，故列迁移放这里
@@ -277,6 +278,19 @@ export function openDatabase(filename) {
   const rawSourceColumns = db.prepare('PRAGMA table_info(mw_raw_source)').all();
   if (rawSourceColumns.length && !rawSourceColumns.some(column => column.name === 'source_name')) {
     db.exec("ALTER TABLE mw_raw_source ADD COLUMN source_name TEXT NOT NULL DEFAULT ''");
+  }
+  // M3c：恢复链接持久化恢复方式（raw 原始回放 / canonical 恢复包）与 raw 落盘位置、上游会话 ID
+  const resumeLinkColumns = db.prepare('PRAGMA table_info(mw_cloud_resume_link)').all();
+  if (resumeLinkColumns.length) {
+    if (!resumeLinkColumns.some(column => column.name === 'mode')) {
+      db.exec("ALTER TABLE mw_cloud_resume_link ADD COLUMN mode TEXT NOT NULL DEFAULT 'canonical'");
+    }
+    if (!resumeLinkColumns.some(column => column.name === 'raw_file')) {
+      db.exec("ALTER TABLE mw_cloud_resume_link ADD COLUMN raw_file TEXT NOT NULL DEFAULT ''");
+    }
+    if (!resumeLinkColumns.some(column => column.name === 'upstream_session_id')) {
+      db.exec("ALTER TABLE mw_cloud_resume_link ADD COLUMN upstream_session_id TEXT NOT NULL DEFAULT ''");
+    }
   }
   return db;
 }

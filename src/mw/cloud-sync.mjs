@@ -114,12 +114,13 @@ export function createCloudSyncMw(ctx) {
   }
 
   function saveCloudResumeLink(link) {
-    write(`INSERT INTO mw_cloud_resume_link(local_session_id,source_key,origin_agent_type,target_adapter,source_cwd,target_workdir,package_hash,package_chars,status,created_at,updated_at,note)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
-      ON CONFLICT(local_session_id) DO UPDATE SET status=excluded.status,updated_at=excluded.updated_at,package_hash=excluded.package_hash,package_chars=excluded.package_chars,note=excluded.note`,
+    write(`INSERT INTO mw_cloud_resume_link(local_session_id,source_key,origin_agent_type,target_adapter,source_cwd,target_workdir,package_hash,package_chars,status,created_at,updated_at,note,mode,raw_file,upstream_session_id)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(local_session_id) DO UPDATE SET status=excluded.status,updated_at=excluded.updated_at,package_hash=excluded.package_hash,package_chars=excluded.package_chars,note=excluded.note,mode=excluded.mode,raw_file=excluded.raw_file,upstream_session_id=excluded.upstream_session_id`,
     String(link.localSessionId), String(link.sourceKey || ''), String(link.originAgentType || ''), String(link.targetAdapter || ''),
       link.sourceCwd ? String(link.sourceCwd) : null, String(link.targetWorkdir || ''), String(link.packageHash || ''),
-      Number(link.packageChars) || 0, String(link.status || 'created'), Number(link.createdAt || Date.now()), Date.now(), String(link.note || ''));
+      Number(link.packageChars) || 0, String(link.status || 'created'), Number(link.createdAt || Date.now()), Date.now(), String(link.note || ''),
+      String(link.mode || 'canonical'), String(link.rawFile || ''), String(link.upstreamSessionId || ''));
   }
 
   function getCloudResumeLink(localSessionId) {
@@ -130,6 +131,7 @@ export function createCloudSyncMw(ctx) {
       targetAdapter: r.target_adapter, sourceCwd: r.source_cwd, targetWorkdir: r.target_workdir,
       packageHash: r.package_hash, packageChars: Number(r.package_chars), status: r.status,
       createdAt: Number(r.created_at), updatedAt: Number(r.updated_at), note: r.note || '',
+      mode: r.mode || 'canonical', rawFile: r.raw_file || '', upstreamSessionId: r.upstream_session_id || '',
     };
   }
 

@@ -2,7 +2,7 @@
 
 - 日期：2026-12-29
 - 分支：`feat/canonical-session-storage`（从 `origin/main` 66be78e 切出）
-- 状态：M1/M2/M3a/M3b/M3c 已落地（本地双模 + 云端 canonical 镜像 + raw 按需上云 + 恢复分叉含多分页完整链；全量 306 单测通过；协议级 E2E 已用真实 codex app-server 验证分页会话 resume 成功）；M3 剩余网页 blocks 渲染与桌面 GUI 端到端验收，M4 多端读取切换与 GC 待做
+- 状态：M1/M2/M3a/M3b/M3c 已落地（本地双模 + 云端 canonical 镜像 + raw 按需上云 + 恢复分叉含多分页完整链；全量 **307** 单测通过；协议级 E2E 与隔离双 Electron 桌面 GUI 真机验收均已用真实 codex app-server 验证分页会话 raw resume + 首发成功，截图见 `docs/修复记录/assets/20261229-m3c-*.png`）；M3 剩余网页 blocks 渲染与常驻 app-server 发现时效观察/跨机复验，M4 多端读取切换与 GC 待做
 - 关联：`docs/架构/20261225-AgentHub多智能体调度与ACP-A2A接入设计.md`、`src/mw/database.mjs`、`src/mw/canonical-store.mjs`
 
 ## 1. 要解决的问题
@@ -164,6 +164,7 @@ mw_agent_session / mw_agent_message / mw_agent_tool_block
 - [x] **M3b**：raw 按需上云/下载（`cloud_raw_sources/events` 两表、账号配额 512MB、4 个鉴权路由、`src/cloud/raw-sync.mjs`、默认关闭 + 推送前 `redactSecrets`、桌面手动卡片；`test/cloud-raw.test.mjs`）。
 - [x] **M3c**：恢复链路分叉（`recovery-package.mjs` blocks 渲染；`src/cloud/raw-restore.mjs` Codex rollout 重建落盘 + 不覆盖/0600/meta 校验；`resume-manager` 的 `mode=auto|raw|canonical` 与 `rawRestorer` 注入，失败自动回退 canonical 包；桌面向导恢复方式选择；`test/cloud-raw-restore.test.mjs` 12 例）。
 - [x] **M3c 补丁（真机探针后）**：同一 thread 的**全部 rollout 分页**按 `externalId` 聚合恢复；`mw_raw_source`/`cloud_raw_sources` 新增仅 basename 的 `source_name` 列（旧库 ALTER 平滑迁移，服务端严格拒绝路径分隔符），恢复时保留原始文件名与 `sessions/YYYY/MM/DD/` 日期目录（续页后缀 UUID 只存在于文件名，无法从事件内容重建）；内容相同幂等复用、不同追加 `-restored-N`；service 钩子对分页血缘缺失/`modelProviderNotConfigured` 给出可解释原因并自动回退 canonical。
+- [x] **M3c GUI 真机验收补丁（2026-12-29）**：隔离双 Electron + 本地 relay CDP 全链路验收通过（A 推送 2 源 86 事件 → B raw 下载/恢复/真实首发）。两处修复：① `mw_cloud_resume_link` 补 `mode/raw_file/upstream_session_id` 三列（DDL + ALTER 迁移 + 读写映射，此前恢复方式只在 IPC 返回值中、未持久化）；② `mode='raw'` 显式选择时 hook 返回 `handled:false` 改为抛 `raw_unavailable`，不再静默回退 canonical；`auto` 回退语义不变。详见 `docs/修复记录/20261229-M3c真机验收恢复链接持久化与raw模式回退.md`。
 - [ ] **M3 收尾**：云端网页控制台 blocks 渲染（CSP/白名单约束不变）；桌面 GUI 端到端验收（隔离 `COMPERE_HOME`+`CODEX_HOME`+本地 relay，见待办文档验证手册）；**fork 父链依赖**（分叉会话引用另一 thread 的父 rollout，当前只恢复目标 thread 分页，缺父文件时 app-server 报 `missing source rollout`，自动回退 canonical；后续可解析血缘一并恢复）；常驻 app-server 已启动后投放文件的发现时效（若复用旧进程未识别，需在 raw 首发前重启 codex 总线）；如意 raw 回放（`JsonlSessionPersistence` + `buildForkSeed`）；raw 脱敏/不脱敏开关与告知。
 - [ ] **M4**：桌面/Android/Web 详情逐步切 canonical 读取；raw 保留期 GC 与开关；真机/CDP 验收与发版文档。
 

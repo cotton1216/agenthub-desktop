@@ -12,6 +12,7 @@ import { CLOUD_CONSOLE_HTML, CLOUD_CONSOLE_JS, CLOUD_CONSOLE_CSS } from '../src/
 import { createRelayServer } from '../relay/server.mjs';
 import { openMw } from '../src/mw.mjs';
 import { createCloudSyncService } from '../src/cloud/service.mjs';
+import { DatabaseSync } from 'node:sqlite';
 
 const sha256Hex = b => createHash('sha256').update(b).digest('hex');
 
@@ -393,4 +394,62 @@ test('本机隔离双终端演练：源 Mac 推送 → 目标 Windows 拉取 →
   assert.ok(before.digest.length === 64);
   void existsSync;
   void readFileSync;
+});
+
+test('M3c 恢复链接持久化 mode/raw_file/upstream_session_id，且旧库 ALTER 迁移补列', () => {
+  const dir = makeTempDir('resume-link');
+  const dbPath = join(dir, 'agenthub.sqlite');
+  const mw = openMw(dbPath, { agentSessions: { indexFile: ':memory:' } });
+  try {
+    mw.saveCloudResumeLink({
+      localSessionId: 'codex:thread-1', sourceKey: 'dev-1:codex:thread-1', originAgentType: 'codex',
+      targetAdapter: 'codex', sourceCwd: '/src', targetWorkdir: homedir(),
+      mode: 'raw', rawFile: '/tmp/rollout-x.jsonl', upstreamSessionId: 'thread-1',
+      status: 'active', createdAt: 1, note: 'raw',
+    });
+    const got = mw.getCloudResumeLink('codex:thread-1');
+    assert.equal(got.mode, 'raw');
+    assert.equal(got.rawFile, '/tmp/rollout-x.jsonl');
+    assert.equal(got.upstreamSessionId, 'thread-1');
+
+    // canonical 分支缺省值
+    mw.saveCloudResumeLink({
+      localSessionId: 'codex:new-1', sourceKey: 'dev-1:codex:new-1', originAgentType: 'codex',
+      targetAdapter: 'codex', targetWorkdir: homedir(), status: 'created', createdAt: 2,
+    });
+    const got2 = mw.getCloudResumeLink('codex:new-1');
+    assert.equal(got2.mode, 'canonical');
+    assert.equal(got2.rawFile, '');
+    assert.equal(got2.upstreamSessionId, '');
+
+    // 同一本地会话再次恢复时覆盖 mode/raw 字段
+    mw.saveCloudResumeLink({
+      localSessionId: 'codex:thread-1', sourceKey: 'dev-1:codex:thread-1', originAgentType: 'codex',
+      targetAdapter: 'codex', targetWorkdir: homedir(), mode: 'canonical', status: 'active', createdAt: 3,
+    });
+    const got3 = mw.getCloudResumeLink('codex:thread-1');
+    assert.equal(got3.mode, 'canonical');
+    assert.equal(got3.rawFile, '');
+  } finally {
+    mw.close();
+  }
+
+  // 旧库（无 M3c 三列）重新打开时自动 ALTER，旧行默认 canonical 且不丢数据
+  const oldDb = new DatabaseSync(dbPath);
+  oldDb.exec('ALTER TABLE mw_cloud_resume_link DROP COLUMN upstream_session_id');
+  oldDb.exec('ALTER TABLE mw_cloud_resume_link DROP COLUMN raw_file');
+  oldDb.exec('ALTER TABLE mw_cloud_resume_link DROP COLUMN mode');
+  oldDb.close();
+  const mwMigrated = openMw(dbPath, { agentSessions: { indexFile: ':memory:' } });
+  try {
+    const old = mwMigrated.getCloudResumeLink('codex:thread-1');
+    assert.ok(old, '旧行应保留');
+    assert.equal(old.mode, 'canonical');
+    assert.equal(old.rawFile, '');
+    assert.equal(old.upstreamSessionId, '');
+    assert.equal(old.sourceKey, 'dev-1:codex:thread-1');
+  } finally {
+    mwMigrated.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
