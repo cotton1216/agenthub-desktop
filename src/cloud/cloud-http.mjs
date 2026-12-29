@@ -1,6 +1,7 @@
 import { createReadStream } from 'node:fs';
 import { CLOUD_CONSOLE_HTML, CLOUD_CONSOLE_JS, CLOUD_CONSOLE_CSS } from './cloud-console-assets.mjs';
 import { renderCloudMessageHtml } from './cloud-markdown.mjs';
+import { createCloudEventHub } from './cloud-events.mjs';
 
 const STATIC_MAP = {
   '/cloud': [CLOUD_CONSOLE_HTML, 'text/html; charset=utf-8'],
@@ -57,6 +58,11 @@ export function createCloudHttpHandler({
   if (!store) throw new Error('createCloudHttpHandler requires store');
   const buckets = new Map(); // ip -> { count, resetAt }
   const loginBuckets = new Map(); // key(ip|username 或 ip) -> { count, resetAt }
+  // 账号维度 SSE 事件枢纽：跨设备 push / 网页发消息后即时通知在线客户端
+  const events = createCloudEventHub();
+  const emitSync = (accountId, reason, extra = {}) => {
+    try { events.publish(accountId, { at: Date.now(), reason, ...extra }); } catch {}
+  };
 
   function loginRateOk(key, max) {
     const now = Date.now();
@@ -149,6 +155,22 @@ export function createCloudHttpHandler({
       }
       const accountId = auth.accountId;
 
+      // SSE 长连接：云端变更即时推送（Bearer 头鉴权，避免令牌进 URL/访问日志）。
+      // 仅推送事件元数据；客户端收到后自行走 /changes、/sessions、/messages 增量拉取。
+      if (pathname === '/cloud/v1/events' && method === 'GET') {
+        res.writeHead(200, {
+          'content-type': 'text/event-stream; charset=utf-8',
+          'cache-control': 'no-cache, no-transform',
+          connection: 'keep-alive',
+          'x-accel-buffering': 'no',
+        });
+        res.write('retry: 3000\n: connected\n\n');
+        try { req.socket?.setTimeout?.(0); } catch {}
+        try { res.setTimeout?.(0); } catch {}
+        events.subscribe(accountId, res);
+        return true;
+      }
+
       if (pathname === '/cloud/v1/me' && method === 'GET') {
         writeJson(res, 200, { ok: true, accountId, label: auth.label, role: auth.role || 'user', username: auth.username || '', displayName: auth.displayName || '', serverTime: Date.now() });
         return true;
@@ -197,6 +219,7 @@ export function createCloudHttpHandler({
       if (pathname === '/cloud/v1/send' && method === 'POST') {
         const payload = JSON.parse((await readBody(req, 128 * 1024)).toString('utf8') || '{}');
         const out = store.enqueueSendTask({ accountId, deviceId: payload?.deviceId, originId: payload?.originId, body: payload?.body, clientMsgId: payload?.clientMsgId });
+        emitSync(accountId, 'send-task', { taskId: out?.id || '', deviceId: String(payload?.deviceId || ''), originId: String(payload?.originId || '') });
         writeJson(res, 200, { ok: true, ...out });
         return true;
       }
@@ -219,6 +242,7 @@ export function createCloudHttpHandler({
       if (pathname === '/cloud/v1/send-tasks/complete' && method === 'POST') {
         const payload = JSON.parse((await readBody(req, 128 * 1024)).toString('utf8') || '{}');
         const out = store.completeSendTask({ accountId, id: payload?.id, ok: Boolean(payload?.ok), result: String(payload?.result || ''), error: String(payload?.error || ''), requeue: Boolean(payload?.requeue) });
+        emitSync(accountId, 'send-complete', { taskId: String(payload?.id || ''), ok: Boolean(payload?.ok) });
         writeJson(res, 200, out);
         return true;
       }
@@ -291,6 +315,12 @@ export function createCloudHttpHandler({
         let payload;
         try { payload = JSON.parse(buf.toString('utf8')); } catch { writeJson(res, 400, { ok: false, error: '请求 JSON 格式错误' }); return true; }
         const out = store.pushSessions({ accountId, device: payload?.device || {}, sessions: payload?.sessions || [] });
+        emitSync(accountId, 'push', {
+          deviceId: String(payload?.device?.deviceId || ''),
+          deviceName: String(payload?.device?.name || ''),
+          sessionCount: Array.isArray(payload?.sessions) ? payload.sessions.length : 0,
+          pushed: Number(out?.pushed || out?.upserted || 0),
+        });
         writeJson(res, 200, out);
         return true;
       }
@@ -299,6 +329,42 @@ export function createCloudHttpHandler({
         const sha = String(req.headers['x-content-sha256'] || '').toLowerCase();
         const mime = String(req.headers['content-type'] || 'application/octet-stream').split(';')[0];
         const out = store.putBlob({ accountId, sha256: sha, mime, buffer: buf });
+        emitSync(accountId, 'assets', { sha256: sha.slice(0, 12) });
+        writeJson(res, 200, { ok: true, ...out });
+        return true;
+      }
+      // M3b 原始层 raw 上云/下载（账号隔离；仅桌面端恢复链路调用，不进网页控制台与手机 RPC）
+      if (pathname === '/cloud/v1/raw/prepare' && method === 'POST') {
+        const buf = await readBody(req, 2 * 1024 * 1024);
+        let payload;
+        try { payload = JSON.parse(buf.toString('utf8')); } catch { writeJson(res, 400, { ok: false, error: '请求 JSON 格式错误' }); return true; }
+        const out = store.prepareRawSources({ accountId, sources: payload?.sources || [] });
+        emitSync(accountId, 'raw', { phase: 'prepare', count: Array.isArray(payload?.sources) ? payload.sources.length : 0 });
+        writeJson(res, 200, out);
+        return true;
+      }
+      if (pathname === '/cloud/v1/raw/events' && method === 'POST') {
+        const buf = await readBody(req, 10 * 1024 * 1024);
+        let payload;
+        try { payload = JSON.parse(buf.toString('utf8')); } catch { writeJson(res, 400, { ok: false, error: '请求 JSON 格式错误' }); return true; }
+        const out = store.putRawEvents({ accountId, sourceId: payload?.sourceId, events: payload?.events || [] });
+        emitSync(accountId, 'raw', { phase: 'events', sourceId: String(payload?.sourceId || ''), events: Array.isArray(payload?.events) ? payload.events.length : 0 });
+        writeJson(res, 200, out);
+        return true;
+      }
+      if (pathname === '/cloud/v1/raw/sources' && method === 'GET') {
+        const out = store.listRawSources({ accountId, limit: Number(url.searchParams.get('limit') || 200) });
+        writeJson(res, 200, { ok: true, ...out });
+        return true;
+      }
+      if (pathname === '/cloud/v1/raw/events' && method === 'GET') {
+        const out = store.getRawEvents({
+          accountId,
+          sourceId: url.searchParams.get('sourceId') || '',
+          afterLine: Number(url.searchParams.get('afterLine') || 0),
+          limit: Number(url.searchParams.get('limit') || 200),
+        });
+        if (!out) { writeJson(res, 404, { ok: false, error: 'raw 源不存在或不属于当前账号' }); return true; }
         writeJson(res, 200, { ok: true, ...out });
         return true;
       }
@@ -326,4 +392,7 @@ export function createCloudHttpHandler({
       return true;
     }
   };
+  handleCloudRequest.events = events;
+  handleCloudRequest.emitSync = emitSync;
+  return handleCloudRequest;
 }

@@ -421,7 +421,8 @@ export function readRuyiSessionById(externalId, { env = process.env, homeDir = h
     entry = ruyiPathIndex.get(externalId);
   }
   if (!entry || !existsSync(entry.path)) return null;
-  const parsed = parseRuyiV4Text(decompressZstdFrames(readFileSync(entry.path)));
+  const rawText = decompressZstdFrames(readFileSync(entry.path));
+  const parsed = parseRuyiV4Text(rawText);
   if (isRuyiNonChatSession({ externalId: parsed.header?.id || externalId, cwd: parsed.header?.cwd, dirName: entry.path.split('/').slice(-2, -1)[0], env })) return null;
   const meta = entry && ruyiMetaCache.get(entry.path)?.meta;
   const st = statSync(entry.path);
@@ -437,6 +438,7 @@ export function readRuyiSessionById(externalId, { env = process.env, homeDir = h
     sourcePath: entry.path,
     sourceMtime: Math.floor(st.mtimeMs),
     sourceSize: st.size,
+    rawText,
   };
 }
 

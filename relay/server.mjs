@@ -280,7 +280,19 @@ export function createRelayServer({
       detach();
       for (const peer of [...peers]) peer.terminate();
       peers.clear();
-      await new Promise(resolve => server.close(() => resolve()));
+      // 先结束 SSE 长连接，再关 HTTP 服务；closeAllConnections 兜底销毁 keep-alive 套接字，
+      // 否则 server.close 会一直等待 /cloud/v1/events 等长连接，导致停机/测试拆除挂起。
+      try { cloudHandler?.events?.closeAll?.(); } catch {}
+      await new Promise(resolve => {
+        let done = false;
+        const finish = () => { if (done) return; done = true; clearTimeout(forceTimer); resolve(); };
+        const forceTimer = setTimeout(() => {
+          try { server.closeAllConnections?.(); } catch {}
+          finish();
+        }, 1000);
+        forceTimer.unref?.();
+        server.close(finish);
+      });
       if (cloudPruneTimer) clearInterval(cloudPruneTimer);
       try { cloudStore?.close(); } catch {}
     },

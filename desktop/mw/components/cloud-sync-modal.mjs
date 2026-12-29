@@ -58,6 +58,7 @@ export function openCloudSyncModal({ initialKey = '', onOpenLocalSession = null 
       cwdMapText: '',
       recentRounds: 8,
       initialPrompt: '',
+      mode: 'auto', // auto：同平台优先 raw 回放，失败回退 canonical 恢复包；raw：强制原始回放；canonical：仅上下文包
     },
     resumePreview: null,
     resumeResult: null,
@@ -103,7 +104,8 @@ export function openCloudSyncModal({ initialKey = '', onOpenLocalSession = null 
       state.settingsDraft = {
         serverUrl: state.cfg.serverUrl, token: '', deviceName: state.cfg.deviceName,
         enabled: state.cfg.enabled, autoPush: state.cfg.autoPush, autoPull: state.cfg.autoPull,
-        redactSecrets: state.cfg.redactSecrets, intervalSec: state.cfg.intervalSec,
+        redactSecrets: state.cfg.redactSecrets, rawSyncEnabled: state.cfg.rawSyncEnabled === true,
+        intervalSec: state.cfg.intervalSec,
       };
     }
   }
@@ -154,8 +156,9 @@ export function openCloudSyncModal({ initialKey = '', onOpenLocalSession = null 
     try {
       const r = await call('cloudSyncNow', { direction });
       await loadConfig();
+      const rawText = r.rawPush ? `；raw 上传 ${r.rawPush.pushedSources ?? 0} 源 / ${r.rawPush.pushedEvents ?? 0} 事件` : '';
       state.banner = r.ok
-        ? { kind: 'ok', text: `同步完成：推送变更 ${r.push?.changedOnServer ?? 0} 个会话（本机候选 ${r.push?.pushedSessionsCount ?? 0} 个）；拉取更新 ${r.pull?.pulledSessions ?? 0} 个会话` }
+        ? { kind: 'ok', text: `同步完成：推送变更 ${r.push?.changedOnServer ?? 0} 个会话（本机候选 ${r.push?.pushedSessionsCount ?? 0} 个）；拉取更新 ${r.pull?.pulledSessions ?? 0} 个会话${rawText}` }
         : { kind: 'err', text: `同步未完成：${r.error || '请检查配置'}` };
       await loadSessions({ resetPage: direction === 'push' ? false : true });
       if (state.selectedKey) await loadDetail(state.selectedKey, { refresh: true });
@@ -252,10 +255,12 @@ export function openCloudSyncModal({ initialKey = '', onOpenLocalSession = null 
       const r = await call('cloudSyncExecuteResume', {
         key: cur.key, targetAdapter: adapter, workdir: state.resumeForm.workdir || cur.cwd || '',
         cwdMap: parseCwdMap(state.resumeForm.cwdMapText), recentRounds: Number(state.resumeForm.recentRounds) || 8,
-        initialPrompt: state.resumeForm.initialPrompt || '',
+        initialPrompt: state.resumeForm.initialPrompt || '', mode: state.resumeForm.mode || 'auto',
       });
       state.resumeResult = r;
-      if (r.ok && r.sent) {
+      if (r.ok && r.sent && r.mode === 'raw') {
+        state.banner = { kind: 'ok', text: `原始事件流回放成功（raw）：已在本机重建 Codex rollout 并经官方通道续接会话 ${r.sessionId}，完整历史可继续使用。${r.warnings?.length ? ' 注意：' + r.warnings.join('；') : ''}` };
+      } else if (r.ok && r.sent) {
         state.banner = { kind: 'ok', text: `恢复成功！已在本机新建 ${TYPE_LABEL[adapter]} 独立会话并发送上下文与首条指令（新会话 ID 与源机完全独立）。` };
       } else {
         state.banner = { kind: 'warn', text: `恢复会话已在本机创建（${r.sessionId}），但首次上下文发送未成功：${r.error}。系统已保留恢复包，您打开该会话后再发任意消息会自动携带完整上下文重试。` };
@@ -353,7 +358,7 @@ export function openCloudSyncModal({ initialKey = '', onOpenLocalSession = null 
     const formGrid = make('div', '', 'csm-form-grid');
     const d = state.settingsDraft || (state.settingsDraft = {
       serverUrl: state.cfg?.serverUrl || '', token: '', deviceName: state.cfg?.deviceName || '',
-      enabled: true, autoPush: true, autoPull: true, redactSecrets: true, intervalSec: 60,
+      enabled: true, autoPush: true, autoPull: true, redactSecrets: true, rawSyncEnabled: false, intervalSec: 60,
     });
 
     const addField = (label, control, hint = '', span2 = false) => {
@@ -398,6 +403,7 @@ export function openCloudSyncModal({ initialKey = '', onOpenLocalSession = null 
     const toggleDefs = [
       ['enabled', '启用后台自动同步'], ['autoPush', '自动推送本机会话到云端'],
       ['autoPull', '自动拉取其他设备变更'], ['redactSecrets', '同步前脱敏密钥/令牌（强烈建议开启）'],
+      ['rawSyncEnabled', '上传原始事件流 raw（用于同平台精确回放恢复；体积较大，默认关闭，上传前仍会脱敏）'],
     ];
     for (const [k, label] of toggleDefs) {
       const lb = make('label', '', 'csm-check');
@@ -409,6 +415,33 @@ export function openCloudSyncModal({ initialKey = '', onOpenLocalSession = null 
       toggles.append(lb);
     }
     card.append(toggles);
+
+    // M3b 原始层手动管理：立即上传一次（不受自动开关影响），展示本轮统计
+    const rawBox = make('div', '', 'csm-raw-box');
+    rawBox.append(make('strong', '原始层 raw 手动同步（高级）'));
+    rawBox.append(make('p', 'raw 保存各智能体的原始事件流/导出全文，仅用于同平台精确回放与跨平台恢复包编译；不进入网页消息库，也不会下发到手机。云端按账号隔离并设独立容量配额。', 'csm-help'));
+    const rawActions = make('div', '', 'csm-actions-right');
+    const rawPushBtn = btn(state.busyAction === 'rawPush' ? '正在上传原始层…' : '立即上传 raw（本轮最多 20 个源 / 32MB）', async () => {
+      state.busyAction = 'rawPush';
+      state.banner = { kind: 'ok', text: '正在分批上传本机 raw 原始事件…' };
+      draw();
+      try {
+        const r = await call('cloudSyncRawPush', {});
+        state.banner = r.quotaExceeded
+          ? { kind: 'warn', text: `raw 云端配额已满，已暂停：上传 ${r.pushedSources} 个源 / ${r.pushedEvents} 条事件；可在服务端清理后重试。` }
+          : { kind: 'ok', text: `raw 上传完成：新传 ${r.pushedSources} 个源、${r.pushedEvents} 条事件（约 ${(r.pushedBytes / 1024 / 1024).toFixed(1)}MB），跳过未变 ${r.skippedClean} 个，待续传 ${r.queuedNextRun} 个。` };
+      } catch (err) {
+        state.banner = { kind: 'err', text: `raw 上传失败：${err.message}` };
+      } finally {
+        state.busyAction = '';
+        draw();
+      }
+    });
+    rawPushBtn.className = 'csm-btn csm-btn-ghost';
+    rawPushBtn.disabled = Boolean(state.busyAction) || !state.cfg?.configured;
+    rawActions.append(rawPushBtn);
+    rawBox.append(rawActions);
+    card.append(rawBox);
 
     const actions = make('div', '', 'csm-actions-right');
     if (state.cfg?.configured) {
@@ -681,6 +714,24 @@ export function openCloudSyncModal({ initialKey = '', onOpenLocalSession = null 
     card.append(make('div', '恢复到哪个智能体（在本机新建底层会话）：', 'csm-field-label csm-mt'));
     card.append(targetGrid);
 
+    const modeRow = make('div', '', 'csm-field');
+    modeRow.append(make('span', '恢复方式', 'csm-field-label'));
+    const modeSelect = make('select', '', 'csm-select');
+    for (const [val, label, desc] of [
+      ['auto', '自动（推荐）', '同平台 Codex 且云端有 raw 原始事件时，优先完整回放原始会话；否则自动改用上下文恢复包'],
+      ['raw', '仅原始事件回放（raw）', '强制重建本机 rollout 并走官方 resume；云端未上传 raw 或类型不支持时会直接报错'],
+      ['canonical', '仅上下文恢复包', '跨平台通用：新建独立会话，注入早期摘要 + 最近原文 + 工具块摘要，不恢复原始会话 ID'],
+    ]) {
+      const opt = document.createElement('option');
+      opt.value = val;
+      opt.textContent = `${label} — ${desc}`;
+      if ((state.resumeForm.mode || 'auto') === val) opt.selected = true;
+      modeSelect.append(opt);
+    }
+    modeSelect.onchange = e => { state.resumeForm.mode = e.target.value; };
+    modeRow.append(modeSelect);
+    card.append(modeRow);
+
     const wdRow = make('div', '', 'csm-field');
     wdRow.append(make('span', '本机工作目录（必须在当前用户主目录下且已存在）', 'csm-field-label'));
     const wdInline = make('div', '', 'csm-inline');
@@ -756,7 +807,7 @@ export function openCloudSyncModal({ initialKey = '', onOpenLocalSession = null 
           const r = await call('cloudSyncExecuteResume', {
             sessionId: state.resumeForm.localSessionId, targetAdapter: activeTarget, workdir: state.resumeForm.workdir,
             cwdMap: parseCwdMap(state.resumeForm.cwdMapText), recentRounds: Number(state.resumeForm.recentRounds) || 8,
-            initialPrompt: state.resumeForm.initialPrompt,
+            initialPrompt: state.resumeForm.initialPrompt, mode: state.resumeForm.mode || 'auto',
           });
           state.resumeResult = r;
           state.banner = r.ok ? { kind: 'ok', text: `本机跨智能体交接成功：${r.sessionId}` } : { kind: 'warn', text: `已创建会话 ${r.sessionId}，但首发未完成：${r.error}（后续在该会话发消息会自动补发上下文）` };
@@ -770,14 +821,15 @@ export function openCloudSyncModal({ initialKey = '', onOpenLocalSession = null 
     const right = make('div', '', 'csm-resume-preview');
     const pCard = make('div', '', 'csm-card is-grow');
     pCard.append(make('h3', '2. 恢复包预览与执行结果'));
-    pCard.append(make('p', '原理：在目标机用官方通道新建底层会话（不复用源机 sessionId / rollout 文件，避免写锁冲突），把「早期摘要 + 最近原文 + 路径映射」作为上下文注入。', 'csm-help'));
+    pCard.append(make('p', '自动模式下，同平台 Codex 且云端已上传 raw 原始事件时，会先在本机重建 rollout 并走官方通道完整回放；否则在目标机新建独立会话，把「早期摘要 + 最近原文（含工具块摘要）+ 路径映射」作为上下文注入，不复用源机 sessionId / rollout 文件，避免写锁冲突。', 'csm-help'));
 
     const pv = state.resumePreview;
     if (pv) {
       const statsBar = make('div', '', 'csm-stat-pills');
       for (const [label, val] of [
         ['有效历史', `${pv.stats.totalMessages} 条`], ['早期摘要', `${pv.stats.summaryChars} 字`],
-        ['最近原文', `${pv.stats.recentMessages} 条`], ['恢复包总长', `${pv.stats.packageChars} 字`],
+        ['最近原文', `${pv.stats.recentMessages} 条`], ['工具块消息', `${pv.stats.blocksMessages || 0} 条`],
+        ['恢复包总长', `${pv.stats.packageChars} 字`],
       ]) {
         const pill = make('span', '', 'csm-stat-pill');
         pill.append(make('small', label), make('strong', val));

@@ -3,7 +3,11 @@ import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { networkInterfaces, homedir } from 'node:os';
 import { createCloudHttpClient, pushLocalSessionsToCloud, pullCloudSessionsToLocal } from './cloud-client.mjs';
+import { createCloudEventsClient } from './events-client.mjs';
+import { pushRawSourcesToCloud, pullRawSourcesToLocal, downloadRawSourceToLocal } from './raw-sync.mjs';
+import { restoreCodexRawForResume } from './raw-restore.mjs';
 import { createResumeManager } from './resume-manager.mjs';
+import { defaultCodexHome } from '../codex-sessions.mjs';
 import { hubEnv } from '../env-compat.mjs';
 
 const DEFAULT_RELAY = 'https://ah-relay.kfxh.work';
@@ -59,6 +63,10 @@ export function createCloudSyncService({
   let tickRunning = false;
   let cachedClient = null;
   let cachedClientSig = '';
+  let eventsClient = null;
+  let eventsConnected = false;
+  let eventPullTimer = null;
+  let eventWebSendTimer = null;
 
   const defaults = () => ({
     serverUrl: DEFAULT_RELAY,
@@ -71,6 +79,8 @@ export function createCloudSyncService({
     autoPush: true,
     autoPull: true,
     redactSecrets: true,
+    // M3b 原始层 raw 上云默认关闭：含上游原始事件流，体积大且隐私敏感，需用户显式开启
+    rawSyncEnabled: false,
     intervalSec: 60,
     webSendPollMs: 4000,
     lastPushAt: 0,
@@ -135,6 +145,59 @@ export function createCloudSyncService({
         mw.upsertCloudMirrorMessages(k, allMsgs, { fullSnapshot: true });
       }
     },
+    // M3c 同平台 raw 回放：下载原始事件 → 重建 Codex rollout → 建本地会话行 → 官方 app-server thread/resume 首发。
+    // 任何一步不可用（非 Codex / 云端无 raw / 重建失败 / 官方续接失败）都返回 handled:false，
+    // 由 resume-manager 自动回退到 canonical 上下文恢复包，绝不阻断恢复。
+    rawRestorer: async ({ source, plan, userPrompt }) => {
+      if (plan.adapter !== 'codex' || source.session.agentType !== 'codex') {
+        return { handled: false, reason: '仅 Codex 同平台支持 raw 原始回放，已改用 canonical 恢复包' };
+      }
+      const client = getClient();
+      const restored = await restoreCodexRawForResume({
+        mw,
+        client,
+        source,
+        codexHome: defaultCodexHome(process.env, homedir()),
+      });
+      if (!restored.supported) return { handled: false, reason: restored.reason };
+
+      const row = mw.upsertExternalSession({
+        agentType: 'codex',
+        externalId: restored.sessionId,
+        title: source.session.title || `Codex 会话 ${restored.sessionId.slice(0, 8)}`,
+        cwd: plan.wd.path,
+        updatedAt: Date.now(),
+      });
+      try {
+        const sent = await agentChat.sendMessage({ id: row.id, body: userPrompt });
+        return {
+          handled: true,
+          sessionId: row.id,
+          sent: true,
+          reply: sent?.reply || '',
+          session: sent?.session || row,
+          restored,
+        };
+      } catch (err) {
+        const rawMsg = String(err?.message || err);
+        // 真机探针实测的两类可预期失败：fork 血缘父文件缺失、目标机缺少同名 provider 配置
+        let hint = '';
+        if (/missing source rollout|paginated history lineage|lineage/i.test(rawMsg)) {
+          hint = '该会话是分叉/续接会话，云端缺少关联的父 rollout 或分页链，已改用 canonical 恢复包';
+        } else if (/modelProviderNotConfigured|model provider|provider.*not.*config/i.test(rawMsg)) {
+          hint = '目标机 Codex 缺少该会话使用的 model provider 配置（如自定义 provider），已改用 canonical 恢复包；同机回放请先在 Codex 配置好同一 provider';
+        }
+        const fileHint = restored.pageCount > 1
+          ? `已重建 ${restored.pageCount} 个分页到 ${restored.files?.[0]?.filePath || restored.filePath} 等目录`
+          : `raw rollout 已重建到 ${restored.filePath}`;
+        return {
+          handled: false,
+          reason: `${hint ? `${hint}；` : ''}${fileHint}，但官方续接首发失败：${rawMsg}`,
+          restored,
+          error: rawMsg,
+        };
+      }
+    },
   });
 
   function publicConfig({ revealToken = false } = {}) {
@@ -151,6 +214,7 @@ export function createCloudSyncService({
       autoPush: cfg.autoPush !== false,
       autoPull: cfg.autoPull !== false,
       redactSecrets: cfg.redactSecrets !== false,
+      rawSyncEnabled: cfg.rawSyncEnabled === true,
       intervalSec: Number(cfg.intervalSec) || 60,
       lastPushAt: cfg.lastPushAt || 0,
       lastPullAt: cfg.lastPullAt || 0,
@@ -158,6 +222,7 @@ export function createCloudSyncService({
       lastResult: cfg.lastResult || null,
       timerActive: Boolean(timer),
       webSendPollActive: Boolean(webSendTimer),
+      eventsConnected,
       localMirror: mirror,
     };
   }
@@ -168,7 +233,7 @@ export function createCloudSyncService({
     if (patch.token !== undefined) next.token = String(patch.token || '').trim();
     if (patch.accountId !== undefined) next.accountId = String(patch.accountId || '').trim();
     if (patch.deviceName !== undefined) next.deviceName = String(patch.deviceName || '').trim() || next.deviceName;
-    for (const b of ['enabled', 'autoPush', 'autoPull', 'redactSecrets']) {
+    for (const b of ['enabled', 'autoPush', 'autoPull', 'redactSecrets', 'rawSyncEnabled']) {
       if (patch[b] !== undefined) next[b] = Boolean(patch[b]);
     }
     if (patch.intervalSec !== undefined) next.intervalSec = Math.max(15, Math.min(600, Number(patch.intervalSec) || 60));
@@ -193,7 +258,7 @@ export function createCloudSyncService({
   async function syncNow({ direction = 'both', maxSessions = 60, fullPull = false } = {}) {
     if (tickRunning) return { ok: false, busy: true, message: '已有同步任务正在运行，请稍候' };
     tickRunning = true;
-    const result = { ok: true, startedAt: Date.now(), push: null, pull: null, error: '' };
+    const result = { ok: true, startedAt: Date.now(), push: null, rawPush: null, pull: null, error: '' };
     try {
       const client = getClient();
       if (direction === 'push' || direction === 'both') {
@@ -207,6 +272,16 @@ export function createCloudSyncService({
             });
             cfg.lastPushAt = Date.now();
           } catch (err) { result.error = err?.message || String(err); }
+        }
+        // M3b 原始层 raw 仅在用户显式开启后随推送同步；失败不影响会话正文同步
+        if (cfg.rawSyncEnabled === true) {
+          try {
+            result.rawPush = await pushRawSourcesToCloud({
+              mw, client,
+              redactEnabled: cfg.redactSecrets !== false,
+              maxSourcesPerRun: Math.max(5, Math.min(50, maxSessions)),
+            });
+          } catch (err) { result.error = (result.error ? result.error + '；' : '') + 'raw 同步失败：' + (err?.message || String(err)); }
         }
       }
       if (direction === 'pull' || direction === 'both') {
@@ -236,6 +311,56 @@ export function createCloudSyncService({
     await syncNow({ direction: 'both' });
   }
 
+  /** SSE 推送到达：合并抖动后触发一次增量拉取（60s 定时轮询仍作兜底）。 */
+  function schedulePullFromEvent() {
+    if (eventPullTimer) clearTimeout(eventPullTimer);
+    eventPullTimer = setTimeout(() => {
+      eventPullTimer = null;
+      if (cfg.enabled === false || !cfg.token) return;
+      syncNow({ direction: 'pull' }).catch(err => log('事件触发拉取失败', err?.message || err));
+    }, 1500);
+    eventPullTimer.unref?.();
+  }
+
+  /** 网页控制台发来新消息：立即认领，不必等 4s 轮询。 */
+  function scheduleWebSendPoll() {
+    if (eventWebSendTimer) clearTimeout(eventWebSendTimer);
+    eventWebSendTimer = setTimeout(() => {
+      eventWebSendTimer = null;
+      pollWebSends().catch(err => log('事件触发网页消息认领失败', String(err?.message || err).slice(0, 120)));
+    }, 300);
+    eventWebSendTimer.unref?.();
+  }
+
+  function handleCloudEvent(evt) {
+    if (!evt || typeof evt !== 'object' || !evt.reason) return;
+    if (evt.reason === 'send-task') {
+      scheduleWebSendPoll();
+      return;
+    }
+    // 本机自己推送产生的事件无需立刻再拉一遍（syncNow 推送后本就会拉取）
+    if (evt.deviceId && cfg.deviceId && evt.deviceId === cfg.deviceId) return;
+    if (['push', 'assets', 'raw', 'send-complete'].includes(evt.reason)) schedulePullFromEvent();
+  }
+
+  function startEvents() {
+    if (eventsClient || !cfg.token || cfg.enabled === false) return;
+    eventsClient = createCloudEventsClient({
+      baseUrl: cfg.serverUrl,
+      getToken: () => cfg.token,
+      onEvent: handleCloudEvent,
+      onStateChange: connected => { eventsConnected = connected; },
+      log,
+    });
+    eventsClient.start();
+  }
+
+  function stopEvents() {
+    eventsClient?.stop();
+    eventsClient = null;
+    eventsConnected = false;
+  }
+
   function startTimer() {
     stopTimer();
     const sec = Math.max(15, Number(cfg.intervalSec) || 60);
@@ -246,12 +371,16 @@ export function createCloudSyncService({
       webSendTimer = setInterval(() => { pollWebSends().catch(err => log('网页消息轮询异常', String(err?.message || err).slice(0, 120))); }, pollMs);
       webSendTimer.unref?.();
     }
+    startEvents();
     return timer;
   }
 
   function stopTimer() {
     if (timer) { clearInterval(timer); timer = null; }
     if (webSendTimer) { clearInterval(webSendTimer); webSendTimer = null; }
+    if (eventPullTimer) { clearTimeout(eventPullTimer); eventPullTimer = null; }
+    if (eventWebSendTimer) { clearTimeout(eventWebSendTimer); eventWebSendTimer = null; }
+    stopEvents();
   }
 
   function isBusySendError(err) {
@@ -392,11 +521,37 @@ export function createCloudSyncService({
     return out;
   }
 
+  // ===== M3b 原始层 raw 手动管理（桌面端 IPC；不进手机 RPC 白名单） =====
+  async function pushRawNow({ sourceIds = null } = {}) {
+    if (!cfg.token) throw Object.assign(new Error('请先配置云端令牌'), { status: 400 });
+    return pushRawSourcesToCloud({
+      mw, client: getClient(),
+      redactEnabled: cfg.redactSecrets !== false,
+      onlySourceIds: Array.isArray(sourceIds) ? sourceIds : null,
+    });
+  }
+
+  async function listCloudRawSources({ limit = 200 } = {}) {
+    return getClient().listRawSources(limit);
+  }
+
+  async function downloadCloudRawSource(sourceId, { force = false } = {}) {
+    return downloadRawSourceToLocal({ mw, client: getClient(), sourceId: String(sourceId || ''), force });
+  }
+
+  async function pullRawNow({ onlySourceIds = null } = {}) {
+    return pullRawSourcesToLocal({
+      mw, client: getClient(),
+      onlySourceIds: Array.isArray(onlySourceIds) ? onlySourceIds : null,
+    });
+  }
+
   return {
     publicConfig, saveConfig, syncNow, searchSessions, getMessages, loginWithPassword, changePassword, pollWebSends,
     previewResume: args => resumeManager.previewResume(args),
     executeResume: args => resumeManager.executeResume(args),
     sendWithPendingRecovery: args => resumeManager.sendWithPendingRecovery(args),
+    pushRawNow, listCloudRawSources, downloadCloudRawSource, pullRawNow,
     startTimer,
     stopTimer,
     tick,

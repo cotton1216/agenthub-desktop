@@ -191,7 +191,11 @@ export function exportDoubaoHistory({ bin, cliSession, workdir, env = process.en
       if (failure) return rejectPromise(failure);
       if (code !== 0) return rejectPromise(new Fault(502, `豆包会话导出失败（退出码 ${code}），请确认已登录`));
       try {
-        resolvePromise(parseDoubaoExport(Buffer.concat(chunks).toString('utf8')));
+        const stdout = Buffer.concat(chunks).toString('utf8');
+        const parsed = parseDoubaoExport(stdout);
+        // 保留 CLI 原始导出文本挂在数组上，供原始层留存（不影响 Array.isArray 判定）
+        try { if (Array.isArray(parsed)) parsed.rawText = stdout; } catch {}
+        resolvePromise(parsed);
       } catch (error) {
         rejectPromise(error);
       }
@@ -248,6 +252,59 @@ export function createAgentSessionChat({
   const record = data => { try { mw.addNotice?.(data); } catch {} };
 
   let syncInFlight = null;
+
+  /**
+   * 扫描并入库如意本地会话（zstd JSONL）。syncAll 全量轮询与文件监听器定向触发共用本函数。
+   * 返回成功入库的会话数；单个会话解析失败跳过，不影响其余会话。
+   */
+  async function syncRuyiHistory() {
+    const ruyi = scanRuyiSessions({ env });
+    if (!ruyi.available) return 0;
+    if (ruyi.excludedIds?.length) {
+      try { mw.removeExternalSessions('ruyi', ruyi.excludedIds); } catch {}
+    }
+    let ruyiCount = 0;
+    for (const item of ruyi.items) {
+      try {
+        mw.syncExternalSessionHistory({
+          agentType: 'ruyi',
+          externalId: item.externalId,
+          title: item.title,
+          cwd: item.cwd,
+          startedAt: item.startedAt,
+          updatedAt: item.updatedAt,
+          sourcePath: item.sourcePath,
+          sourceMtime: item.sourceMtime,
+          sourceSize: item.sourceSize,
+          signature: item.signature,
+          loadMessages: () => { const r = readRuyiSessionById(item.externalId, { env }); return { messages: r?.messages || [], toolEvents: r?.toolEvents || [] }; },
+        });
+        ruyiCount++;
+      } catch { /* 单个会话损坏/写入中途：下轮再试 */ }
+      if (ruyiCount % 20 === 0) await new Promise(resolve => setImmediate(resolve));
+    }
+    return ruyiCount;
+  }
+
+  let ruyiSyncInFlight = null;
+  /** 文件监听防抖后调用：单飞定向同步如意，完成后通知渲染层刷新。 */
+  function syncRuyiNow() {
+    if (ruyiSyncInFlight) return ruyiSyncInFlight;
+    ruyiSyncInFlight = (async () => {
+      try {
+        if (!mw.agentSessions().enabled) return { skipped: 'disabled', ruyiCount: 0 };
+        const ruyiCount = await syncRuyiHistory();
+        emitChanged({ reason: 'ruyi-fs', ruyiCount });
+        return { ruyiCount };
+      } catch (error) {
+        record({ kind: 'warn', source: 'sync', title: '如意会话读取失败', body: error?.message || '读取失败' });
+        return { ruyiCount: 0, error: error?.message || String(error) };
+      } finally {
+        ruyiSyncInFlight = null;
+      }
+    })();
+    return ruyiSyncInFlight;
+  }
 
   function syncAll({ includeDoubao = true, notifySummary = true } = {}) {
     if (syncInFlight) return syncInFlight;
@@ -316,31 +373,7 @@ export function createAgentSessionChat({
           record({ kind: 'warn', source: 'sync', title: 'WorkBuddy 会话读取失败', body: error?.message || '读取失败' });
         }
         try {
-          const ruyi = scanRuyiSessions({ env });
-          if (ruyi.available) {
-            if (ruyi.excludedIds?.length) {
-              try { mw.removeExternalSessions('ruyi', ruyi.excludedIds); } catch {}
-            }
-            for (const item of ruyi.items) {
-              try {
-                mw.syncExternalSessionHistory({
-                  agentType: 'ruyi',
-                  externalId: item.externalId,
-                  title: item.title,
-                  cwd: item.cwd,
-                  startedAt: item.startedAt,
-                  updatedAt: item.updatedAt,
-                  sourcePath: item.sourcePath,
-                  sourceMtime: item.sourceMtime,
-                  sourceSize: item.sourceSize,
-                  signature: item.signature,
-                  loadMessages: () => { const r = readRuyiSessionById(item.externalId, { env }); return { messages: r?.messages || [], toolEvents: r?.toolEvents || [] }; },
-                });
-                localHistory.ruyiCount++;
-              } catch { localHistory.errors++; }
-              if (localHistory.ruyiCount % 20 === 0) await new Promise(resolve => setImmediate(resolve));
-            }
-          }
+          localHistory.ruyiCount = await syncRuyiHistory();
         } catch (error) {
           record({ kind: 'warn', source: 'sync', title: '如意会话读取失败', body: error?.message || '读取失败' });
         }
@@ -449,6 +482,16 @@ export function createAgentSessionChat({
       const bin = resolve('doubao', env);
       const cwd = validWorkdir([sessionRow.cwd, fallbackWorkdir, homedir()]);
       const raw = await runExport({ bin, cliSession: sessionRow.external_id, workdir: cwd, env });
+      try {
+        const rawText = Array.isArray(raw) ? raw.rawText : '';
+        if (rawText) {
+          mw.mwRawCaptureText?.({
+            agentType: 'doubao', format: 'doubao-export-json',
+            externalId: sessionRow.external_id, sourcePath: sessionRow.source_path || '',
+            mtime: Date.now(), size: Buffer.byteLength(rawText), text: rawText, jsonLines: false,
+          });
+        }
+      } catch {}
       const cleaned = (Array.isArray(raw) ? raw : []).filter(m => m && (m.role === 'user' || m.role === 'assistant') && String(m.body ?? '').trim());
       const before = mw.agentSession({ id: sessionRow.id });
       const meta = readDoubaoMeta(sessionRow.external_id);
@@ -588,6 +631,7 @@ export function createAgentSessionChat({
           signature: found.signature,
           messages: found.messages,
           toolEvents: found.toolEvents || [],
+          rawText: found.rawText,
         }, { force: true });
         return mw.agentSession({ id: detail.session.id, includeTools });
       })();
@@ -645,7 +689,7 @@ export function createAgentSessionChat({
     return () => externalSignal.removeEventListener('abort', forward);
   }
 
-  async function executeSendTurn({ id, body, workdir, signal, userKind, userMeta, attachments, cliSessionOverride } = {}) {
+  async function executeSendTurn({ id, body, workdir, signal, userKind, userMeta, attachments, cliSessionOverride, lockStrategy } = {}) {
     const text = typeof body === 'string' ? body.trim() : '';
     const files = Array.isArray(attachments)
       ? attachments.filter(a => a && typeof a.path === 'string' && a.path).slice(0, 9)
@@ -721,6 +765,15 @@ export function createAgentSessionChat({
 
     const startedAt = Date.now();
     let usedDoubaoCliFallback = false;
+    // 流式快照落库后节流推送渲染层（默认 400ms），让 Hub 发消息后无需等整轮结束即可看到过程与增量回复；
+    // 完成帧立即推送，最终全量结果仍以 sendMessage 返回值与 chat 事件为准。
+    let lastLiveEmitAt = 0;
+    const emitLive = (finished) => {
+      const nowTs = Date.now();
+      if (!finished && nowTs - lastLiveEmitAt < 400) return;
+      lastLiveEmitAt = nowTs;
+      emitChanged({ reason: finished ? 'chat-live-done' : 'chat-live', sessionId: session.id, turnId, live: !finished });
+    };
     const tracker = createLiveTurnTracker({
       adapter: (viaDoubaoAcp || viaRuyiAcp) ? 'doubao-acp' : adapter,
       intervalMs: liveIntervalMs,
@@ -732,9 +785,27 @@ export function createAgentSessionChat({
           at: finished ? Math.max(startedAt + 1, Date.now()) : undefined,
           meta: finished ? { ...(meta || {}), timeApprox: false } : meta,
         });
+        emitLive(finished);
       },
     });
 
+    // Hub 直聊默认 chat-auto：先等原线程写锁释放，超时只用 ephemeral 临时分支代跑，
+    // 绝不在 Codex 桌面侧边栏创建持久「· 手机分支」会话。可用环境变量回退旧策略。
+    const codexLockStrategy = String(lockStrategy || hubEnv('COMPERE_CODEX_CHAT_LOCK_STRATEGY', env) || 'chat-auto').toLowerCase();
+    const codexLockWaitMs = Number(hubEnv('COMPERE_CODEX_CHAT_LOCK_WAIT_MS', env)) || 15_000;
+    const onCodexLockWait = viaCodexBus ? info => {
+      try {
+        const waitedSec = Math.round((info?.waitedMs || 0) / 1000);
+        const budgetSec = Math.round((info?.budgetMs || codexLockWaitMs) / 1000);
+        mw.updateLocalMessage(liveExternalId, {
+          body: `⏳ 原会话正被 Codex 桌面端占用写锁，正在等待释放（已等 ${waitedSec}s / 上限 ${budgetSec}s）…\n`
+            + '超时将自动改用不会出现在 Codex 侧边栏的临时分支代跑，回复仍写回本会话，不会新建可见会话。',
+          kind: 'progress',
+          meta: { turnId, status: 'running', steps: [], lockWaiting: true, lockWaitAt: Date.now(), startedAt },
+        });
+        emitLive(false);
+      } catch {}
+    } : null;
     try {
       const invokeTurn = viaCodexBus
         ? args => codexBus.runTurn({ ...args, source: 'chat', label: session.title })
@@ -759,6 +830,7 @@ export function createAgentSessionChat({
         onEvent: tracker.onLine,
         // 仅供写锁自动 fork 临时分支时补充最近 Hub 轮次上下文（平时直连原线程不消费）。
         contextFallback: (viaCodexBus || viaRuyiAcp) ? buildHubContextFallback(detail.messages, `local:turn-user-${turnId}`) : '',
+        ...(viaCodexBus ? { lockStrategy: codexLockStrategy, queueTimeoutMs: codexLockWaitMs, onLockWait: onCodexLockWait } : {}),
       };
       let result;
       try {
@@ -794,7 +866,11 @@ export function createAgentSessionChat({
         status: 'completed',
         durationMs,
         ...(result && typeof result === 'object' && result.viaFork
-          ? { forked: true, forkThreadId: String(result.forkThreadId || '') }
+          ? {
+              forked: true,
+              forkThreadId: String(result.forkThreadId || ''),
+              ephemeralFork: Boolean(result.ephemeralFork),
+            }
           : {}),
       });
       if (viaRuyiAcp && !controller.signal.aborted) {
@@ -1095,7 +1171,7 @@ export function createAgentSessionChat({
                 signature: item.signature,
                 loadMessages: kind === 'workbuddy'
                   ? () => readWorkBuddySessionMessages(item.sourcePath)
-                  : () => { const r = readRuyiSessionById(item.externalId, { env }); return { messages: r?.messages || [], toolEvents: r?.toolEvents || [] }; },
+                  : () => { const r = readRuyiSessionById(item.externalId, { env }); return { messages: r?.messages || [], toolEvents: r?.toolEvents || [], rawText: r?.rawText || '' }; },
               });
               if (r.changed) stats.localChanged++;
             } catch {}
@@ -1249,7 +1325,7 @@ export function createAgentSessionChat({
     }
   } catch {}
 
-  return { syncAll, syncHot, toggleSync, openSession, createSession, browseWorkdir, createWorkdir, continueConversation, sendMessage, sendNewSessionTurn, interrupt, listSendQueue: args => mw.listAgentSendQueue(args || {}), cancelQueuedSend: args => mw.cancelAgentSendQueue(String(args?.queueId || '')), isBusy: id => inFlight.has(id), reconcileOrphanProgress, runningTurns: () => [...runningTurns.entries()].map(([id, v]) => ({ sessionId: id, turnId: v.turnId })) };
+  return { syncAll, syncHot, syncRuyiNow, toggleSync, openSession, createSession, browseWorkdir, createWorkdir, continueConversation, sendMessage, sendNewSessionTurn, interrupt, listSendQueue: args => mw.listAgentSendQueue(args || {}), cancelQueuedSend: args => mw.cancelAgentSendQueue(String(args?.queueId || '')), isBusy: id => inFlight.has(id), activeTurnCount: () => runningTurns.size, reconcileOrphanProgress, runningTurns: () => [...runningTurns.entries()].map(([id, v]) => ({ sessionId: id, turnId: v.turnId })) };
 }
 
 

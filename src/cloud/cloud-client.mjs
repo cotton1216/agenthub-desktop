@@ -2,6 +2,56 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { redactSecrets } from './redact.mjs';
 import { CLOUD_ASSET_VERSION, DEFAULT_ASSET_BUDGET_BYTES, prepareSessionCloudAssets } from './cloud-assets.mjs';
+import { blocksFromMessage } from '../mw/canonical-store.mjs';
+
+/** canonical blocks 云端协议版本：升级后强制一次全量快照，把 blocks 回填到服务端旧消息 */
+export const CLOUD_BLOCKS_VERSION = 1;
+const CLOUD_BLOCK_TYPES = new Set(['text', 'thinking', 'attachment', 'progress', 'system_note', 'tool_call', 'tool_result']);
+const CLOUD_SAFE_SRC = /^(https:\/\/|cloud-blob:[a-f0-9]{64}$)/i;
+
+function sanitizeBlockValue(value, { redactEnabled = true, depth = 0 } = {}) {
+  if (depth > 6) return '';
+  if (typeof value === 'string') return redactEnabled ? redactSecrets(value) : value;
+  if (Array.isArray(value)) return value.slice(0, 100).map(item => sanitizeBlockValue(item, { redactEnabled, depth: depth + 1 }));
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(value).slice(0, 50)) out[k] = sanitizeBlockValue(v, { redactEnabled, depth: depth + 1 });
+    return out;
+  }
+  return value;
+}
+
+/**
+ * 把 canonical blocks 清洗为可上云形态：
+ * - 类型白名单、数量上限；
+ * - 字符串统一过密钥脱敏；
+ * - 附件 src 只允许 https / cloud-blob（本机路径与 data: URL 不上云，资产流水线应已完成转存）。
+ */
+export function sanitizeBlocksForCloud(blocks, { redactEnabled = true } = {}) {
+  if (!Array.isArray(blocks)) return undefined;
+  const out = [];
+  for (const b of blocks.slice(0, 200)) {
+    if (!b || typeof b !== 'object') continue;
+    const type = String(b.block_type || b.type || 'text');
+    if (!CLOUD_BLOCK_TYPES.has(type)) continue;
+    const payload = sanitizeBlockValue(b.payload && typeof b.payload === 'object' ? b.payload : {}, { redactEnabled });
+    if (type === 'attachment') {
+      const src = String(payload.src || '');
+      if (!CLOUD_SAFE_SRC.test(src)) continue;
+    }
+    if (type === 'progress' && Array.isArray(payload.steps)) payload.steps = payload.steps.slice(0, 50);
+    out.push({
+      idx: Number.isFinite(Number(b.idx)) ? Number(b.idx) : out.length,
+      block_type: type,
+      role: String(b.role || '').slice(0, 20),
+      name: String(b.name || '').slice(0, 160),
+      call_id: String(b.call_id || b.callId || '').slice(0, 200),
+      status: String(b.status || '').slice(0, 30),
+      payload,
+    });
+  }
+  return out.length ? out : undefined;
+}
 
 const sha256Hex = v => createHash('sha256').update(v).digest('hex');
 const SUPPORTED_SYNC_TYPES = new Set(['codex', 'doubao', 'ruyi', 'workbuddy']);
@@ -60,6 +110,12 @@ export function createCloudHttpClient({ baseUrl, token, timeoutMs = 45_000, fetc
       method: 'POST', raw: true, body: buffer, headers: { 'content-type': mime, 'x-content-sha256': sha256 }, timeout: 60_000,
     }),
     getBlob: sha256 => req(`/cloud/v1/blobs/${encodeURIComponent(sha256)}`),
+    // M3b 原始层 raw
+    prepareRawSources: sources => req('/cloud/v1/raw/prepare', { method: 'POST', body: { sources }, timeout: 60_000 }),
+    putRawEvents: (sourceId, events) => req('/cloud/v1/raw/events', { method: 'POST', body: { sourceId, events }, timeout: 120_000 }),
+    listRawSources: (limit = 200) => req(`/cloud/v1/raw/sources?limit=${limit}`),
+    getRawEvents: ({ sourceId, afterLine = 0, limit = 200 } = {}) =>
+      req(`/cloud/v1/raw/events?sourceId=${encodeURIComponent(sourceId)}&afterLine=${afterLine}&limit=${limit}`, { timeout: 120_000 }),
   };
 }
 
@@ -161,8 +217,9 @@ export async function pushLocalSessionsToCloud({
     try { state = JSON.parse(mw.getAgentSetting(key) || 'null'); } catch {}
     const quickSig = JSON.stringify([row.title, row.cwd, row.preview, row.updated_at, row.message_count, row.pinned, row.unread, row.last_read_seq]);
     const assetsPending = state?.assetV !== CLOUD_ASSET_VERSION || state?.assetDone === false;
-    if (state && state.quickSig === quickSig && !assetsPending) { skippedClean += 1; continue; }
-    dirty.push({ row, state, quickSig, assetsPending });
+    const blocksPending = state?.blocksV !== CLOUD_BLOCKS_VERSION;
+    if (state && state.quickSig === quickSig && !assetsPending && !blocksPending) { skippedClean += 1; continue; }
+    dirty.push({ row, state, quickSig, assetsPending, blocksPending });
   }
 
   const batch = dirty.slice(0, maxSessionsPerRun);
@@ -172,7 +229,7 @@ export async function pushLocalSessionsToCloud({
   const assetShaCache = new Map();
   let totalMessagesPrepared = 0;
 
-  for (const { row, state, quickSig, assetsPending } of batch) {
+  for (const { row, state, quickSig, assetsPending, blocksPending } of batch) {
     const detail = mw.agentSession({ id: row.id });
     if (!detail?.session) continue;
     let detailForSync = detail;
@@ -208,12 +265,25 @@ export async function pushLocalSessionsToCloud({
       }
     }
     const msgs = collectSyncableMessages(detailForSync, { redactEnabled });
+    // canonical blocks：从资产改写后的消息行现场构建，保证图片引用与脱敏口径和正文一致
+    const blocksBySeq = new Map();
+    for (const m of (detailForSync.messages || [])) {
+      const seq = Math.max(1, Number(m.seq) || 0);
+      let meta = m.meta;
+      if (typeof meta === 'string') { try { meta = JSON.parse(meta); } catch { meta = null; } }
+      const blocks = sanitizeBlocksForCloud(blocksFromMessage(m, meta), { redactEnabled });
+      if (blocks) blocksBySeq.set(seq, blocks);
+    }
+    for (const m of msgs) {
+      const blocks = blocksBySeq.get(Number(m.seq));
+      if (blocks) m.blocks = blocks;
+    }
     const maxSeq = msgs.reduce((mx, m) => Math.max(mx, m.seq), 0);
     const minSeq = msgs.reduce((mn, m) => (mn ? Math.min(mn, m.seq) : m.seq), 0);
     const seqContinuous = msgs.length === 0 || (maxSeq - minSeq + 1 === msgs.length && minSeq === 1);
     const assetBackfill = state?.assetV !== CLOUD_ASSET_VERSION || state?.assetDone === false;
 
-    let fullSnapshot = !state || !state.maxSeq || !seqContinuous || msgs.length < Number(state.pushedCount || 0) || assetBackfill;
+    let fullSnapshot = !state || !state.maxSeq || !seqContinuous || msgs.length < Number(state.pushedCount || 0) || assetBackfill || blocksPending;
     let sendMsgs;
     if (fullSnapshot) {
       sendMsgs = msgs;
@@ -226,7 +296,7 @@ export async function pushLocalSessionsToCloud({
     pushItems.push({
       ...sessionHeaderForPush(row), fullSnapshot, messages: sendMsgs,
       artifacts, artifactsComplete: assetDone,
-      _stateKey: `cloud_push_state:${row.id}`, _quickSig: quickSig, _maxSeq: maxSeq, _pushedCount: msgs.length, _assetDone: assetDone,
+      _stateKey: `cloud_push_state:${row.id}`, _quickSig: quickSig, _maxSeq: maxSeq, _pushedCount: msgs.length, _assetDone: assetDone, _blocksV: CLOUD_BLOCKS_VERSION,
     });
     totalMessagesPrepared += sendMsgs.length;
   }
@@ -246,7 +316,7 @@ export async function pushLocalSessionsToCloud({
     for (const item of batchItems) {
       mw.setAgentSetting(item._stateKey, JSON.stringify({
         quickSig: item._quickSig, maxSeq: item._maxSeq, pushedCount: item._pushedCount,
-        assetV: CLOUD_ASSET_VERSION, assetDone: item._assetDone, pushedAt: Date.now(),
+        assetV: CLOUD_ASSET_VERSION, assetDone: item._assetDone, blocksV: item._blocksV, pushedAt: Date.now(),
       }));
     }
     batchItems = [];

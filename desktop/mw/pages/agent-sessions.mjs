@@ -150,6 +150,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
   let bodyIndexBusy = false;
   let searchTimer = null;
   let pollTimer = null;
+  let liveTickTimer = null;
   let unsubscribePush = null;
   let pushTimer = null;
   let liveRefreshing = false;
@@ -170,6 +171,46 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
   let detailIdleTimer = null;
   let deferredDetailTimer = null;
   let statusNote = '';
+  // 左侧会话列表收起/展开（聚焦消息区），偏好持久化；折叠态只保留详情栏
+  const LIST_COLLAPSED_KEY = 'mw.agentListCollapsed';
+  let listCollapsed = (() => { try { return localStorage.getItem(LIST_COLLAPSED_KEY) === '1'; } catch { return false; } })();
+  function listToggleIconSvg(collapsed) {
+    const chevron = collapsed
+      ? '<path d="m14 9 3 3-3 3"/>'
+      : '<path d="m10 9-3 3 3 3"/>';
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+      + '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>' + chevron + '</svg>';
+  }
+  function paintListToggleButton(b) {
+    b.setAttribute('aria-expanded', String(!listCollapsed));
+    b.setAttribute('aria-label', listCollapsed ? '展开会话列表' : '收起会话列表，聚焦消息区');
+    b.title = listCollapsed ? '展开会话列表' : '收起会话列表，聚焦消息区（偏好自动保存）';
+    const icon = b.querySelector('.mw-agent-list-toggle-icon');
+    if (icon) icon.innerHTML = listToggleIconSvg(listCollapsed);
+    const text = b.querySelector('.mw-agent-list-toggle-text');
+    if (text) text.textContent = listCollapsed ? '展开列表' : '收起列表';
+  }
+  function syncListToggleButtons() {
+    page.querySelectorAll('.mw-agent-list-toggle-btn').forEach(paintListToggleButton);
+    body.querySelector('.mw-agent-sessions-layout')?.classList.toggle('is-list-collapsed', listCollapsed);
+  }
+  function toggleListCollapsed() {
+    listCollapsed = !listCollapsed;
+    try { localStorage.setItem(LIST_COLLAPSED_KEY, listCollapsed ? '1' : '0'); } catch {}
+    syncListToggleButtons();
+    requestAnimationFrame(() => updateBackBottom());
+  }
+  function createListToggleButton() {
+    const b = btn('', toggleListCollapsed);
+    b.type = 'button';
+    b.className = 'mw-agent-list-toggle-btn';
+    b.append(make('span', '', 'mw-agent-list-toggle-icon'));
+    b.append(make('span', '', 'mw-agent-list-toggle-text'));
+    // 列表头按钮可能在 drawBody 重绘时新建，创建即按当前状态绘制，避免等待下一次 sync
+    paintListToggleButton(b);
+    return b;
+  }
+  const topListToggle = createListToggleButton();
   const page = make('section', '', 'mw-index-page mw-agent-sessions-page');
   const headerHost = make('div', '', 'mw-agent-session-topbar');
   const headSlot = make('div', '', 'mw-agent-session-topbar-head');
@@ -770,7 +811,10 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     errors.delete(sessionId);
     drawBody(true);
     try {
-      const result = await call('mwAgentSessionSend', { id: sessionId, body: text, workdir: app.current?.root, queue: true });
+      const sendPromise = call('mwAgentSessionSend', { id: sessionId, body: text, workdir: app.current?.root, queue: true });
+      // 用户消息与「思考中」进度卡已在主进程同步落库：立即拉取一次，不必等整轮回复结束
+      void refreshLive();
+      const result = await sendPromise;
       try {
         const fresh = await call('mwAgentSessions', filterArgs());
         if (state) state = { ...state, sessions: fresh.sessions, totalSessions: fresh.totalSessions };
@@ -949,7 +993,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     }));
 
     const input = make('textarea', '', 'mw-agent-session-input');
-    input.rows = 1;
+    input.rows = 4;
     input.maxLength = 20000;
     input.value = drafts.get(session.id) || '';
     input.placeholder = chatable
@@ -1036,14 +1080,44 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
       },
     });
 
-    const autoResizeInput = () => {
+    // 输入框默认更高，内容增多时向上生长（上限 260px）；用户可拖拽右下角手柄纵向拉高（上限 420px），
+    // 拖拽高度持久化，且作为后续自适应的下限，不会被内容重算缩回。
+    const COMPOSER_H_KEY = 'mw.agentComposerHeight';
+    const COMPOSER_MIN_H = 96;
+    const COMPOSER_AUTO_MAX_H = 260;
+    const COMPOSER_MAX_H = 420;
+    let manualHeight = 0;
+    try { manualHeight = Math.max(0, Number(localStorage.getItem(COMPOSER_H_KEY)) || 0); } catch {}
+    let applyingHeight = false;
+    let lastAppliedHeight = 0;
+    const applyComposerHeight = () => {
+      applyingHeight = true;
       input.style.height = 'auto';
-      const nextHeight = Math.max(40, Math.min(input.scrollHeight, 160));
-      input.style.height = `${nextHeight}px`;
+      const contentH = Math.min(Math.max(input.scrollHeight, COMPOSER_MIN_H), COMPOSER_AUTO_MAX_H);
+      const target = Math.min(COMPOSER_MAX_H, Math.max(manualHeight || COMPOSER_MIN_H, contentH));
+      lastAppliedHeight = target;
+      input.style.height = `${target}px`;
       refreshMentionHighlight(input);
+      requestAnimationFrame(() => { applyingHeight = false; });
     };
-    input.addEventListener('input', autoResizeInput);
-    requestAnimationFrame(autoResizeInput);
+    input.addEventListener('input', applyComposerHeight);
+    if (typeof ResizeObserver !== 'undefined') {
+      const composerResizeObserver = new ResizeObserver(() => {
+        if (applyingHeight) return;
+        const h = Math.round(input.getBoundingClientRect().height);
+        // 忽略本组件程序化设置高度触发的回显（含重建后的首次回调），
+        // 只有与最近应用高度不同的变化才视为用户拖拽，避免默认高度覆盖已持久化的拖拽值。
+        if (lastAppliedHeight && Math.abs(h - lastAppliedHeight) <= 1) return;
+        if (h >= COMPOSER_MIN_H - 2) {
+          manualHeight = h;
+          lastAppliedHeight = h;
+          try { localStorage.setItem(COMPOSER_H_KEY, String(h)); } catch {}
+          refreshMentionHighlight(input);
+        }
+      });
+      composerResizeObserver.observe(input);
+    }
+    requestAnimationFrame(applyComposerHeight);
     if (errors.has(session.id)) box.append(make('p', errors.get(session.id), 'mw-agent-session-send-error'));
     box.onsubmit = event => {
       event.preventDefault();
@@ -1202,6 +1276,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     }
 
     const layout = oldLayout && oldLayout.isConnected ? oldLayout : make('div', '', 'mw-agent-sessions-layout');
+    layout.classList.toggle('is-list-collapsed', listCollapsed);
     let listPane;
     let listScroll;
     const listSigNow = listRenderSig();
@@ -1216,6 +1291,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
       unreadFilterCheck.checked = unreadOnly;
       hideEmptyFilterCheck.checked = hideEmpty;
       const listTools = make('div', '', 'mw-agent-pane-tools');
+      // 收起/展开列表的开关只保留顶部工具条一个，避免列表头重复且挤占「全部会话」标题
       if ((state.unreadSummary?.unreadMessages || 0) > 0) {
         const readAllBtn = btn('全部已读', markAllRead);
         readAllBtn.className = 'mw-agent-read-all-btn';
@@ -1346,7 +1422,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
 
   function draw() {
     if (!state) return;
-    const actions = [];
+    const actions = [topListToggle];
     if (state.sessions.length) actions.push(btn('清空数据', clearData));
     actions.push(btn('云端同步', openCloudModal));
     actions.at(-1).classList.add('mw-cloud-entry-btn');
@@ -1370,6 +1446,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
       return button;
     }));
     drawBody();
+    syncListToggleButtons();
   }
 
   async function initialLoad() {
@@ -1409,6 +1486,15 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
           drawBody();
         } catch {}
       }, 4000);
+
+      // 发送/执行中的高频兜底：主进程 chat-live 事件会节流推送，这里 1.2s 再兜底拉一次详情，
+      // 防止推送事件丢失、页面从后台切回或旧版主进程导致整轮结束前界面静止。
+      liveTickTimer = setInterval(() => {
+        if (!page.isConnected) { clearInterval(liveTickTimer); return; }
+        const running = Boolean(sendingFor)
+          || (detail?.messages || []).some(m => m.kind === 'progress' && m.meta?.status === 'running');
+        if (running) void refreshLive();
+      }, 1200);
 
       if (window.agentHub?.onAgentSessionsChanged) {
         unsubscribePush = window.agentHub.onAgentSessionsChanged(() => {

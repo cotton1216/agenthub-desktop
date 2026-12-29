@@ -41,6 +41,7 @@ export function createCloudServerStore({
   blobDir = join(dirname(filePath), 'blobs'),
   maxBlobBytes = 12 * 1024 * 1024,
   quotaBytesPerAccount = 2 * 1024 * 1024 * 1024,
+  rawQuotaBytesPerAccount = 512 * 1024 * 1024,
   now = () => Date.now(),
 } = {}) {
   if (!filePath) throw new Error('cloud server store requires filePath');
@@ -159,6 +160,35 @@ export function createCloudServerStore({
     );
     CREATE INDEX IF NOT EXISTS idx_cloud_send_claim ON cloud_send_tasks(account_id, device_id, status, not_before, created_at);
     CREATE INDEX IF NOT EXISTS idx_cloud_send_web_list ON cloud_send_tasks(account_id, device_id, origin_id, created_at DESC);
+    /* M3b 原始层 raw 上云：账号隔离，仅用于同平台回放/跨平台恢复；不进消息镜像、不提供网页明文浏览 */
+    CREATE TABLE IF NOT EXISTS cloud_raw_sources(
+      account_id TEXT NOT NULL,
+      source_id TEXT NOT NULL,
+      agent_type TEXT NOT NULL DEFAULT '',
+      format TEXT NOT NULL DEFAULT '',
+      external_id TEXT NOT NULL DEFAULT '',
+      source_name TEXT NOT NULL DEFAULT '',
+      source_sha256 TEXT NOT NULL DEFAULT '',
+      event_count INTEGER NOT NULL DEFAULT 0,
+      total_bytes INTEGER NOT NULL DEFAULT 0,
+      payload_version INTEGER NOT NULL DEFAULT 1,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY(account_id, source_id)
+    );
+    CREATE TABLE IF NOT EXISTS cloud_raw_events(
+      account_id TEXT NOT NULL,
+      source_id TEXT NOT NULL,
+      line_no INTEGER NOT NULL,
+      event_kind TEXT NOT NULL DEFAULT '',
+      event_type TEXT NOT NULL DEFAULT '',
+      external_id TEXT NOT NULL DEFAULT '',
+      at INTEGER,
+      payload TEXT NOT NULL,
+      payload_sha256 TEXT NOT NULL DEFAULT '',
+      PRIMARY KEY(account_id, source_id, line_no)
+    );
+    CREATE INDEX IF NOT EXISTS idx_cloud_raw_events_line ON cloud_raw_events(account_id, source_id, line_no);
   `);
   try { chmodSync(filePath, 0o600); } catch {}
 
@@ -169,6 +199,17 @@ export function createCloudServerStore({
     db.exec('BEGIN IMMEDIATE');
     try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; }
   };
+
+  // M3a：云端消息携带 canonical blocks（旧库平滑加列）
+  const cloudMessageCols = all('PRAGMA table_info(cloud_messages)').map(c => c.name);
+  if (!cloudMessageCols.includes('blocks_json')) {
+    db.exec('ALTER TABLE cloud_messages ADD COLUMN blocks_json TEXT');
+  }
+  // M3c：raw 源文件名（仅 basename，用于跨机还原分页 rollout 文件名/日期目录；旧库平滑加列）
+  const rawSourceCols = all('PRAGMA table_info(cloud_raw_sources)').map(c => c.name);
+  if (rawSourceCols.length && !rawSourceCols.includes('source_name')) {
+    db.exec("ALTER TABLE cloud_raw_sources ADD COLUMN source_name TEXT NOT NULL DEFAULT ''");
+  }
 
   const tokenHashOf = token => sha256Hex(String(token || ''));
 
@@ -243,6 +284,56 @@ export function createCloudServerStore({
     return { path: p, size: statSync(p).size, mime: meta.mime || 'application/octet-stream' };
   }
 
+  const ALLOWED_BLOCK_TYPES = new Set(['text', 'thinking', 'attachment', 'progress', 'system_note', 'tool_call', 'tool_result']);
+
+  /** 校验并裁剪 canonical blocks：类型白名单、数量/体积上限、payload 字符串截断；非法块丢弃而非整批失败 */
+  function cleanBlocks(blocks) {
+    if (!Array.isArray(blocks)) return null;
+    const out = [];
+    // 分级截断：先限字符串长度与集合规模；payload 整体仍超预算时进一步压缩，保证最终是合法 JSON
+    const capStrings = (v, depth = 0, maxStr = 6000) => {
+      if (depth > 6) return '';
+      if (typeof v === 'string') return v.length > maxStr ? v.slice(0, maxStr) : v;
+      if (Array.isArray(v)) return v.slice(0, 60).map(item => capStrings(item, depth + 1, maxStr));
+      if (v && typeof v === 'object') {
+        const o = {};
+        for (const [k, val] of Object.entries(v).slice(0, 30)) o[k] = capStrings(val, depth + 1, maxStr);
+        return o;
+      }
+      return v;
+    };
+    for (const b of blocks.slice(0, 200)) {
+      if (!b || typeof b !== 'object') continue;
+      const type = clip(b.block_type || b.type || 'text', 30);
+      if (!ALLOWED_BLOCK_TYPES.has(type)) continue;
+      let payload = {};
+      if (b.payload && typeof b.payload === 'object') {
+        payload = capStrings(b.payload);
+        let ps = JSON.stringify(payload);
+        if (ps.length > 12_000) {
+          payload = capStrings(b.payload, 0, 1200);
+          ps = JSON.stringify(payload);
+        }
+        if (ps.length > 12_000 && payload && typeof payload === 'object' && !Array.isArray(payload)) {
+          const keys = Object.keys(payload).slice(0, 8);
+          const slim = {};
+          for (const k of keys) slim[k] = payload[k];
+          payload = slim;
+        }
+      }
+      out.push({
+        idx: Math.max(0, Math.floor(Number(b.idx) || 0)),
+        block_type: type,
+        role: clip(b.role || '', 20),
+        name: clip(b.name || '', 160),
+        call_id: clip(b.call_id || b.callId || '', 200),
+        status: clip(b.status || '', 30),
+        payload,
+      });
+    }
+    return out.length ? JSON.stringify(out) : null;
+  }
+
   function cleanMessage(m) {
     const seq = Math.max(1, Math.floor(Number(m?.seq) || 0));
     const role = clip(m?.role || 'user', 20) === 'assistant' ? 'assistant' : (clip(m?.role || 'user', 20) === 'user' ? 'user' : clip(m?.role, 20));
@@ -253,10 +344,11 @@ export function createCloudServerStore({
       const s = JSON.stringify(m.meta);
       if (s.length <= 20_000) metaJson = s;
     }
+    const blocksJson = cleanBlocks(m?.blocks);
     const kind = clip(m?.kind || 'chat', 24) || 'chat';
     const at = Math.max(0, Math.floor(Number(m?.at) || 0));
     const ext = clip(m?.external_id || m?.externalId || '', 200);
-    return { seq, role, kind, body, at, external_id: ext, metaJson, hash: sha256Hex(`${seq}\0${role}\0${kind}\0${body}\0${at}\0${metaJson || ''}`) };
+    return { seq, role, kind, body, at, external_id: ext, metaJson, blocksJson, hash: sha256Hex(`${seq}\0${role}\0${kind}\0${body}\0${at}\0${metaJson || ''}\0${blocksJson || ''}`) };
   }
 
   function pushSessions({ accountId, device = {}, sessions = [] } = {}) {
@@ -312,10 +404,10 @@ export function createCloudServerStore({
           // 全量快照：云端镜像以源端当前消息集为准（仅替换云端副本，绝不反向改动源机）
           run('DELETE FROM cloud_messages WHERE account_id=? AND device_id=? AND origin_id=?', accountId, deviceId, originId);
           for (const m of incomingMsgs) {
-            run(`INSERT INTO cloud_messages(account_id,device_id,origin_id,seq,role,kind,body,at,external_id,meta_json,hash)
-              VALUES(?,?,?,?,?,?,?,?,?,?,?)
-              ON CONFLICT(account_id,device_id,origin_id,seq) DO UPDATE SET role=excluded.role,kind=excluded.kind,body=excluded.body,at=excluded.at,external_id=excluded.external_id,meta_json=excluded.meta_json,hash=excluded.hash`,
-            accountId, deviceId, originId, m.seq, m.role, m.kind, m.body, m.at, m.external_id, m.metaJson, m.hash);
+            run(`INSERT INTO cloud_messages(account_id,device_id,origin_id,seq,role,kind,body,at,external_id,meta_json,blocks_json,hash)
+              VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+              ON CONFLICT(account_id,device_id,origin_id,seq) DO UPDATE SET role=excluded.role,kind=excluded.kind,body=excluded.body,at=excluded.at,external_id=excluded.external_id,meta_json=excluded.meta_json,blocks_json=excluded.blocks_json,hash=excluded.hash`,
+            accountId, deviceId, originId, m.seq, m.role, m.kind, m.body, m.at, m.external_id, m.metaJson, m.blocksJson, m.hash);
             messagesUpserted += 1;
           }
           if (prev) changed = true;
@@ -323,10 +415,10 @@ export function createCloudServerStore({
           for (const m of incomingMsgs) {
             const existing = one('SELECT hash FROM cloud_messages WHERE account_id=? AND device_id=? AND origin_id=? AND seq=?', accountId, deviceId, originId, m.seq);
             if (existing && existing.hash === m.hash) continue;
-            run(`INSERT INTO cloud_messages(account_id,device_id,origin_id,seq,role,kind,body,at,external_id,meta_json,hash)
-              VALUES(?,?,?,?,?,?,?,?,?,?,?)
-              ON CONFLICT(account_id,device_id,origin_id,seq) DO UPDATE SET role=excluded.role,kind=excluded.kind,body=excluded.body,at=excluded.at,external_id=excluded.external_id,meta_json=excluded.meta_json,hash=excluded.hash`,
-            accountId, deviceId, originId, m.seq, m.role, m.kind, m.body, m.at, m.external_id, m.metaJson, m.hash);
+            run(`INSERT INTO cloud_messages(account_id,device_id,origin_id,seq,role,kind,body,at,external_id,meta_json,blocks_json,hash)
+              VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+              ON CONFLICT(account_id,device_id,origin_id,seq) DO UPDATE SET role=excluded.role,kind=excluded.kind,body=excluded.body,at=excluded.at,external_id=excluded.external_id,meta_json=excluded.meta_json,blocks_json=excluded.blocks_json,hash=excluded.hash`,
+            accountId, deviceId, originId, m.seq, m.role, m.kind, m.body, m.at, m.external_id, m.metaJson, m.blocksJson, m.hash);
             messagesUpserted += 1;
             changed = true;
           }
@@ -398,7 +490,9 @@ export function createCloudServerStore({
   function mapMessageRow(r) {
     let meta = null;
     if (r.meta_json) { try { meta = JSON.parse(r.meta_json); } catch {} }
-    return { seq: Number(r.seq), role: r.role, kind: r.kind, body: r.body, at: Number(r.at), externalId: r.external_id || '', meta, hash: r.hash };
+    let blocks = null;
+    if (r.blocks_json) { try { blocks = JSON.parse(r.blocks_json); } catch {} }
+    return { seq: Number(r.seq), role: r.role, kind: r.kind, body: r.body, at: Number(r.at), externalId: r.external_id || '', meta, blocks: Array.isArray(blocks) ? blocks : undefined, hash: r.hash };
   }
 
   function listSessions({ accountId, query = '', agentType = '', deviceId = '', limit = 50, offset = 0 } = {}) {
@@ -511,9 +605,169 @@ export function createCloudServerStore({
     const d = one('SELECT COUNT(DISTINCT device_id) AS c FROM cloud_sessions WHERE account_id=?', accountId);
     const a = one('SELECT COUNT(*) AS c FROM cloud_artifacts WHERE account_id=?', accountId);
     const b = one('SELECT COALESCE(SUM(size),0) AS bytes FROM cloud_blobs WHERE account_id=?', accountId);
+    const rs = one('SELECT COUNT(*) AS c FROM cloud_raw_sources WHERE account_id=?', accountId);
+    const re = one('SELECT COUNT(*) AS c, COALESCE(SUM(LENGTH(payload)),0) AS bytes FROM cloud_raw_events WHERE account_id=?', accountId);
     return {
       sessions: Number(s?.c || 0), messages: Number(m?.c || 0), devices: Number(d?.c || 0),
       artifacts: Number(a?.c || 0), blobBytes: Number(b?.bytes || 0), lastSyncAt: Number(s?.lastSync || 0),
+      rawSources: Number(rs?.c || 0), rawEvents: Number(re?.c || 0), rawBytes: Number(re?.bytes || 0),
+      rawQuotaBytes: rawQuotaBytesPerAccount,
+    };
+  }
+
+  // ==================== M3b 原始层 raw 上云（账号隔离、体积配额、幂等分批） ====================
+  const RAW_SOURCE_ID_RE = /^raw:[A-Za-z0-9_-]{1,40}:[A-Za-z0-9]{8,80}$/;
+  // 只接受纯文件名（拒绝任何路径分隔符/穿越片段），用于跨机还原分页链；
+  // 云端输入不可信，不做 basename 提取（避免 ../../x 被洗成合法文件名）
+  function safeCloudSourceName(name) {
+    const base = String(name || '').trim();
+    if (!base || base === '.' || base === '..' || /[\\/]/.test(base)) return '';
+    return /^[A-Za-z0-9._-]{1,200}$/.test(base) ? base : '';
+  }
+  const RAW_MAX_EVENTS_PER_BATCH = 200;
+  const RAW_MAX_EVENT_CHARS = 2_000_000;
+  const RAW_MAX_BATCH_CHARS = 6_000_000;
+
+  function normalizeRawSourceId(value) {
+    const id = String(value || '').trim();
+    if (!RAW_SOURCE_ID_RE.test(id)) throw Object.assign(new Error('无效的 raw sourceId'), { status: 400 });
+    return id;
+  }
+
+  function rawUsageBytes(accountId) {
+    return Number(one('SELECT COALESCE(SUM(LENGTH(payload)),0) AS bytes FROM cloud_raw_events WHERE account_id=?', accountId)?.bytes || 0);
+  }
+
+  /** 注册/更新 raw 源元数据（不含事件）；不接收 source_path，避免本机绝对路径上云 */
+  function prepareRawSources({ accountId, sources = [] } = {}) {
+    if (!Array.isArray(sources) || !sources.length) throw Object.assign(new Error('缺少 sources'), { status: 400 });
+    if (sources.length > 100) throw Object.assign(new Error('单批最多 100 个 raw 源'), { status: 400 });
+    const ts = now();
+    const out = [];
+    tx(() => {
+      for (const item of sources) {
+        const sourceId = normalizeRawSourceId(item?.sourceId || item?.id);
+        const existing = one('SELECT * FROM cloud_raw_sources WHERE account_id=? AND source_id=?', accountId, sourceId);
+        const agentType = clip(item?.agentType || item?.agent_type || 'unknown', 40);
+        const format = clip(item?.format || 'generic-text', 80);
+        const externalId = clip(item?.externalId || item?.external_id || '', 300);
+        const sourceName = safeCloudSourceName(item?.sourceName || item?.source_name);
+        const sourceSha = clip(item?.sourceSha256 || item?.sha256 || '', 128);
+        const eventCount = Math.max(0, Math.floor(Number(item?.eventCount || item?.event_count) || 0));
+        if (!existing) {
+          run(
+            `INSERT INTO cloud_raw_sources(account_id,source_id,agent_type,format,external_id,source_name,source_sha256,event_count,total_bytes,payload_version,created_at,updated_at)
+             VALUES (?,?,?,?,?,?,?,?,0,1,?,?)`,
+            accountId, sourceId, agentType, format, externalId, sourceName, sourceSha, eventCount, ts, ts,
+          );
+        } else {
+          run(
+            `UPDATE cloud_raw_sources SET agent_type=?,format=?,external_id=?,
+               source_name=COALESCE(NULLIF(?, ''), source_name),
+               source_sha256=?,event_count=?,updated_at=?
+             WHERE account_id=? AND source_id=?`,
+            agentType, format, externalId, sourceName, sourceSha, eventCount, ts, accountId, sourceId,
+          );
+        }
+        out.push({ sourceId, exists: Boolean(existing), eventCount });
+      }
+    });
+    return { ok: true, sources: out, usageBytes: rawUsageBytes(accountId), quotaBytes: rawQuotaBytesPerAccount, serverTime: ts };
+  }
+
+  /** 分批上传 raw 事件；INSERT OR IGNORE 按 (source,line_no) 幂等；整批配额预检，超限整批拒绝 */
+  function putRawEvents({ accountId, sourceId, events = [] } = {}) {
+    const sid = normalizeRawSourceId(sourceId);
+    const source = one('SELECT * FROM cloud_raw_sources WHERE account_id=? AND source_id=?', accountId, sid);
+    if (!source) throw Object.assign(new Error('raw 源未注册，请先调用 prepare'), { status: 404 });
+    if (!Array.isArray(events) || !events.length) throw Object.assign(new Error('缺少 events'), { status: 400 });
+    if (events.length > RAW_MAX_EVENTS_PER_BATCH) throw Object.assign(new Error('单批最多 200 条事件'), { status: 400 });
+
+    const cleaned = [];
+    let incomingBytes = 0;
+    for (const ev of events) {
+      const lineNo = Math.floor(Number(ev?.lineNo ?? ev?.line_no));
+      if (!Number.isFinite(lineNo) || lineNo <= 0 || lineNo > 10_000_000) continue;
+      let payload = typeof ev?.payload === 'string' ? ev.payload : JSON.stringify(ev?.payload ?? '');
+      if (payload.length > RAW_MAX_EVENT_CHARS) payload = payload.slice(0, RAW_MAX_EVENT_CHARS);
+      incomingBytes += Buffer.byteLength(payload, 'utf8');
+      cleaned.push({
+        lineNo,
+        eventKind: clip(ev?.eventKind || ev?.event_kind || '', 80),
+        eventType: clip(ev?.eventType || ev?.event_type || '', 80),
+        externalId: clip(ev?.externalId || ev?.external_id || '', 300),
+        at: ev?.at == null ? null : Math.floor(Number(ev.at)) || null,
+        payload,
+        payloadSha: sha256Hex(payload),
+      });
+    }
+    if (!cleaned.length) return { ok: true, inserted: 0, sourceId: sid };
+    if (incomingBytes > RAW_MAX_BATCH_CHARS * 2) throw Object.assign(new Error('单批事件体积过大，请减小分批'), { status: 413 });
+
+    const used = rawUsageBytes(accountId);
+    if (used + incomingBytes > rawQuotaBytesPerAccount) {
+      throw Object.assign(new Error(`raw 原始层云端配额已用满（${Math.round(used / 1024 / 1024)}MB / ${Math.round(rawQuotaBytesPerAccount / 1024 / 1024)}MB），请在桌面端关闭 raw 上云或清理旧源`), { status: 413, code: 'raw_quota_exceeded' });
+    }
+
+    let inserted = 0;
+    const ts = now();
+    tx(() => {
+      for (const ev of cleaned) {
+        const info = run(
+          `INSERT OR IGNORE INTO cloud_raw_events(account_id,source_id,line_no,event_kind,event_type,external_id,at,payload,payload_sha256)
+           VALUES (?,?,?,?,?,?,?,?,?)`,
+          accountId, sid, ev.lineNo, ev.eventKind, ev.eventType, ev.externalId, ev.at, ev.payload, ev.payloadSha,
+        );
+        inserted += Number(info.changes || 0);
+      }
+      const agg = one('SELECT COUNT(*) AS c, COALESCE(SUM(LENGTH(payload)),0) AS bytes, MAX(line_no) AS maxLine FROM cloud_raw_events WHERE account_id=? AND source_id=?', accountId, sid);
+      run('UPDATE cloud_raw_sources SET event_count=?,total_bytes=?,updated_at=? WHERE account_id=? AND source_id=?',
+        Number(agg?.c || 0), Number(agg?.bytes || 0), ts, accountId, sid);
+    });
+    const agg = one('SELECT event_count,total_bytes FROM cloud_raw_sources WHERE account_id=? AND source_id=?', accountId, sid);
+    return {
+      ok: true, sourceId: sid, inserted, eventCount: Number(agg?.event_count || 0),
+      totalBytes: Number(agg?.total_bytes || 0), usageBytes: rawUsageBytes(accountId), quotaBytes: rawQuotaBytesPerAccount, serverTime: ts,
+    };
+  }
+
+  function mapRawSourceRow(r) {
+    if (!r) return null;
+    return {
+      sourceId: r.source_id, agentType: r.agent_type, format: r.format, externalId: r.external_id,
+      sourceName: r.source_name || '',
+      sourceSha256: r.source_sha256, eventCount: Number(r.event_count || 0), totalBytes: Number(r.total_bytes || 0),
+      payloadVersion: Number(r.payload_version || 1), createdAt: Number(r.created_at || 0), updatedAt: Number(r.updated_at || 0),
+    };
+  }
+
+  function listRawSources({ accountId, limit = 200 } = {}) {
+    const lim = Math.max(1, Math.min(1000, Math.floor(Number(limit) || 200)));
+    const rows = all('SELECT * FROM cloud_raw_sources WHERE account_id=? ORDER BY updated_at DESC LIMIT ?', accountId, lim);
+    return { sources: rows.map(mapRawSourceRow), usageBytes: rawUsageBytes(accountId), quotaBytes: rawQuotaBytesPerAccount };
+  }
+
+  /** 下载分页：按 line_no 升序，afterLine 游标；服务端不做脱敏（脱敏在推送前客户端完成） */
+  function getRawEvents({ accountId, sourceId, afterLine = 0, limit = 200 } = {}) {
+    const sid = normalizeRawSourceId(sourceId);
+    const source = one('SELECT * FROM cloud_raw_sources WHERE account_id=? AND source_id=?', accountId, sid);
+    if (!source) return null;
+    const lim = Math.max(1, Math.min(500, Math.floor(Number(limit) || 200)));
+    const after = Math.max(0, Math.floor(Number(afterLine) || 0));
+    const rows = all(
+      `SELECT line_no,event_kind,event_type,external_id,at,payload,payload_sha256
+       FROM cloud_raw_events WHERE account_id=? AND source_id=? AND line_no>? ORDER BY line_no ASC LIMIT ?`,
+      accountId, sid, after, lim,
+    );
+    const events = rows.map(r => ({
+      lineNo: r.line_no, eventKind: r.event_kind, eventType: r.event_type, externalId: r.external_id,
+      at: r.at, payload: r.payload, payloadSha256: r.payload_sha256,
+    }));
+    const nextAfterLine = events.length ? events[events.length - 1].lineNo : after;
+    const maxLine = Number(one('SELECT COALESCE(MAX(line_no),0) AS m FROM cloud_raw_events WHERE account_id=? AND source_id=?', accountId, sid)?.m || 0);
+    return {
+      source: mapRawSourceRow(source), events, nextAfterLine,
+      hasMore: nextAfterLine < maxLine, maxLine, serverTime: now(),
     };
   }
 
@@ -767,6 +1021,7 @@ export function createCloudServerStore({
     db, issueToken, authenticate, revokeToken, listTokens,
     pushSessions, listSessions, listArtifacts, getArtifactPreview, getMessages, pullChanges, pruneChanges, stats,
     putBlob, getBlob,
+    prepareRawSources, putRawEvents, listRawSources, getRawEvents,
     createAccount, loginWithPassword, bootstrapAdmin, ensureAdminAccount, getAccountRow, listAccounts, countAdmins,
     changePassword, adminUpdateAccount, adminResetAccountPassword,
     enqueueSendTask, claimSendTasks, completeSendTask, listSendTasks, pruneSendTasks,

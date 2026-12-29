@@ -93,13 +93,14 @@
 }
 .csm-left { background: var(--surface-2, #f8fafd); }
 .csm-search-row { padding: 10px 10px 6px; }
-.csm-search-row input, .csm-field input, .csm-field textarea, .csm-local-pick input {
+.csm-search-row input, .csm-field input, .csm-field textarea, .csm-field select, .csm-local-pick input {
   width: 100%; padding: 7px 10px; border: 1px solid var(--line, #e0e6ef); border-radius: 8px;
   background: var(--surface, #fff); color: var(--text, #18253c); font-size: 12.5px; font-family: inherit;
 }
-.csm-search-row input:focus, .csm-field input:focus, .csm-field textarea:focus {
+.csm-search-row input:focus, .csm-field input:focus, .csm-field textarea:focus, .csm-field select:focus {
   outline: none; border-color: var(--line-focus, #90a5eb); box-shadow: 0 0 0 3px rgba(40, 77, 201, 0.09);
 }
+.csm-field select.csm-select { cursor: pointer; padding-right: 26px; }
 .csm-chips { display: flex; flex-wrap: wrap; gap: 5px; padding: 2px 10px 8px; }
 .csm-chip {
   padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line, #e0e6ef);
@@ -180,6 +181,13 @@
 .csm-inline input { flex: 1; min-width: 0; }
 .csm-toggles { display: flex; flex-wrap: wrap; gap: 14px 20px; }
 .csm-check { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-2, #35445f); cursor: pointer; }
+.csm-raw-box {
+  margin-top: 14px; padding: 11px 13px; border-radius: 10px;
+  border: 1px dashed var(--line-strong, #c6d0e2); background: var(--surface-2, #f8fafd);
+  display: flex; flex-direction: column; gap: 6px;
+}
+.csm-raw-box strong { font-size: 12.5px; color: var(--text-strong, #233457); }
+.csm-raw-box .csm-actions-right { margin-top: 2px; justify-content: flex-start; }
 .csm-actions-right { display: flex; align-items: center; justify-content: flex-end; gap: 10px; flex-wrap: wrap; margin-top: 4px; }
 .csm-source-box { padding: 10px 12px; border-radius: 9px; background: var(--surface-2, #f8fafd); border: 1px solid var(--line, #e0e6ef); display: flex; flex-direction: column; gap: 5px; font-size: 13px; }
 .csm-mt { margin-top: 4px; }

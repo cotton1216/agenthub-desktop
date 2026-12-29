@@ -29,7 +29,7 @@ function checkWorkdir(rawPath, home = homedir()) {
  * - 绝不复用源机 cliSession / external_id / rollout 文件，不触碰源设备数据；
  * - 若首发失败，恢复包保留为 pending，用户下次在该会话发消息会自动携带恢复上下文。
  */
-export function createResumeManager({ mw, agentChat, homeDir = homedir(), ensureCloudSession = null } = {}) {
+export function createResumeManager({ mw, agentChat, homeDir = homedir(), ensureCloudSession = null, rawRestorer = null } = {}) {
   if (!mw || !agentChat) throw new Error('resume-manager 需要 mw 与 agentChat');
 
   async function resolveSource({ key = '', sessionId = '' } = {}) {
@@ -104,6 +104,10 @@ export function createResumeManager({ mw, agentChat, homeDir = homedir(), ensure
       packageText: plan.pkg.text,
       stats: plan.pkg.stats,
       warnings: plan.warnings,
+      // M3c：raw 回放由桌面注入的 rawRestorer 执行（同平台 Codex 重建 rollout 后官方 resume）；
+      // 未注入或不可用时自动走 canonical 上下文恢复包。
+      rawRestoreAvailable: typeof rawRestorer === 'function',
+      restoreModes: ['auto', 'raw', 'canonical'],
     };
   }
 
@@ -123,16 +127,59 @@ export function createResumeManager({ mw, agentChat, homeDir = homedir(), ensure
     const userPrompt = initialPrompt || '请先阅读以上跨机交接上下文，用不超过 5 条要点简要总结当前进展、关键目录/分支和下一步待办，并确认你已准备好继续工作。';
     if (userPrompt.length > 6500) throw Object.assign(new Error('恢复首条指令不能超过 6500 字'), { status: 400 });
 
+    // M3c 恢复分叉：mode=raw 强制同平台原始回放；canonical 强制上下文恢复包；auto 优先 raw，失败自动回退
+    const mode = ['auto', 'raw', 'canonical'].includes(args.mode) ? args.mode : 'auto';
+    let rawFallbackReason = '';
+    if (mode !== 'canonical' && typeof rawRestorer === 'function') {
+      let rawResult = null;
+      try {
+        rawResult = await rawRestorer({ source, plan, userPrompt, mode });
+      } catch (err) {
+        if (mode === 'raw') throw err;
+        rawFallbackReason = err?.message || String(err);
+      }
+      if (rawResult?.handled) {
+        const now = Date.now();
+        const link = {
+          localSessionId: rawResult.sessionId, sourceKey: String(source.session.key || ''), originAgentType: source.session.agentType,
+          targetAdapter: plan.adapter, sourceCwd: source.session.cwd || '', targetWorkdir: plan.wd.path,
+          mode: 'raw', rawFile: rawResult.restored?.filePath || '', upstreamSessionId: rawResult.restored?.sessionId || '',
+          packageHash: '', packageChars: 0, status: rawResult.sent === false ? 'send-failed' : 'active', createdAt: now,
+          note: `同平台 raw 原始事件回放：${rawResult.restored?.filePath || ''}`,
+        };
+        mw.saveCloudResumeLink(link);
+        if (rawResult.sent === false) mw.updateCloudResumeStatus(rawResult.sessionId, 'send-failed', String(rawResult.error || 'raw 回放后首发失败'));
+        else mw.updateCloudResumeStatus(rawResult.sessionId, 'active');
+        return {
+          ok: rawResult.sent !== false, sent: rawResult.sent !== false, mode: 'raw',
+          sessionId: rawResult.sessionId, initialSessionId: rawResult.sessionId,
+          session: rawResult.session || null, reply: rawResult.reply || '',
+          recoveryLink: mw.getCloudResumeLink(rawResult.sessionId) || link,
+          restored: rawResult.restored || null, stats: plan.pkg.stats, warnings: plan.warnings,
+        };
+      }
+      // mode=raw 是用户显式选择「仅原始回放」：hook 未成功（无源/下载失败/首发失败等）
+      // 必须直接报错，不能静默改走 canonical；auto 模式才记录原因并回退。
+      if (mode === 'raw') {
+        const err = new Error(rawResult?.reason || 'raw 原始回放未成功，已按要求不切换恢复方式');
+        err.code = 'raw_unavailable';
+        if (rawResult?.restored) err.restored = rawResult.restored;
+        throw err;
+      }
+      if (rawResult?.reason) rawFallbackReason = rawResult.reason;
+    }
+
     const baseTitle = String(source.session.title || '云端会话').replace(/（云端恢复）/g, '').slice(0, 60);
     const created = await agentChat.createSession({ agentType: plan.adapter, title: `${baseTitle}（云端恢复）`, workdir: plan.wd.path });
     const createdId = created?.session?.id;
     if (!createdId) throw new Error('在目标适配器新建会话失败：未返回会话 ID');
 
     const now = Date.now();
+    const warnings = rawFallbackReason ? [...plan.warnings, `raw 回放未采用，已改用 canonical 上下文恢复包：${rawFallbackReason}`] : plan.warnings;
     const link = {
       localSessionId: createdId, sourceKey: String(source.session.key || ''), originAgentType: source.session.agentType,
       targetAdapter: plan.adapter, sourceCwd: source.session.cwd || '', targetWorkdir: plan.wd.path,
-      packageHash: sha256Hex(plan.pkg.text), packageChars: plan.pkg.text.length, status: 'created', createdAt: now,
+      mode: 'canonical', packageHash: sha256Hex(plan.pkg.text), packageChars: plan.pkg.text.length, status: 'created', createdAt: now,
       note: `来自设备「${source.session.deviceName}」的上下文交接`,
     };
     mw.saveCloudResumeLink(link);
@@ -142,16 +189,16 @@ export function createResumeManager({ mw, agentChat, homeDir = homedir(), ensure
       const sent = await sendWithPendingRecovery({ id: createdId, body: userPrompt });
       const finalId = sent?.session?.id || createdId;
       return {
-        ok: true, sent: true, sessionId: finalId, initialSessionId: createdId,
+        ok: true, sent: true, mode: 'canonical', sessionId: finalId, initialSessionId: createdId,
         session: sent?.session || null, reply: sent?.reply || '',
-        recoveryLink: mw.getCloudResumeLink(finalId) || link, stats: plan.pkg.stats, warnings: plan.warnings,
+        recoveryLink: mw.getCloudResumeLink(finalId) || link, stats: plan.pkg.stats, warnings,
       };
     } catch (err) {
       mw.updateCloudResumeStatus(createdId, 'send-failed', String(err?.message || '首发失败'));
       return {
-        ok: false, sent: false, sessionId: createdId, initialSessionId: createdId,
+        ok: false, sent: false, mode: 'canonical', sessionId: createdId, initialSessionId: createdId,
         recoveryPending: true, error: String(err?.message || '恢复会话已创建，但首次上下文发送失败'),
-        stats: plan.pkg.stats, warnings: plan.warnings,
+        stats: plan.pkg.stats, warnings,
       };
     }
   }

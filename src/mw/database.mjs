@@ -167,6 +167,85 @@ export function openDatabase(filename) {
       updated_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS mw_scheduled_task_due ON mw_scheduled_task(enabled, next_run_at);
+
+    /* ===== 会话双模存储：原始层（raw，原样留存）+ 适配层（canonical，统一结构）===== */
+    /* 原始层：一个上游源文件/一次导出对应一行；事件逐行/逐条留存，恢复时优先回放原始形态 */
+    CREATE TABLE IF NOT EXISTS mw_raw_source(
+      id TEXT PRIMARY KEY,
+      agent_type TEXT NOT NULL,
+      format TEXT NOT NULL,
+      external_id TEXT NOT NULL DEFAULT '',
+      source_path TEXT NOT NULL DEFAULT '',
+      source_name TEXT NOT NULL DEFAULT '',
+      source_mtime INTEGER NOT NULL DEFAULT 0,
+      source_size INTEGER NOT NULL DEFAULT 0,
+      sha256 TEXT NOT NULL DEFAULT '',
+      event_count INTEGER NOT NULL DEFAULT 0,
+      captured_at INTEGER NOT NULL,
+      parser_version TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS idx_mw_raw_source_agent ON mw_raw_source(agent_type, external_id);
+    CREATE TABLE IF NOT EXISTS mw_raw_event(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      source_id TEXT NOT NULL REFERENCES mw_raw_source(id) ON DELETE CASCADE,
+      line_no INTEGER NOT NULL,
+      event_kind TEXT NOT NULL DEFAULT '',
+      event_type TEXT NOT NULL DEFAULT '',
+      external_id TEXT NOT NULL DEFAULT '',
+      at INTEGER,
+      payload TEXT NOT NULL,
+      payload_sha256 TEXT NOT NULL DEFAULT '',
+      UNIQUE(source_id, line_no)
+    );
+    CREATE INDEX IF NOT EXISTS idx_mw_raw_event_source ON mw_raw_event(source_id, line_no);
+
+    /* 适配层：跨平台统一的会话/消息/内容块，Hub 多端展示、搜索与云端同步都走这里 */
+    CREATE TABLE IF NOT EXISTS mw_canonical_session(
+      id TEXT PRIMARY KEY REFERENCES mw_agent_session(id) ON DELETE CASCADE,
+      agent_type TEXT NOT NULL,
+      external_id TEXT NOT NULL DEFAULT '',
+      raw_source_id TEXT,
+      title TEXT NOT NULL DEFAULT '',
+      cwd TEXT,
+      model TEXT NOT NULL DEFAULT '',
+      effort TEXT NOT NULL DEFAULT '',
+      started_at INTEGER,
+      updated_at INTEGER,
+      parser_version TEXT NOT NULL DEFAULT '',
+      content_hash TEXT NOT NULL DEFAULT '',
+      updated_canonical_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS mw_canonical_message(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      session_id TEXT NOT NULL REFERENCES mw_canonical_session(id) ON DELETE CASCADE,
+      seq INTEGER NOT NULL,
+      turn_seq INTEGER NOT NULL DEFAULT 0,
+      role TEXT NOT NULL,
+      kind TEXT NOT NULL DEFAULT 'chat',
+      at INTEGER,
+      time_source TEXT NOT NULL DEFAULT 'source',
+      external_id TEXT NOT NULL DEFAULT '',
+      dedupe_key TEXT NOT NULL DEFAULT '',
+      text TEXT NOT NULL DEFAULT '',
+      meta TEXT,
+      raw_event_id INTEGER,
+      UNIQUE(session_id, seq)
+    );
+    CREATE INDEX IF NOT EXISTS idx_mw_canonical_message_session ON mw_canonical_message(session_id, seq);
+    CREATE TABLE IF NOT EXISTS mw_canonical_block(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      message_id INTEGER REFERENCES mw_canonical_message(id) ON DELETE CASCADE,
+      session_id TEXT NOT NULL REFERENCES mw_canonical_session(id) ON DELETE CASCADE,
+      idx INTEGER NOT NULL,
+      block_type TEXT NOT NULL,
+      role TEXT NOT NULL DEFAULT '',
+      name TEXT NOT NULL DEFAULT '',
+      call_id TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT '',
+      payload TEXT NOT NULL DEFAULT '{}',
+      UNIQUE(message_id, idx)
+    );
+    CREATE INDEX IF NOT EXISTS idx_mw_canonical_block_session ON mw_canonical_block(session_id, message_id, idx);
   `);
   migrate(db);
   db.exec(`
@@ -186,9 +265,33 @@ export function openDatabase(filename) {
     CREATE TABLE IF NOT EXISTS mw_cloud_resume_link(
       local_session_id TEXT PRIMARY KEY,source_key TEXT NOT NULL,origin_agent_type TEXT NOT NULL,target_adapter TEXT NOT NULL,
       source_cwd TEXT,target_workdir TEXT NOT NULL,package_hash TEXT NOT NULL,package_chars INTEGER NOT NULL,
-      status TEXT NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,note TEXT NOT NULL DEFAULT ''
+      status TEXT NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,note TEXT NOT NULL DEFAULT '',
+      mode TEXT NOT NULL DEFAULT 'canonical',raw_file TEXT NOT NULL DEFAULT '',upstream_session_id TEXT NOT NULL DEFAULT ''
     );
   `);
+  // 云端镜像消息携带 canonical blocks（统一内容块，M3a）；云端表在 migrate() 之后创建，故列迁移放这里
+  const cloudMessageColumns = db.prepare('PRAGMA table_info(mw_cloud_message)').all();
+  if (!cloudMessageColumns.some(column => column.name === 'blocks')) {
+    db.exec('ALTER TABLE mw_cloud_message ADD COLUMN blocks TEXT');
+  }
+  // M3c：raw 源保留原始文件名（仅 basename，绝不上传绝对路径），供跨机按原文件名/日期目录回放分页链
+  const rawSourceColumns = db.prepare('PRAGMA table_info(mw_raw_source)').all();
+  if (rawSourceColumns.length && !rawSourceColumns.some(column => column.name === 'source_name')) {
+    db.exec("ALTER TABLE mw_raw_source ADD COLUMN source_name TEXT NOT NULL DEFAULT ''");
+  }
+  // M3c：恢复链接持久化恢复方式（raw 原始回放 / canonical 恢复包）与 raw 落盘位置、上游会话 ID
+  const resumeLinkColumns = db.prepare('PRAGMA table_info(mw_cloud_resume_link)').all();
+  if (resumeLinkColumns.length) {
+    if (!resumeLinkColumns.some(column => column.name === 'mode')) {
+      db.exec("ALTER TABLE mw_cloud_resume_link ADD COLUMN mode TEXT NOT NULL DEFAULT 'canonical'");
+    }
+    if (!resumeLinkColumns.some(column => column.name === 'raw_file')) {
+      db.exec("ALTER TABLE mw_cloud_resume_link ADD COLUMN raw_file TEXT NOT NULL DEFAULT ''");
+    }
+    if (!resumeLinkColumns.some(column => column.name === 'upstream_session_id')) {
+      db.exec("ALTER TABLE mw_cloud_resume_link ADD COLUMN upstream_session_id TEXT NOT NULL DEFAULT ''");
+    }
+  }
   return db;
 }
 

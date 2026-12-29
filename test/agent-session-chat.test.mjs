@@ -55,6 +55,7 @@ function setup(t, overrides = {}) {
       return { text: '真实模拟回复：' + args.prompt, cliSession: args.cliSession };
     }),
     fallbackWorkdir: () => workdir,
+    onChanged: overrides.onChanged,
   });
   return { root, codexDir, workdir, db, chat, state };
 }
@@ -164,6 +165,35 @@ test('会话内直接通信：真实 CLI resume、消息落库、并发拒绝、
   assert.equal(afterDetail.messages.filter(m => m.body === 'CLI 真实回复第一条').length, 1);
   assert.equal(afterDetail.messages.length, 8, '文件已有的与本地追加的去重，未落盘的第二条及失败轮记录保留');
   assert.equal(syncedAgain.sessions.find(x => x.id === codex.id).message_count, 8);
+});
+
+test('直聊流式过程中节流推送 chat-live 事件，完成时推送 chat-live-done 与 chat', async t => {
+  const changed = [];
+  const { db, chat, state, workdir } = setup(t, { onChanged: info => changed.push(info) });
+  db.setAgentSync({ enabled: true });
+  db.syncAgentSessions();
+  const codex = db.agentSessions().sessions.find(s => s.agent_type === 'codex');
+
+  let release;
+  state.turnImpl = args => new Promise(resolve => {
+    release = resolve;
+    // 模拟 CLI 流式事件行：tracker 节流落库后应驱动 chat-live 推送
+    setTimeout(() => args.onEvent(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: '增量回复片段' } })), 10);
+  });
+
+  const sending = chat.sendMessage({ id: codex.id, body: '流式问题', workdir });
+  await new Promise(resolve => setTimeout(resolve, 700));
+  const liveEvents = changed.filter(e => e.reason === 'chat-live');
+  assert.ok(liveEvents.length >= 1, '流式执行过程中应至少推送一次 chat-live，而不是等整轮结束');
+  assert.equal(liveEvents[0].sessionId, codex.id);
+  assert.equal(liveEvents[0].live, true);
+
+  release({ text: '最终回复', cliSession: codex.external_id });
+  await sending;
+  await new Promise(resolve => setTimeout(resolve, 60));
+  assert.ok(changed.some(e => e.reason === 'chat-live-done'), '完成帧应立即推送 chat-live-done');
+  assert.ok(changed.some(e => e.reason === 'chat'), '整轮结束后应有 chat 事件');
+  assert.equal(chat.activeTurnCount(), 0);
 });
 
 test('孤儿执行中进度卡收敛为 interrupted，不碰当前进程活跃轮次且幂等', async t => {
@@ -291,13 +321,13 @@ test('豆包未缓存会话并发 openSession 共用同一次 --export 单飞任
   assert.equal(results[0].messages.length, 2);
 });
 
-test('Codex 写锁 fork 代执行结果回写原会话并持久化 meta.forked 标记', async t => {
+test('Codex 直聊默认 chat-auto 锁策略；fork 代执行结果回写原会话并持久化 meta 标记', async t => {
   let seenArgs = null;
   const codexBus = {
     isThreadBusy: () => null,
     async runTurn(args) {
       seenArgs = args;
-      return { text: '通过临时分支完成的回复', cliSession: args.cliSession, viaFork: true, forkThreadId: 'fork-temp-99' };
+      return { text: '通过临时分支完成的回复', cliSession: args.cliSession, viaFork: true, ephemeralFork: true, forkThreadId: 'fork-temp-99' };
     },
   };
   const { db, chat } = setup(t, { codexBus });
@@ -308,10 +338,28 @@ test('Codex 写锁 fork 代执行结果回写原会话并持久化 meta.forked �
   assert.ok(sess, '存在已同步 Codex 会话');
   const res = await chat.sendMessage({ id: sess.id, body: '测试 fork 代执行' });
   assert.equal(res.reply, '通过临时分支完成的回复');
+  assert.equal(seenArgs.lockStrategy, 'chat-auto', '直聊默认排队等待+ephemeral 兜底，不自动建持久手机分支');
+  assert.ok(Number(seenArgs.queueTimeoutMs) >= 5000, '排队等待预算应透传（默认 15s）');
+  assert.equal(typeof seenArgs.onLockWait, 'function', '等待锁期间应有进度回调');
   assert.ok(String(seenArgs.contextFallback || '').length > 0 || typeof seenArgs.contextFallback === 'string', '向总线透传 contextFallback 字段');
   const detail = db.agentSession({ id: sess.id });
   const replyMsg = detail.messages.find(m => m.body === '通过临时分支完成的回复');
   assert.ok(replyMsg, '回复落库到原会话');
   assert.equal(replyMsg.meta?.forked, true, 'meta.forked 已持久化供 UI 显示分支代执行标签');
+  assert.equal(replyMsg.meta?.ephemeralFork, true, 'ephemeral 临时分支标记持久化');
   assert.equal(replyMsg.meta?.forkThreadId, 'fork-temp-99');
+});
+
+test('Codex 直聊可显式覆盖锁策略（如 queue）并透传', async t => {
+  let seenArgs = null;
+  const codexBus = {
+    isThreadBusy: () => null,
+    async runTurn(args) { seenArgs = args; return { text: 'ok', cliSession: args.cliSession }; },
+  };
+  const { db, chat } = setup(t, { codexBus });
+  await chat.toggleSync({ enabled: true });
+  await chat.syncAll();
+  const sess = db.agentSessions().sessions.find(s => s.agent_type === 'codex');
+  await chat.sendMessage({ id: sess.id, body: '排队发送', lockStrategy: 'queue' });
+  assert.equal(seenArgs.lockStrategy, 'queue');
 });

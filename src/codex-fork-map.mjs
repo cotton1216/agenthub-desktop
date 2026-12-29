@@ -39,6 +39,21 @@ export function normalizeKnownForkIds(list) {
 }
 
 /**
+ * 记录一次性 ephemeral 临时分支：只加入 __knownForkIds 黑名单（同步器据此跳过），
+ * 不建立「原线程 → forkId」的持久复用映射（临时分支跑完即弃，下轮重新创建）。
+ */
+export function rememberKnownForkId(mapFile = defaultForkMapFile(), forkId) {
+  const id = String(forkId || '').trim();
+  if (!id) return;
+  try {
+    const map = readForkMapData(mapFile);
+    const known = Array.isArray(map[KNOWN_FORK_IDS_KEY]) ? map[KNOWN_FORK_IDS_KEY] : [];
+    map[KNOWN_FORK_IDS_KEY] = normalizeKnownForkIds([...known, id]);
+    writeForkMapData(mapFile, map);
+  } catch {}
+}
+
+/**
  * 收集所有产生过的代跑 forkId（含当前活跃映射、已归档历史映射与 __knownForkIds 兜底记录）。
  * 同步器据此跳过影子线程，不再把代跑副本作为独立会话入库到 Hub / 手机端列表。
  */
