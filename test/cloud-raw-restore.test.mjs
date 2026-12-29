@@ -396,6 +396,14 @@ test('resume-manager：auto 下 raw 返回未命中/抛错均回退 canonical；
       /raw 重建失败/,
     );
     assert.equal(f4.created.length, 0);
+
+    // 5) mode=raw 且 hook 返回 handled:false（如首发失败/无源）→ 同样直接报错，禁止静默回退 canonical
+    const f5 = makeResumeFakes({ rawRestorer: async () => ({ handled: false, reason: 'raw 回放后首发失败：modelProviderNotConfigured' }) });
+    await assert.rejects(
+      () => f5.manager.executeResume({ key: 'dev-1:codex:thread-1', targetAdapter: 'codex', workdir, mode: 'raw' }),
+      /modelProviderNotConfigured/,
+    );
+    assert.equal(f5.created.length, 0);
   } finally {
     rmSync(workdir, { recursive: true, force: true });
   }

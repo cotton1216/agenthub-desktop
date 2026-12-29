@@ -158,6 +158,13 @@ export function createResumeManager({ mw, agentChat, homeDir = homedir(), ensure
           restored: rawResult.restored || null, stats: plan.pkg.stats, warnings: plan.warnings,
         };
       }
+      // mode=raw 是用户显式选择「仅原始回放」：hook 未成功（无源/下载失败/首发失败等）
+      // 必须直接报错，不能静默改走 canonical；auto 模式才记录原因并回退。
+      if (mode === 'raw') {
+        const err = new Error(rawResult?.reason || 'raw 原始回放未成功，已按要求不切换恢复方式');
+        err.code = 'raw_unavailable';
+        throw err;
+      }
       if (rawResult?.reason) rawFallbackReason = rawResult.reason;
     }
 
