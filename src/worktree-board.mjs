@@ -259,7 +259,7 @@ async function mapLimited(items, limit, worker) {
  * 扫描工作树根目录并返回泳道视图数据。
  * 兼容两类目录：wt-* 工作树（常规功能开发）与隔离副本（detached / 临时目录）。
  */
-export async function scanWorktreeBoard({ root, concurrency = 8, now = Date.now(), maxEntries = 600, git = readGitState } = {}) {
+export async function scanWorktreeBoard({ root, concurrency = 8, now = Date.now(), maxEntries = 600, git = readGitState, onProgress = null } = {}) {
   const base = root || defaultWorktreesRoot();
   let entries;
   try {
@@ -284,7 +284,22 @@ export async function scanWorktreeBoard({ root, concurrency = 8, now = Date.now(
   }
   dirs.sort((a, b) => a.localeCompare(b, 'zh-Hans-CN'));
 
+  const report = patch => {
+    try { onProgress?.({ total: dirs.length, done: 0, current: '', ...patch }); } catch {}
+  };
+  report({ phase: 'scan', total: dirs.length, done: 0, current: '' });
+  let done = 0;
+
   const cards = await mapLimited(dirs, concurrency, async name => {
+    try {
+      return await readOne(name);
+    } finally {
+      done += 1;
+      report({ phase: 'scan', total: dirs.length, done, current: name });
+    }
+  });
+
+  async function readOne(name) {
     const path = join(base, name);
     let mtime = 0;
     try {
@@ -335,7 +350,7 @@ export async function scanWorktreeBoard({ root, concurrency = 8, now = Date.now(
       weekCommits: item.week,
       ownCommits: item.own,
     };
-  });
+  }
 
   const lanes = { running: [], todo: [], idle: [], cleanup: [] };
   for (const card of cards) lanes[card.lane].push(card);
@@ -343,6 +358,7 @@ export async function scanWorktreeBoard({ root, concurrency = 8, now = Date.now(
   const stages = { doing: [], review: [], done: [], stuck: [] };
   for (const card of cards) stages[card.stage].push(card);
 
+  report({ phase: 'summary', total: dirs.length, done: dirs.length, current: '' });
   const byRecency = (a, b) => (Number(b.lastCommit) - Number(a.lastCommit)) || a.name.localeCompare(b.name);
   for (const lane of LANES) lanes[lane].sort(byRecency);
   for (const stage of STAGES) stages[stage].sort(byRecency);

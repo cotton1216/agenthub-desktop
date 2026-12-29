@@ -161,11 +161,23 @@ export function worktreesPage() {
 
   head.append(titleWrap, chips, searchWrap, refresh);
 
+  // 统计过程：进度条 + 「已分析 42 / 275 · 正在读 wt-xxx」，由 mwWorktreeBoardProgress 轮询驱动
+  const progressBox = make('div', '', 'mw-wb-progress');
+  progressBox.hidden = true;
+  const progressText = make('span', '正在统计…', 'mw-wb-progress-text');
+  const progressPct = make('span', '', 'mw-wb-progress-pct');
+  const progressFill = make('i', '', 'mw-wb-progress-fill');
+  const progressTrack = make('div', '', 'mw-wb-progress-track');
+  progressTrack.append(progressFill);
+  const progressRow = make('div', '', 'mw-wb-progress-row');
+  progressRow.append(progressText, progressPct);
+  progressBox.append(progressRow, progressTrack);
+
   const toolbar = make('div', '', 'mw-wb-toolbar');
   const projectTabs = make('div', '', 'mw-wb-project-tabs');
   const groupsWrap = make('div', '', 'mw-wb-groups');
   const foot = make('div', '', 'mw-wb-foot');
-  page.append(head, toolbar, projectTabs, groupsWrap, foot);
+  page.append(head, progressBox, toolbar, projectTabs, groupsWrap, foot);
 
   /** 矩阵视图的统一取数：有真实进展，且满足「只看本周动过的」 */
   function boardItems() {
@@ -381,19 +393,65 @@ export function worktreesPage() {
     }
   }
 
+  let progressTimer = null;
+  function applyProgress(p) {
+    if (!progressTimer) return false;
+    if (!p || !p.active) return false;
+    const done = Number(p.done || 0);
+    const total = Number(p.total || 0);
+    const pct = total > 0 ? Math.min(100, Math.round(done / total * 100)) : 0;
+    const phaseText = p.phase === 'list'
+      ? '正在列出工作树目录…'
+      : p.phase === 'summary'
+        ? '正在汇总四列状态…'
+        : `正在统计 ${done} / ${total} 个工作树${p.current ? ` · ${p.current}` : ''}`;
+    progressText.textContent = phaseText;
+    progressPct.textContent = total > 0 ? `${pct}%` : '';
+    progressFill.style.width = `${total > 0 ? Math.max(3, pct) : 6}%`;
+    progressBox.hidden = false;
+    return true;
+  }
+
+  function startProgressPoll() {
+    if (progressTimer) return;
+    progressBox.hidden = false;
+    progressText.textContent = '正在准备统计…';
+    progressPct.textContent = '';
+    progressFill.style.width = '6%';
+    const tick = async () => {
+      try {
+        const p = await call('mwWorktreeBoardProgress', {});
+        applyProgress(p);
+      } catch {}
+    };
+    tick();
+    progressTimer = setInterval(tick, 400);
+  }
+
+  function stopProgressPoll() {
+    if (progressTimer) clearInterval(progressTimer);
+    progressTimer = null;
+    progressBox.hidden = true;
+    progressText.textContent = '正在统计…';
+    progressPct.textContent = '';
+    progressFill.style.width = '0%';
+  }
+
   async function load(force = false) {
     await run(async () => {
-      if (!board) groupsWrap.replaceChildren(make('p', '正在读取各工作树的进度…', 'mw-wb-loading'));
+      if (!board) groupsWrap.replaceChildren();
       notify('');
       if (force) {
         refresh.disabled = true;
         refresh.textContent = '统计中…';
       }
+      startProgressPoll();
       try {
         board = await call('mwWorktreeBoard', force ? { force: true } : {});
         render();
         if (force) notify('已重新统计');
       } finally {
+        stopProgressPoll();
         refresh.disabled = false;
         refresh.textContent = '刷新';
       }

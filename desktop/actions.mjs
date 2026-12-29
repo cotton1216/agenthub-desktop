@@ -28,6 +28,9 @@ export function createDesktopActions({
   const modelCatalog = createCodexModelCatalog({ cacheDir: resolveDataHome({ env: process.env }) });
   // 工作区看板：git 扫描较重（数百个目录），默认 60s 内复用同一份结果，force 可强制重扫
   let worktreeBoardCache = null;
+  // 看板扫描进度：前端/手机轮询 mwWorktreeBoardProgress 显示「正在统计 42/275 · wt-xxx」
+  let worktreeBoardProgress = { active: false, phase: 'idle', root: '', total: 0, done: 0, current: '', startedAt: 0, updatedAt: 0 };
+  let worktreeBoardScan = null;   // { root, promise } 扫描单飞，避免重复扫描与进度互相覆盖
   let activeRun;
     const workspacePath = async path => {
       if (path == null) return null;
@@ -127,7 +130,26 @@ export function createDesktopActions({
       },
       mwThreads:id=>mw.threads(id), mwThreadOpen:data=>mw.openThread(data), mwThreadMembers:data=>mw.threadMembers(data),
       mwThreadRead:data=>mw.threadRead(data), mwThreadSend:data=>{const result=mw.threadSend(data);bridge.wake();return result;},
-      mwMessages:data=>mw.messages(data), mwMessage:data=>{const result=mw.message(data);bridge.wake();return result;}, mwProgress:data=>mw.progress(data), mwInbox:data=>mw.inbox(data),mwWorktreeBoard:async data=>{const root=data?.root||defaultWorktreesRoot();const maxAge=Math.max(0,Number(data?.maxAgeMs??60000));const hit=worktreeBoardCache&&worktreeBoardCache.root===root&&Date.now()-worktreeBoardCache.at<maxAge&&!data?.force;const board=hit?worktreeBoardCache.board:await scanWorktreeBoard({root});worktreeBoardCache={root,at:Date.now(),board};return filterWorktreeBoard(board,data?.keyword);},
+      mwMessages:data=>mw.messages(data), mwMessage:data=>{const result=mw.message(data);bridge.wake();return result;}, mwProgress:data=>mw.progress(data), mwInbox:data=>mw.inbox(data),mwWorktreeBoard:async data=>{
+        const root=data?.root||defaultWorktreesRoot();
+        const maxAge=Math.max(0,Number(data?.maxAgeMs??60000));
+        const hit=worktreeBoardCache&&worktreeBoardCache.root===root&&Date.now()-worktreeBoardCache.at<maxAge&&!data?.force;
+        if(!hit){
+          if(!worktreeBoardScan||worktreeBoardScan.root!==root){
+            worktreeBoardProgress={active:true,phase:'list',root,total:0,done:0,current:'',startedAt:Date.now(),updatedAt:Date.now()};
+            const scan=scanWorktreeBoard({root,onProgress:p=>{worktreeBoardProgress={...worktreeBoardProgress,...p,active:true,updatedAt:Date.now()};}});
+            worktreeBoardScan={root,promise:scan};
+            scan.then(board=>{worktreeBoardCache={root,at:Date.now(),board};}).finally(()=>{
+              if(worktreeBoardScan&&worktreeBoardScan.promise===scan) worktreeBoardScan=null;
+              worktreeBoardProgress={...worktreeBoardProgress,active:false,phase:'done',updatedAt:Date.now()};
+            });
+          }
+          await worktreeBoardScan.promise;
+        }
+        const board=worktreeBoardCache?.board||await scanWorktreeBoard({root});
+        return filterWorktreeBoard(board,data?.keyword);
+      },
+      mwWorktreeBoardProgress:()=>({...worktreeBoardProgress,scanning:Boolean(worktreeBoardScan),cachedAt:worktreeBoardCache?.at||0,cachedRoot:worktreeBoardCache?.root||''}),
       mwBindCli:data=>{const result=mw.bindCli(data);bridge.cancel(data.session);return result;},
       mwBindAllCli:async data=>{
         const adapter=data?.adapter;

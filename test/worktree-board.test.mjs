@@ -65,6 +65,30 @@ test('filterWorktreeBoard 按功能名/分支/路径过滤且不动原对象', (
   assert.equal(filterWorktreeBoard(board, '').lanes.todo.length, 1);
 });
 
+test('scanWorktreeBoard onProgress 报告统计过程：先 scan 0/N，逐个推进到 N/N，最后 summary', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'wt-board-progress-'));
+  try {
+    const now = Date.now();
+    await mkdir(join(root, 'wt-a-f1'));
+    await mkdir(join(root, 'wt-b-f2'));
+    await mkdir(join(root, 'wt-c-f3'));
+    const fakeGit = () => ({ branch: 'feat', lastCommit: String(Math.floor((now - HOUR) / 1000)), dirty: '0', ahead: '0', remote: 'git@github.com:me/a.git' });
+    const events = [];
+    await scanWorktreeBoard({ root, git: fakeGit, now, concurrency: 2, onProgress: e => events.push({ ...e }) });
+    const scans = events.filter(e => e.phase === 'scan');
+    assert.equal(scans[0].done, 0);
+    assert.equal(scans[0].total, 3);
+    const dones = scans.map(e => e.done);
+    assert.deepEqual(dones, [...dones].sort((a, b) => a - b), 'done 单调递增');
+    assert.equal(Math.max(...dones), 3);
+    assert.equal(scans[Math.max(...dones) === 3 ? scans.length - 1 : 0].current.length > 0, true, '完成后带最近目录名');
+    assert.equal(events[events.length - 1].phase, 'summary');
+    assert.equal(events[events.length - 1].done, 3);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('scanWorktreeBoard 汇总泳道与统计（注入假 git 探针，不依赖真实仓库）', async () => {
   const root = await mkdtemp(join(tmpdir(), 'wt-board-'));
   try {

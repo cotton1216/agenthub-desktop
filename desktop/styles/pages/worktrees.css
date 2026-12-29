@@ -771,3 +771,54 @@
   .mw-wb-cols { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .mw-wb-col-scroll { height: clamp(220px, calc(100vh - 380px), 420px); }
 }
+
+/* 统计过程：进度条（首次进入与强制刷新时显示） */
+.mw-wb-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.mw-wb-progress[hidden] { display: none; }
+.mw-wb-progress-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+}
+.mw-wb-progress-text {
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mw-wb-progress-pct {
+  color: var(--blue-solid);
+  font-variant-numeric: tabular-nums;
+  flex: 0 0 auto;
+}
+.mw-wb-progress-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+  border: 1px solid var(--line);
+}
+.mw-wb-progress-fill {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--blue-solid), #5b9df9, var(--blue-solid));
+  background-size: 200% 100%;
+  transition: width .25s ease;
+  animation: mw-wb-progress-flow 1.4s linear infinite;
+}
+@keyframes mw-wb-progress-flow {
+  from { background-position: 200% 0; }
+  to { background-position: 0 0; }
+}
