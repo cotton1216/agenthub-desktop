@@ -9,6 +9,24 @@ VNAME="${3:?缺少 versionName}"
 NOTES="${4:-体验优化与问题修复}"
 HOST_ALIAS="${5:-as}"
 [[ -f "$APK" ]] || { echo "APK 文件不存在: $APK" >&2; exit 1; }
+
+# 发布前强校验：APK 内部 manifest 版本必须与传入的 versionCode/versionName 一致，
+# 避免拿错包或复用陈旧增量构建产物（曾出现 manifest=248 但更新比较内联常量仍是 245 的包）。
+AAPT2="$(command -v aapt2 2>/dev/null || ls "$HOME/Library/Android/sdk/build-tools/"*/aapt2 2>/dev/null | sort -V | tail -1 || true)"
+if [[ -n "$AAPT2" && -x "$AAPT2" ]]; then
+  BADGING="$("$AAPT2" dump badging "$APK" 2>/dev/null | grep -m1 "package: name=" || true)"
+  APK_VC="$(printf '%s' "$BADGING" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")"
+  APK_VN="$(printf '%s' "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")"
+  if [[ "$APK_VC" != "$VCODE" || "$APK_VN" != "$VNAME" ]]; then
+    echo "APK 版本与发布参数不一致: APK=${APK_VC:-?}/${APK_VN:-?} 参数=${VCODE}/${VNAME}" >&2
+    echo "请先执行 ./gradlew clean :app:assembleRelease 重新出包，再运行本脚本。" >&2
+    exit 1
+  fi
+  echo "APK 版本校验通过: v${APK_VN} (${APK_VC})"
+else
+  echo "警告: 未找到 aapt2，跳过 APK 内部版本校验（建议安装 Android SDK build-tools）" >&2
+fi
+
 REMOTE_DIR="/www/wwwroot/ah-dl/dl"
 PUBLIC_BASE="https://ah-relay.kfxh.work/dl"
 REMOTE_APK="AgentHub-Native-${VNAME}.apk"

@@ -86,10 +86,17 @@ class MainActivity : AppCompatActivity(), HubClient.Listener {
             showPair("扫码或在电脑端「手机接入」复制配对链接粘贴到这里。")
         }
 
+        // 先恢复更新检查的节流状态（跨进程/重建生效），再延迟静默检查一次；
+        // 反复重建 Activity 时 UpdateManager 会去重/节流，不会每次都请求清单。
+        UpdateManager.init(this)
         handler.postDelayed({ silentCheckUpdate() }, 4000)
     }
 
     override fun onDestroy() {
+        // 移除尚未执行的静默检查回调，避免 Activity 销毁后仍发起请求/弹窗
+        handler.removeCallbacksAndMessages(null)
+        updateDialog?.dismiss()
+        updateDialog = null
         HubClient.get(this).removeListener(this)
         super.onDestroy()
     }
@@ -400,17 +407,24 @@ class MainActivity : AppCompatActivity(), HubClient.Listener {
 
     // ---- App 内检查更新 ----
     private var pendingUpdate: UpdateInfo? = null
+    private var updateDialog: AlertDialog? = null
 
     private fun silentCheckUpdate() {
-        UpdateManager.checkUpdate(manual = false) { hasUpdate, info, _ ->
-            if (hasUpdate && info != null) runOnUiThread { promptUpdate(info, false) }
+        UpdateManager.checkUpdate(this, manual = false) { hasUpdate, info, _ ->
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (hasUpdate && info != null && !UpdateManager.isDismissed(info.versionCode)) {
+                    promptUpdate(info, false)
+                }
+            }
         }
     }
 
     fun manualCheckUpdate() {
         Toast.makeText(this, "正在检查更新…", Toast.LENGTH_SHORT).show()
-        UpdateManager.checkUpdate(manual = true) { hasUpdate, info, error ->
+        UpdateManager.checkUpdate(this, manual = true) { hasUpdate, info, error ->
             runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 when {
                     hasUpdate && info != null -> promptUpdate(info, true)
                     error != null -> AlertDialog.Builder(this)
@@ -424,14 +438,26 @@ class MainActivity : AppCompatActivity(), HubClient.Listener {
     }
 
     private fun promptUpdate(info: UpdateInfo, manual: Boolean) {
+        // 多个回调/重建场景下避免叠出多个更新弹窗
+        if (updateDialog?.isShowing == true) return
         pendingUpdate = info
-        AlertDialog.Builder(this)
+        val dlg = AlertDialog.Builder(this)
             .setTitle("发现新版本 v${info.versionName}")
             .setMessage(info.notes.ifEmpty { "原生客户端体验优化与问题修复。" })
             .setPositiveButton("立即下载更新") { _, _ -> startDownload(info) }
-            .apply { if (!info.force) setNegativeButton("稍后再说", null) }
+            .apply {
+                if (!info.force) {
+                    setNegativeButton("稍后再说") { _, _ ->
+                        // 记住该版本已被关闭：后续静默检查不再反复弹；手动检查仍会展示
+                        UpdateManager.markDismissed(info.versionCode)
+                    }
+                }
+            }
             .setCancelable(!info.force)
-            .show()
+            .create()
+        updateDialog = dlg
+        dlg.setOnDismissListener { if (updateDialog === dlg) updateDialog = null }
+        dlg.show()
     }
 
     private fun startDownload(info: UpdateInfo) {
