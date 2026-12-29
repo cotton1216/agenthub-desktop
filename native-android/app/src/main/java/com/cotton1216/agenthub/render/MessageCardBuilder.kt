@@ -253,7 +253,7 @@ object MessageCardBuilder {
             renderBlocks(ctx, sessionId, bodyCol, effectiveBody, msg.images, onChanged, onLongPressBlock = { anchor -> MessageActionHelper.showMenu(ctx, anchor, cleanCopyText(msg)) })
         } else {
             for (src in msg.images) {
-                bodyCol.addView(buildImageView(ctx, sessionId, src), wrapWrap(top = ctx.dp(2)))
+                bodyCol.addView(buildImageView(ctx, sessionId, src), imageWrap(ctx, top = ctx.dp(2)))
             }
         }
         card.addView(bodyCol, wrapWrap())
@@ -479,7 +479,7 @@ object MessageCardBuilder {
                 }
                 is MdBlock.Code -> parent.addView(codeCard(ctx, b.lang.ifEmpty { "code" }, RichText.codeHighlight(b.code), onLongPressBlock), vmatchWrap(top = ctx.dp(5), bottom = ctx.dp(5)))
                 is MdBlock.XmlBlock -> parent.addView(codeCard(ctx, "XML", RichText.highlightXml(b.xml), onLongPressBlock), vmatchWrap(top = ctx.dp(5), bottom = ctx.dp(5)))
-                is MdBlock.Image -> parent.addView(buildImageView(ctx, sessionId, b.src), vmatchWrap(top = ctx.dp(6), bottom = ctx.dp(6)))
+                is MdBlock.Image -> parent.addView(buildImageView(ctx, sessionId, b.src), imageWrap(ctx, top = ctx.dp(6), bottom = ctx.dp(6)))
                 is MdBlock.Automation -> parent.addView(buildAutomationCard(ctx, sessionId, b.info, onLongPressBlock), vmatchWrap(top = ctx.dp(4), bottom = ctx.dp(4)))
                 is MdBlock.Space -> parent.addView(View(ctx), LinearLayout.LayoutParams(1, ctx.dp(b.dp)))
             }
@@ -487,14 +487,14 @@ object MessageCardBuilder {
 
         // 额外内联图片画廊（meta.images）
         for (src in extraImages) {
-            parent.addView(buildImageView(ctx, sessionId, src), vmatchWrap(top = ctx.dp(6), bottom = ctx.dp(4)))
+            parent.addView(buildImageView(ctx, sessionId, src), imageWrap(ctx, top = ctx.dp(6), bottom = ctx.dp(4)))
         }
 
         // 正文纯文本里提到的本机图片路径（未被 Markdown 图片语法覆盖时）
         // 先把 [..](url) 链接整体去掉再扫本机裸路径，避免把 http URL 末尾的 /xxx.png 当成独立本机路径重复渲染成失败卡
         val barePaths = bareImagePathsOf(body)
         for (p in barePaths.take(4)) {
-            parent.addView(buildImageView(ctx, sessionId, p), vmatchWrap(top = ctx.dp(6), bottom = ctx.dp(4)))
+            parent.addView(buildImageView(ctx, sessionId, p), imageWrap(ctx, top = ctx.dp(6), bottom = ctx.dp(4)))
         }
     }
 
@@ -599,11 +599,26 @@ object MessageCardBuilder {
         previewImageCache[key] = d
     }
 
+    /**
+     * 图片预览卡固定宽度：取气泡内容最大宽（扣除气泡左右内边距 11dp*2），手机约 262dp，平板封顶 300dp。
+     * 不能用 MATCH_PARENT 依赖 wrap_content 气泡：短文本（如“图里有什么”）会把气泡列压成文字宽度，
+     * MATCH_PARENT 图片框随之变窄，固定 190dp 高度下横图被 CENTER_INSIDE 缩成中间一条、上下大片留白。
+     */
+    private fun imagePreviewWidth(ctx: android.content.Context): Int =
+        (screenBubbleMax(ctx) - ctx.dp(22)).coerceIn(ctx.dp(160), ctx.dp(300))
+
+    /** 图片预览卡在垂直布局中的固定宽 LayoutParams，保留与其他块一致的上下间距 */
+    private fun imageWrap(ctx: android.content.Context, top: Int = 0, bottom: Int = 0): LinearLayout.LayoutParams =
+        LinearLayout.LayoutParams(imagePreviewWidth(ctx), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            setMargins(0, top, 0, bottom)
+        }
+
     private fun buildImageView(ctx: android.content.Context, sessionId: String, src: String): View {
         val previewH = ctx.dp(190)
         val frame = FrameLayout(ctx).apply {
             background = roundBg(ctx.colorRes(R.color.ah_surface_2), ctx.dp(10).toFloat())
             minimumHeight = previewH
+            minimumWidth = imagePreviewWidth(ctx)
         }
         val iv = ImageView(ctx).apply {
             // 固定尺寸容器 + CENTER_INSIDE：图片加载完成前后高度和宽度都不变，杜绝图片落地引起的列表高度跳变与抖动
@@ -611,6 +626,9 @@ object MessageCardBuilder {
             scaleType = ImageView.ScaleType.CENTER_INSIDE
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, previewH)
         }
+        // 防复用串图守卫 showDrawable 依赖 iv.tag==src；data: 与本地 RPC 分支也必须在发起前设置，
+        // 否则 RPC 成功后会因 tag 为 null 被直接 return，永久停在“图片加载中…”
+        iv.tag = src
         val loading = TextView(ctx).apply {
             text = "图片加载中…"
             textSize = 12f
@@ -672,30 +690,42 @@ object MessageCardBuilder {
                 val cachedDrawableKey = "local:$cacheKey"
                 previewImageCache[cachedDrawableKey]?.let { showDrawable(it) } ?: run {
                     val cached = imageDataCache[cacheKey]
+                    var retryLoad: (() -> Unit)? = null
                     val finishLocal: (String) -> Unit = { dataUrl ->
                         val bmp = decodeDataUrl(dataUrl)
                         if (bmp != null) {
                             val d = android.graphics.drawable.BitmapDrawable(ctx.resources, bmp)
                             putPreviewCache(cachedDrawableKey, d)
                             showDrawable(d)
-                        } else loading.text = "图片解码失败"
+                        } else {
+                            loading.text = "图片解码失败，点击重试"
+                            loading.visibility = View.VISIBLE
+                            loading.setOnClickListener { retryLoad?.invoke() }
+                        }
                     }
-                    if (cached != null) {
-                        finishLocal(cached)
-                    } else {
+                    fun startLocalLoad() {
+                        imageDataCache[cacheKey]?.let { finishLocal(it); return }
+                        loading.text = "图片加载中…"
+                        loading.visibility = View.VISIBLE
+                        loading.setOnClickListener(null)
                         HubClient.get(ctx).rpc("mwAgentSessionImage", JSONObject().put("src", src).put("sessionId", sessionId)) { res ->
                             val dataUrl = res.getOrNull()?.optString("dataUrl").orEmpty()
-                            if (dataUrl.startsWith("data:image/")) {
-                                imageDataCache[cacheKey] = dataUrl
-                                iv.post { finishLocal(dataUrl) }
-                            } else {
-                                iv.post {
-                                    loading.text = "图片暂不可用（点击重试）"
-                                    loading.setOnClickListener { iv.callOnClick() }
+                            iv.post {
+                                if (iv.tag != src) return@post
+                                if (dataUrl.startsWith("data:image/")) {
+                                    imageDataCache[cacheKey] = dataUrl
+                                    finishLocal(dataUrl)
+                                } else {
+                                    loading.text = "图片加载失败，点击重试"
+                                    loading.visibility = View.VISIBLE
+                                    // 真正重新发起 RPC；旧实现绑定 iv.callOnClick()，而无图时 openFull 直接 return，重试无效
+                                    loading.setOnClickListener { startLocalLoad() }
                                 }
                             }
                         }
                     }
+                    retryLoad = { startLocalLoad() }
+                    if (cached != null) finishLocal(cached) else startLocalLoad()
                 }
             }
         }

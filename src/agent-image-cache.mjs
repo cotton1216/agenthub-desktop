@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { isIP } from 'node:net';
 import { homedir } from 'node:os';
-import { isAbsolute, join, resolve } from 'node:path';
+import { isAbsolute, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseDataImageUrl, parseSvgImage, sniffRasterMime } from './image-safety.mjs';
 import { Fault } from './store.mjs';
@@ -69,7 +69,25 @@ export function createAgentImageCache({ dataDir, resolveSessionCwd, fetchImpl = 
     return createHash('sha256').update(String(input || '')).digest('hex');
   }
 
-  function loadLocal(src, sessionId) {
+  function isInsidePath(child, parent) {
+    if (!child || !parent) return false;
+    const c = resolve(child);
+    const p = resolve(parent);
+    return c === p || c.startsWith(p.endsWith(sep) ? p : p + sep);
+  }
+  function realRoot(root) { try { return realpathSync(root); } catch { return resolve(root); } }
+  // 手机/远程 RPC 属于不完全可信入口：只允许读取 Hub 托管上传目录、图片缓存目录与当前会话工作目录内的图片，
+  // 避免已配对设备借 mwAgentSessionImage 读取任意本机文件（内容仍需通过图片魔数校验）。
+  function remoteAllowedRoots(sessionId) {
+    const roots = [join(dataDir, 'mobile-uploads'), join(dataDir, 'images')];
+    if (typeof resolveSessionCwd === 'function' && sessionId) {
+      const cwd = resolveSessionCwd(sessionId);
+      if (cwd) roots.push(cwd);
+    }
+    return roots;
+  }
+
+  function loadLocal(src, sessionId, { remote = false } = {}) {
     const clean = cleanLocalPath(src);
     const baseDir = (typeof resolveSessionCwd === 'function' && sessionId ? resolveSessionCwd(sessionId) : null) || dataDir || homedir();
     const abs = isAbsolute(clean) ? clean : resolve(baseDir, clean);
@@ -78,6 +96,10 @@ export function createAgentImageCache({ dataDir, resolveSessionCwd, fetchImpl = 
     let st;
     try { st = statSync(real); } catch { throw new Fault(404, '本地图片文件无法读取'); }
     if (!st.isFile()) throw new Fault(400, '目标路径不是图片文件');
+    if (remote) {
+      const allowed = remoteAllowedRoots(sessionId).some(root => isInsidePath(real, realRoot(root)));
+      if (!allowed) throw new Fault(403, '远程取图仅允许访问移动端上传目录、图片缓存或当前会话目录内的图片');
+    }
     if (st.size < 8) throw new Fault(400, '图片文件为空');
     if (st.size > MAX_LOCAL_BYTES) throw new Fault(413, '本地图片超过 20MB 预览上限');
     const cacheKey = `local|${real}|${st.size}|${Math.trunc(st.mtimeMs)}`;
@@ -140,7 +162,8 @@ export function createAgentImageCache({ dataDir, resolveSessionCwd, fetchImpl = 
     throw new Fault(502, '远程图片重定向次数过多');
   }
 
-  function load({ src, sessionId } = {}) {
+  function load({ src, sessionId } = {}, opts = {}) {
+    const remote = opts.remote === true;
     const raw = typeof src === 'string' ? src.trim() : '';
     if (!raw) return Promise.reject(new Fault(400, '图片地址为空'));
     if (raw.startsWith('data:')) {
@@ -148,9 +171,15 @@ export function createAgentImageCache({ dataDir, resolveSessionCwd, fetchImpl = 
       if (!parsed) return Promise.reject(new Fault(400, '图片 data URL 格式或内容不合法'));
       return Promise.resolve({ dataUrl: parsed.dataUrl, mime: parsed.mime });
     }
-    const promiseKey = `${sessionId || ''}|${raw}`;
+    // 远程入口不代理在线 URL，避免配对设备借 Hub 发起内网/外网图片拉取（SSRF 面）；在线图由客户端自行加载
+    if (remote && /^https?:\/\//i.test(raw)) {
+      return Promise.reject(new Fault(403, '远程取图不支持在线 URL，仅可读取本机图片'));
+    }
+    const promiseKey = `${remote ? 'r' : 'l'}|${sessionId || ''}|${raw}`;
     if (inflight.has(promiseKey)) return inflight.get(promiseKey);
-    const task = (async () => raw.startsWith('http://') || raw.startsWith('https://') ? loadRemote(raw) : loadLocal(raw, sessionId))()
+    const task = (async () => raw.startsWith('http://') || raw.startsWith('https://')
+      ? loadRemote(raw)
+      : loadLocal(raw, sessionId, { remote }))()
       .finally(() => inflight.delete(promiseKey));
     inflight.set(promiseKey, task);
     return task;

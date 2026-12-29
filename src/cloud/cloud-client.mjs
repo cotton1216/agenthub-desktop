@@ -198,6 +198,7 @@ export async function pushLocalSessionsToCloud({
   maxSessionsPerRun = 60,
   onlySessionIds = null,
   assetBudgetBytes = DEFAULT_ASSET_BUDGET_BYTES,
+  dataDir = '',
 } = {}) {
   if (!mw || !client) throw new Error('pushLocalSessionsToCloud 缺少 mw/client');
   const listed = mw.agentSessions({})?.sessions || [];
@@ -240,6 +241,7 @@ export async function pushLocalSessionsToCloud({
         const assetRes = await prepareSessionCloudAssets({
           detail,
           cwd: row.cwd || detail?.session?.cwd || '',
+          dataDir,
           redactEnabled,
           uploadBlob: (sha, buffer, mime) => client.uploadBlob(sha, buffer, mime),
           budget: assetBudget,

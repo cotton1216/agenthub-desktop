@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createAgentImageCache } from '../src/agent-image-cache.mjs';
@@ -68,4 +68,44 @@ test('SVG 图片安全预览：剥离脚本/事件属性/外链但保留 CSS 动
   const rr = await viaRemote.load({ src: 'https://img.example.com/a.svg' });
   assert.equal(rr.mime, 'image/svg+xml');
   assert.equal(parseSvgImage('<svg xmlns="http://www.w3.org/2000/svg"/>')?.mime, 'image/svg+xml', '自闭合 svg 合法');
+});
+
+test('远程 RPC 取图根收敛：仅托管上传/图片缓存/会话 cwd 可读，拒绝任意本机路径与在线 URL；本地 IPC 不受限', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'agent-img-remote-guard-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dataDir = join(root, '.compere');
+  const uploads = join(dataDir, 'mobile-uploads', 'abc');
+  const imagesDir = join(dataDir, 'images');
+  const cwd = join(root, 'workspace');
+  const outside = join(root, 'secret-dir');
+  mkdirSync(uploads, { recursive: true });
+  mkdirSync(imagesDir, { recursive: true });
+  mkdirSync(cwd, { recursive: true });
+  mkdirSync(outside, { recursive: true });
+  writeFileSync(join(uploads, 'shot.jpg'), PNG_BYTES);
+  writeFileSync(join(imagesDir, 'cache.png'), PNG_BYTES);
+  writeFileSync(join(cwd, 'cwd.png'), PNG_BYTES);
+  writeFileSync(join(outside, 'secret.png'), PNG_BYTES);
+
+  const cache = createAgentImageCache({ dataDir, resolveSessionCwd: () => cwd });
+  const up = await cache.load({ src: join(uploads, 'shot.jpg'), sessionId: 's1' }, { remote: true });
+  assert.ok(up.dataUrl.startsWith('data:image/'), 'mobile-uploads 托管目录可读');
+  const im = await cache.load({ src: join(imagesDir, 'cache.png'), sessionId: 's1' }, { remote: true });
+  assert.ok(im.dataUrl, 'images 缓存目录可读');
+  const cw = await cache.load({ src: join(cwd, 'cwd.png'), sessionId: 's1' }, { remote: true });
+  assert.ok(cw.dataUrl, '当前会话 cwd 可读');
+
+  await assert.rejects(
+    cache.load({ src: join(outside, 'secret.png'), sessionId: 's1' }, { remote: true }),
+    /远程取图仅允许访问/
+  , 'cwd 与托管目录之外的本机图片拒绝');
+  await assert.rejects(
+    cache.load({ src: 'https://evil.example.com/a.png', sessionId: 's1' }, { remote: true }),
+    /远程取图不支持在线/
+  , '远程入口不代理在线 URL（SSRF 收敛）');
+
+  // 桌面本地 IPC（remote 缺省）维持原有宽能力：可读会话 cwd 之外的有效图片
+  const local = createAgentImageCache({ dataDir, resolveSessionCwd: () => cwd });
+  const ok = await local.load({ src: join(outside, 'secret.png'), sessionId: 's1' });
+  assert.ok(ok.dataUrl.startsWith('data:image/'), '本地 IPC 不受远程根限制');
 });
