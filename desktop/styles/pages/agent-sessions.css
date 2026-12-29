@@ -24,6 +24,54 @@
   grid-template-columns: minmax(220px, 300px) minmax(0, 1fr);
   gap: 12px;
 }
+/* 列表收起：隐藏左栏，消息详情占满（含窄屏双行布局的覆盖） */
+.mw-agent-sessions-layout.is-list-collapsed {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.mw-agent-sessions-layout.is-list-collapsed .mw-agent-session-list-pane {
+  display: none;
+}
+/* 列表收起/展开按钮：顶栏与列表头共用 */
+.mw-agent-list-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color .12s ease, border-color .12s ease, color .12s ease;
+}
+.mw-agent-list-toggle-btn:hover,
+.mw-agent-list-toggle-btn:focus-visible {
+  background: var(--surface-hover);
+  border-color: var(--line-accent-hover);
+  color: var(--text-strong);
+  outline: none;
+}
+.mw-agent-list-toggle-btn .mw-agent-list-toggle-icon {
+  display: inline-flex;
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+}
+.mw-agent-list-toggle-btn .mw-agent-list-toggle-icon svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+.mw-agent-pane-tools .mw-agent-list-toggle-btn { padding: 2px 7px; font-size: 11px; }
+@media (max-width: 1340px) {
+  .mw-agent-list-toggle-btn .mw-agent-list-toggle-text { display: none; }
+  .mw-agent-list-toggle-btn { padding: 3px 6px; }
+}
 .mw-agent-session-list-pane,
 .mw-agent-session-detail-pane {
   min-height: 0;
@@ -259,6 +307,19 @@
   color: var(--muted-2);
   font-size: 11px;
   white-space: nowrap;
+}
+/* 用户消息头部对齐移动端：紧凑右对齐组，时间在身份胶囊左侧（仅普通聊天气泡，不影响交接/回执卡） */
+.mw-agent-message.is-user.is-kind-chat .mw-agent-message-head {
+  flex-direction: row-reverse;
+  justify-content: flex-start;
+  align-self: flex-end;
+  width: fit-content;
+  max-width: 100%;
+  margin-left: auto;
+  gap: 6px;
+}
+.mw-agent-message.is-user.is-kind-chat .mw-agent-message-head time {
+  margin-left: 0;
 }
 .mw-agent-message-subject { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
 .mw-agent-message-body {
@@ -554,10 +615,12 @@
 .mw-agent-session-input {
   width: 100%;
   box-sizing: border-box;
-  resize: none;
-  min-height: 40px;
-  max-height: 160px;
+  resize: vertical;
+  min-height: 96px;
+  max-height: 420px;
+  overflow-y: auto;
   font-size: 13px;
+  line-height: 1.55;
 }
 .mw-agent-session-composer-foot {
   display: flex;
