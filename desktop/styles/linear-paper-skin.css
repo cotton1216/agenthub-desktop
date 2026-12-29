@@ -70,7 +70,7 @@
   --bubble-shadow: 0 1px 2px rgba(24, 24, 27, 0.04);
   --badge-bg: #efefed;
   --badge-text: #3f3f46;
-  --unread-dot-bg: #5b4fe8;
+  --unread-dot-bg: #d93036;
   --unread-dot-text: #ffffff;
 
   --pill-codex-bg: #f3f3f5;
@@ -152,7 +152,7 @@
   --bubble-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
   --badge-bg: #2a2a31;
   --badge-text: #d8d8e2;
-  --unread-dot-bg: #6f64ee;
+  --unread-dot-bg: #d93036;
   --unread-dot-text: #ffffff;
 
   --pill-codex-bg: #26262c;
@@ -380,7 +380,7 @@ html.is-header-collapsed .app-header .app-header-toggle { margin-left: auto; wid
 }
 .mw-menu-item > button[aria-current="true"] .mw-menu-icon { color: var(--blue); }
 .mw-menu-unread {
-  background: #5b4fe8;
+  background: var(--unread-dot-bg, #d93036);
   color: #fff;
   font-weight: 600;
   font-size: 10.5px;
@@ -672,7 +672,7 @@ html.is-header-collapsed .app-header .app-header-toggle { margin-left: auto; wid
 }
 
 .mw-agent-unread-pill {
-  background: #5b4fe8;
+  background: var(--unread-dot-bg, #d93036);
   color: #fff;
   font-size: 10.5px;
   font-weight: 600;
