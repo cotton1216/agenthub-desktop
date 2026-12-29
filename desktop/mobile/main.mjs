@@ -1707,7 +1707,7 @@ const BOARD_STAGES = ['doing', 'review', 'done', 'stuck'];
 const BOARD_STAGE_TITLES = { doing: '在做', review: '待合并', done: '已完成', stuck: '停滞' };
 const BOARD_STAGE_HINTS = { doing: '手上还在改，没提交', review: '改完了，等合并进主干', done: '已并入 main/dev', stuck: '久未推进，可收尾' };
 const BOARD_KIND_TITLES = { feat: '需求', fix: '缺陷' };
-const BOARD_PREVIEW = { project: 6, stage: 8 };
+const BOARD_ROW_PREVIEW = 24;
 
 function boardCleanSubject(text) {
   return String(text || '').replace(/^(feat|fix|hotfix|bugfix|feature|docs|chore|refactor|test|ci|build|style|perf|release)(\([^)]*\))?[:：]\s*/i, '').trim();
@@ -1774,7 +1774,7 @@ async function loadBoard(force = false) {
   }
 }
 
-function boardCard(item) {
+function boardCard(item, opts = {}) {
   const kindText = BOARD_KIND_TITLES[item.kind];
   const reason = item.stage === 'review'
     ? (Number(item.ahead) > 0 ? '还没推到远端' : '等合并进主干')
@@ -1788,9 +1788,9 @@ function boardCard(item) {
     },
   }, [
     el('div', { class: 'm-board-card-top' }, [
-      el('span', { class: `m-board-stage is-${item.stage}`, text: BOARD_STAGE_TITLES[item.stage] || '事项' }),
+      opts.hideStage ? null : el('span', { class: `m-board-stage is-${item.stage}`, text: BOARD_STAGE_TITLES[item.stage] || '事项' }),
       kindText ? el('span', { class: `m-board-kind is-${item.kind}`, text: kindText }) : null,
-      item.repoShort ? el('span', { class: 'm-board-repo', text: item.repoShort }) : null,
+      opts.hideStage ? el('span', { class: 'm-board-repo', text: boardTreeLabel(item) }) : (item.repoShort ? el('span', { class: 'm-board-repo', text: item.repoShort }) : null),
     ]),
     el('b', { class: 'm-board-card-title', text: boardHeadline(item) }),
     el('div', { class: 'm-board-card-meta' }, [
@@ -1801,38 +1801,35 @@ function boardCard(item) {
   ]);
 }
 
-function boardSection(key, title, summary, list, tone, preview) {
-  const expandedKey = `board:${state.boardView}:${key}`;
-  const isExpanded = state.boardExpanded.has(expandedKey);
-  const visible = isExpanded ? list : list.slice(0, preview);
-  return el('section', { class: 'm-board-group' + (tone ? ` is-${tone}` : '') }, [
-    el('div', { class: 'm-board-group-head' }, [
-      el('div', { class: 'm-board-group-name' }, [
-        tone ? el('i', { class: `m-board-dot is-${tone}` }) : null,
-        el('b', { text: title }),
-        el('span', { class: 'm-board-group-summary', text: summary }),
-      ]),
-    ]),
-    el('div', { class: 'm-board-items' }, visible.map(boardCard)),
-    list.length > visible.length
-      ? el('button', {
-          type: 'button',
-          class: 'm-board-more',
-          text: `＋ 还有 ${list.length - visible.length} 项`,
-          onClick: () => { state.boardExpanded.add(expandedKey); draw(); },
-        })
-      : (isExpanded
-          ? el('button', {
-              type: 'button',
-              class: 'm-board-more',
-              text: '收起',
-              onClick: () => { state.boardExpanded.delete(expandedKey); draw(); },
-            })
-          : null),
-  ]);
+function boardTreeLabel(item) {
+  const raw = String(item.feature || item.repoShort || '');
+  return raw.length > 18 ? `${raw.slice(0, 18)}…` : raw;
 }
 
-function boardProjectView(items) {
+function boardRowTrack(repo, stage, list) {
+  const expandedKey = `board-row:${repo}:${stage}`;
+  const isExpanded = state.boardExpanded.has(expandedKey);
+  const visible = isExpanded ? list : list.slice(0, BOARD_ROW_PREVIEW);
+  const track = el('div', { class: 'm-board-track' }, visible.map(item => boardCard(item, { hideStage: true })));
+  if (list.length > visible.length) {
+    track.append(el('button', {
+      type: 'button',
+      class: 'm-board-track-more',
+      text: `＋ ${list.length - visible.length}`,
+      onClick: () => { state.boardExpanded.add(expandedKey); draw(); },
+    }));
+  } else if (isExpanded) {
+    track.append(el('button', {
+      type: 'button',
+      class: 'm-board-track-more',
+      text: '收起',
+      onClick: () => { state.boardExpanded.delete(expandedKey); draw(); },
+    }));
+  }
+  return track;
+}
+
+function boardMatrixView(items) {
   const byRepo = new Map();
   for (const item of items) {
     const key = item.repo || '其它';
@@ -1842,30 +1839,46 @@ function boardProjectView(items) {
   const groups = [...byRepo.entries()].map(([repo, list]) => {
     list.sort((a, b) => (Number(b.weekCommits) - Number(a.weekCommits)) || (Number(b.lastCommit) - Number(a.lastCommit)));
     const week = list.reduce((sum, item) => sum + Number(item.weekCommits || 0), 0);
-    const doing = list.filter(item => item.stage === 'doing').length;
-    const review = list.filter(item => item.stage === 'review').length;
-    return { repo, list, week, doing, review, lastCommit: Math.max(...list.map(item => Number(item.lastCommit) || 0)) };
+    const counts = {};
+    BOARD_STAGES.forEach(stage => { counts[stage] = list.filter(it => it.stage === stage).length; });
+    return { repo, list, week, counts, lastCommit: Math.max(...list.map(item => Number(item.lastCommit) || 0)) };
   }).sort((a, b) => (b.week - a.week) || (b.lastCommit - a.lastCommit));
 
   return groups.map(group => {
-    const summary = [];
-    if (group.week) summary.push(`本周 ${group.week} 次提交`);
-    if (group.doing) summary.push(`在做 ${group.doing}`);
-    if (group.review) summary.push(`待合并 ${group.review}`);
-    if (!summary.length) summary.push(`${group.list.length} 项`);
-    return boardSection(group.repo, group.repo, summary.join(' · '), group.list, '', BOARD_PREVIEW.project);
+    const collapsed = state.boardCollapsed?.has(group.repo);
+    const toggle = () => {
+      if (!state.boardCollapsed) state.boardCollapsed = new Set();
+      if (state.boardCollapsed.has(group.repo)) state.boardCollapsed.delete(group.repo);
+      else state.boardCollapsed.add(group.repo);
+      draw();
+    };
+    return el('section', { class: 'm-board-project' + (collapsed ? ' is-collapsed' : '') }, [
+    el('div', { class: 'm-board-project-head', role: 'button', 'aria-expanded': collapsed ? 'false' : 'true', onClick: toggle }, [
+      el('div', { class: 'm-board-project-name' }, [
+        el('span', { class: 'm-board-caret', text: collapsed ? '▸' : '▾' }),
+        el('b', { text: group.repo }),
+        el('span', { class: 'm-board-group-summary', text: `本周 ${group.week} 次提交 · 共 ${group.list.length} 项` }),
+      ]),
+      el('div', { class: 'm-board-pbadges' }, BOARD_STAGES.map(stage => el('span', {
+        class: `m-board-pbadge is-${stage}` + (group.counts[stage] ? '' : ' is-zero'),
+        text: `${BOARD_STAGE_TITLES[stage]} ${group.counts[stage]}`,
+      }))),
+    ]),
+    ...(collapsed ? [] : BOARD_STAGES.map(stage => {
+      const list = group.list.filter(item => item.stage === stage);
+      return el('div', { class: `m-board-row is-${stage}` + (list.length ? '' : ' is-empty') }, [
+        el('div', { class: 'm-board-row-label' }, [
+          el('i', { class: `m-board-dot is-${stage}` }),
+          el('span', { text: BOARD_STAGE_TITLES[stage] }),
+          el('em', { text: String(list.length) }),
+        ]),
+        list.length ? boardRowTrack(group.repo, stage, list) : el('span', { class: 'm-board-row-none', text: '暂无' }),
+      ]);
+    })),
+  ]);
   });
 }
 
-function boardStageView(items) {
-  const lanes = el('div', { class: 'm-board-lanes' }, BOARD_STAGES.map(stage => {
-    const list = items
-      .filter(item => item.stage === stage)
-      .sort((a, b) => (Number(b.weekCommits) - Number(a.weekCommits)) || (Number(b.lastCommit) - Number(a.lastCommit)));
-    return boardSection(stage, BOARD_STAGE_TITLES[stage], `${list.length} 项 · ${BOARD_STAGE_HINTS[stage]}`, list, stage, BOARD_PREVIEW.stage);
-  }));
-  return [el('div', { class: 'm-board-lanes-wrap' }, [lanes])];
-}
 
 function drawBoard() {
   const board = state.board;
@@ -1873,31 +1886,6 @@ function drawBoard() {
   const items = board
     ? BOARD_STAGES.flatMap(stage => board.stages?.[stage] || []).filter(boardHasWork)
     : [];
-
-  const switchBar = el('div', { class: 'm-board-switch' }, [
-    el('button', {
-      type: 'button',
-      class: 'm-board-switch-btn' + (state.boardView === 'project' ? ' is-active' : ''),
-      text: '项目视角',
-      onClick: () => {
-        if (state.boardView === 'project') return;
-        state.boardView = 'project';
-        state.boardExpanded.clear();
-        draw();
-      },
-    }),
-    el('button', {
-      type: 'button',
-      class: 'm-board-switch-btn' + (state.boardView === 'stage' ? ' is-active' : ''),
-      text: '进度视角',
-      onClick: () => {
-        if (state.boardView === 'stage') return;
-        state.boardView = 'stage';
-        state.boardExpanded.clear();
-        draw();
-      },
-    }),
-  ]);
 
   // 统计与进度视角列数保持一致：只算真正有事项的工作树，避免出现“停滞 60”但列里只有 2 项
   const counts = {};
@@ -1922,7 +1910,7 @@ function drawBoard() {
   } else if (!items.length) {
     content = [el('div', { class: 'm-empty', text: '还没有可展示的事项' })];
   } else {
-    content = state.boardView === 'stage' ? boardStageView(items) : boardProjectView(items);
+    content = boardMatrixView(items);
   }
 
   const page = el('div', { class: 'm-page' }, [
@@ -1937,7 +1925,7 @@ function drawBoard() {
       })],
     }),
     el('div', { id: 'mBanner', class: 'm-banner', hidden: state.conn === 'online' }, [el('span', { class: 'm-banner-text' })]),
-    el('div', { class: 'm-board-toolbar' }, [switchBar, ...headParts]),
+    el('div', { class: 'm-board-toolbar' }, headParts),
     el('main', { class: 'm-scroll-body m-board-body' }, content),
     tabbar(),
   ]);
