@@ -349,3 +349,107 @@ export function getCanonicalSession(ctx, sessionId) {
   ).map(block => ({ ...block, payload: safeJsonParse(block.payload, {}) }));
   return { ...session, messages, sessionBlocks };
 }
+
+/* ===================== 原始层读取 / 云端下载落库（M3b） ===================== */
+
+/** 列出本机 raw 源（上云推送用），按最近捕获倒序 */
+export function listRawSources(ctx, { limit = 200, agentType = '' } = {}) {
+  const { all } = ctx;
+  const lim = Math.min(1000, Math.max(1, Number(limit) || 200));
+  if (agentType) {
+    return all(
+      'SELECT * FROM mw_raw_source WHERE agent_type=? ORDER BY captured_at DESC LIMIT ?',
+      String(agentType).slice(0, 40), lim,
+    );
+  }
+  return all('SELECT * FROM mw_raw_source ORDER BY captured_at DESC LIMIT ?', lim);
+}
+
+export function getRawSource(ctx, sourceId) {
+  const { one } = ctx;
+  return one('SELECT * FROM mw_raw_source WHERE id=?', String(sourceId || ''));
+}
+
+/** 按 line_no 游标分页读取 raw 事件（上云分批用） */
+export function listRawEvents(ctx, { sourceId, afterLine = 0, limit = 200 } = {}) {
+  const { all } = ctx;
+  const lim = Math.min(500, Math.max(1, Number(limit) || 200));
+  const after = Math.max(0, Number(afterLine) || 0);
+  return all(
+    `SELECT line_no,event_kind,event_type,external_id,at,payload,payload_sha256
+     FROM mw_raw_event WHERE source_id=? AND line_no>? ORDER BY line_no ASC LIMIT ?`,
+    String(sourceId || ''), after, lim,
+  );
+}
+
+/**
+ * 云端下载的 raw 源落库：保留云端 sourceId（内容哈希 ID 在不同机器可能因路径不同而不同，
+ * 云端 ID 是跨机恢复的关联键）。已存在则只更新元数据，不覆盖本机事件。
+ */
+export function upsertRawSource(ctx, source = {}) {
+  const { one, write } = ctx;
+  const id = String(source.id || source.sourceId || '');
+  if (!id || id.length > 200) throw new Error('无效的 raw sourceId');
+  const existing = one('SELECT id FROM mw_raw_source WHERE id=?', id);
+  const now = Date.now();
+  if (!existing) {
+    write(
+      `INSERT INTO mw_raw_source(id,agent_type,format,external_id,source_path,source_mtime,source_size,sha256,event_count,captured_at,parser_version)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+      id,
+      String(source.agentType || source.agent_type || 'unknown').slice(0, 40),
+      String(source.format || 'generic-text').slice(0, 80),
+      String(source.externalId || source.external_id || '').slice(0, 300),
+      // 云端不保存本机绝对路径；下载后留空，恢复时按 external_id/cwd 重新定位
+      '',
+      Number(source.sourceMtime || source.source_mtime) || 0,
+      Number(source.totalBytes || source.source_size || source.sourceSize) || 0,
+      String(source.sourceSha256 || source.sha256 || '').slice(0, 128),
+      Number(source.eventCount || source.event_count) || 0,
+      Number(source.capturedAt || source.captured_at) || now,
+      String(source.parserVersion || source.parser_version || CANONICAL_PARSER_VERSION),
+    );
+  } else {
+    write(
+      `UPDATE mw_raw_source SET agent_type=?,format=?,external_id=?,sha256=?,event_count=?,parser_version=? WHERE id=?`,
+      String(source.agentType || source.agent_type || 'unknown').slice(0, 40),
+      String(source.format || 'generic-text').slice(0, 80),
+      String(source.externalId || source.external_id || '').slice(0, 300),
+      String(source.sourceSha256 || source.sha256 || '').slice(0, 128),
+      Number(source.eventCount || source.event_count) || 0,
+      String(source.parserVersion || source.parser_version || CANONICAL_PARSER_VERSION),
+      id,
+    );
+  }
+  return { sourceId: id, inserted: !existing };
+}
+
+/** 批量写入云端下载的 raw 事件（INSERT OR IGNORE 幂等），返回新增条数 */
+export function insertRawEvents(ctx, sourceId, events = []) {
+  const { write, one, tx } = ctx;
+  const id = String(sourceId || '');
+  if (!id || !Array.isArray(events)) return { inserted: 0 };
+  let inserted = 0;
+  tx(() => {
+    for (const ev of events.slice(0, 500)) {
+      const lineNo = Math.floor(Number(ev?.lineNo ?? ev?.line_no));
+      if (!Number.isFinite(lineNo) || lineNo <= 0) continue;
+      const payload = typeof ev?.payload === 'string' ? ev.payload : JSON.stringify(ev?.payload ?? '');
+      const info = write(
+        `INSERT OR IGNORE INTO mw_raw_event(source_id,line_no,event_kind,event_type,external_id,at,payload,payload_sha256)
+         VALUES (?,?,?,?,?,?,?,?)`,
+        id, lineNo,
+        String(ev.eventKind || ev.event_kind || '').slice(0, 80),
+        String(ev.eventType || ev.event_type || '').slice(0, 80),
+        String(ev.externalId || ev.external_id || '').slice(0, 300),
+        ev.at == null ? null : Number(ev.at),
+        payload,
+        String(ev.payloadSha256 || ev.payload_sha256 || sha256Text(payload)).slice(0, 128),
+      );
+      inserted += Number(info?.changes || 0);
+    }
+    const count = Number(one('SELECT COUNT(*) AS n FROM mw_raw_event WHERE source_id=?', id)?.n || 0);
+    write('UPDATE mw_raw_source SET event_count=? WHERE id=?', count, id);
+  });
+  return { inserted, eventCount: Number(one('SELECT event_count AS n FROM mw_raw_source WHERE id=?', id)?.n || 0) };
+}

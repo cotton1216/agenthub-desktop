@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { networkInterfaces, homedir } from 'node:os';
 import { createCloudHttpClient, pushLocalSessionsToCloud, pullCloudSessionsToLocal } from './cloud-client.mjs';
+import { pushRawSourcesToCloud, pullRawSourcesToLocal, downloadRawSourceToLocal } from './raw-sync.mjs';
 import { createResumeManager } from './resume-manager.mjs';
 import { hubEnv } from '../env-compat.mjs';
 
@@ -71,6 +72,8 @@ export function createCloudSyncService({
     autoPush: true,
     autoPull: true,
     redactSecrets: true,
+    // M3b 原始层 raw 上云默认关闭：含上游原始事件流，体积大且隐私敏感，需用户显式开启
+    rawSyncEnabled: false,
     intervalSec: 60,
     webSendPollMs: 4000,
     lastPushAt: 0,
@@ -151,6 +154,7 @@ export function createCloudSyncService({
       autoPush: cfg.autoPush !== false,
       autoPull: cfg.autoPull !== false,
       redactSecrets: cfg.redactSecrets !== false,
+      rawSyncEnabled: cfg.rawSyncEnabled === true,
       intervalSec: Number(cfg.intervalSec) || 60,
       lastPushAt: cfg.lastPushAt || 0,
       lastPullAt: cfg.lastPullAt || 0,
@@ -168,7 +172,7 @@ export function createCloudSyncService({
     if (patch.token !== undefined) next.token = String(patch.token || '').trim();
     if (patch.accountId !== undefined) next.accountId = String(patch.accountId || '').trim();
     if (patch.deviceName !== undefined) next.deviceName = String(patch.deviceName || '').trim() || next.deviceName;
-    for (const b of ['enabled', 'autoPush', 'autoPull', 'redactSecrets']) {
+    for (const b of ['enabled', 'autoPush', 'autoPull', 'redactSecrets', 'rawSyncEnabled']) {
       if (patch[b] !== undefined) next[b] = Boolean(patch[b]);
     }
     if (patch.intervalSec !== undefined) next.intervalSec = Math.max(15, Math.min(600, Number(patch.intervalSec) || 60));
@@ -193,7 +197,7 @@ export function createCloudSyncService({
   async function syncNow({ direction = 'both', maxSessions = 60, fullPull = false } = {}) {
     if (tickRunning) return { ok: false, busy: true, message: '已有同步任务正在运行，请稍候' };
     tickRunning = true;
-    const result = { ok: true, startedAt: Date.now(), push: null, pull: null, error: '' };
+    const result = { ok: true, startedAt: Date.now(), push: null, rawPush: null, pull: null, error: '' };
     try {
       const client = getClient();
       if (direction === 'push' || direction === 'both') {
@@ -207,6 +211,16 @@ export function createCloudSyncService({
             });
             cfg.lastPushAt = Date.now();
           } catch (err) { result.error = err?.message || String(err); }
+        }
+        // M3b 原始层 raw 仅在用户显式开启后随推送同步；失败不影响会话正文同步
+        if (cfg.rawSyncEnabled === true) {
+          try {
+            result.rawPush = await pushRawSourcesToCloud({
+              mw, client,
+              redactEnabled: cfg.redactSecrets !== false,
+              maxSourcesPerRun: Math.max(5, Math.min(50, maxSessions)),
+            });
+          } catch (err) { result.error = (result.error ? result.error + '；' : '') + 'raw 同步失败：' + (err?.message || String(err)); }
         }
       }
       if (direction === 'pull' || direction === 'both') {
@@ -392,11 +406,37 @@ export function createCloudSyncService({
     return out;
   }
 
+  // ===== M3b 原始层 raw 手动管理（桌面端 IPC；不进手机 RPC 白名单） =====
+  async function pushRawNow({ sourceIds = null } = {}) {
+    if (!cfg.token) throw Object.assign(new Error('请先配置云端令牌'), { status: 400 });
+    return pushRawSourcesToCloud({
+      mw, client: getClient(),
+      redactEnabled: cfg.redactSecrets !== false,
+      onlySourceIds: Array.isArray(sourceIds) ? sourceIds : null,
+    });
+  }
+
+  async function listCloudRawSources({ limit = 200 } = {}) {
+    return getClient().listRawSources(limit);
+  }
+
+  async function downloadCloudRawSource(sourceId, { force = false } = {}) {
+    return downloadRawSourceToLocal({ mw, client: getClient(), sourceId: String(sourceId || ''), force });
+  }
+
+  async function pullRawNow({ onlySourceIds = null } = {}) {
+    return pullRawSourcesToLocal({
+      mw, client: getClient(),
+      onlySourceIds: Array.isArray(onlySourceIds) ? onlySourceIds : null,
+    });
+  }
+
   return {
     publicConfig, saveConfig, syncNow, searchSessions, getMessages, loginWithPassword, changePassword, pollWebSends,
     previewResume: args => resumeManager.previewResume(args),
     executeResume: args => resumeManager.executeResume(args),
     sendWithPendingRecovery: args => resumeManager.sendWithPendingRecovery(args),
+    pushRawNow, listCloudRawSources, downloadCloudRawSource, pullRawNow,
     startTimer,
     stopTimer,
     tick,

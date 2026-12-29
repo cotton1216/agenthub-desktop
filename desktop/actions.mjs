@@ -257,6 +257,11 @@ export function createDesktopActions({
         await openExternal(pageUrl);
         return{ok:true,url:pageUrl,tokenCopied};
       },
+      // M3b 原始层 raw 上云/下载（仅桌面 IPC；禁止加入 MOBILE_RPC_METHODS）
+      cloudSyncRawPush:async data=>{if(!cloudSyncService)throw new Fault(503,'云同步服务未初始化');return cloudSyncService.pushRawNow(data||{});},
+      cloudSyncRawList:async data=>{if(!cloudSyncService)throw new Fault(503,'云同步服务未初始化');return cloudSyncService.listCloudRawSources(data||{});},
+      cloudSyncRawDownload:async data=>{if(!cloudSyncService)throw new Fault(503,'云同步服务未初始化');return cloudSyncService.downloadCloudRawSource(data?.sourceId,{force:Boolean(data?.force)});},
+      cloudSyncRawPull:async data=>{if(!cloudSyncService)throw new Fault(503,'云同步服务未初始化');return cloudSyncService.pullRawNow(data||{});},
       mwAgentSessionContinue:data=>agentChat.continueConversation(data||{}),
       mwAgentSendQueue:data=>({ queue: agentChat.listSendQueue({ sessionId: data?.sessionId || data?.id || undefined, limit: data?.limit }), activeTurns: agentChat.runningTurns() }),
       mwAgentSendQueueCancel:data=>({ item: agentChat.cancelQueuedSend(data||{}) }),

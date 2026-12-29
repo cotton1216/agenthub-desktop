@@ -96,7 +96,12 @@ import {
   backfillCanonicalSessions,
   captureRawText,
   getCanonicalSession,
+  getRawSource,
+  insertRawEvents,
+  listRawEvents,
+  listRawSources,
   projectSessionToCanonical,
+  upsertRawSource,
 } from './canonical-store.mjs';
 
 const PROVIDER = 'codex';
@@ -1156,6 +1161,29 @@ export function createAgentSessions(ctx, { codexSessionsDir, codexHome, indexFil
         text,
         jsonLines: data?.jsonLines !== false,
       });
+    },
+
+    /* ===== 原始层读取/下载落库（M3b 云端 raw 同步与恢复，仅主进程内部调用，不放 preload/手机白名单） ===== */
+    mwRawListSources(data = {}) {
+      return { sources: listRawSources(ctx, { limit: data?.limit, agentType: data?.agentType }) };
+    },
+    mwRawGetSource(data = {}) {
+      return getRawSource(ctx, String(data?.sourceId || ''));
+    },
+    mwRawListEvents(data = {}) {
+      return {
+        events: listRawEvents(ctx, {
+          sourceId: String(data?.sourceId || ''),
+          afterLine: data?.afterLine,
+          limit: data?.limit,
+        }),
+      };
+    },
+    mwRawUpsertSource(data = {}) {
+      return upsertRawSource(ctx, data?.source || data || {});
+    },
+    mwRawInsertEvents(data = {}) {
+      return insertRawEvents(ctx, String(data?.sourceId || ''), Array.isArray(data?.events) ? data.events : []);
     },
 
     /** 存量会话回填 canonical 适配层（分批，每会话独立事务）；桌面启动后后台调用 */

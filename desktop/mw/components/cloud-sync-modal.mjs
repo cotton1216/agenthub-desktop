@@ -103,7 +103,8 @@ export function openCloudSyncModal({ initialKey = '', onOpenLocalSession = null 
       state.settingsDraft = {
         serverUrl: state.cfg.serverUrl, token: '', deviceName: state.cfg.deviceName,
         enabled: state.cfg.enabled, autoPush: state.cfg.autoPush, autoPull: state.cfg.autoPull,
-        redactSecrets: state.cfg.redactSecrets, intervalSec: state.cfg.intervalSec,
+        redactSecrets: state.cfg.redactSecrets, rawSyncEnabled: state.cfg.rawSyncEnabled === true,
+        intervalSec: state.cfg.intervalSec,
       };
     }
   }
@@ -154,8 +155,9 @@ export function openCloudSyncModal({ initialKey = '', onOpenLocalSession = null 
     try {
       const r = await call('cloudSyncNow', { direction });
       await loadConfig();
+      const rawText = r.rawPush ? `；raw 上传 ${r.rawPush.pushedSources ?? 0} 源 / ${r.rawPush.pushedEvents ?? 0} 事件` : '';
       state.banner = r.ok
-        ? { kind: 'ok', text: `同步完成：推送变更 ${r.push?.changedOnServer ?? 0} 个会话（本机候选 ${r.push?.pushedSessionsCount ?? 0} 个）；拉取更新 ${r.pull?.pulledSessions ?? 0} 个会话` }
+        ? { kind: 'ok', text: `同步完成：推送变更 ${r.push?.changedOnServer ?? 0} 个会话（本机候选 ${r.push?.pushedSessionsCount ?? 0} 个）；拉取更新 ${r.pull?.pulledSessions ?? 0} 个会话${rawText}` }
         : { kind: 'err', text: `同步未完成：${r.error || '请检查配置'}` };
       await loadSessions({ resetPage: direction === 'push' ? false : true });
       if (state.selectedKey) await loadDetail(state.selectedKey, { refresh: true });
@@ -353,7 +355,7 @@ export function openCloudSyncModal({ initialKey = '', onOpenLocalSession = null 
     const formGrid = make('div', '', 'csm-form-grid');
     const d = state.settingsDraft || (state.settingsDraft = {
       serverUrl: state.cfg?.serverUrl || '', token: '', deviceName: state.cfg?.deviceName || '',
-      enabled: true, autoPush: true, autoPull: true, redactSecrets: true, intervalSec: 60,
+      enabled: true, autoPush: true, autoPull: true, redactSecrets: true, rawSyncEnabled: false, intervalSec: 60,
     });
 
     const addField = (label, control, hint = '', span2 = false) => {
@@ -398,6 +400,7 @@ export function openCloudSyncModal({ initialKey = '', onOpenLocalSession = null 
     const toggleDefs = [
       ['enabled', '启用后台自动同步'], ['autoPush', '自动推送本机会话到云端'],
       ['autoPull', '自动拉取其他设备变更'], ['redactSecrets', '同步前脱敏密钥/令牌（强烈建议开启）'],
+      ['rawSyncEnabled', '上传原始事件流 raw（用于同平台精确回放恢复；体积较大，默认关闭，上传前仍会脱敏）'],
     ];
     for (const [k, label] of toggleDefs) {
       const lb = make('label', '', 'csm-check');
@@ -409,6 +412,33 @@ export function openCloudSyncModal({ initialKey = '', onOpenLocalSession = null 
       toggles.append(lb);
     }
     card.append(toggles);
+
+    // M3b 原始层手动管理：立即上传一次（不受自动开关影响），展示本轮统计
+    const rawBox = make('div', '', 'csm-raw-box');
+    rawBox.append(make('strong', '原始层 raw 手动同步（高级）'));
+    rawBox.append(make('p', 'raw 保存各智能体的原始事件流/导出全文，仅用于同平台精确回放与跨平台恢复包编译；不进入网页消息库，也不会下发到手机。云端按账号隔离并设独立容量配额。', 'csm-help'));
+    const rawActions = make('div', '', 'csm-actions-right');
+    const rawPushBtn = btn(state.busyAction === 'rawPush' ? '正在上传原始层…' : '立即上传 raw（本轮最多 20 个源 / 32MB）', async () => {
+      state.busyAction = 'rawPush';
+      state.banner = { kind: 'ok', text: '正在分批上传本机 raw 原始事件…' };
+      draw();
+      try {
+        const r = await call('cloudSyncRawPush', {});
+        state.banner = r.quotaExceeded
+          ? { kind: 'warn', text: `raw 云端配额已满，已暂停：上传 ${r.pushedSources} 个源 / ${r.pushedEvents} 条事件；可在服务端清理后重试。` }
+          : { kind: 'ok', text: `raw 上传完成：新传 ${r.pushedSources} 个源、${r.pushedEvents} 条事件（约 ${(r.pushedBytes / 1024 / 1024).toFixed(1)}MB），跳过未变 ${r.skippedClean} 个，待续传 ${r.queuedNextRun} 个。` };
+      } catch (err) {
+        state.banner = { kind: 'err', text: `raw 上传失败：${err.message}` };
+      } finally {
+        state.busyAction = '';
+        draw();
+      }
+    });
+    rawPushBtn.className = 'csm-btn csm-btn-ghost';
+    rawPushBtn.disabled = Boolean(state.busyAction) || !state.cfg?.configured;
+    rawActions.append(rawPushBtn);
+    rawBox.append(rawActions);
+    card.append(rawBox);
 
     const actions = make('div', '', 'csm-actions-right');
     if (state.cfg?.configured) {

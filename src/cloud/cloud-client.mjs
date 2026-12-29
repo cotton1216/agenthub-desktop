@@ -110,6 +110,12 @@ export function createCloudHttpClient({ baseUrl, token, timeoutMs = 45_000, fetc
       method: 'POST', raw: true, body: buffer, headers: { 'content-type': mime, 'x-content-sha256': sha256 }, timeout: 60_000,
     }),
     getBlob: sha256 => req(`/cloud/v1/blobs/${encodeURIComponent(sha256)}`),
+    // M3b 原始层 raw
+    prepareRawSources: sources => req('/cloud/v1/raw/prepare', { method: 'POST', body: { sources }, timeout: 60_000 }),
+    putRawEvents: (sourceId, events) => req('/cloud/v1/raw/events', { method: 'POST', body: { sourceId, events }, timeout: 120_000 }),
+    listRawSources: (limit = 200) => req(`/cloud/v1/raw/sources?limit=${limit}`),
+    getRawEvents: ({ sourceId, afterLine = 0, limit = 200 } = {}) =>
+      req(`/cloud/v1/raw/events?sourceId=${encodeURIComponent(sourceId)}&afterLine=${afterLine}&limit=${limit}`, { timeout: 120_000 }),
   };
 }
 

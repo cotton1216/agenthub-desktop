@@ -302,6 +302,39 @@ export function createCloudHttpHandler({
         writeJson(res, 200, { ok: true, ...out });
         return true;
       }
+      // M3b 原始层 raw 上云/下载（账号隔离；仅桌面端恢复链路调用，不进网页控制台与手机 RPC）
+      if (pathname === '/cloud/v1/raw/prepare' && method === 'POST') {
+        const buf = await readBody(req, 2 * 1024 * 1024);
+        let payload;
+        try { payload = JSON.parse(buf.toString('utf8')); } catch { writeJson(res, 400, { ok: false, error: '请求 JSON 格式错误' }); return true; }
+        const out = store.prepareRawSources({ accountId, sources: payload?.sources || [] });
+        writeJson(res, 200, out);
+        return true;
+      }
+      if (pathname === '/cloud/v1/raw/events' && method === 'POST') {
+        const buf = await readBody(req, 10 * 1024 * 1024);
+        let payload;
+        try { payload = JSON.parse(buf.toString('utf8')); } catch { writeJson(res, 400, { ok: false, error: '请求 JSON 格式错误' }); return true; }
+        const out = store.putRawEvents({ accountId, sourceId: payload?.sourceId, events: payload?.events || [] });
+        writeJson(res, 200, out);
+        return true;
+      }
+      if (pathname === '/cloud/v1/raw/sources' && method === 'GET') {
+        const out = store.listRawSources({ accountId, limit: Number(url.searchParams.get('limit') || 200) });
+        writeJson(res, 200, { ok: true, ...out });
+        return true;
+      }
+      if (pathname === '/cloud/v1/raw/events' && method === 'GET') {
+        const out = store.getRawEvents({
+          accountId,
+          sourceId: url.searchParams.get('sourceId') || '',
+          afterLine: Number(url.searchParams.get('afterLine') || 0),
+          limit: Number(url.searchParams.get('limit') || 200),
+        });
+        if (!out) { writeJson(res, 404, { ok: false, error: 'raw 源不存在或不属于当前账号' }); return true; }
+        writeJson(res, 200, { ok: true, ...out });
+        return true;
+      }
       if (pathname.startsWith('/cloud/v1/blobs/') && method === 'GET') {
         const sha = pathname.slice('/cloud/v1/blobs/'.length);
         const blob = store.getBlob({ accountId, sha256: sha });
