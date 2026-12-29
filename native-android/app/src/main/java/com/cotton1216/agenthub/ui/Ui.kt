@@ -77,6 +77,7 @@ fun Context.codeTextColor(): Int = Color.parseColor("#E6EDF3")
 
 fun androidx.fragment.app.Fragment.dp(v: Int): Int = requireContext().dp(v)
 fun androidx.fragment.app.Fragment.colorRes(resId: Int): Int = requireContext().colorRes(resId)
+fun androidx.fragment.app.Fragment.withAlpha(color: Int, alpha: Int): Int = requireContext().withAlpha(color, alpha)
 
 fun layoutParams(): LinearLayout.LayoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
 
