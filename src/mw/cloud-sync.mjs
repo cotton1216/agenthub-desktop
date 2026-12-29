@@ -32,7 +32,9 @@ export function createCloudSyncMw(ctx) {
   function mapMessage(r) {
     let meta = null;
     if (r.meta) { try { meta = typeof r.meta === 'string' ? JSON.parse(r.meta) : r.meta; } catch {} }
-    return { seq: Number(r.seq), role: r.role, kind: r.kind, body: r.body, at: Number(r.at), externalId: r.external_id || '', meta };
+    let blocks = null;
+    if (r.blocks) { try { blocks = typeof r.blocks === 'string' ? JSON.parse(r.blocks) : r.blocks; } catch {} }
+    return { seq: Number(r.seq), role: r.role, kind: r.kind, body: r.body, at: Number(r.at), externalId: r.external_id || '', meta, blocks: Array.isArray(blocks) ? blocks : undefined };
   }
 
   function upsertCloudMirrorSession(s) {
@@ -68,11 +70,12 @@ export function createCloudSyncMw(ctx) {
         }
       }
       for (const m of messages) {
-        write(`INSERT INTO mw_cloud_message(session_key,seq,role,kind,body,at,external_id,meta)
-          VALUES(?,?,?,?,?,?,?,?)
-          ON CONFLICT(session_key,seq) DO UPDATE SET role=excluded.role,kind=excluded.kind,body=excluded.body,at=excluded.at,external_id=excluded.external_id,meta=excluded.meta`,
+        const blocksJson = Array.isArray(m.blocks) && m.blocks.length ? JSON.stringify(m.blocks).slice(0, 120_000) : null;
+        write(`INSERT INTO mw_cloud_message(session_key,seq,role,kind,body,at,external_id,meta,blocks)
+          VALUES(?,?,?,?,?,?,?,?,?)
+          ON CONFLICT(session_key,seq) DO UPDATE SET role=excluded.role,kind=excluded.kind,body=excluded.body,at=excluded.at,external_id=excluded.external_id,meta=excluded.meta,blocks=excluded.blocks`,
         key, Number(m.seq), String(m.role || 'user'), String(m.kind || 'chat'), String(m.body || ''), Number(m.at) || 0,
-          String(m.externalId || m.external_id || ''), m.meta ? JSON.stringify(m.meta) : null);
+          String(m.externalId || m.external_id || ''), m.meta ? JSON.stringify(m.meta) : null, blocksJson);
       }
     });
   }

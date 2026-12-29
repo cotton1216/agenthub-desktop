@@ -170,6 +170,12 @@ export function createCloudServerStore({
     try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; }
   };
 
+  // M3a：云端消息携带 canonical blocks（旧库平滑加列）
+  const cloudMessageCols = all('PRAGMA table_info(cloud_messages)').map(c => c.name);
+  if (!cloudMessageCols.includes('blocks_json')) {
+    db.exec('ALTER TABLE cloud_messages ADD COLUMN blocks_json TEXT');
+  }
+
   const tokenHashOf = token => sha256Hex(String(token || ''));
 
   function issueToken({ accountId, label = '', token = '' } = {}) {
@@ -243,6 +249,56 @@ export function createCloudServerStore({
     return { path: p, size: statSync(p).size, mime: meta.mime || 'application/octet-stream' };
   }
 
+  const ALLOWED_BLOCK_TYPES = new Set(['text', 'thinking', 'attachment', 'progress', 'system_note', 'tool_call', 'tool_result']);
+
+  /** 校验并裁剪 canonical blocks：类型白名单、数量/体积上限、payload 字符串截断；非法块丢弃而非整批失败 */
+  function cleanBlocks(blocks) {
+    if (!Array.isArray(blocks)) return null;
+    const out = [];
+    // 分级截断：先限字符串长度与集合规模；payload 整体仍超预算时进一步压缩，保证最终是合法 JSON
+    const capStrings = (v, depth = 0, maxStr = 6000) => {
+      if (depth > 6) return '';
+      if (typeof v === 'string') return v.length > maxStr ? v.slice(0, maxStr) : v;
+      if (Array.isArray(v)) return v.slice(0, 60).map(item => capStrings(item, depth + 1, maxStr));
+      if (v && typeof v === 'object') {
+        const o = {};
+        for (const [k, val] of Object.entries(v).slice(0, 30)) o[k] = capStrings(val, depth + 1, maxStr);
+        return o;
+      }
+      return v;
+    };
+    for (const b of blocks.slice(0, 200)) {
+      if (!b || typeof b !== 'object') continue;
+      const type = clip(b.block_type || b.type || 'text', 30);
+      if (!ALLOWED_BLOCK_TYPES.has(type)) continue;
+      let payload = {};
+      if (b.payload && typeof b.payload === 'object') {
+        payload = capStrings(b.payload);
+        let ps = JSON.stringify(payload);
+        if (ps.length > 12_000) {
+          payload = capStrings(b.payload, 0, 1200);
+          ps = JSON.stringify(payload);
+        }
+        if (ps.length > 12_000 && payload && typeof payload === 'object' && !Array.isArray(payload)) {
+          const keys = Object.keys(payload).slice(0, 8);
+          const slim = {};
+          for (const k of keys) slim[k] = payload[k];
+          payload = slim;
+        }
+      }
+      out.push({
+        idx: Math.max(0, Math.floor(Number(b.idx) || 0)),
+        block_type: type,
+        role: clip(b.role || '', 20),
+        name: clip(b.name || '', 160),
+        call_id: clip(b.call_id || b.callId || '', 200),
+        status: clip(b.status || '', 30),
+        payload,
+      });
+    }
+    return out.length ? JSON.stringify(out) : null;
+  }
+
   function cleanMessage(m) {
     const seq = Math.max(1, Math.floor(Number(m?.seq) || 0));
     const role = clip(m?.role || 'user', 20) === 'assistant' ? 'assistant' : (clip(m?.role || 'user', 20) === 'user' ? 'user' : clip(m?.role, 20));
@@ -253,10 +309,11 @@ export function createCloudServerStore({
       const s = JSON.stringify(m.meta);
       if (s.length <= 20_000) metaJson = s;
     }
+    const blocksJson = cleanBlocks(m?.blocks);
     const kind = clip(m?.kind || 'chat', 24) || 'chat';
     const at = Math.max(0, Math.floor(Number(m?.at) || 0));
     const ext = clip(m?.external_id || m?.externalId || '', 200);
-    return { seq, role, kind, body, at, external_id: ext, metaJson, hash: sha256Hex(`${seq}\0${role}\0${kind}\0${body}\0${at}\0${metaJson || ''}`) };
+    return { seq, role, kind, body, at, external_id: ext, metaJson, blocksJson, hash: sha256Hex(`${seq}\0${role}\0${kind}\0${body}\0${at}\0${metaJson || ''}\0${blocksJson || ''}`) };
   }
 
   function pushSessions({ accountId, device = {}, sessions = [] } = {}) {
@@ -312,10 +369,10 @@ export function createCloudServerStore({
           // 全量快照：云端镜像以源端当前消息集为准（仅替换云端副本，绝不反向改动源机）
           run('DELETE FROM cloud_messages WHERE account_id=? AND device_id=? AND origin_id=?', accountId, deviceId, originId);
           for (const m of incomingMsgs) {
-            run(`INSERT INTO cloud_messages(account_id,device_id,origin_id,seq,role,kind,body,at,external_id,meta_json,hash)
-              VALUES(?,?,?,?,?,?,?,?,?,?,?)
-              ON CONFLICT(account_id,device_id,origin_id,seq) DO UPDATE SET role=excluded.role,kind=excluded.kind,body=excluded.body,at=excluded.at,external_id=excluded.external_id,meta_json=excluded.meta_json,hash=excluded.hash`,
-            accountId, deviceId, originId, m.seq, m.role, m.kind, m.body, m.at, m.external_id, m.metaJson, m.hash);
+            run(`INSERT INTO cloud_messages(account_id,device_id,origin_id,seq,role,kind,body,at,external_id,meta_json,blocks_json,hash)
+              VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+              ON CONFLICT(account_id,device_id,origin_id,seq) DO UPDATE SET role=excluded.role,kind=excluded.kind,body=excluded.body,at=excluded.at,external_id=excluded.external_id,meta_json=excluded.meta_json,blocks_json=excluded.blocks_json,hash=excluded.hash`,
+            accountId, deviceId, originId, m.seq, m.role, m.kind, m.body, m.at, m.external_id, m.metaJson, m.blocksJson, m.hash);
             messagesUpserted += 1;
           }
           if (prev) changed = true;
@@ -323,10 +380,10 @@ export function createCloudServerStore({
           for (const m of incomingMsgs) {
             const existing = one('SELECT hash FROM cloud_messages WHERE account_id=? AND device_id=? AND origin_id=? AND seq=?', accountId, deviceId, originId, m.seq);
             if (existing && existing.hash === m.hash) continue;
-            run(`INSERT INTO cloud_messages(account_id,device_id,origin_id,seq,role,kind,body,at,external_id,meta_json,hash)
-              VALUES(?,?,?,?,?,?,?,?,?,?,?)
-              ON CONFLICT(account_id,device_id,origin_id,seq) DO UPDATE SET role=excluded.role,kind=excluded.kind,body=excluded.body,at=excluded.at,external_id=excluded.external_id,meta_json=excluded.meta_json,hash=excluded.hash`,
-            accountId, deviceId, originId, m.seq, m.role, m.kind, m.body, m.at, m.external_id, m.metaJson, m.hash);
+            run(`INSERT INTO cloud_messages(account_id,device_id,origin_id,seq,role,kind,body,at,external_id,meta_json,blocks_json,hash)
+              VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+              ON CONFLICT(account_id,device_id,origin_id,seq) DO UPDATE SET role=excluded.role,kind=excluded.kind,body=excluded.body,at=excluded.at,external_id=excluded.external_id,meta_json=excluded.meta_json,blocks_json=excluded.blocks_json,hash=excluded.hash`,
+            accountId, deviceId, originId, m.seq, m.role, m.kind, m.body, m.at, m.external_id, m.metaJson, m.blocksJson, m.hash);
             messagesUpserted += 1;
             changed = true;
           }
@@ -398,7 +455,9 @@ export function createCloudServerStore({
   function mapMessageRow(r) {
     let meta = null;
     if (r.meta_json) { try { meta = JSON.parse(r.meta_json); } catch {} }
-    return { seq: Number(r.seq), role: r.role, kind: r.kind, body: r.body, at: Number(r.at), externalId: r.external_id || '', meta, hash: r.hash };
+    let blocks = null;
+    if (r.blocks_json) { try { blocks = JSON.parse(r.blocks_json); } catch {} }
+    return { seq: Number(r.seq), role: r.role, kind: r.kind, body: r.body, at: Number(r.at), externalId: r.external_id || '', meta, blocks: Array.isArray(blocks) ? blocks : undefined, hash: r.hash };
   }
 
   function listSessions({ accountId, query = '', agentType = '', deviceId = '', limit = 50, offset = 0 } = {}) {

@@ -267,6 +267,11 @@ export function openDatabase(filename) {
       status TEXT NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,note TEXT NOT NULL DEFAULT ''
     );
   `);
+  // 云端镜像消息携带 canonical blocks（统一内容块，M3a）；云端表在 migrate() 之后创建，故列迁移放这里
+  const cloudMessageColumns = db.prepare('PRAGMA table_info(mw_cloud_message)').all();
+  if (!cloudMessageColumns.some(column => column.name === 'blocks')) {
+    db.exec('ALTER TABLE mw_cloud_message ADD COLUMN blocks TEXT');
+  }
   return db;
 }
 
