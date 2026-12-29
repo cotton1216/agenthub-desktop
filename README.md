@@ -8,31 +8,27 @@
 
 <p align="center">
   <img alt="Desktop" src="https://img.shields.io/badge/桌面端-v0.1.2-3D6FE0?style=flat-square&logo=electron&logoColor=white" />
-  <img alt="Android" src="https://img.shields.io/badge/Android-v1.3.39%20(245)-3DDC84?style=flat-square&logo=android&logoColor=white" />
+  <img alt="Android" src="https://img.shields.io/badge/Android-v1.3.42%20(248)-3DDC84?style=flat-square&logo=android&logoColor=white" />
   <img alt="Node.js" src="https://img.shields.io/badge/Node.js-%3E%3D22.13-339933?style=flat-square&logo=nodedotjs&logoColor=white" />
   <img alt="Platforms" src="https://img.shields.io/badge/平台-macOS%20%7C%20Windows%20%7C%20Android%20%7C%20iOS-6C5CE7?style=flat-square" />
   <a href="#下载与安装"><img alt="下载" src="https://img.shields.io/badge/立即下载-公网直链安装包-FF6B35?style=flat-square" /></a>
 </p>
 
 <p align="center">
-  <img alt="Compere 主视觉" src="./docs/assets/readme/hero.png" width="920" />
+  <img alt="Compere 主视觉：桌面端与原生 Android 移动端同框" src="./docs/assets/readme/hero.png" width="1100" />
 </p>
 
-**Compere** 是本机优先的多智能体协作桌面控制台与移动端工作台。它把本机安装的 **Codex、豆包、WorkBuddy、如意（dsh）** 等智能体收拢到同一个会话中枢：自动发现本机 CLI 与桌面应用、只读同步真实历史会话、文件变更实时上屏、随时直聊或跨智能体 `@` 交接，并通过扫码把整套工作台装进口袋。所有会话数据保存在本机 SQLite（`~/.compere`），不强制上传云端。
+**Compere** 是本机优先的多智能体协作控制台：Electron 桌面端 + 原生 Android / iOS + 手机 H5 + 公网中继 + 云端网页控制台。它把本机安装的 **Codex、豆包、WorkBuddy、如意（dsh）** 等智能体收拢到同一个会话中枢：自动发现本机 CLI 与桌面应用、只读同步真实历史会话、流式实时上屏、随时直聊或跨智能体 `@` 交接，并通过扫码把整套工作台装进口袋；同时支持云端多用户、网页直接发消息与跨机恢复。所有会话数据默认保存在本机 SQLite（`~/.compere`），上云内容默认脱敏，原始事件加密上传为可选项。
 
-- **统一会话视图**：以 Hub 本地会话库为准，官方真实 Logo 标识智能体类型，支持标题/目录/ID/正文全文搜索、类型筛选、置顶与未读角标提醒。
+- **统一会话中枢与全局搜索**：以 Hub 本地会话库为准，官方真实 Logo 标识 Codex / 豆包 / WorkBuddy / 如意等类型；支持标题、目录、会话 ID 与正文全文搜索，类型筛选、置顶与未读角标提醒；列表与详情本地缓存、进入秒开，后台增量更新不打断阅读。
 - **云端会话库与跨机恢复（桌面端 + 网页控制台）**：本地 Agent 会话默认自动增量同步到本机 Hub，云端同步默认每 60 秒自动双向增量推拉（在「云端同步」弹窗状态栏查看自动同步状态，「同步设置」内可暂停/调频与排障推送拉取）。在「Agent 会话」点「云端同步 → 网页查看 ↗」可一键打开线上网页控制台 [https://ah-relay.kfxh.work/cloud/](https://ah-relay.kfxh.work/cloud/)（自动把本机已存 `ahcs_` 令牌复制到剪贴板，网页「账号访问令牌」粘贴登录、「云端服务地址」留空即可；消息以富文本渲染 Markdown/表格/任务清单/代码高亮与复制/图片放大/规划卡片；本机内联图片与正文引用的本地产物文档经脱敏和魔数校验后自动上传至云端附件库并改写为 `cloud-blob:`，网页支持「产物库」按项目目录分组浏览、会话产物面板、Markdown/代码/PDF 在线预览下载，以及支持左右切换、默认完整适应不放大、滚轮缩放与拖拽的图片灯箱），也支持**多用户账号密码登录（scrypt 哈希、管理员创建/停用成员、按账号严格隔离数据）与网页直接发消息**（网页消息进入云端队列，由持有该会话的目标电脑桌面 Hub 每 4 秒自动认领执行，完成后自动刷新网页气泡；WorkBuddy 仅只读），或继续用访问令牌登录；另一台电脑、手机或平板登录同一账号即可浏览检索（源电脑离线也能看），并通过「在此设备恢复」在另一台安装如意/Codex 的电脑新建独立会话、自动注入「早期摘要 + 最近原文 + 目录映射」上下文重放继续干活（不接管源会话、不抢写锁），支持 WorkBuddy 只读历史跨机交接。详见 [云端会话同步与跨机恢复设计方案](./docs/设计方案/云端会话同步与跨机恢复设计方案.md)。
-- **实时同步**：文件 watcher + 事件推送秒级上屏；Codex 多段 rollout 自动合并、超 20MB 长会话自动解析尾部消息，不再丢弃超长会话。
-- **写锁不卡手（如意 & Codex）**：Codex 会话被桌面占用时自动 fork 持久分支（`原标题 · 手机分支`）代跑并跨轮复用同一分支、回切原会话后自动归档，杜绝侧边栏分支堆积；如意会话被如意桌面标签页持写锁时，自动用官方种子机制 fork 影子副本代跑（对会话列表隐藏），无需手动关闭如意桌面标签页，解锁后自动回到原会话（可用 `AGENTHUB_RUYI_FORK_ENABLED=0` 关闭）。
-- **手机显示会话所在工作空间（v1.3.34，v1.3.35 精简版式）**：原生 Android 会话列表第二行在分支标签后显示工作空间短名浅灰小胶囊；详情页 header 内会话名正下方紧贴 10.5sp 小字路径（不带前缀、不单独占横条），点击查看完整绝对路径并一键复制；无目录信息的会话自动隐藏不占位。
-- **手机图片全屏缩放与左右切换（v1.3.33）**：原生 Android 会话内图片点开进入全屏画廊（ViewPager2 + PhotoView），支持双指捏合缩放、双击放大、左右滑动跨消息切换当前会话图片，单击或右上角关闭返回；失败图片支持点击重试。
-- **手机会话列表首屏近 30 条窗口（v1.3.24）**：原生 Android 与 H5 会话列表默认只展示最近 30 个会话（置顶与摘要排序在前），其余历史会话照常后台静默同步并缓存到手机本地（磁盘列表缓存与内存全量缓存均保留全量），底部点「加载更早」或滚到底即按 30 个/批本地秒展开；搜索、只看未读与手动排序自动展示全量匹配，不受窗口截断。
-- **豆包列表真实时间与时区修正（1.3.32 后桌面端增量）**：受控实验证实豆包 `--list` 的 `+08:00` 是正确时区偏移，纠正此前「按 UTC 加 8 小时」导致的 `10:27` 显示成 `18:27` 问题；上游列表时间停滞但内容确有新增时按真实发现窗口推进列表时间，内容未变则保持不变；列表每行显示「日期 + 时分」（同年 `MM-dd HH:mm`，跨年 `yyyy-MM-dd HH:mm`）。
-- **豆包真实时间与列表日期时分显示（v1.3.32）**：会话列表每行统一显示「日期 + 时分」，重写覆盖 `seq` 重排与签名比较（注：该版沿用的上游时间解析误把 `+08:00` 当 UTC 多加 8 小时，已在后续桌面端修正）。
-- **豆包最新正文与列表摘要自动追更（v1.3.31）**：针对豆包 CLI `--list` 时间戳停滞导致的列表摘要停在旧消息、详情不更新问题，改为按导出校验时间 TTL 自动补导并支持打开会话/手机刷新立即强制重读；自动清理未吸收的旧流式重影残留并按真实时间归位，列表摘要只随真实新正文更新。
-- **手机置顶与豆包显示精修（v1.3.25）**：会话行去掉右侧浅色大方块置顶按钮，置顶行仅在时间左侧显示一枚 13dp 细线小图钉，长按会话行弹「置顶/取消置顶」菜单；详情页右上角「已置顶」紫色胶囊收敛为透明底细线小图钉图标；豆包回复中的 `[Image](url)`、`[Screenshot](url)` 与 `<RichMediaCard>` 直接渲染为图片（Android + H5）；修复豆包列表时间偏差（早期对 `+08:00` 时区标签的解析偏差，已在后续版本中按受控实测纠正为按原偏移解析）与导出假时间（导出无逐条时间戳时不再伪造分钟倒推时间覆盖本机真实时间，真实直聊消息保留原时刻，未知时间的导出消息隐藏时刻标签仅保持顺序）。
-- **手机新建智能体会话（v1.3.21，v1.3.22 增强）**：原生 Android 会话列表顶部与 H5 顶栏「＋ 新建」可新建 **Codex / 豆包 / 如意** 会话（自定义名称与工作目录），进入即可发消息，首发时自动在上游创建真实会话并迁移绑定；v1.3.22 起弹窗自动预填电脑项目默认目录，支持「浏览电脑目录」逐级查看 Mac 文件夹（Git 仓库优先）和点选最近使用目录胶囊直接映射到电脑目录；Codex 自动注入的 `<environment_context>` 系统环境消息不再显示为聊天气泡（存量同步自动清洗）；v1.3.24 起目录浏览弹窗可直接「＋ 新建文件夹」，手动填写家目录内新路径在创建会话时也会自动建目录（越界路径拒绝）；WorkBuddy 仅支持同步查看历史。
-- **跨端原生体验**：原生 Android（Kotlin）支持微信式左右气泡、简洁输入栏（左侧「＋」附件、语音输入交给手机输入法）、展开状态记忆与 App 内检查更新；原生 iOS（SwiftUI）支持扫码配对与公网中继。
+- **近实时同步与流式回复**：文件 watcher + 事件推送 + 流式增量（约 400ms 节流）秒级上屏，外部 CLI 按活跃 / 空闲自适应轮询并做热同步；云端变更经 SSE 秒级推送、断线自动回退轮询。Codex 多段 rollout 自动合并，超 20MB 长会话自动解析尾部消息，不再丢弃超长会话。
+- **双模存储与跨机恢复（raw + canonical）**：原始层保存 Codex rollout 全文 / 豆包 export / 如意 JSONL 等原始事件（可选加密上云、默认脱敏），canonical 适配层沉淀统一 blocks，`mw_agent_*` 表作为兼容投影；同平台优先 raw 回放，跨平台用 canonical 恢复包——在另一台电脑新建会话并注入「早期摘要 + 最近原文 + 目录映射」上下文续接，不接管源会话、不抢写锁。详见 [智能体会话双模存储设计](./docs/架构/20261229-智能体会话双模存储（原始层+canonical适配层）.md)。
+- **回复留在原会话，写锁自动兜底（Codex & 如意）**：在 Hub 里回复默认优先追加到**原 Codex 会话**，不再每问一句就在 Codex 桌面生成一个可见新会话；原线程被 Codex 桌面持写锁时先排队等待释放（默认约 15 秒，进度卡提示），超时后用带完整上下文的 ephemeral 临时分支代跑——不写入 Codex 线程目录、不进侧边栏，回复仍归属原会话。如意会话被如意桌面标签页持写锁时，自动用官方种子机制 fork 影子副本代跑（对会话列表隐藏），无需手动关闭标签页，解锁后合并回原会话（可用 `AGENTHUB_RUYI_FORK_ENABLED=0` 关闭）。
+- **手机端完整体验（Android / iOS / H5）**：原生 Android（Kotlin，非 WebView）与 iOS（SwiftUI）采用 QQ 风列表 + 微信式气泡，支持 Markdown 表格 / 代码 / 任务清单、图片全屏画廊（双指缩放、左右切换）、图片 / 文档 / 表格 / PDF / PPT 附件、Codex 模型与推理强度切换、本地缓存秒开 + `fromSeq` 增量拉取、悬浮「回到底部」、`@` 交接、前台活性探活与断线重连；列表显示工作空间胶囊，详情头部展示会话所在目录，消息时间按「日期 + 时分」真实呈现。Android「我的 → 模型探测与可用性校验」用 Keystore 加密保存 Key，实测可用模型一键回填选择器。
+- **手机新建会话与目录映射**：Android / H5 顶栏「＋ 新建」可创建 **Codex / 豆包 / 如意** 会话（自定义名称与工作目录），首发时自动在上游创建真实会话并迁移绑定；支持逐级浏览电脑目录（Git 仓库优先）、最近目录胶囊与新建文件夹，越界路径拒绝；WorkBuddy 仅只读同步历史。
+- **手机端 `@` 智能体交接**：输入框「@ 交接」或 `@名称` 选择某个智能体分组下的会话（同组互斥、最多 5 个目标），携带工作目录与压缩历史派发；交接 / 回执卡展示「交接自 / 发送至」来源，可取消或重试。
+- **App 内更新与三端一致**：Android 支持应用内检查更新（SHA-256 校验后调系统安装器），静默检查在途合并、成功 24 小时节流、失败退避并记忆「稍后再说」，避免重复请求与反复弹窗；H5 与 iOS 共享同一套 RPC、缓存与中继协议。
 
 ## 快速开始
 
@@ -57,7 +53,7 @@ npm run desktop
 
 | 平台 | 下载 / 获取方式 | 要求与说明 |
 | --- | --- | --- |
-| Android（推荐） | [下载 AgentHub-Native-1.3.39.apk](https://ah-relay.kfxh.work/dl/AgentHub-Native-1.3.39.apk) | Android 8.0+（API 26+）；支持 App 内检查更新与覆盖安装保留配对 |
+| Android（推荐） | [下载 AgentHub-Native-1.3.42.apk](https://ah-relay.kfxh.work/dl/AgentHub-Native-1.3.42.apk) | Android 8.0+（API 26+）；支持 App 内检查更新与覆盖安装保留配对 |
 | Windows | 仓库 **Actions** 页手动运行「桌面安装包构建」下载 Artifacts，或推送 `v*` tag 自动发布 | Windows 10/11 x64，NSIS 安装包；Actions 产物保留 30 天 |
 | macOS | 同上：Actions Artifacts 或推送 `v*` tag 自动发布 | macOS 11+（Apple Silicon arm64 / Intel x64 `.dmg`） |
 | iOS（原生） | Xcode 打开 `native-ios/AgentHub.xcodeproj` 编译安装 | iOS 17+，SwiftUI 原生工程；真机签名见 `native-ios/README.md` |
@@ -68,19 +64,23 @@ npm run desktop
 <details>
 <summary>校验 Android 安装包完整性（SHA-256）</summary>
 
-当前公网 `v1.3.39 (245)` 安装包 SHA-256：
+当前公网 `v1.3.42 (248)` 安装包 SHA-256：
 
 ```text
-878f2a23edbcb768e4c393270d43525855062041c155d278a05d4447b8e69ce1
+f4babe6bf51bf8043b9b533cb9ef3bd93bda6113e8175200dfd03720ccc7cf85
 ```
 
 macOS / Linux 校验命令：
 
 ```bash
-shasum -a 256 AgentHub-Native-1.3.39.apk
+shasum -a 256 AgentHub-Native-1.3.42.apk
 ```
 
 </details>
+
+## 更新记录
+
+版本演进与每次修复的「症状 / 根因 / 改动 / 验证 / 风险与回滚」见 [GitHub Releases](https://github.com/cotton1216/compere-desktop/releases) 与 [`docs/修复记录/`](./docs/修复记录/README.md) 索引；架构设计与后续里程碑见 [`docs/架构/`](./docs/架构/) 与 [`docs/待办/`](./docs/待办/)。本 README 只保留当前能力说明，不再逐条罗列历史版本流水。
 
 ## 截图
 
@@ -90,22 +90,21 @@ shasum -a 256 AgentHub-Native-1.3.39.apk
 | :---: | :---: |
 | [![深色主题：Agent 会话与官方 Logo](./docs/assets/readme/desktop-dark.png)](./docs/assets/readme/desktop-dark.png) | [![浅色主题：Agent 会话与官方 Logo](./docs/assets/readme/desktop-light.png)](./docs/assets/readme/desktop-light.png) |
 
-*浅色纸感（`#f6f6f4` + 品牌靛蓝 `#5b4fe8`）与 Linear 石墨深色双主题（支持跟随系统切换），下划线类型筛选 Tab + 中性类型胶囊配官方 Logo，置顶改为细线性 pin 图标。*
+*浅色纸感（`#f6f6f4` + 品牌靛蓝 `#5b4fe8`）与深色科技极光皮肤（石墨底 + 靛蓝 / 青色流光，支持跟随系统切换）；下划线类型筛选 Tab + 官方 Logo 类型胶囊 + 细线性 pin 置顶，会话列表可一键收起聚焦消息区，输入框可纵向拖拽增高。*
 
 ### 原生 Android 移动端（模拟器真实运行截图）
 
-| 会话列表（下划线 Tab、官方 Logo 与细 pin 图标） | 聊天详情（淡紫用户气泡与简洁输入栏） |
+| 会话列表（Codex 筛选、官方 Logo 与未读角标） | 聊天详情（Markdown 富文本、模型条与输入栏） |
 | :---: | :---: |
 | [![Android 原生会话列表](./docs/assets/readme/mobile-sessions.png)](./docs/assets/readme/mobile-sessions.png) | [![Android 原生聊天气泡详情](./docs/assets/readme/mobile-detail.png)](./docs/assets/readme/mobile-detail.png) |
 
-*原生 Kotlin 客户端（非 WebView 套壳）：列表左侧官方 Logo 配品牌靛蓝未读角标，筛选 Tab 跟手左右滑切与单一指示器联动、缓存先显秒开；Codex 详情顶部支持切换模型与按模型动态渲染推理强度（如 low/high 两档或五档），长自动规划卡折叠预览并支持悬浮「↓ 回到底部」、离开底部时后台刷新不强行拽回；详情同时支持本地缓存 + `fromSeq`（overlap 50）增量拉取。「我的 → 模型探测与可用性校验」内置模型列表拉取、真实推理可用性校验与 Keystore 加密存 Key，实测可用模型一键回填模型选择器。H5 手机端与原生 iOS 同步支持模型切换、平滑滑切、本地缓存与回到底部。*
+*原生 Kotlin 客户端（非 WebView 套壳，深色科技皮肤）：左为 Codex 筛选会话列表（官方 Logo、未读角标、工作空间胶囊、置顶与「加载更早」），右为会话详情（Markdown 表格 / 代码 / 任务清单富文本、工具块、复制 / 朗读 / 分享、`@` 交接、Codex 默认模型与推理强度切换条、可增高输入框与渐变发送键）。列表与详情本地缓存先显、`fromSeq` 增量拉取，支持悬浮「↓ 回到底部」与离开底部不强行拽回；H5 与原生 iOS 同步支持模型切换、缓存与回到底部。*
 
 ## 核心能力
 
 - **本机智能体自动查找与接入**：启动与新建项目集时自动探测本机智能体（检查可执行文件与应用包，不主动唤醒第三方客户端）；支持桥接的 Codex、豆包自动登记管理会话与工作会话并预绑定 `auto` 独立线程，首次发消息才新建专属会话，不抢占桌面写锁。
 - **统一会话中心与官方真实 Logo**：Codex、豆包、WorkBuddy 等按 `agent_type` 分类，胶囊、列表头像与聊天气泡展示各智能体官方 Logo；外部 A2A 智能体的 `iconUrl` 自动拉取并本地磁盘缓存（TTL 7 天、SVG 去脚本）。
-- **会话详情白屏热修复（v1.3.10 / 原生 Android）**：修复头部占位 `View` 默认 `WRAP_CONTENT` 测量撑满父容器导致标题/消息/输入栏全部消失的白屏问题，并加固小窗紧凑视图。
-- **移动端会话体验增强（v1.3.9 / 原生 Android、H5、iOS）**：Codex 会话手机端直接切换模型与推理强度（档位按各模型 `efforts` 动态展示，下条消息生效，非 Codex 不显示切换条）；列表 Tab 跟手阻尼滑切与单下划线插值；长规划折叠与悬浮「↓ 回到底部」；会话列表与详情本地缓存秒显 + `fromSeq` 增量同步；原生 Android 内置「模型探测与可用性校验」（Key 仅存手机 Keystore 加密不经网络，可用模型回填选择器）。
+- **移动端缓存与弱网体验**：会话列表 / 详情本地 SQLite 与磁盘缓存先显秒开，`fromSeq` 增量拉取与 `clientMsgId` 幂等保证弱网不重复；前台活性探活、断线立即重连并补拉事件，切后台再回前台快速自愈；Codex 会话手机端可直接切换模型与推理强度（档位按各模型 `efforts` 动态展示，下条消息生效，非 Codex 不显示切换条）。
 - **实时过程与随时打断**：直聊与交接实时输出思考、工具执行与代码修改进度；Codex 走常驻 `app-server`（`turn/interrupt` 打断），豆包走常驻 ACP 进程（`session/cancel` 打断，云端不在 ACP 索引时自动回退 CLI 续接）。同一线程跨直聊与桥接串行互斥，不并发抢写锁。
 - **会话内 `@` 交接与标准 A2A 协议**：支持 `@` 已有会话、新建独立 Codex/豆包会话或外部 A2A 智能体，携带工作目录、相关文档与压缩历史摘要；交接文档落盘（0600 权限），并发乱序完成时回执精确写回原会话。内置标准 A2A 服务端（Agent Card + JSON-RPC + SSE 流式）与 A2A 客户端。
 - **项目集空间（dispatcher / master / worker）**：角色为会话级 M/W 架构；WBS/WP 拆解、跨 Agent 派发与交接、拓扑关系图、角色拓扑下的「与我对话」与上报一应俱全；`AGENTS.md` 与 `index/` 规则索引内置只读预览优先的可视化 Markdown 编辑器，带 256 KiB 上限、符号链接拒绝与外部修改冲突保护。
@@ -167,7 +166,7 @@ npm run dist:win   # 生成 dist/Compere-Setup-<版本>-win-x64.exe
 
 纯 Kotlin View（不嵌 WebView），包名 `com.cotton1216.agenthub`：
 
-- 公网下载直链：`https://ah-relay.kfxh.work/dl/AgentHub-Native-1.3.39.apk`；覆盖安装保留已配对信息，支持 App 内检查更新（拉取 `native-android-version.json` 比对 `versionCode`、SHA-256 校验后调系统安装器，或「我的 → 检查更新」手动触发）。
+- 公网下载直链：`https://ah-relay.kfxh.work/dl/AgentHub-Native-1.3.42.apk`；覆盖安装保留已配对信息，支持 App 内检查更新（拉取 `native-android-version.json` 比对 `versionCode`、SHA-256 校验后调系统安装器，或「我的 → 检查更新」手动触发；静默检查在途合并、成功 24h 节流、失败退避并记忆「稍后再说」）。
 - 界面体验：QQ 风会话列表（圆形官方 Logo、未读红点、置顶高亮）+ 微信式详情聊天气泡（我的消息与时间靠右、气泡 `wrap_content` 自适应宽度；智能体消息靠左、官方 Logo 圆头像）；展开卡片跨刷新保持展开；输入栏左侧「＋」发送图片/文档/表格/PDF/PPT 附件，右侧发送（执行中可「插话」），语音输入直接使用键盘自带语音。
 - 构建：`cd native-android && ./gradlew testDebugUnitTest assembleRelease`（建议 JDK 17/21，默认用 `android/app/agenthub-dev.keystore` 签名）。详见 `native-android/README.md`。
 
@@ -297,4 +296,4 @@ npm start
 - 后端组装：`src/mw.mjs` 的 `openMw` 组装各领域模块（`src/mw/database.mjs` 建表、`spaces.mjs`、`sessions.mjs`、`agent-sessions.mjs`、`threads.mjs`、`bridge.mjs` 等）；`src/codex-sessions.mjs` 负责 Codex 文件解析脱敏，`src/codex-app-server.mjs` / `src/codex-bridge-runner.mjs` 负责 app-server 轮次与写锁释放，`src/agent-session-chat.mjs` 组合会话直聊与同步摘要通知。
 - 烟测结构：`checks/desktop-smoke.mjs` 编排，`checks/smoke/harness.mjs` 管 Electron 与 CDP 隔离环境，`checks/smoke/scenario-*.mjs` 各场景独立验证。
 
-> **Codex 写锁策略（v1.2.3 起）：** 当原 Codex 线程正被桌面客户端持有写锁时，Hub 默认自动落盘到**正式持久分支**（继承完整历史，命名 `${原标题前46字} · 手机分支`，`ephemeral:false`）代执行，并把结果同步回原会话展示；映射持久化在 `~/.agenthub/codex-fork-branches.json`，同原线程再次遇锁优先复用同一 fork。因使用真实落盘线程，产出在桌面 Codex 侧边栏同样可见。可用 `AGENTHUB_CODEX_LOCK_STRATEGY` 调整策略（`fork` / `queue` / `error`）。
+> **Codex 写锁策略：** Hub 直聊默认 `chat-auto`：优先在**原会话**追加（常驻 `codex app-server`，每轮结束 `thread/unsubscribe` 释放写锁）；原线程被桌面客户端持锁时先排队等待（默认约 15 秒，进度卡提示），超时改用 `ephemeral:true` 临时分支带完整上下文代跑——**不写入 Codex 线程目录、不进侧边栏、不命名「手机分支」**，回复仍归属原会话，跑完即弃（可用 `COMPERE_CODEX_CHAT_LOCK_STRATEGY` 调整）。CLI 桥接通道默认 `AGENTHUB_CODEX_LOCK_STRATEGY=fork`，遇锁落盘**持久分支**（继承完整历史，命名 `${原标题前46字} · 手机分支`，`ephemeral:false`），在 Codex 侧边栏可见，映射保存在本机数据目录 `~/.compere/codex-fork-branches.json`（旧 `~/.agenthub` 随数据目录迁移），可设 `queue` / `error` 改变行为。
