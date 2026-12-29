@@ -150,6 +150,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
   let bodyIndexBusy = false;
   let searchTimer = null;
   let pollTimer = null;
+  let liveTickTimer = null;
   let unsubscribePush = null;
   let pushTimer = null;
   let liveRefreshing = false;
@@ -770,7 +771,10 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     errors.delete(sessionId);
     drawBody(true);
     try {
-      const result = await call('mwAgentSessionSend', { id: sessionId, body: text, workdir: app.current?.root, queue: true });
+      const sendPromise = call('mwAgentSessionSend', { id: sessionId, body: text, workdir: app.current?.root, queue: true });
+      // 用户消息与「思考中」进度卡已在主进程同步落库：立即拉取一次，不必等整轮回复结束
+      void refreshLive();
+      const result = await sendPromise;
       try {
         const fresh = await call('mwAgentSessions', filterArgs());
         if (state) state = { ...state, sessions: fresh.sessions, totalSessions: fresh.totalSessions };
@@ -1409,6 +1413,15 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
           drawBody();
         } catch {}
       }, 4000);
+
+      // 发送/执行中的高频兜底：主进程 chat-live 事件会节流推送，这里 1.2s 再兜底拉一次详情，
+      // 防止推送事件丢失、页面从后台切回或旧版主进程导致整轮结束前界面静止。
+      liveTickTimer = setInterval(() => {
+        if (!page.isConnected) { clearInterval(liveTickTimer); return; }
+        const running = Boolean(sendingFor)
+          || (detail?.messages || []).some(m => m.kind === 'progress' && m.meta?.status === 'running');
+        if (running) void refreshLive();
+      }, 1200);
 
       if (window.agentHub?.onAgentSessionsChanged) {
         unsubscribePush = window.agentHub.onAgentSessionsChanged(() => {

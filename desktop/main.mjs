@@ -14,6 +14,8 @@ import { createRuyiAcpBus } from '../src/ruyi-acp-bus.mjs';
 import { createAgentSessionChat } from '../src/agent-session-chat.mjs';
 import { createAgentSessionSyncer } from '../src/agent-session-syncer.mjs';
 import { createCodexSessionWatcher } from '../src/codex-session-watcher.mjs';
+import { createRuyiSessionWatcher } from '../src/ruyi-session-watcher.mjs';
+import { ruyiSessionDirs } from '../src/local-agent-history.mjs';
 import { createAgentHandoff } from '../src/agent-handoff.mjs';
 import { createA2aServer } from '../src/a2a-server.mjs';
 import { createA2aClient } from '../src/a2a-client.mjs';
@@ -50,6 +52,7 @@ let agentSyncer;
 let initialSyncTimer = null;
 let hotSyncTimer;
 let codexWatcher;
+let ruyiWatcher;
 let agentHandoff;
 let a2aServer;
 let a2aClient;
@@ -97,6 +100,7 @@ else {
     bridge=createBridge({mw,codexBus});
     const notifySessionsChanged=(reason='update',extra={})=>{try{if(win&&!win.isDestroyed())win.webContents.send('mw-agent-sessions-changed',{at:Date.now(),reason,...extra});}catch{};try{remoteController?.broadcast(reason,extra);}catch{}};
     const startCodexWatcher=()=>{try{const enabled=mw.agentSessions().enabled;if(enabled)codexWatcher?.start(mw.agentSessions().directory);else codexWatcher?.stop();}catch{}};
+    const startRuyiWatcher=()=>{try{const enabled=mw.agentSessions().enabled;if(enabled)ruyiWatcher?.start();else ruyiWatcher?.stop();}catch{}};
     logoCache=createAgentLogoCache({dataDir:home,builtinDir:join(here,'../src/assets/agent-logos')});
     imageCache=createAgentImageCache({dataDir:home,resolveSessionCwd:id=>{try{return mw.agentSession({id})?.session?.cwd||null;}catch{return null;}}});
     a2aClient=createA2aClient({});
@@ -107,7 +111,7 @@ else {
       ruyiBus,
       fallbackWorkdir:()=>{try{return mw.list().find(space=>space.root)?.root||'';}catch{return '';}},
       onChanged:info=>notifySessionsChanged(info?.reason||'chat',info||{}),
-      onEnabledChanged:enabled=>{if(!enabled)codexWatcher?.stop();else startCodexWatcher();},
+      onEnabledChanged:enabled=>{if(!enabled){codexWatcher?.stop();ruyiWatcher?.stop();}else{startCodexWatcher();startRuyiWatcher();}},
     });
     cloudSyncService = createCloudSyncService({ mw, agentChat, homeDir: home, onSessionsChanged: info => notifySessionsChanged(info?.reason || 'cloud-web-send', info || {}) });
     cloudSyncService.startTimer();
@@ -132,6 +136,15 @@ else {
       onError:error=>console.warn('[compere] Codex 目录监听异常：',error?.message||error),
     });
     startCodexWatcher();
+    ruyiWatcher=createRuyiSessionWatcher({
+      watchDirs:()=>{try{return ruyiSessionDirs(process.env);}catch{return [];}},
+      isEnabled:()=>{try{return Boolean(mw.agentSessions().enabled);}catch{return false;}},
+      sync:()=>agentChat.syncRuyiNow(),
+      debounceMs:600,
+      onSynced:info=>notifySessionsChanged('ruyi-fs',info),
+      onError:error=>console.warn('[compere] 如意目录监听异常：',error?.message||error),
+    });
+    startRuyiWatcher();
     agentHandoff=createAgentHandoff({mw,agentChat,a2aClient,dataDir:home,onChanged:info=>notifySessionsChanged(info?.reason||'handoff',info||{})});
     const a2aPortRaw=hubEnv('AGENTHUB_A2A_PORT');
     const a2aPort=a2aPortRaw!==undefined&&Number.isFinite(Number(a2aPortRaw))?Number(a2aPortRaw):43820;
@@ -141,13 +154,18 @@ else {
     });
     a2aServer.start().then(()=>notifySessionsChanged('a2a-status')).catch(error=>console.warn('[compere] A2A 服务启动失败：',error?.message||error));
     const envAutoMs=Number(hubEnv('AGENTHUB_AGENT_SYNC_INTERVAL_MS'));
-    // 自动更新可调到 5 秒级：每轮都做 Codex 本地增量扫描，豆包 --list 与 WorkBuddy/如意本机历史等外部读取至少间隔 15 秒，避免高频拉起 CLI
+    // 自动更新可调到 5 秒级：每轮都做 Codex 本地增量扫描，豆包 --list 与 WorkBuddy/如意本机历史等外部读取默认至少间隔 15 秒，避免高频拉起 CLI；
+    // 当存在 Hub 直聊回合进行中时缩短到 4 秒，让豆包/如意外部状态与回复更快回填（如意另有文件监听秒级触发）。
     let lastExternalSyncAt=0;
     const EXTERNAL_SYNC_MIN_MS=15_000;
+    const EXTERNAL_SYNC_ACTIVE_MS=4_000;
     agentSyncer=createAgentSessionSyncer({
       runSync:()=>{
         const now=Date.now();
-        const includeExternal=!lastExternalSyncAt||now-lastExternalSyncAt>=EXTERNAL_SYNC_MIN_MS;
+        let activeTurns=0;
+        try{activeTurns=agentChat.activeTurnCount?.()||0;}catch{}
+        const minGap=activeTurns>0?EXTERNAL_SYNC_ACTIVE_MS:EXTERNAL_SYNC_MIN_MS;
+        const includeExternal=!lastExternalSyncAt||now-lastExternalSyncAt>=minGap;
         if(includeExternal) lastExternalSyncAt=now;
         return agentChat.syncAll({includeDoubao:includeExternal,notifySummary:false}).then(r=>{notifySessionsChanged('autosync');return r;});
       },
@@ -253,5 +271,5 @@ app.on('before-quit',event=>{
       bridge.stop().catch(()=>{}).finally(()=>app.quit());
     }
   });
-  app.on('will-quit',()=>{automationService?.stop();remoteController?.stop().catch(()=>{});codexBus?.close();doubaoBus?.close();ruyiBus?.close();agentSyncer?.stop();if(hotSyncTimer)clearInterval(hotSyncTimer);codexWatcher?.stop();a2aServer?.stop().catch(()=>{});wecomServer?.stop().catch(()=>{});wecomDelivery?.stop().catch(()=>{});wecomChannel?.stop();mw?.close();store?.close();});
+  app.on('will-quit',()=>{automationService?.stop();remoteController?.stop().catch(()=>{});codexBus?.close();doubaoBus?.close();ruyiBus?.close();agentSyncer?.stop();if(hotSyncTimer)clearInterval(hotSyncTimer);codexWatcher?.stop();ruyiWatcher?.stop();a2aServer?.stop().catch(()=>{});wecomServer?.stop().catch(()=>{});wecomDelivery?.stop().catch(()=>{});wecomChannel?.stop();mw?.close();store?.close();});
 }
