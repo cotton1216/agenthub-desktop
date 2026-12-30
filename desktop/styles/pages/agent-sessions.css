@@ -1834,3 +1834,16 @@ dialog.mw-image-lightbox::backdrop { background: var(--backdrop); }
   .mw-agent-group-path { display: none; }
   .mw-agent-project-body { margin-left: 9px; padding-left: 5px; }
 }
+
+/* 类型 Tab 在窄列表栏内完整可见：linear 皮肤默认单行横滑并隐藏滚动条，
+   5 个类型（全部/Codex/豆包/WorkBuddy/如意）时会把「如意」裁到可视区外。
+   这里用更高特异性覆盖为自动换行，保证每个类型都可点。 */
+.mw-agent-session-list-filters .mw-agent-type-tabs.mw-agent-type-tabs {
+  flex-wrap: wrap;
+  overflow-x: visible;
+  row-gap: 3px;
+  padding-bottom: 4px;
+}
+.mw-agent-session-list-filters .mw-agent-type-tabs .mw-agent-type-tab {
+  margin-bottom: 0;
+}
