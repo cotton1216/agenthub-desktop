@@ -69,6 +69,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/codex/turns/run", s.handleRunTurn)
 	mux.HandleFunc("GET /v1/codex/branch-runs", s.handleListBranchRuns)
 	mux.HandleFunc("POST /v1/codex/branch-runs", s.handleCreateBranchRun)
+	mux.HandleFunc("POST /v1/codex/branch-runs/{id}/writeback", s.handleRetryWriteback)
 	return s.authorize(mux)
 }
 
@@ -193,6 +194,7 @@ type runRequest struct {
 	Model           string `json:"model"`
 	Effort          string `json:"effort"`
 	TimeoutMS       int64  `json:"timeoutMs"`
+	Writeback       *bool  `json:"writeback"`
 }
 
 func (s *Server) handleRunTurn(w http.ResponseWriter, r *http.Request) {
@@ -243,6 +245,7 @@ func (s *Server) handleRunTurn(w http.ResponseWriter, r *http.Request) {
 		Model:           req.Model,
 		Effort:          req.Effort,
 		Timeout:         timeout,
+		Writeback:       req.Writeback,
 	}, exec)
 	if err != nil {
 		var busy *codexlock.BusyError
@@ -303,6 +306,7 @@ type createBranchRunRequest struct {
 	ParentSessionID string `json:"parentSessionId"`
 	ParentThreadID  string `json:"parentThreadId"`
 	ForkThreadID    string `json:"forkThreadId"`
+	Workdir         string `json:"workdir"`
 	Mode            string `json:"mode"`
 	Reason          string `json:"reason"`
 	Policy          string `json:"policy"`
@@ -341,6 +345,7 @@ func (s *Server) handleCreateBranchRun(w http.ResponseWriter, r *http.Request) {
 		ParentSessionID: req.ParentSessionID,
 		ParentThreadID:  req.ParentThreadID,
 		ForkThreadID:    req.ForkThreadID,
+		Workdir:         req.Workdir,
 		Mode:            mode,
 		Reason:          req.Reason,
 		Policy:          req.Policy,
@@ -360,6 +365,41 @@ func (s *Server) handleCreateBranchRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, run)
+}
+
+func (s *Server) handleRetryWriteback(w http.ResponseWriter, r *http.Request) {
+	if s.runner == nil || s.newExecutor == nil {
+		writeError(w, http.StatusNotImplemented, "writeback_unavailable", "Codex 执行器未装配；当前版本仅提供分支审计")
+		return
+	}
+	if s.branches == nil {
+		writeError(w, http.StatusServiceUnavailable, "branch_store_unavailable", "分支记录存储未配置")
+		return
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	run, err := s.branches.Get(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "get_branch_run_failed", err.Error())
+		return
+	}
+	if run == nil {
+		writeError(w, http.StatusNotFound, "branch_run_not_found", "分支执行记录不存在")
+		return
+	}
+	exec, cleanup, err := s.newExecutor(r.Context(), run.Workdir)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "codex_executor_start_failed", err.Error())
+		return
+	}
+	if cleanup != nil {
+		defer cleanup()
+	}
+	updated, err := s.runner.RetryWriteback(r.Context(), id, exec)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "writeback_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, updated)
 }
 
 func decodeJSON(r *http.Request, dst any) error {

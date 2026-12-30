@@ -40,8 +40,8 @@
 
 ### 2.3 Codex 适配器与执行编排
 
-- `internal/codexadapter`：Codex app-server JSON-RPC over stdio 客户端，支持 `initialize`、`thread/resume`、`thread/fork`、`thread/name/set`、`turn/start`、`turn/interrupt`、`turn/completed` 通知等待、`thread/unsubscribe`、`thread/archive`。
-- `internal/runner`：把路由决策、适配器执行和分支审计串起来；原线程可执行时直接 resume/run；显式 fork 时先落审计记录，再 fork、执行、完成/失败/归档，并始终保留父线程 ID 与实际执行线程 ID。
+- `internal/codexadapter`：Codex app-server JSON-RPC over stdio 客户端，支持 `initialize`、`thread/resume`、`thread/fork`、`thread/name/set`、`turn/start`、`turn/interrupt`、`turn/completed` 通知等待、`thread/unsubscribe`、`thread/archive`、`thread/inject_items`，并内置 raw Responses API user/assistant history item 构造。
+- `internal/runner`：把路由决策、适配器执行和分支审计串起来；原线程可执行时直接 resume/run；显式 fork 时先落审计记录，再 fork、执行、完成/失败/归档，并始终保留父线程 ID 与实际执行线程 ID。fork 成功后默认尝试把输入和结果通过 `thread/inject_items` 回写父线程；父线程锁占用时标记 `pending`，不并发强写，支持手动重试。
 
 ### 2.4 HTTP API 与入口
 
@@ -53,6 +53,7 @@
   - `POST /v1/codex/turns/run`
   - `GET /v1/codex/branch-runs?parentThreadId=...`
   - `POST /v1/codex/branch-runs`
+  - `POST /v1/codex/branch-runs/{id}/writeback`
 - 可选 `COMPERE_HUB_TOKEN` 做 Bearer/X-Hub-Token 鉴权；默认仅本机回环。
 
 ## 3. 已执行验证
@@ -62,7 +63,8 @@
 - `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build ./...` 与 `GOOS=windows ... go build ./...`：通过。
 - 真实锁只读诊断：`--check-lock 01a2c6c1-d386-7202-a68e-a7cbcbab4e98` 返回 `exists=true, locked=true, holderPid=37340`；未解锁、未 kill 进程。
 - 临时数据目录 HTTP 冒烟：health、lock、queue 100ms 超时返回 409 `codex-lock-busy`、空分支列表返回 `[]` 均符合预期。
-- 单元测试覆盖：锁文件持有/释放、等待超时不 fork、锁释放后恢复、显式 ephemeral fork 审计、chat-auto 降级 queue、SQLite 持久化、HTTP 409/401/201、假 Codex 流客户端握手与通知、runner 原线程/fork/超时路径。
+- 单元测试覆盖：锁文件持有/释放、等待超时不 fork、锁释放后恢复、显式 ephemeral fork 审计、chat-auto 降级 queue、SQLite 持久化、HTTP 409/401/201、假 Codex 流客户端握手与通知、runner 原线程/fork/超时路径、父线程锁占用时回写排队、resume/inject/unsubscribe 顺序、回写失败持久化。
+- 隔离 `CODEX_HOME=/tmp/codex-inject-home` 已验证 `thread/inject_items` 可把两条 raw message item 写入临时 rollout；新 app-server 进程需先 `thread/resume` 已存在线程，再注入。
 
 ## 4. 仍未完成（不能宣称手机端已根治）
 
@@ -74,7 +76,7 @@
 2. **M3 Codex 适配器真实联调**：临时 `COMPERE_HOME`/`CODEX_HOME` + fake app-server 全链路；再在用户授权下做最小真实 Codex 联调，验证 resume、turn、unsubscribe、fork、archive。
 3. **M4 兼容 RPC 与多端可见性**：实现 `mwAgentSessions`、`mwAgentSession`、`mwAgentSessionSend`、`mwAgentSessionContinue`、`mwAgentSendQueue`、`mwAgentHandoff*` 等；手机/桌面展示分支执行记录，不再把 fork ID 仅放入黑名单。
 4. **M5 remote tunnel / server-go 联动**：Go Hub 连接 `server-go /ws/host`，认领云端 send-task，回推会话/消息/分支审计。
-5. **原线程回写策略**：若外部锁长期被桌面端持有，需要明确产品策略：继续排队、用户关闭桌面标签后重试、显式持久分支代跑，或在锁释放后把分支回合以“分支合并记录”写回原 Hub 投影；不能再静默把回复伪装成原 Codex 原生回合。
+5. **原线程回写策略（协议切片已完成，调度/展示未完成）**：已用官方 `thread/inject_items` 实现显式 fork 结果回写和锁占用 pending；还需接入锁释放事件/定时重试、在手机和桌面展示“分支已回写/等待锁/失败原因”，并决定是否同时写 Hub canonical 消息与 Codex raw item，避免重复。不能再静默把回复伪装成原 Codex 原生回合。
 6. **如意 MCP Capability Broker（P0）**：凭据/token 刷新、企业 MCP 目录与启用状态、每次 `session/new`/`resume` 注入 `mcpServers`、健康探测隔离、能力快照和审计；不能继续使用 `dsh --profile acp` + `mcpServers: []` 的最小 profile。
 7. **M6 迁移与灰度**：只读导入旧 `mw_agent_*` 与 `~/.compere/codex-fork-branches.json`；Go Hub 影子运行、test 工作树集成、真机验收后再停旧 Node。
 

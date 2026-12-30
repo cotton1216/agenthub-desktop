@@ -131,6 +131,52 @@ func TestRunTurnReceivesFastCompletion(t *testing.T) {
 	}
 }
 
+func TestInjectItemsUsesOfficialThreadMethod(t *testing.T) {
+	clientStdinR, clientStdinW := io.Pipe()
+	serverStdoutR, serverStdoutW := io.Pipe()
+	client := NewStreamClient(clientStdinW, serverStdoutR, nil, closeFunc(func() error { return nil }))
+	if err := client.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+
+	gotParams := make(chan map[string]any, 1)
+	go func() {
+		scanner := bufio.NewScanner(clientStdinR)
+		for scanner.Scan() {
+			var msg wireMessage
+			if err := json.Unmarshal(scanner.Bytes(), &msg); err != nil || msg.ID == nil {
+				continue
+			}
+			if msg.Method == "thread/inject_items" {
+				var params map[string]any
+				_ = json.Unmarshal(msg.Params, &params)
+				gotParams <- params
+			}
+			writeTestResponse(t, serverStdoutW, *msg.ID, map[string]any{})
+		}
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	items := []map[string]any{AssistantHistoryItem("done")}
+	if err := client.InjectItems(ctx, "thread-1", items); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case params := <-gotParams:
+		if params["threadId"] != "thread-1" {
+			t.Fatalf("unexpected params: %+v", params)
+		}
+		raw, _ := json.Marshal(params["items"])
+		if !contains(string(raw), `"output_text"`) || !contains(string(raw), "done") {
+			t.Fatalf("unexpected items: %s", raw)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timeout waiting inject_items")
+	}
+}
+
 func TestClientRPCError(t *testing.T) {
 	clientStdinR, clientStdinW := io.Pipe()
 	serverStdoutR, serverStdoutW := io.Pipe()

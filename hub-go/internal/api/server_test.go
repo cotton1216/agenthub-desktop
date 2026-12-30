@@ -201,8 +201,9 @@ func (fakeRunExecutor) ForkThread(context.Context, string, string, string, bool)
 func (fakeRunExecutor) RunTurn(context.Context, string, string, string, string, string, time.Duration) (string, error) {
 	return "go-hub-ok", nil
 }
-func (fakeRunExecutor) Unsubscribe(context.Context, string) error { return nil }
-func (fakeRunExecutor) Archive(context.Context, string) error     { return nil }
+func (fakeRunExecutor) InjectItems(context.Context, string, []map[string]any) error { return nil }
+func (fakeRunExecutor) Unsubscribe(context.Context, string) error                   { return nil }
+func (fakeRunExecutor) Archive(context.Context, string) error                       { return nil }
 
 func TestRunTurnWithInjectedExecutor(t *testing.T) {
 	st, err := branchstore.Open(filepath.Join(t.TempDir(), "hub-go.sqlite"))

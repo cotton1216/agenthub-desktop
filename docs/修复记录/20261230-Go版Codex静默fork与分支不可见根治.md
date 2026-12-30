@@ -3,7 +3,7 @@
 日期：2026-12-30
 分支：`feat/go-hub-codex-lease`
 工作树：`~/worktrees/wt-agenthub-desktop-go-codex-lease`
-状态：**Go 核心切片已完成并通过本地测试；尚未切换运行中的旧 Node Hub，手机端端到端修复待兼容 RPC/隧道接入后验收。**
+状态：**Go 锁路由/分支审计/`thread/inject_items` 原线程回写切片已完成并通过本地与隔离 Codex 验证；尚未切换运行中的旧 Node Hub，手机 RPC/relay 隧道端到端仍待接入和真机验收。**
 
 ## 1. 症状
 
@@ -34,8 +34,9 @@
   - 返回等待时长、持有者 PID 和建议动作。
 - `internal/branchstore`：新增 `codex_branch_run` SQLite 审计表，保存父线程、实际 fork、模式、状态、幂等 ID、提示/结果摘要、错误、持有者和等待时长；Codex 侧归档后 Hub 记录仍保留。
 - `internal/codexadapter`：Codex app-server JSON-RPC 客户端，覆盖 resume/fork/turn/interrupt/unsubscribe/archive。
-- `internal/runner`：串联路由、适配器和审计；原线程可执行时直接执行，显式 fork 时先落审计再执行，成功/失败/归档均更新记录。
-- `internal/api` + `cmd/hub`：本机 API 默认 `127.0.0.1:43840`，提供锁状态、路由规划、执行入口和分支审计查询；支持可选 Token。
+- `internal/runner`：串联路由、适配器和审计；原线程可执行时直接执行，显式 fork 时先落审计再执行，成功/失败/归档均更新记录；fork 成功后通过官方 `thread/inject_items` 把“手机/分支输入 + 分支结果”追加回原 Codex thread 的模型可见历史。
+- 回写安全策略：回写前只读探测原线程锁；锁仍被外部 ChatGPT/Codex app-server 持有时标记 `writebackStatus=pending`，不强行 resume、不删锁、不 kill 进程；锁释放后可通过 `POST /v1/codex/branch-runs/{id}/writeback` 重试。回写前会 resume 父线程，完成后 unsubscribe，避免 Hub 长期持有订阅/写句柄。
+- `internal/api` + `cmd/hub`：本机 API 默认 `127.0.0.1:43840`，提供锁状态、路由规划、执行入口、分支审计查询和回写重试；支持可选 Token。
 - `docs/架构/20261230-Go版A2A通信与AgentBus方案.md` 随分支纳入，作为后续 M1–M6 实施依据。
 
 ## 4. 验证
@@ -64,9 +65,10 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=0 /opt/homebrew/bin/go build ./...
 - `GET /v1/codex/locks/{id}` 正确返回锁状态与 PID；
 - `POST /v1/codex/turns/plan` 在 queue 超时后返回 HTTP 409 `codex-lock-busy`，且 `silentForkDisabled=true`；
 - `GET /v1/codex/branch-runs` 空结果返回 `{"items":[],"count":0}`；
-- 单元测试覆盖锁持有/释放、等待超时不 fork、锁释放恢复、显式 ephemeral fork 审计、chat-auto 降级、SQLite 持久化、HTTP 401/409/201、JSON-RPC 流客户端、极快 `turn/completed` 通知不丢失、runner 编排和关键包 `-race` 检测。
+- 单元测试覆盖锁持有/释放、等待超时不 fork、锁释放恢复、显式 ephemeral fork 审计、chat-auto 降级、SQLite 持久化、HTTP 401/409/201、JSON-RPC 流客户端、极快 `turn/completed` 通知不丢失、runner 编排、父线程锁占用时回写排队、resume/inject/unsubscribe 顺序、回写失败持久化和关键包 `-race` 检测。
+- 隔离 `CODEX_HOME=/tmp/codex-inject-home` 真机协议冒烟：Codex CLI `0.180.0` app-server 中 `thread/start` 后调用 `thread/inject_items` 返回 `{}`，两条 raw Responses API message item 已写入临时 rollout；新 app-server 进程中先 `thread/resume` 已存在线程，再 `thread/inject_items` 同样成功。该验证未触碰真实 `~/.codex`，也未对 `01a2c6c1...` 调用写操作。
 
-未执行真实模型 turn，未写入真实 `~/.compere` 数据库；HTTP 冒烟使用 `/tmp/hub-go-smoke`。
+未执行真实模型 turn，未写入真实 `~/.compere` 数据库；HTTP 冒烟使用 `/tmp/hub-go-smoke`。真实 `c6c1` 仍被外部 PID `37340` 持锁，当前只会记录 pending，不会强行回写。
 
 ## 5. 风险与回滚
 
@@ -74,7 +76,8 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=0 /opt/homebrew/bin/go build ./...
 - 新增 `~/.compere/hub-go.sqlite` 仅在启动 Go Hub 时创建；不修改旧 `agenthub.sqlite`、`codex-fork-branches.json` 或 Codex `~/.codex` 状态。
 - 锁文件是 OS flock，不能通过删除文件解锁；强制删除或 kill ChatGPT/Codex 桌面进程可能中断用户正在进行的 ADP 任务。
 - 回滚：停止 `hub-go` 进程即可；新 SQLite 文件可保留或删除，不影响旧 Node Hub。
-- 后续必须完成兼容 RPC、手机/桌面分支记录展示、relay host tunnel、FIFO/lease、原线程回写/合并策略和如意 MCP Broker 后，才能切换生产宿主并宣布手机端端到端根治。
+- `thread/inject_items` 已验证可写入 Codex rollout 和模型可见历史，但它不是重新执行原 turn，也不会自动让外部 ChatGPT 桌面端已加载的内存线程立刻刷新；外部进程持锁时必须等待其释放或由用户在桌面端处理该线程，不能并发强写。
+- 后续必须完成兼容 RPC、手机/桌面分支记录展示、relay host tunnel、FIFO/lease、pending 回写自动重试/状态展示和如意 MCP Broker 后，才能切换生产宿主并宣布手机端端到端根治。
 
 ## 6. 后续验收口径
 

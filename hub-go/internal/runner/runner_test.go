@@ -24,8 +24,15 @@ type fakeExecutor struct {
 	resumeCalls []string
 	forkCalls   []forkCall
 	runCalls    []runCall
+	injectCalls []injectCall
 	forkID      string
 	runText     string
+	injectErr   error
+}
+
+type injectCall struct {
+	threadID string
+	items    []map[string]any
 }
 
 type forkCall struct {
@@ -59,6 +66,11 @@ func (e *fakeExecutor) RunTurn(_ context.Context, threadID, _, prompt, _, _ stri
 		return e.runText, nil
 	}
 	return "done", nil
+}
+
+func (e *fakeExecutor) InjectItems(_ context.Context, threadID string, items []map[string]any) error {
+	e.injectCalls = append(e.injectCalls, injectCall{threadID: threadID, items: items})
+	return e.injectErr
 }
 
 func (e *fakeExecutor) Unsubscribe(context.Context, string) error { return nil }
@@ -139,6 +151,12 @@ func TestExplicitEphemeralForkIsAuditedAndStillBelongsToParent(t *testing.T) {
 	if len(exec.runCalls) != 1 || exec.runCalls[0].threadID != result.ForkThreadID {
 		t.Fatalf("turn must execute on fork: %+v", exec.runCalls)
 	}
+	if result.WritebackStatus != branchstore.WritebackPending || result.WritebackError == "" {
+		t.Fatalf("expected locked parent writeback pending, result=%+v", result)
+	}
+	if len(exec.injectCalls) != 0 {
+		t.Fatalf("must not inject while parent writer lock is held: %+v", exec.injectCalls)
+	}
 	runs, err := st.ListByParent(ctx, result.ParentThreadID, "", 10)
 	if err != nil {
 		t.Fatal(err)
@@ -149,6 +167,72 @@ func TestExplicitEphemeralForkIsAuditedAndStillBelongsToParent(t *testing.T) {
 	run := runs[0]
 	if run.ForkThreadID != result.ForkThreadID || run.Status != branchstore.StatusArchived || run.ClientMsgID != "c-mobile-1" {
 		t.Fatalf("unexpected audit run: %+v", run)
+	}
+	if run.WritebackStatus != branchstore.WritebackPending || run.WritebackItems != 0 || run.Workdir != "/tmp/demo" {
+		t.Fatalf("unexpected writeback audit: %+v", run)
+	}
+}
+
+func TestInjectWritebackResumesParentAndUnsubscribes(t *testing.T) {
+	st, err := branchstore.Open(filepath.Join(t.TempDir(), "hub-go.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	run, err := st.Create(context.Background(), branchstore.BranchRun{
+		ParentThreadID: "01a2c6c1-d386-7202-a68e-a7cbcbab4e98",
+		ForkThreadID:   "01a2c6d0-7795-7fa0-aed0-7be0c4833930",
+		Workdir:        "/tmp/demo",
+		Mode:           branchstore.ModeEphemeral,
+		Status:         branchstore.StatusCompleted,
+		PromptExcerpt:  "手机输入",
+		ResultExcerpt:  "分支结果",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec := &fakeExecutor{}
+	r := New(nil, st)
+	status, msg, items := r.injectWriteback(context.Background(), run, exec, "手机输入", "分支结果")
+	if status != branchstore.WritebackSucceeded || msg != "" || items != 2 {
+		t.Fatalf("unexpected writeback result: %s %q %d", status, msg, items)
+	}
+	if len(exec.resumeCalls) != 1 || exec.resumeCalls[0] != run.ParentThreadID {
+		t.Fatalf("expected parent resume, got %+v", exec.resumeCalls)
+	}
+	if len(exec.injectCalls) != 1 || exec.injectCalls[0].threadID != run.ParentThreadID || len(exec.injectCalls[0].items) != 2 {
+		t.Fatalf("unexpected inject calls: %+v", exec.injectCalls)
+	}
+}
+
+func TestFailedWritebackIsPersistedAndDoesNotHideForkResult(t *testing.T) {
+	st, err := branchstore.Open(filepath.Join(t.TempDir(), "hub-go.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	run, err := st.Create(context.Background(), branchstore.BranchRun{
+		ParentThreadID: "01a2c6c1-d386-7202-a68e-a7cbcbab4e98",
+		ForkThreadID:   "01a2c6d0-7795-7fa0-aed0-7be0c4833930",
+		Workdir:        "/tmp/demo",
+		Mode:           branchstore.ModeEphemeral,
+		Status:         branchstore.StatusCompleted,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec := &fakeExecutor{injectErr: context.DeadlineExceeded}
+	r := New(nil, st)
+	status, msg, _ := r.injectWriteback(context.Background(), run, exec, "手机输入", "分支结果")
+	if status != branchstore.WritebackFailed || msg == "" {
+		t.Fatalf("expected failed writeback, got %s %q", status, msg)
+	}
+	updated, err := st.Get(context.Background(), run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.WritebackStatus != branchstore.WritebackFailed || updated.WritebackError == "" {
+		t.Fatalf("expected failed writeback persisted: %+v", updated)
 	}
 }
 

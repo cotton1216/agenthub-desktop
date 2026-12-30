@@ -29,6 +29,11 @@ const (
 	StatusFailed    = "failed"
 	StatusCanceled  = "canceled"
 	StatusArchived  = "archived"
+
+	WritebackPending   = "pending"
+	WritebackSucceeded = "succeeded"
+	WritebackFailed    = "failed"
+	WritebackSkipped   = "skipped"
 )
 
 // BranchRun 是一次“原会话因写锁或显式选择而在分支线程执行”的记录。
@@ -37,6 +42,7 @@ type BranchRun struct {
 	ParentSessionID string `json:"parentSessionId"`
 	ParentThreadID  string `json:"parentThreadId"`
 	ForkThreadID    string `json:"forkThreadId"`
+	Workdir         string `json:"workdir,omitempty"`
 	Mode            string `json:"mode"`
 	Reason          string `json:"reason"`
 	Policy          string `json:"policy"`
@@ -52,6 +58,10 @@ type BranchRun struct {
 	CreatedAt       int64  `json:"createdAt"`
 	UpdatedAt       int64  `json:"updatedAt"`
 	CompletedAt     int64  `json:"completedAt,omitempty"`
+	WritebackStatus string `json:"writebackStatus,omitempty"`
+	WritebackError  string `json:"writebackError,omitempty"`
+	WritebackAt     int64  `json:"writebackAt,omitempty"`
+	WritebackItems  int    `json:"writebackItems,omitempty"`
 	MetaJSON        string `json:"metaJson,omitempty"`
 }
 
@@ -100,6 +110,7 @@ CREATE TABLE IF NOT EXISTS codex_branch_run (
   parent_session_id TEXT NOT NULL DEFAULT '',
   parent_thread_id TEXT NOT NULL,
   fork_thread_id TEXT NOT NULL DEFAULT '',
+  workdir TEXT NOT NULL DEFAULT '',
   mode TEXT NOT NULL,
   reason TEXT NOT NULL DEFAULT '',
   policy TEXT NOT NULL DEFAULT '',
@@ -115,6 +126,10 @@ CREATE TABLE IF NOT EXISTS codex_branch_run (
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   completed_at INTEGER NOT NULL DEFAULT 0,
+  writeback_status TEXT NOT NULL DEFAULT '',
+  writeback_error TEXT NOT NULL DEFAULT '',
+  writeback_at INTEGER NOT NULL DEFAULT 0,
+  writeback_items INTEGER NOT NULL DEFAULT 0,
   meta_json TEXT NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS idx_codex_branch_parent
@@ -123,8 +138,51 @@ CREATE INDEX IF NOT EXISTS idx_codex_branch_fork
   ON codex_branch_run(fork_thread_id);
 CREATE INDEX IF NOT EXISTS idx_codex_branch_status
   ON codex_branch_run(status, created_at DESC);`
-	_, err := s.db.ExecContext(ctx, schema)
-	return err
+	if _, err := s.db.ExecContext(ctx, schema); err != nil {
+		return err
+	}
+	return s.ensureColumns(ctx)
+}
+
+func (s *Store) ensureColumns(ctx context.Context) error {
+	rows, err := s.db.QueryContext(ctx, `PRAGMA table_info(codex_branch_run)`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	existing := make(map[string]bool)
+	for rows.Next() {
+		var cid int
+		var name, ctype string
+		var notNull, pk int
+		var dflt any
+		if err := rows.Scan(&cid, &name, &ctype, &notNull, &dflt, &pk); err != nil {
+			return err
+		}
+		existing[name] = true
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	columns := []struct {
+		name string
+		ddl  string
+	}{
+		{"workdir", "ALTER TABLE codex_branch_run ADD COLUMN workdir TEXT NOT NULL DEFAULT ''"},
+		{"writeback_status", "ALTER TABLE codex_branch_run ADD COLUMN writeback_status TEXT NOT NULL DEFAULT ''"},
+		{"writeback_error", "ALTER TABLE codex_branch_run ADD COLUMN writeback_error TEXT NOT NULL DEFAULT ''"},
+		{"writeback_at", "ALTER TABLE codex_branch_run ADD COLUMN writeback_at INTEGER NOT NULL DEFAULT 0"},
+		{"writeback_items", "ALTER TABLE codex_branch_run ADD COLUMN writeback_items INTEGER NOT NULL DEFAULT 0"},
+	}
+	for _, col := range columns {
+		if existing[col.name] {
+			continue
+		}
+		if _, err := s.db.ExecContext(ctx, col.ddl); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Close 关闭数据库。
@@ -150,11 +208,11 @@ func (s *Store) Create(ctx context.Context, in BranchRun) (*BranchRun, error) {
 	}
 	_, err := s.db.ExecContext(ctx, `
 INSERT INTO codex_branch_run(
-  id,parent_session_id,parent_thread_id,fork_thread_id,mode,reason,policy,status,
+  id,parent_session_id,parent_thread_id,fork_thread_id,workdir,mode,reason,policy,status,
   request_id,client_msg_id,prompt_excerpt,result_excerpt,error_code,error_message,
   holder_pid,waited_ms,created_at,updated_at,completed_at,meta_json
-) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		in.ID, in.ParentSessionID, in.ParentThreadID, in.ForkThreadID, in.Mode, in.Reason, in.Policy, in.Status,
+) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		in.ID, in.ParentSessionID, in.ParentThreadID, in.ForkThreadID, in.Workdir, in.Mode, in.Reason, in.Policy, in.Status,
 		in.RequestID, in.ClientMsgID, excerpt(in.PromptExcerpt, 4000), in.ResultExcerpt, in.ErrorCode, in.ErrorMessage,
 		in.HolderPID, in.WaitedMS, in.CreatedAt, in.UpdatedAt, in.CompletedAt, in.MetaJSON)
 	if err != nil {
@@ -213,6 +271,19 @@ WHERE id=?`, StatusArchived, s.now(), s.now(), id)
 	return requireOne(res, id)
 }
 
+// MarkWriteback 记录把分支回合回写到原 Codex 线程的结果。
+func (s *Store) MarkWriteback(ctx context.Context, id, status, errMsg string, items int) error {
+	now := s.now()
+	res, err := s.db.ExecContext(ctx, `
+UPDATE codex_branch_run
+SET writeback_status=?, writeback_error=?, writeback_items=?, writeback_at=?, updated_at=?
+WHERE id=?`, status, excerpt(errMsg, 2000), items, now, now, id)
+	if err != nil {
+		return err
+	}
+	return requireOne(res, id)
+}
+
 // Get 按 ID 查询分支记录。
 func (s *Store) Get(ctx context.Context, id string) (*BranchRun, error) {
 	row := s.db.QueryRowContext(ctx, selectColumns+` WHERE id=?`, id)
@@ -235,9 +306,10 @@ ORDER BY created_at DESC, id DESC LIMIT ?`
 }
 
 const selectColumns = `
-SELECT id,parent_session_id,parent_thread_id,fork_thread_id,mode,reason,policy,status,
+SELECT id,parent_session_id,parent_thread_id,fork_thread_id,workdir,mode,reason,policy,status,
        request_id,client_msg_id,prompt_excerpt,result_excerpt,error_code,error_message,
-       holder_pid,waited_ms,created_at,updated_at,completed_at,meta_json
+       holder_pid,waited_ms,created_at,updated_at,completed_at,
+       writeback_status,writeback_error,writeback_at,writeback_items,meta_json
 FROM codex_branch_run`
 
 type rowScanner interface {
@@ -247,9 +319,10 @@ type rowScanner interface {
 func scanRow(row rowScanner) (*BranchRun, error) {
 	var b BranchRun
 	err := row.Scan(
-		&b.ID, &b.ParentSessionID, &b.ParentThreadID, &b.ForkThreadID, &b.Mode, &b.Reason, &b.Policy, &b.Status,
+		&b.ID, &b.ParentSessionID, &b.ParentThreadID, &b.ForkThreadID, &b.Workdir, &b.Mode, &b.Reason, &b.Policy, &b.Status,
 		&b.RequestID, &b.ClientMsgID, &b.PromptExcerpt, &b.ResultExcerpt, &b.ErrorCode, &b.ErrorMessage,
-		&b.HolderPID, &b.WaitedMS, &b.CreatedAt, &b.UpdatedAt, &b.CompletedAt, &b.MetaJSON,
+		&b.HolderPID, &b.WaitedMS, &b.CreatedAt, &b.UpdatedAt, &b.CompletedAt,
+		&b.WritebackStatus, &b.WritebackError, &b.WritebackAt, &b.WritebackItems, &b.MetaJSON,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
