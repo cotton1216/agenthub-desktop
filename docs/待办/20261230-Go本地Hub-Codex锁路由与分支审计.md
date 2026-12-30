@@ -66,6 +66,7 @@
 - 分页拉取 `/adp-admin/api/v2/openapi/catalog/resources?kind=tool`，按桌面规则过滤 `http`、`connection_revision/streamable_http`、`resource_direct/streamable_http`，应用 v2 `disabled` / v1 `enabled` 偏好。
 - 生成与桌面一致的 MCP namespace `ap_<sha256(serverId)[:24]>`，并投影成 ACP `session/new|resume` 可直接传入的 `{type:"http", name, url, headers:[Authorization: Bearer ...]}`。
 - 目录缓存 60 秒，平台 token 按 `expiresAt` 提前 60 秒刷新；每次 resume 都应重新调用 `ACPServers`，避免旧 token 注入。
+- 新增 `internal/ruyiacp`：启动内置 dsh `--profile acp`，从桌面 `profiles/desktop/cordis.patch.yml` 投影 `llm-pi-ai` 与默认模型补丁，只读注入 `AI_SERVER_API_KEY`，在 `session/new`/`session/resume` 中携带 Broker 生成的 `mcpServers`；支持 `session/prompt` 与 `session/update` 事件收集。
 
 ## 3. 已执行验证
 
@@ -78,6 +79,8 @@
 - 隔离 `CODEX_HOME=/tmp/codex-inject-home` 已验证 `thread/inject_items` 可把两条 raw message item 写入临时 rollout；新 app-server 进程需先 `thread/resume` 已存在线程，再注入。
 - 真实如意账号只读联调（不输出 token）：`/tmp/compere-hub-go-ruyi -ruyi-mcp-catalog` 成功返回 6 个企业 MCP：北大法宝-pkulaw-feedback（22 tools）、天气预报（7）、太平洋信用险保理（8）、成语大全查询（1）、消息中心（3）、联调示例 · 平台健康检查（1）。
 - 对“天气预报”端点完成标准 MCP streamable HTTP 握手：`initialize` 返回 `agent-platform-weather 1.0.0`，`notifications/initialized` 返回 202，`tools/list` 返回 7 个工具（含 `get_weather`），证明 Go Broker 生成的 Bearer 与 `/calls` 端点可被标准 MCP 客户端使用。
+- 真实 dsh ACP 端到端冒烟：`/tmp/compere-hub-go-ruyi-acp --ruyi-mcp-acp-smoke --ruyi-mcp-acp-prompt ...` 成功 `session/new` 注入 6 个企业 MCP；模型实际发起 `mcp__ap_31ffdd9feaa0bb7e3dbce8a9__get_weather` 工具调用（状态 `in_progress -> completed`），并基于工具结果返回上海天气，`session/prompt` 以 `stopReason=end_turn` 结束。
+- 新增假 ACP 子进程测试，覆盖 `session/new` 参数中的 MCP 配置、`--patch` 模型补丁参数、子进程 `AI_SERVER_API_KEY`/`DSH_HOME` 环境注入；`go test ./...`、`go vet ./...` 与 Linux/Windows 交叉编译通过。
 
 ## 4. 仍未完成（不能宣称手机端已根治）
 
@@ -90,7 +93,7 @@
 3. **M4 兼容 RPC 与多端可见性**：实现 `mwAgentSessions`、`mwAgentSession`、`mwAgentSessionSend`、`mwAgentSessionContinue`、`mwAgentSendQueue`、`mwAgentHandoff*` 等；手机/桌面展示分支执行记录，不再把 fork ID 仅放入黑名单。
 4. **M5 remote tunnel / server-go 联动**：Go Hub 连接 `server-go /ws/host`，认领云端 send-task，回推会话/消息/分支审计。
 5. **原线程回写策略（协议切片已完成，调度/展示未完成）**：已用官方 `thread/inject_items` 实现显式 fork 结果回写和锁占用 pending；还需接入锁释放事件/定时重试、在手机和桌面展示“分支已回写/等待锁/失败原因”，并决定是否同时写 Hub canonical 消息与 Codex raw item，避免重复。不能再静默把回复伪装成原 Codex 原生回合。
-6. **如意 MCP Capability Broker（P0，目录/Token/ACP 投影切片已完成）**：还需把 `ruyimcp.ACPServers` 接入 Go 如意 ACP 适配器，在每次 `session/new`/`resume` 时注入并核对 dsh 实际加载的工具列表；补齐健康探测隔离、能力快照、审计和 token 刷新失败的用户可恢复提示。不能继续使用 `dsh --profile acp` + `mcpServers: []` 的最小 profile。
+6. **如意 MCP Capability Broker（P0，Go ACP 会话注入与真实工具调用已验证）**：`ruyimcp.ACPServers` 已接入 `internal/ruyiacp` 的 `session/new`，`session/resume` 也已保留同样的注入参数；真实 dsh 已成功调用企业天气预报 MCP，但真实 resume 续接、兼容 RPC/手机发送链路、健康探测隔离、能力快照、审计和 token 刷新失败提示仍待接入与验收。不能继续使用旧 Node 的 `dsh --profile acp` + `mcpServers: []` 路径作为生产宿主。
 7. **M6 迁移与灰度**：只读导入旧 `mw_agent_*` 与 `~/.compere/codex-fork-branches.json`；Go Hub 影子运行、test 工作树集成、真机验收后再停旧 Node。
 
 ## 5. 风险与回滚

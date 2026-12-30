@@ -131,3 +131,21 @@ func TestLoadCredentialsMissingEnterpriseDefaultsEnabled(t *testing.T) {
 		t.Fatalf("unexpected enterprise record: %#v", creds)
 	}
 }
+
+func TestLoadCredentialsReadsAIAPIKeyRef(t *testing.T) {
+	home := t.TempDir()
+	err := os.WriteFile(filepath.Join(home, ".credentials.yaml"), []byte(`refs:
+  AI_SERVER_API_KEY: secret-ai-key
+records: {}
+`), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	creds, err := LoadCredentials(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if creds.AIAPIKey != "secret-ai-key" {
+		t.Fatalf("unexpected AI API key: %q", creds.AIAPIKey)
+	}
+}

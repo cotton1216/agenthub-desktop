@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -22,6 +23,7 @@ type Credentials struct {
 	IAMRefresh string
 	IAMExpires time.Time
 	IAMID      string
+	AIAPIKey   string
 
 	DisabledEnterprise  []string
 	EnabledEnterprise   []string
@@ -31,6 +33,7 @@ type Credentials struct {
 
 type credentialsDocument struct {
 	Records map[string]credentialRecord `yaml:"records"`
+	Refs    map[string]string           `yaml:"refs"`
 }
 
 type credentialRecord struct {
@@ -52,6 +55,12 @@ type enterprisePayload struct {
 	Revision int64    `yaml:"revision"`
 	Disabled []string `yaml:"disabled"`
 	Enabled  []string `yaml:"enabled"`
+}
+
+type accountPayload struct {
+	APIKey struct {
+		Value string `yaml:"value"`
+	} `yaml:"apiKey"`
 }
 
 // LoadCredentials reads the same .credentials.yaml used by the Ruyi desktop
@@ -89,6 +98,14 @@ func LoadCredentials(ruyiHome string) (*Credentials, error) {
 		out.EnterpriseVersion = p.Version
 		out.DisabledEnterprise = p.Disabled
 		out.EnabledEnterprise = p.Enabled
+	}
+	if key := strings.TrimSpace(doc.Refs["AI_SERVER_API_KEY"]); key != "" {
+		out.AIAPIKey = key
+	} else if rec, ok := doc.Records["ai-server-account/account"]; ok && rec.Kind == "grant" {
+		var p accountPayload
+		if err := rec.Payload.Decode(&p); err == nil {
+			out.AIAPIKey = strings.TrimSpace(p.APIKey.Value)
+		}
 	}
 	return out, nil
 }

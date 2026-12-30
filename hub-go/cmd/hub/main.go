@@ -32,18 +32,21 @@ import (
 	"github.com/cotton1216/compere-desktop/hub-go/internal/codexroute"
 	"github.com/cotton1216/compere-desktop/hub-go/internal/config"
 	"github.com/cotton1216/compere-desktop/hub-go/internal/runner"
+	"github.com/cotton1216/compere-desktop/hub-go/internal/ruyiacp"
 	"github.com/cotton1216/compere-desktop/hub-go/internal/ruyimcp"
 )
 
 func main() {
 	var (
-		homeDir     = flag.String("home", "", "Compere 数据目录（默认 ~/.compere）")
-		listen      = flag.String("listen", "", "HTTP API 监听地址（默认 127.0.0.1:43840）")
-		dbPath      = flag.String("db", "", "hub-go SQLite 路径")
-		lockDir     = flag.String("lock-dir", "", "Codex thread-writer-locks 目录")
-		checkLock   = flag.String("check-lock", "", "只探测指定 Codex thread ID 的写锁并输出 JSON")
-		ruyiHome    = flag.String("ruyi-home", "", "如意 DSH_HOME（默认 ~/.xianxingtong）")
-		ruyiCatalog = flag.Bool("ruyi-mcp-catalog", false, "只读取如意企业 MCP 目录并输出脱敏 JSON")
+		homeDir       = flag.String("home", "", "Compere 数据目录（默认 ~/.compere）")
+		listen        = flag.String("listen", "", "HTTP API 监听地址（默认 127.0.0.1:43840）")
+		dbPath        = flag.String("db", "", "hub-go SQLite 路径")
+		lockDir       = flag.String("lock-dir", "", "Codex thread-writer-locks 目录")
+		checkLock     = flag.String("check-lock", "", "只探测指定 Codex thread ID 的写锁并输出 JSON")
+		ruyiHome      = flag.String("ruyi-home", "", "如意 DSH_HOME（默认 ~/.xianxingtong）")
+		ruyiCatalog   = flag.Bool("ruyi-mcp-catalog", false, "只读取如意企业 MCP 目录并输出脱敏 JSON")
+		ruyiACPSmoke  = flag.Bool("ruyi-mcp-acp-smoke", false, "启动 dsh ACP 并注入企业 MCP，验证 session/new")
+		ruyiACPPrompt = flag.String("ruyi-mcp-acp-prompt", "", "冒烟时在新 ACP 会话发送一条提示，验证模型可调用企业 MCP")
 	)
 	flag.Parse()
 
@@ -97,6 +100,150 @@ func main() {
 		enc.SetIndent("", "  ")
 		if err := enc.Encode(catalog); err != nil {
 			log.Fatalf("输出如意 MCP 目录失败: %v", err)
+		}
+		return
+	}
+
+	if *ruyiACPSmoke {
+		home := *ruyiHome
+		if home == "" {
+			userHome, err := os.UserHomeDir()
+			if err != nil {
+				log.Fatalf("无法定位用户目录: %v", err)
+			}
+			home = filepath.Join(userHome, ".xianxingtong")
+		}
+		broker, err := ruyimcp.New(ruyimcp.Config{RuyiHome: home})
+		if err != nil {
+			log.Fatalf("初始化如意 MCP Broker 失败: %v", err)
+		}
+		servers, err := broker.ACPServers(context.Background())
+		if err != nil {
+			log.Fatalf("生成如意 ACP MCP 配置失败: %v", err)
+		}
+		workdir, err := os.MkdirTemp("", "compere-ruyi-acp-")
+		if err != nil {
+			log.Fatalf("创建 ACP 冒烟工作目录失败: %v", err)
+		}
+		defer os.RemoveAll(workdir)
+
+		client, err := ruyiacp.NewClient(context.Background(), ruyiacp.Config{
+			RuyiHome: home,
+			Workdir:  workdir,
+		})
+		if err != nil {
+			log.Fatalf("启动如意 ACP 失败: %v", err)
+		}
+		defer client.Close()
+
+		events := make(chan map[string]any, 1024)
+		unsubscribe := client.OnNotification(func(notification ruyiacp.Notification) {
+			if notification.Method != "session/update" {
+				return
+			}
+			var params struct {
+				SessionID string `json:"sessionId"`
+				Update    struct {
+					SessionUpdate string          `json:"sessionUpdate"`
+					Title         string          `json:"title"`
+					Status        string          `json:"status"`
+					Content       json.RawMessage `json:"content"`
+				} `json:"update"`
+			}
+			if err := json.Unmarshal(notification.Params, &params); err != nil {
+				return
+			}
+			summary := map[string]any{
+				"type":   params.Update.SessionUpdate,
+				"title":  params.Update.Title,
+				"status": params.Update.Status,
+			}
+			if len(params.Update.Content) > 0 && string(params.Update.Content) != "null" {
+				var content struct {
+					Type string `json:"type"`
+					Text string `json:"text"`
+				}
+				if err := json.Unmarshal(params.Update.Content, &content); err == nil && content.Text != "" {
+					summary["textPrefix"] = safePrefix(content.Text, 500)
+				}
+			}
+			select {
+			case events <- summary:
+			default:
+			}
+		})
+		defer unsubscribe()
+
+		result, err := client.NewSession(context.Background(), workdir, servers)
+		if err != nil {
+			log.Fatalf("如意 session/new 注入企业 MCP 失败: %v", err)
+		}
+		sessionID := ruyiacp.SessionID(result)
+		var decoded struct {
+			ConfigOptions []json.RawMessage `json:"configOptions"`
+		}
+		_ = json.Unmarshal(result, &decoded)
+		names := make([]string, 0, len(servers))
+		for _, server := range servers {
+			names = append(names, server.Name)
+		}
+		out := map[string]any{
+			"ok":                true,
+			"sessionIdPrefix":   safePrefix(sessionID, 8),
+			"mcpServerCount":    len(servers),
+			"mcpServerNames":    names,
+			"configOptionCount": len(decoded.ConfigOptions),
+			"workdir":           workdir,
+		}
+
+		if *ruyiACPPrompt != "" {
+			promptResult, promptErr := client.Prompt(context.Background(), sessionID, *ruyiACPPrompt)
+			if promptErr != nil {
+				out["promptError"] = promptErr.Error()
+			} else {
+				var promptDecoded map[string]any
+				_ = json.Unmarshal(promptResult, &promptDecoded)
+				out["promptResult"] = promptDecoded
+			}
+			time.Sleep(2 * time.Second)
+			collected := make([]map[string]any, 0, len(events))
+			for {
+				select {
+				case event := <-events:
+					collected = append(collected, event)
+				default:
+					events = nil
+				}
+				if events == nil {
+					break
+				}
+			}
+			out["events"] = collected
+			toolCalls := make([]string, 0)
+			assistantText := ""
+			for _, event := range collected {
+				if event["type"] == "tool_call" || event["type"] == "tool_call_update" {
+					if title, _ := event["title"].(string); title != "" {
+						toolCalls = append(toolCalls, title)
+					}
+				}
+				if event["type"] == "agent_message_chunk" {
+					if text, _ := event["textPrefix"].(string); text != "" {
+						assistantText += text
+					}
+				}
+			}
+			out["toolCalls"] = toolCalls
+			out["assistantTextPrefix"] = safePrefix(assistantText, 1200)
+		}
+
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(out); err != nil {
+			log.Fatalf("输出如意 ACP 冒烟结果失败: %v", err)
+		}
+		if err := client.CloseSession(context.Background(), sessionID); err != nil {
+			log.Printf("关闭如意 ACP session 失败（不影响注入验证）: %v", err)
 		}
 		return
 	}
@@ -167,4 +314,12 @@ func codexExecutorFactory(bin string) api.ExecutorFactory {
 		}
 		return client, func() { _ = client.Close() }, nil
 	}
+}
+
+func safePrefix(value string, n int) string {
+	runes := []rune(value)
+	if len(runes) <= n {
+		return value
+	}
+	return string(runes[:n])
 }

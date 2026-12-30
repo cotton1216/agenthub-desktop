@@ -97,10 +97,16 @@ func NewStreamClient(stdin io.WriteCloser, stdout io.ReadCloser, stderr io.Reade
 
 // NewProcessClient 创建 codex app-server 子进程客户端；调用 Start 后才会启动。
 func NewProcessClient(bin string, args []string, cwd string, env []string) (*Client, error) {
+	return NewCommandProcessClient(bin, append([]string{"app-server"}, args...), cwd, env)
+}
+
+// NewCommandProcessClient 创建任意 newline-delimited JSON-RPC stdio 子进程客户端。
+// 目前也用于如意 dsh ACP 进程；Codex 专属握手仍由 Initialize 完成。
+func NewCommandProcessClient(bin string, args []string, cwd string, env []string) (*Client, error) {
 	if bin == "" {
-		return nil, errors.New("codex binary path is empty")
+		return nil, errors.New("binary path is empty")
 	}
-	cmd := exec.Command(bin, append([]string{"app-server"}, args...)...)
+	cmd := exec.Command(bin, args...)
 	if cwd != "" {
 		cmd.Dir = cwd
 	}
@@ -158,7 +164,7 @@ func (c *Client) Start() error {
 	return nil
 }
 
-// Initialize 执行 JSON-RPC 握手并发送 initialized 通知。
+// Initialize 执行 Codex app-server JSON-RPC 握手并发送 initialized 通知。
 func (c *Client) Initialize(ctx context.Context) error {
 	_, err := c.Call(ctx, "initialize", map[string]any{
 		"clientInfo": map[string]string{
@@ -171,6 +177,23 @@ func (c *Client) Initialize(ctx context.Context) error {
 		return err
 	}
 	return c.Notify(ctx, "initialized", map[string]any{})
+}
+
+// InitializeACP 执行 ACP v1 握手。dsh-acp 不要求 initialized 通知，保持与旧 Node 客户端一致。
+func (c *Client) InitializeACP(ctx context.Context) error {
+	_, err := c.Call(ctx, "initialize", map[string]any{
+		"protocolVersion": 1,
+		"clientInfo": map[string]string{
+			"name":    "compere-hub-go",
+			"title":   "Compere Go Hub",
+			"version": "0.1.0",
+		},
+		"clientCapabilities": map[string]any{
+			"fs":       map[string]bool{"readTextFile": false, "writeTextFile": false},
+			"terminal": false,
+		},
+	}, 30*time.Second)
+	return err
 }
 
 // Call 发起 JSON-RPC 请求并等待 result。
