@@ -225,7 +225,8 @@ func findLinkSpans(raw []byte, absBase int, source []byte) []linkSpan {
 		if run <= len("http://") {
 			continue
 		}
-		trimmed := trimTrailingPunct(string(raw[s : s+run]))
+		trimmed := trimBalancedDelimiters(string(raw[s : s+run]))
+		trimmed = trimTrailingPunct(trimmed)
 		trimmed = trimMalformedPort(trimmed)
 		resolved, ok := resolveURLCandidate(trimmed)
 		if !ok {

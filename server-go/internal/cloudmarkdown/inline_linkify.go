@@ -52,10 +52,39 @@ func urlTailAllowedASCII(b byte) bool {
 	}
 	switch b {
 	case '-', '.', '_', '~', ':', '/', '?', '#', '[', ']', '@', '!', '$', '&',
-		'\'', '(', ')', '*', '+', ',', ';', '=', '%', '|':
+		'\'', '(', ')', '*', '+', ',', ';', '=', '%', '|', '{', '}':
 		return true
 	}
 	return false
+}
+
+// trimBalancedDelimiters 按 linkify-it 的括号/花括号配对规则截断候选 URL：
+// 未匹配的闭合符（如 a)bc、a]配置、a}b）在该字符处结束；存在未闭合开符时
+// （如 a(bc、a{hook）在最早一个未闭合开符处结束。配对完整的括号（Wikipedia
+// 的 Foo_(bar)、IPv6 [::1]:8080、模板 {hook_id}）原样保留。
+func trimBalancedDelimiters(raw string) string {
+	type openPos struct {
+		ch  byte
+		pos int
+	}
+	var stack []openPos
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		switch c {
+		case '(', '[', '{':
+			stack = append(stack, openPos{c, i})
+		case ')', ']', '}':
+			want := map[byte]byte{')': '(', ']': '[', '}': '{'}[c]
+			if len(stack) == 0 || stack[len(stack)-1].ch != want {
+				return raw[:i]
+			}
+			stack = stack[:len(stack)-1]
+		}
+	}
+	if len(stack) > 0 {
+		return raw[:stack[0].pos]
+	}
+	return raw
 }
 
 // scanURLRun 从 line[s:] 的 scheme 起点扫描最长 URL 主体，返回字节长度（含 scheme）。
@@ -176,6 +205,14 @@ func trimTrailingPunct(raw string) string {
 				return raw
 			}
 			raw = raw[:len(raw)-1]
+		case ':':
+			// 仅当冒号前紧跟单引号（git/shell 报错里的 “<url>':”）时随引号一起剥除；
+			// 紧跟单词的尾冒号（a:b:、a/b:）与 “a,:” 按 linkify-it 实测保留。
+			if len(raw) >= 2 && raw[len(raw)-2] == '\'' {
+				raw = raw[:len(raw)-1]
+				continue
+			}
+			return raw
 		default:
 			return raw
 		}
@@ -205,6 +242,12 @@ func validURLAuthority(raw string) bool {
 	// http://agent_ssrf_proxy:3128、http://a_b:8080）不链接。路径/查询里的下划线
 	// 已在上面按 /?# 截断，不受影响；userinfo 也已在 @ 处剥除；IPv6 不含下划线。
 	if strings.Contains(rest, "_") {
+		return false
+	}
+	// authority 主机里出现编码斜杠/反斜杠（如 http://%2Fvar%2Frun%2Fdocker.sock/_ping，
+	// 实为把 Unix socket 路径编码进主机）linkify-it 不链接。
+	lower := strings.ToLower(rest)
+	if strings.Contains(lower, "%2f") || strings.Contains(lower, "%5c") {
 		return false
 	}
 	// linkify-it 主机校验拒绝空标签/连续点（如 client-...gin.oray.com）；
@@ -247,7 +290,8 @@ func trimMalformedPort(raw string) string {
 	}
 	port := auth[colon+1:]
 	if port == "" {
-		return raw
+		// 空端口（http://host:）linkify-it 只保留到主机，剥掉尾冒号。
+		return raw[:authStart+colon]
 	}
 	for i := 0; i < len(port); i++ {
 		if port[i] < '0' || port[i] > '9' {
