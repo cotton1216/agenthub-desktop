@@ -1,6 +1,6 @@
 import { make, btn } from '../dom.mjs';
 import { call } from '../api.mjs';
-import { renderMarkdownPreview } from '../components/markdown-preview.mjs';
+import { renderMarkdownPreview } from '../../components/markdown-preview.mjs';
 
 const TYPE_LABEL = { codex: 'Codex', doubao: '豆包', ruyi: '如意', workbuddy: 'WorkBuddy', all: '全部' };
 const TARGETS = [
