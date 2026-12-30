@@ -9,7 +9,7 @@ window.PORTAL_PROJECTS.agenthub = {
     slogan: '统一管理 Codex、豆包、WorkBuddy、如意的本机多智能体协作中枢',
     desc: '把散在不同客户端里的 AI 智能体收拢到同一个工作台：只读同步真实会话、文件变更实时上屏、随时直聊或跨智能体 @ 交接。数据保存在你的电脑本地，扫码就能把整套工作台装进口袋。',
     badges: [
-      { text: '桌面端 v0.1.4', type: 'blue' },
+      { text: '桌面端 v0.1.5', type: 'blue' },
       { text: 'Android v1.3.39 (245)', type: 'green' },
       { text: 'Node.js ≥ 22.13', type: '' },
       { text: '支持 macOS / Windows / Android / iOS', type: 'purple' },
@@ -72,7 +72,7 @@ window.PORTAL_PROJECTS.agenthub = {
       sha256: 'e541a6190fb1bffbfbbb5ecc09948631a73033f177325eeb99bc93c951526e85',
     },
     {
-      platform: '桌面端（macOS / Windows）', featured: false, badge: 'v0.1.4',
+      platform: '桌面端（macOS / Windows）', featured: false, badge: 'v0.1.5',
       desc: '可在 GitHub 仓库 Actions 页手动运行「桌面安装包构建」下载安装包（保留 30 天），或用源码 npm ci && npm run desktop 直接运行。',
       link: 'https://github.com/cotton1216/compere-desktop/actions',
       linkLabel: '前往 GitHub Actions 获取安装包',
