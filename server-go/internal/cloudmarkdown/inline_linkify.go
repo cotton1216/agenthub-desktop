@@ -201,6 +201,12 @@ func validURLAuthority(raw string) bool {
 	if rest == "" {
 		return false
 	}
+	// linkify-it 主机标签只允许字母/数字/连字符：authority 主机含下划线（如
+	// http://agent_ssrf_proxy:3128、http://a_b:8080）不链接。路径/查询里的下划线
+	// 已在上面按 /?# 截断，不受影响；userinfo 也已在 @ 处剥除；IPv6 不含下划线。
+	if strings.Contains(rest, "_") {
+		return false
+	}
 	// linkify-it 主机校验拒绝空标签/连续点（如 client-...gin.oray.com）；
 	// 但保留不完整 IPv4（http://10.10.11 实测仍链接）与 localhost/单标签主机。
 	if strings.Contains(rest, "..") || strings.HasPrefix(rest, ".") || strings.HasSuffix(rest, ".") {
@@ -280,13 +286,15 @@ func resolveURLCandidate(raw string) (string, bool) {
 	return prefix, true
 }
 
-// boundaryOK 判断候选起点前一个字节是否为 ASCII 单词字符（若是则处于标识符内部，不链接）。
+// boundaryOK 判断候选起点前一个字节是否为 JS \w 单词字符（字母/数字/下划线）；
+// 若是则处于标识符内部，不链接。实测 linkify-it 仅把 [A-Za-z0-9_] 视为阻断前缀，
+// '.' 与 '-' 不阻断（如 “a.http://x”“a-http://x”“${X:-http://x}” 仍链接）。
 func boundaryOK(line []byte, start int) bool {
 	if start == 0 {
 		return true
 	}
 	c := line[start-1]
-	if c < 0x80 && (isASCIIWordByte(c)) {
+	if c < 0x80 && isASCIIWordByte(c) {
 		return false
 	}
 	return true
@@ -297,7 +305,7 @@ func isASCIIWordByte(c byte) bool {
 	case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
 		return true
 	}
-	return c == '_' || c == '.' || c == '-'
+	return c == '_'
 }
 
 // isMailNameByte 对齐 linkify-it get_mail_name 字符集（本地部分允许的 ASCII 标点）。
