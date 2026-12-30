@@ -24,8 +24,13 @@
   - 真实令牌 `/cloud/v1/me` → `accountId=oymy, role=admin, label=小徐主账号`。
   - `/cloud/v1/stats` 与生产基线一致：**sessions=1166、messages=31103、devices=1、artifacts=470、blobBytes=28363072**。
   - 首个会话 `messages` 返回 422 条，**422 条全部带安全 `html`，0 个 `<script>`，非空 body 无缺失 html**；嵌套代码围栏、任务框、表格、图片均正确，代码块换行与原文一致。
-  - `/cloud/` 200 且 CSP 含 `script-src 'self'`（无 `unsafe-inline`）；无令牌 `/cloud/v1/me` → 401。
-  - 说明：该副本未复制 `blobs/`（0 文件），故 blob 下载/二进制预览未在副本验证；blob 上传下载与 markdown 产物预览已由 `cloudhttp` 单测在临时库覆盖。
+  - `/cloud/` 200 且 CSP 含 `script-src 'self'`（无 `unsafe-inline`）；无令牌 `/cloud/v1/me` → 401（独立 curl 复核，冒烟脚本末尾那次 200 是脚本仍带 token 的瑕疵）。
+- **副本库写入面 E2E（2026-12-30 追加，仅写 `/tmp` 副本，12/12 通过）**：
+  - SSE `GET /cloud/v1/events` 首帧 `retry: 3000` + `: connected`；上传 blob 后实时收到 `event: sync`、`reason:"assets"` 且带 sha 前 12 位。
+  - `POST /cloud/v1/blobs`（`X-Content-Sha256` 校验）→ `GET /cloud/v1/blobs/<sha>` 字节逐字一致，响应头 `Content-Type`、`Cache-Control: private, max-age=3600`、`X-Content-Type-Options: nosniff`、`Content-Security-Policy: default-src 'none'; sandbox` 正确；同内容重传 `deduped=true`；不存在 sha → 404；编码路径穿越 `..%2f..%2fetc%2fpasswd` 不返回系统文件；无令牌 → 401。
+- **WS 隧道 E2E（副本库，8/8 通过）**：鉴权前 host `ping` 即回 `pong`；错误 `key` 收 `host-auth-error`「中继接入密钥错误」并关闭；正确 `secret`(≥32 位) + `key===AGENTHUB_RELAY_HOST_KEY` 后 `host-auth-ok`；`tun-open` → mobile 消息透明封装 `tun-msg`（mobile 侧 `ping` 也透传，与 Node 一致）→ host `tun-send` 内层对象原样到达 mobile；`/healthz` 在线计数 `hosts=1 clients=1`；SIGTERM 优雅停机 exit 0、43831 释放。
+  - 契约注意：host 首帧同时需要 `secret`（设备格式校验，≥32 字符）与 `key`（共享密钥，比对环境变量 `AGENTHUB_RELAY_HOST_KEY`）；生产 env 已设该变量，桌面端现网本就携带 `key`，切 Go 后沿用同一值即可，**无需改客户端**。
+- 仍未在副本覆盖：生产原有 634 个 blob 文件未复制（副本 `blobs/` 初始为空），故"历史附件字节下载"留待服务器 43831 staging 用真实 `blobs/` 目录复核；blob 读写代码路径与上述新上传下载完全相同，且 `cloudhttp` 单测已覆盖。
 
 ---
 
@@ -199,7 +204,8 @@ journalctl -u agenthub-relay -n 20 --no-pager
 
 ## 9. 待办（M6 剩余）
 
-- [ ] 用户批准维护窗口。
-- [ ] 服务器副本库 + 43831 staging 联调（含真实 blobs 下载、SSE、WS、桌面/Android/H5 真机）。
+- [ ] 用户批准维护窗口（含是否先做服务器 43831 副本 staging）。
+- [x] 本机生产库副本 E2E：只读基线 + 新 blob 上传/下载/去重/安全头/穿越拦截 + SSE assets + WS 双向隧道（含错误 key/鉴权前 ping）全部通过（见 §1）。
+- [ ] 服务器副本库 + 43831 staging 联调（含**真实 634 个历史 blobs 下载**、桌面/Android/H5 真机、网页发信、raw）。
 - [ ] 正式蓝绿切换与 §6 验证，补 `docs/修复记录/20261230-服务端Go重写切换.md`（症状/根因不适用，重点记改动、验证、风险、回滚与截图/日志）。
 - [ ] 观察期后清理旧 Node 单元与备份（仅在确认稳定后）。
