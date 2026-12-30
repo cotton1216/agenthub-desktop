@@ -105,3 +105,72 @@ func TestDecodeURILabelReserved(t *testing.T) {
 		}
 	}
 }
+
+// TestTableLinkAndCJKMarkdownLinkRegression 回归 run4 全量 sweep 发现的缺陷：
+// 行首为中文时，旧的“行首前向搜索”内联解析器会把同段 Markdown 链接 [文字](url)
+// 的目标 URL 当裸链劫持，输出字面量 “[文字](<a …>url</a>)”；表格单元格内同样复现。
+// 改为 AST 文本游程 linkify 后，以下用例必须与 Node 字节一致。
+func TestTableLinkAndCJKMarkdownLinkRegression(t *testing.T) {
+	const attrs = ` target="_blank" rel="noopener noreferrer nofollow"`
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			name: "cjk-prefix-md-link",
+			in:   "中文前缀 [文档](https://example.com/docs) 后缀",
+			want: `<p>中文前缀 <a href="https://example.com/docs"` + attrs + `>文档</a> 后缀</p>
+`,
+		},
+		{
+			name: "table-md-link",
+			in: "| 智能体 | 说明 |\n| --- | --- |\n" +
+				"| WorkBuddy | 支持 `codebuddy --acp`，见 [腾讯云](https://cloud.tencent.cn/document/product/1831/137019) " +
+				"[WorkBuddy](https://www.workbuddy.ai/docs/cli/http-api) |",
+			want: `<div class="md-table-wrap"><table class="md-table">
+<thead>
+<tr>
+<th>智能体</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>WorkBuddy</td>
+<td>支持 <code>codebuddy --acp</code>，见 <a href="https://cloud.tencent.cn/document/product/1831/137019"` + attrs + `>腾讯云</a> <a href="https://www.workbuddy.ai/docs/cli/http-api"` + attrs + `>WorkBuddy</a></td>
+</tr>
+</tbody>
+</table></div>
+`,
+		},
+		{
+			name: "table-link-multi-code",
+			in: "| A | B |\n| --- | --- |\n" +
+				"| x | 本机 `codebuddy 2.191.9` 与 `codebuddy-acp-server`，且 `--acp` 握手成功，" +
+				"见 [腾讯云](https://cloud.tencent.cn/document/product/1831/137019) |",
+			want: `<div class="md-table-wrap"><table class="md-table">
+<thead>
+<tr>
+<th>A</th>
+<th>B</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>x</td>
+<td>本机 <code>codebuddy 2.191.9</code> 与 <code>codebuddy-acp-server</code>，且 <code>--acp</code> 握手成功，见 <a href="https://cloud.tencent.cn/document/product/1831/137019"` + attrs + `>腾讯云</a></td>
+</tr>
+</tbody>
+</table></div>
+`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := RenderCloudMessageHTML(tc.in); got != tc.want {
+				t.Fatalf("渲染与 Node 金样不一致\n--- want ---\n%s\n--- got ---\n%s", tc.want, got)
+			}
+		})
+	}
+}

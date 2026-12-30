@@ -34,7 +34,10 @@ func newMarkdown() goldmark.Markdown {
 				util.Prioritized(mathParser{}, 150),
 				util.Prioritized(imageTagParser{}, 170),
 			),
-			parser.WithASTTransformers(util.Prioritized(cloudTransformer{}, 100)),
+			parser.WithASTTransformers(
+				util.Prioritized(linkifyTransformer{}, 90),
+				util.Prioritized(cloudTransformer{}, 100),
+			),
 			disableHTMLParsers{},
 		),
 		goldmark.WithRendererOptions(

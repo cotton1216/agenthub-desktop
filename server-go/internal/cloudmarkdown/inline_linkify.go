@@ -14,36 +14,23 @@ import (
 	"github.com/yuin/goldmark/util"
 )
 
-// cloudInlineExt 用对齐 markdown-it 15 + linkify-it 6 的自定义解析器替换
-// goldmark 默认的 extension.Linkify 与 extension.Strikethrough：
+// cloudInlineExt 用自定义双波浪删除线解析器替换 goldmark 默认的 extension.Strikethrough：
+// goldmark 默认接受单个 ~ 作为定界符，会把 ~/worktrees、67~68 误配成 <s>；
+// markdown-it 只认长度恰好为 2 的 ~~。
 //
-//   - linkify：goldmark 默认只在空格/(*) _ ~ ( 之后触发，且要求 URL 紧接触发字符，
-//     全角标点（：，）或 ASCII 引号后紧贴的 http(s) 链接不会被识别；默认 URL 正则还要求
-//     字母 TLD，不匹配 127.0.0.1 等 IP。goldmark 内联分发只在空白/ASCII 标点/行首查询
-//     解析器（句中字母触发字节不会被查询），因此这里在空格/行首触发后，于当前行一个有界
-//     窗口内向后查找第一个合法 URL/邮箱，并把触发字符与中间的普通文本作为 Text 节点输出。
-//   - 删除线：goldmark 默认接受单个 ~ 作为定界符，会把 ~/worktrees、67~68 误配成 <s>；
-//     markdown-it 只认长度恰好为 2 的 ~~。
+// 裸链/邮箱自动链接不在内联解析器里做，而是在 AST 文本节点上由 linkifyTransformer 完成，
+// 见 linkify_transform.go（避免前向搜索劫持 Markdown 链接目标）。
 type cloudInlineExt struct{}
 
 func (cloudInlineExt) Extend(m goldmark.Markdown) {
 	m.Parser().AddOptions(
 		parser.WithInlineParsers(
-			util.Prioritized(autoLinkParser{}, 990),
 			util.Prioritized(doubleTildeParser{}, 500),
 		),
 	)
 }
 
-// autoLinkSearchWindow 限制每次触发向后搜索的字节数，避免长行上每个空格都全量扫描（O(n²)）。
-// 触发空格到 URL/邮箱之间通常只有很短的中文标签或 JSON 转义前缀。
-const autoLinkSearchWindow = 1024
-
-// stopInGapBytes 是“触发位置到候选链接之间”一旦出现就放弃本次搜索的语法起始字节：
-// 这些位置由优先级更高的代码/数学/链接/HTML/强调解析器负责，不能越界吞掉。
-var stopInGapBytes = []byte{'`', '$', '<', '!', '*', '_', '~', '\\'}
-
-// ---------------- 自动链接（http(s) 与邮箱） ----------------
+// ---------------- 自动链接（http(s) 与邮箱）共享扫描助手 ----------------
 
 // 仅识别 http(s)：markdown-it linkify 命中 ftp 后会被 md.validateLink 拒绝而原样保留为文本
 // （validateLink = isSafeHref || isSafeImageSrc，ftp 两者都不满足）。scheme 大小写不敏感，
@@ -159,119 +146,6 @@ func isASCIIWordByte(c byte) bool {
 	}
 	return c == '_' || c == '.' || c == '-'
 }
-
-func gapHasStop(line []byte, start int) bool {
-	if start <= 0 {
-		return false
-	}
-	gap := line[:start]
-	for _, b := range stopInGapBytes {
-		if strings.IndexByte(string(gap), b) >= 0 {
-			return true
-		}
-	}
-	return false
-}
-
-type autoLinkParser struct{}
-
-func (autoLinkParser) Trigger() []byte {
-	// ' ' 表示任意空白与行首（goldmark 分发约定）；其余为常见的、可紧贴 URL 之前的开引号/括号/分隔符，
-	// 覆盖行首直接是 "https://、(http://、{&quot;url&quot;:&quot;https:// 等无空格场景。
-	return []byte{' ', '"', '\'', '(', '[', '{', ':', ';', ',', '='}
-}
-
-func (autoLinkParser) Parse(parent ast.Node, block text.Reader, pc parser.Context) ast.Node {
-	if pc.IsInLinkLabel() {
-		return nil
-	}
-	line, segment := block.PeekLine()
-	if len(line) == 0 {
-		return nil
-	}
-	limit := len(line)
-	if limit > autoLinkSearchWindow {
-		limit = autoLinkSearchWindow
-	}
-
-	type candidate struct {
-		start, end int
-		email      bool
-	}
-	var best *candidate
-
-	consider := func(start, end int, email bool) {
-		if start < 0 || end <= start || end > len(line) {
-			return
-		}
-		if !boundaryOK(line, start) || gapHasStop(line, start) {
-			return
-		}
-		if best == nil || start < best.start || (start == best.start && end > best.end) {
-			best = &candidate{start: start, end: end, email: email}
-		}
-	}
-
-	// URL 候选
-	for _, loc := range urlSchemeRe.FindAllIndex(line[:limit], -1) {
-		s := loc[0]
-		run := scanURLRun(line[s:])
-		if run <= len("http://") {
-			continue
-		}
-		raw := trimTrailingPunct(string(line[s : s+run]))
-		if !validURLAuthority(raw) {
-			continue
-		}
-		// 对齐 markdown-it md.validateLink：不安全的自动链接（如未来加入的 ftp）不生成 token，
-		// 整段按普通文本保留，而不是渲染成 md-text-link span。
-		if !IsSafeHref(raw) && !IsSafeImageSrc(raw) {
-			continue
-		}
-		consider(s, s+len(raw), false)
-	}
-	// 邮箱候选
-	for _, loc := range emailFindRe.FindAllIndex(line[:limit], -1) {
-		s, e := loc[0], loc[1]
-		raw := trimTrailingPunct(string(line[s:e]))
-		if !strings.Contains(raw, "@") {
-			continue
-		}
-		end := s + len(raw)
-		// linkify-it 规则：邮箱后紧跟 “:数字”（如 host:port，root@1.2.3.4:22）时不按邮箱链接，
-		// 整段保留为文本（与线上部署版 cloud-markdown 输出一致）。
-		if end < len(line) && line[end] == ':' && end+1 < len(line) &&
-			line[end+1] >= '0' && line[end+1] <= '9' {
-			continue
-		}
-		consider(s, end, true)
-	}
-
-	if best == nil {
-		return nil
-	}
-
-	// 输出触发字符到候选之间的普通文本前缀（调度器已合并触发位置之前的文本）。
-	if best.start > 0 {
-		prefix := text.NewSegment(segment.Start, segment.Start+best.start)
-		ast.MergeOrAppendTextSegment(parent, prefix)
-	}
-
-	absStart := segment.Start + best.start
-	absEnd := segment.Start + best.end
-	block.Advance(best.end)
-
-	if best.email {
-		email := string(line[best.start:best.end])
-		link := ast.NewLink()
-		link.Destination = []byte("mailto:" + email)
-		link.AppendChild(link, ast.NewTextSegment(text.NewSegment(absStart, absEnd)))
-		return link
-	}
-	return ast.NewAutoLink(ast.AutoLinkURL, ast.NewTextSegment(text.NewSegment(absStart, absEnd)))
-}
-
-func (autoLinkParser) CloseBlock(parent ast.Node, pc parser.Context) {}
 
 // ---------------- 双波浪删除线（只认 ~~） ----------------
 
