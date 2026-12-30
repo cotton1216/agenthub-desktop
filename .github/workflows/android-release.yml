@@ -25,6 +25,13 @@ jobs:
     outputs:
       version: ${{ steps.ver.outputs.version }}
       tag: ${{ steps.ver.outputs.tag }}
+    # secrets/vars 上下文不能直接用于步骤级 if（GitHub 表达式上下文限制），
+    # 先在 job 级 env 落地，COS 上传步骤的 if 再判断 env 变量。
+    env:
+      TENCENTCLOUD_SECRET_ID: ${{ secrets.TENCENTCLOUD_SECRET_ID }}
+      TENCENTCLOUD_SECRET_KEY: ${{ secrets.TENCENTCLOUD_SECRET_KEY }}
+      TENCENTCLOUD_COS_BUCKET: ${{ vars.TENCENTCLOUD_COS_BUCKET || secrets.TENCENTCLOUD_COS_BUCKET }}
+      TENCENTCLOUD_COS_REGION: ${{ vars.TENCENTCLOUD_COS_REGION || secrets.TENCENTCLOUD_COS_REGION }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -80,15 +87,10 @@ jobs:
           if-no-files-found: error
 
       - name: Upload APK to Tencent COS (optional when secrets configured)
-        if: ${{ secrets.TENCENTCLOUD_SECRET_ID != '' && secrets.TENCENTCLOUD_SECRET_KEY != '' && (github.event_name == 'push' || inputs.publish_release) }}
-        env:
-          TENCENTCLOUD_SECRET_ID: ${{ secrets.TENCENTCLOUD_SECRET_ID }}
-          TENCENTCLOUD_SECRET_KEY: ${{ secrets.TENCENTCLOUD_SECRET_KEY }}
-          TENCENTCLOUD_COS_BUCKET: ${{ vars.TENCENTCLOUD_COS_BUCKET || secrets.TENCENTCLOUD_COS_BUCKET }}
-          TENCENTCLOUD_COS_REGION: ${{ vars.TENCENTCLOUD_COS_REGION || secrets.TENCENTCLOUD_COS_REGION }}
+        # secrets 不能出现在 if 表达式中；密钥已在 build job 级 env 注入。
+        if: ${{ env.TENCENTCLOUD_SECRET_ID != '' && env.TENCENTCLOUD_SECRET_KEY != '' && (github.event_name == 'push' || inputs.publish_release) }}
         shell: bash
         run: |
-          TAG="${{ steps.ver.outputs.tag }}"
           VER="${{ steps.ver.outputs.version }}"
           if [ -z "$TENCENTCLOUD_COS_BUCKET" ] || [ -z "$TENCENTCLOUD_COS_REGION" ]; then
             echo "已配置 COS 密钥但缺少 TENCENTCLOUD_COS_BUCKET / TENCENTCLOUD_COS_REGION，跳过 COS 上传"
