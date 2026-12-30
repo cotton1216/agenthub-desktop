@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Compere 云端会话库</title>
+<link rel="stylesheet" href="/cloud/styles.css">
+</head>
+<body>
+<div id="app" class="app-shell">
+  <section id="loginView" class="login-wrap">
+    <div class="login-card">
+      <div class="brand-mark">AH</div>
+      <h1>Compere 云端会话库</h1>
+      <p class="muted">登录同一 Hub 同步账号，即可在任意终端查看已同步的智能体历史与对话产物，即使原电脑离线也不影响阅读。</p>
+      <label class="field"><span>云端服务地址</span><input id="serverUrlInput" type="url" placeholder="留空则使用当前站点同源地址"></label>
+      <div class="login-tabs" role="tablist">
+        <button id="loginTabPassword" class="login-tab active" data-login-tab="password" type="button" role="tab">账号密码登录</button>
+        <button id="loginTabToken" class="login-tab" data-login-tab="token" type="button" role="tab">访问令牌登录</button>
+      </div>
+      <div id="loginPasswordPane">
+        <label class="field"><span>登录用户名</span><input id="loginUsername" type="text" placeholder="管理员分配的用户名" autocomplete="username"></label>
+        <label class="field"><span>登录密码</span><input id="loginPassword" type="password" placeholder="登录密码（8 位以上）" autocomplete="current-password"></label>
+      </div>
+      <div id="loginTokenPane" hidden>
+        <label class="field"><span>账号访问令牌</span><input id="tokenInput" type="password" placeholder="ahcs_... 或你的同步令牌" autocomplete="off"></label>
+      </div>
+      <label class="check-line"><input id="rememberTokenCheck" type="checkbox"> 在此浏览器记住登录状态（公用电脑请勿勾选）</label>
+      <button id="loginBtn" class="primary-btn" type="button">登录并连接</button>
+      <p id="loginError" class="error-text" role="alert"></p>
+      <p class="hint-text">安全提示：令牌只通过 Authorization 请求头传输，不会写入 URL 或浏览器 Cookie；服务端仅保存令牌哈希。</p>
+    </div>
+  </section>
+
+  <section id="mainView" class="main-layout" hidden>
+    <header class="topbar">
+      <div class="topbar-brand">
+        <span class="brand-dot"></span>
+        <div><strong id="topTitle">云端会话库</strong><span id="accountBadge" class="muted small"></span></div>
+      </div>
+      <div class="topbar-actions">
+        <button id="artifactsBtn" class="ghost-btn" type="button">产物库</button>
+        <button id="accountsBtn" class="ghost-btn" type="button">账号管理</button>
+        <a class="ghost-btn link-btn" href="/portal/agenthub" target="_blank" rel="noopener">使用说明</a>
+        <button id="refreshBtn" class="ghost-btn" type="button">刷新云端</button>
+        <button id="logoutBtn" class="ghost-btn" type="button">退出登录</button>
+      </div>
+    </header>
+    <div class="stats-strip" id="statsStrip">正在加载云端统计…</div>
+    <div class="workspace-grid" id="workspaceGrid">
+      <aside class="sidebar">
+        <div class="search-box"><input id="searchInput" type="search" placeholder="搜索标题、目录或正文…"></div>
+        <div class="filter-row" id="typeFilters">
+          <button data-type="all" class="chip active" type="button">全部</button>
+          <button data-type="codex" class="chip" type="button">Codex</button>
+          <button data-type="doubao" class="chip" type="button">豆包</button>
+          <button data-type="ruyi" class="chip" type="button">如意</button>
+          <button data-type="workbuddy" class="chip" type="button">WorkBuddy</button>
+        </div>
+        <div class="device-filter-row"><select id="deviceFilter"><option value="">全部来源设备</option></select></div>
+        <div id="sessionList" class="session-list"></div>
+        <button id="loadMoreBtn" class="ghost-btn load-more" type="button" hidden>加载更多</button>
+      </aside>
+      <main class="detail-pane" id="detailPane">
+        <div class="empty-detail">从左侧选择一个会话查看历史消息；也可以下载 Markdown 副本用于任意工具导入。</div>
+      </main>
+    </div>
+    <section class="artifacts-view" id="artifactsView" hidden>
+      <div class="art-back-bar">
+        <button id="artBackBtn" class="primary-btn art-back-btn" type="button">← 返回会话库</button>
+        <span class="art-back-crumb">云端会话库<span class="art-back-sep">/</span><strong>产物库</strong></span>
+      </div>
+      <div class="art-lib-bar">
+        <div class="art-lib-title-box">
+          <h2>云端产物库</h2>
+          <p class="muted">按项目目录分组展示已上传的图片、文档与代码产物，文件本体保存在云端服务器，源电脑离线也可预览与下载。</p>
+        </div>
+        <div class="art-lib-controls">
+          <input id="artSearchInput" type="search" placeholder="搜索文件名、会话名或项目目录…">
+          <div class="filter-row" id="artKindFilters" style="margin:0">
+            <button data-kind="all" class="chip active" type="button">全部</button>
+            <button data-kind="image" class="chip" type="button">图片</button>
+            <button data-kind="doc" class="chip" type="button">文档</button>
+            <button data-kind="code" class="chip" type="button">代码</button>
+            <button data-kind="other" class="chip" type="button">其它</button>
+          </div>
+        </div>
+      </div>
+      <div id="artTabs" class="art-tabs" role="tablist" aria-label="按项目分组切换" hidden></div>
+      <div id="artGroups" class="art-groups"><p class="muted">正在加载云端产物…</p></div>
+    </section>
+  </section>
+  <div id="accountModal" class="md-art-modal" hidden>
+    <div class="md-art-modal-card acct-modal-card">
+      <div class="md-art-modal-head">
+        <span class="md-art-modal-title">账号与多用户管理</span>
+        <div class="md-art-modal-ops"><button id="closeAccountModalBtn" class="ghost-btn" type="button">关闭</button></div>
+      </div>
+      <div class="md-art-modal-body" id="accountModalBody"></div>
+    </div>
+  </div>
+</div>
+<script src="/cloud/app.js"></script>
+</body>
+</html>
