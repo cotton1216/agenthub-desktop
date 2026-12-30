@@ -340,3 +340,81 @@ func TestLoginRateLimit(t *testing.T) {
 		t.Fatalf("login rate limit last status = %d, want 429", last)
 	}
 }
+
+func TestMarkdownRenderedOverHTTP(t *testing.T) {
+	srv, _, _ := newTestServer(t)
+	base := srv.URL
+	_, login := doJSON(t, "POST", base+"/cloud/v1/auth/login", "", map[string]any{
+		"username": "admin", "password": "Test12345!",
+	})
+	token := login["token"].(string)
+
+	rawBody := "## 标题\n\n**加粗** 与 `code`\n\n<script>alert(1)</script>\n<img src=x onerror=alert(1)>"
+	pushBody := map[string]any{
+		"device": map[string]any{"deviceId": "dev-md-1", "name": "MDMac", "platform": "darwin"},
+		"sessions": []any{map[string]any{
+			"originId": "sess-md", "agentType": "codex", "title": "MD",
+			"updatedAt": 1798589723391, "fullSnapshot": true,
+			"messages": []any{map[string]any{
+				"seq": 1, "role": "assistant", "kind": "chat", "body": rawBody, "at": 1798589723391,
+			}},
+		}},
+	}
+	if code, pushed := doJSON(t, "POST", base+"/cloud/v1/push", token, pushBody); code != 200 || pushed["ok"] != true {
+		t.Fatalf("push = %d %v", code, pushed)
+	}
+
+	code, msgs := doJSON(t, "GET", base+"/cloud/v1/messages?deviceId=dev-md-1&originId=sess-md", token, nil)
+	if code != 200 {
+		t.Fatalf("messages = %d %v", code, msgs)
+	}
+	m0 := msgs["messages"].([]any)[0].(map[string]any)
+	if gotBody, _ := m0["body"].(string); gotBody != rawBody {
+		t.Fatalf("原始 body 必须原样返回\n got %q\nwant %q", gotBody, rawBody)
+	}
+	html, _ := m0["html"].(string)
+	if !strings.Contains(html, "<h2>标题</h2>") || !strings.Contains(html, "<strong>加粗</strong>") {
+		t.Fatalf("html 未正确渲染: %s", html)
+	}
+	if strings.Contains(html, "<script") || strings.Contains(html, "<img src=x") {
+		t.Fatalf("html 存在活动 XSS 标签: %s", html)
+	}
+	if !strings.Contains(html, "&lt;script&gt;") || !strings.Contains(html, "&lt;img") {
+		t.Fatalf("原始 HTML 应被转义: %s", html)
+	}
+
+	// markdown 产物预览走同一渲染器。
+	markdown := []byte("# 报告标题\n\n**正文**\n\n<img src=x onerror=alert(1)>")
+	sum := sha256.Sum256(markdown)
+	sha := hex.EncodeToString(sum[:])
+	req, _ := http.NewRequest("POST", base+"/cloud/v1/blobs", bytes.NewReader(markdown))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("X-Content-Sha256", sha)
+	req.Header.Set("Content-Type", "text/markdown")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("upload markdown blob = %d", resp.StatusCode)
+	}
+
+	code, prev := doJSON(t, "GET", base+"/cloud/v1/artifact-preview?sha="+sha, token, nil)
+	if code != 200 {
+		t.Fatalf("artifact-preview = %d %v", code, prev)
+	}
+	if prev["kind"] != "markdown" {
+		t.Fatalf("preview kind = %v, want markdown", prev["kind"])
+	}
+	previewHTML, _ := prev["html"].(string)
+	if !strings.Contains(previewHTML, "<h1>报告标题</h1>") || !strings.Contains(previewHTML, "<strong>正文</strong>") {
+		t.Fatalf("预览 html 渲染错误: %s", previewHTML)
+	}
+	if strings.Contains(previewHTML, "<script") || strings.Contains(previewHTML, "<img src=x") {
+		t.Fatalf("预览存在活动 XSS 标签: %s", previewHTML)
+	}
+	if !strings.Contains(previewHTML, "&lt;img") {
+		t.Fatalf("预览中的原始 img 应被转义: %s", previewHTML)
+	}
+}

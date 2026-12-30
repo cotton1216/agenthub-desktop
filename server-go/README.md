@@ -4,9 +4,10 @@
 systemd `agenthub-relay`，`127.0.0.1:43830`，nginx 反代 `https://ah-relay.kfxh.work`）
 用 Go **全量等价重写**，保持桌面端 / Android / H5 现有客户端契约不变。
 
-> 状态：**M1–M2 已完成（存储层 + 单测 + 生产库副本只读兼容性验证）**；
-> HTTP 数据面 / SSE / 控制台 / WS 隧道在后续里程碑接入。当前 `cmd/relay` 仅提供 `/healthz` 脚手架，
-> **不接收线上流量、不部署、不重启**。详见
+> 状态：**M1–M5 已完成（存储层、HTTP 数据面 + SSE + 限流、Markdown 渲染、控制台/H5 静态资源、WS 隧道）**，
+> 全部单测/`go vet` 通过，linux/amd64 与 darwin/arm64 静态二进制可交叉编译，真实二进制已在 43831
+> 临时库冒烟通过。仅剩 **M6 契约回放、副本库联调与蓝绿切换（需明确批准）**。
+> 当前**不接收线上流量、不部署、不重启**。详见
 > [`../docs/待办/20261230-服务端Go重写里程碑.md`](../docs/待办/20261230-服务端Go重写里程碑.md)
 > 与 [`../docs/架构/20261230-服务端Go重写方案.md`](../docs/架构/20261230-服务端Go重写方案.md)。
 
@@ -22,12 +23,14 @@ systemd `agenthub-relay`，`127.0.0.1:43830`，nginx 反代 `https://ah-relay.kf
 
 ```
 server-go/
-├── cmd/relay/main.go            # 入口（当前：配置 + 存储 + /healthz；后续挂载全部路由）
+├── cmd/relay/main.go            # 入口：配置 + 存储 + cloudhttp + wsrelay + 静态资源 + 优雅停机
 └── internal/
     ├── config/                  # 环境变量（变量名与 Node 版一致）
     ├── store/                   # 存储层：schema/迁移、账号令牌、会话消息、产物 blob、raw、发信队列
-    ├── cloudhttp/               # （M3/M4）/cloud/v1 路由、SSE、限流、Markdown、控制台静态资源
-    └── wsrelay/                 # （M5）/ws/host、/ws/mobile 手写 RFC6455 隧道
+    ├── cloudhttp/               # /cloud/v1 路由、SSE、限流、安全头、控制台三件套 embed
+    ├── cloudmarkdown/           # goldmark 安全 Markdown 渲染（消息 html + 产物预览 + 自动化卡片）
+    ├── webassets/               # 移动 H5 四文件内嵌 + RELAY_PUBLIC_DIR 目录热替换
+    └── wsrelay/                 # /ws/host、/ws/mobile（coder/websocket）隧道
 ```
 
 ## 构建与测试
@@ -36,11 +39,11 @@ server-go/
 
 ```bash
 cd server-go
-go test ./...                      # 存储层单测（含 Node scrypt 互通向量）
+go test ./...                      # store/cloudhttp/cloudmarkdown/wsrelay/webassets 全部单测
 go vet ./...
 go build -o relay ./cmd/relay      # 本机二进制
 
-# 交叉编译生产服务器（x86_64 Linux，静态单文件，约 15MB）
+# 交叉编译生产服务器（x86_64 Linux，静态单文件，约 12MB）
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
   go build -trimpath -ldflags "-s -w" -o relay-linux-amd64 ./cmd/relay
 ```

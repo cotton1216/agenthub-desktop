@@ -20,10 +20,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cotton1216/compere-desktop/server-go/internal/cloudmarkdown"
 	"github.com/cotton1216/compere-desktop/server-go/internal/store"
 )
 
-// MarkdownRenderer 把消息正文渲染为安全 HTML（M4 由 goldmark+bluemonday 注入）。
+// MarkdownRenderer 把消息正文渲染为安全 HTML（默认使用 cloudmarkdown 渲染器，可在测试中替换）。
 type MarkdownRenderer func(body string) string
 
 // Options 是 HTTP 处理器装配参数。
@@ -75,7 +76,7 @@ func New(opts Options) *Handler {
 	}
 	render := opts.Markdown
 	if render == nil {
-		render = fallbackMarkdown
+		render = cloudmarkdown.RenderCloudMessageHTML
 	}
 	h := &Handler{
 		store:         opts.Store,
@@ -889,31 +890,3 @@ func clipRunes(s string, n int) string {
 }
 
 func nowMs() int64 { return time.Now().UnixMilli() }
-
-// fallbackMarkdown 是 M4 注入 goldmark 渲染器前的安全兜底：HTML 转义 + 换行转 <br>。
-func fallbackMarkdown(body string) string {
-	escaped := htmlEscape(body)
-	escaped = strings.ReplaceAll(escaped, "\n", "<br>")
-	return "<p>" + escaped + "</p>"
-}
-
-func htmlEscape(s string) string {
-	var b strings.Builder
-	for _, r := range s {
-		switch r {
-		case '&':
-			b.WriteString("&amp;")
-		case '<':
-			b.WriteString("&lt;")
-		case '>':
-			b.WriteString("&gt;")
-		case '"':
-			b.WriteString("&quot;")
-		case '\'':
-			b.WriteString("&#39;")
-		default:
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
-}

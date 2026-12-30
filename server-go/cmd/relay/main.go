@@ -83,7 +83,7 @@ func main() {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"ok":            true,
 			"service":       "agenthub-relay",
-			"stage":         "m4-assets",
+			"stage":         "m4-complete",
 			"onlineHosts":   hosts,
 			"activeClients": clients,
 			"cloudSync":     true,
