@@ -3,7 +3,10 @@ package mobilehost
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -64,4 +67,36 @@ func TestLANServerHelloAndRPC(t *testing.T) {
 		return
 	}
 	t.Fatal("missing LAN rpc response")
+}
+
+func TestLANServerServesMobileH5(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte(`<html>app</html>`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "app.js"), []byte(`console.log("mobile")`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	svc, _, _ := newTestService(t)
+	srv := httptest.NewServer(NewLANServer(svc, nil, dir).Handler())
+	defer srv.Close()
+
+	for _, path := range []string{"/", "/m/", "/index.html"} {
+		res, err := http.Get(srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("%s status=%d", path, res.StatusCode)
+		}
+	}
+	res, err := http.Get(srv.URL + "/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK || !strings.Contains(res.Header.Get("Content-Type"), "javascript") {
+		t.Fatalf("app.js status=%d type=%q", res.StatusCode, res.Header.Get("Content-Type"))
+	}
 }

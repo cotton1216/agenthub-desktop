@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"path/filepath"
 	"time"
 
 	"github.com/coder/websocket"
@@ -15,19 +16,25 @@ import (
 // It is intentionally separate from the outbound relay client so the two
 // transports can be enabled independently during migration.
 type LANServer struct {
-	Service *Service
-	Logger  *log.Logger
+	Service   *Service
+	Logger    *log.Logger
+	StaticDir string
 }
 
-// NewLANServer creates a LAN WebSocket server.
-func NewLANServer(service *Service, logger *log.Logger) *LANServer {
+// NewLANServer creates a LAN WebSocket server. The optional static directory
+// hosts the same mobile H5 bundle used by the old Node LAN gateway.
+func NewLANServer(service *Service, logger *log.Logger, staticDir ...string) *LANServer {
 	if logger == nil {
 		logger = log.Default()
 	}
-	return &LANServer{Service: service, Logger: logger}
+	dir := ""
+	if len(staticDir) > 0 {
+		dir = staticDir[0]
+	}
+	return &LANServer{Service: service, Logger: logger, StaticDir: dir}
 }
 
-// Handler returns the HTTP handler for /ws and /healthz.
+// Handler returns the HTTP handler for /ws, /healthz and optional H5 assets.
 func (s *LANServer) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -35,6 +42,27 @@ func (s *LANServer) Handler() http.Handler {
 		_, _ = w.Write([]byte(`{"ok":true,"service":"compere-hub-go-mobile-lan"}`))
 	})
 	mux.HandleFunc("/ws", s.handleWS)
+	if s.StaticDir != "" {
+		fileServer := http.FileServer(http.Dir(s.StaticDir))
+		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet && r.Method != http.MethodHead {
+				w.Header().Set("Allow", "GET, HEAD")
+				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			w.Header().Set("Cache-Control", "no-cache")
+			switch r.URL.Path {
+			case "/", "/m", "/m/":
+				r.URL.Path = "/"
+				fileServer.ServeHTTP(w, r)
+			case "/index.html":
+				http.ServeFile(w, r, filepath.Join(s.StaticDir, "index.html"))
+			default:
+				fileServer.ServeHTTP(w, r)
+			}
+		})
+	}
 	return mux
 }
 

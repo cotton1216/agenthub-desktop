@@ -118,7 +118,7 @@
 
 ### 6.1 下一步待办
 
-1. 物理 Android 真机下拉刷新验收：确认公网 relay 路径、旧缓存/筛选、会话详情和如意发送在原生 App 中可用；若 App 保存的是 LAN 地址，需重新配对公网 relay 或先切 Go LAN 43821。
+1. 物理 Android 真机下拉刷新验收：Go 已同时接管公网 relay 与 `:43821` LAN（含 H5 静态托管），需真机确认原生 App 旧缓存/筛选、会话详情、如意发送和 LAN 地址重连。
 2. 等 ChatGPT 桌面端释放 c6c1 写锁（或用户授权退出对应进程）后，从手机发最小 Codex 消息，验收原线程 resume、turn、unsubscribe 与 `thread/inject_items` 回写。
 3. 停止旧 Node 桌面宿主后，用 `--lan-listen :43821` 接管局域网；验证手机 LAN 通道与公网 relay 通道切换。
 4. 补实时事件 seq/epoch/buffer、云端同步 push/pull、网页 send-task claim、A2A 交接、通知/看板真实数据、分支审计手机/桌面 UI、Codex 中断总线。

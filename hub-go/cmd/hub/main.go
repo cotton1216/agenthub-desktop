@@ -50,6 +50,7 @@ func main() {
 		ruyiACPPrompt = flag.String("ruyi-mcp-acp-prompt", "", "冒烟时在新 ACP 会话发送一条提示，验证模型可调用企业 MCP")
 		mobileHost    = flag.Bool("mobile-host", false, "启动手机兼容 RPC 与 server-go relay host tunnel（会顶替同 deviceId 的旧宿主）")
 		lanListen     = flag.String("lan-listen", "", "手机局域网 WS 监听地址（如 :43821；默认不启用，避免与旧 Node 端口冲突）")
+		lanWebDir     = flag.String("lan-web-dir", "", "局域网 H5 静态目录（默认 <home>/web/mobile-app）")
 		legacyDB      = flag.String("legacy-db", "", "旧版 agenthub.sqlite 路径（默认 <home>/agenthub.sqlite）")
 		accessPath    = flag.String("access-path", "", "remote-access.json 路径（默认 <home>/remote-access.json）")
 	)
@@ -316,7 +317,15 @@ func main() {
 			}
 		}()
 		if *lanListen != "" {
-			lanServer := mobilehost.NewLANServer(mobileService, log.Default())
+			webDir := *lanWebDir
+			if webDir == "" {
+				webDir = filepath.Join(cfg.HomeDir, "web", "mobile-app")
+			}
+			if info, statErr := os.Stat(webDir); statErr != nil || !info.IsDir() {
+				log.Printf("局域网 H5 静态目录不可用，仅提供 /ws: %s", webDir)
+				webDir = ""
+			}
+			lanServer := mobilehost.NewLANServer(mobileService, log.Default(), webDir)
 			go func() {
 				if err := lanServer.Run(ctx, *lanListen); err != nil {
 					log.Printf("手机局域网 WS 退出: %v", err)

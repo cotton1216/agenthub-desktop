@@ -834,7 +834,7 @@ A2A 不能做：
 
 **2026-12-30 已落地的 Broker + ACP 注入切片**：`hub-go/internal/ruyimcp` 已能只读解析本机 IAM/企业启用偏好、刷新 IAM token、换取 ADP-admin 平台 token、拉取并过滤 6 个企业 MCP，生成 ACP HTTP `mcpServers` 配置；真实端点已通过 `initialize` 与 `tools/list` 验证。`hub-go/internal/ruyiacp` 已启动 dsh ACP、投影桌面模型补丁并在 `session/new` 注入全部 MCP；真实模型已实际调用 `mcp__ap_31ffdd9feaa0bb7e3dbce8a9__get_weather` 并基于工具结果回复。`session/resume` 已保留注入参数但尚未完成真实续接验收；健康探测隔离、能力快照和审计落库仍待补。
 
-**2026-12-30 深夜移动链路切片**：`hub-go/internal/mobilehost` 已实现手机兼容 RPC、旧 `agenthub.sqlite` 只读/有限写入、生产 relay `/ws/host` 出站隧道、如意手机发送与企业 MCP 注入，以及可选 LAN `/ws`。模拟手机经公网 relay 完成 hello/RPC 列表/详情，并真实通过手机 RPC 触发如意 `get_weather` 工具调用；Codex 手机发送固定走 queue + writeback，不再静默 ephemeral fork。实时事件、云同步 push/pull、交接执行器、分支审计 UI 和 FIFO/lease 仍为后续切片。
+**2026-12-30 深夜移动链路切片**：`hub-go/internal/mobilehost` 已实现手机兼容 RPC、旧 `agenthub.sqlite` 只读/有限写入、生产 relay `/ws/host` 出站隧道、如意手机发送与企业 MCP 注入，以及 LAN `/ws` + H5 静态托管。模拟手机经公网 relay 完成 hello/RPC 列表/详情，Chrome 移动视口完成列表/详情/搜索验收，并真实通过手机 RPC 触发如意 `get_weather` 工具调用；Codex 手机发送固定走 queue + writeback，不再静默 ephemeral fork。本机已停止旧 Node 桌面宿主，Go 同时接管 relay 与 `:43821` LAN。实时事件、云同步 push/pull、交接执行器、分支审计 UI 和 FIFO/lease 仍为后续切片。
 
 Go Hub 的 Ruyi Adapter 必须增加 **MCP Capability Broker**：
 
