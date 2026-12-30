@@ -1,0 +1,19 @@
+# 编译产物
+/relay
+/bin/
+*.exe
+*.dll
+*.so
+*.dylib
+
+# 本地运行数据（绝不入库）
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+/blobs/
+/tmp/
+*.log
+
+# Go 测试/覆盖率
+*.out
+coverage/
