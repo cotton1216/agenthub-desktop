@@ -3,7 +3,7 @@
 - 日期：2026-12-30
 - 分支：`feat/server-go-rewrite`（工作树 `~/worktrees/wt-agenthub-desktop-server-go`，module `server-go/`）
 - 最新验证提交：`ab28afd`（第 11 批 linkify 边界修复；隔离 parity 实例跑 r11，sha256 `c700e7e7cb0ebb322af32dcb7104bd6e5417c584dfa19e75eed894d9ac1fc538`）
-- **M6 隔离验证已完成（run11 全量 31255 条 HTML parity + 只读/写入/SSE/WS/历史 blob/静态资源冒烟全过）；生产 43830 全程未动，正式切换仍需用户明确批准。详见 §1.1 与 §9。**
+- **✅ 生产切换已完成（2026-12-30 14:56 CST，用户明确批准「切」）：Go r11（sha `c700e7e7…`）已接管 `127.0.0.1:43830`，旧 Node pid 1637715 已停、`agenthub-relay.service` 已 disable（unit/二进制保留）；公网验证全过、桌面宿主秒级重连且生产库实时写入正常。真实执行记录与最终数值见 §10；§5–§7 仍是复跑/回滚权威步骤，§8 已知差异仍有效。**
 - 目标：用纯 Go 静态二进制 `relay-go` 等价替换线上 Node 单 bundle `relay-server.mjs`，**客户端契约不变**（桌面 / Android / H5 / `/cloud` 控制台 / WS 隧道 / SSE）。
 - 线上：`root@123.207.201.177`（ssh 别名 `as`），systemd `agenthub-relay.service`，`127.0.0.1:43830`，nginx 反代 `https://ah-relay.kfxh.work`。
 
@@ -261,6 +261,46 @@ journalctl -u agenthub-relay -n 20 --no-pager
 - [ ] **用户明确批准维护窗口后**才正式切 43830（"继续做/全部执行"仅覆盖不碰线上的副本与隔离实例工作）。
 - [x] 本机生产库副本 E2E：只读基线 + 新 blob 上传/下载/去重/安全头/穿越拦截 + SSE assets + WS 双向隧道（含错误 key/鉴权前 ping）全部通过（见 §1）。
 - [x] 服务器同快照双实例 parity：Node 43831 vs Go 43832（r11），31255 条全量 HTML sweep 零缺失/零计数不符/零会话错误，structural 42 条全部归因登记（§1.1）；只读、blob+SSE 12/12、WS、689 个历史 blob 抽样字节下载、移动 H5 四文件与 `/cloud` 静态资源对账均通过。
-- [ ] 切换窗口内的**真实链路复验**（隔离实例无法替代）：桌面 Compere 重连与历史会话、Android 拉取/发消息/图片、手机 H5、`https://ah-relay.kfxh.work/cloud/` 控制台登录与产物 Tab、网页发信队列、raw 同步、`/dl/` 与 `/portal/` 仍由 nginx 直出。
-- [ ] 正式蓝绿切换与 §6 验证，补 `docs/修复记录/20261230-服务端Go重写切换.md`（症状/根因不适用，重点记改动、验证、风险、回滚与截图/日志）。
-- [ ] 观察期后清理：旧 Node 单元与备份、服务器 `/var/lib/agenthub-parity` 与 `/var/lib/agenthub-cloud-staging`、43831/43832 临时实例、`/tmp` 脚本样本与 `/root/.parity-token`（清理属服务器写操作，逐项确认且只动本会话创建的 `agenthub-parity*`/`agenthub-cloud-staging`/`relay-go.*`/`sweep-*` 等）；关闭 Mac 14383/14384 SSH 隧道。
+- [~] 切换窗口内的**真实链路复验**（隔离实例无法替代）：**已验证**桌面 Compere 宿主 WS 秒级重连（`onlineHosts=1`，deviceId `cb9b7f18`）+ 生产库实时写入增长、公网 `/cloud/v1/me|stats|messages`、SSE 首帧、`/cloud/` CSP、移动 H5 四文件 md5、`/dl/`（仍 250/1.3.44）与 `/portal/` nginx 直出（详见 §10）。**留观察期人工复验**：Android 拉取/发消息/图片、手机 H5 真实操作、`/cloud/` 控制台产物 Tab 往返、网页发信队列认领、raw 同步。
+- [x] 正式蓝绿切换与 §6 验证已执行（2026-12-30 14:56 CST，一次成功未触发自动回滚），修复记录见 [`docs/修复记录/20261230-服务端Go重写切换.md`](../修复记录/20261230-服务端Go重写切换.md)（含改动、验证、风险、分钟级回滚与日志）。
+- [ ] 观察期后清理：旧 Node 单元与备份、服务器 `/var/lib/agenthub-parity` 与 `/var/lib/agenthub-cloud-staging`、43831/43832 临时实例、`/tmp` 脚本样本与 `/root/.parity-token`（清理属服务器写操作，逐项确认且只动本会话创建的 `agenthub-parity*`/`agenthub-cloud-staging`/`relay-go.*`/`sweep-*` 等）；关闭 Mac 14383/14384 SSH 隧道。**切换后保留至少一个发布周期，暂不清理。**
+
+---
+
+## 10. 生产切换执行记录（2026-12-30 14:56 CST，已完成）
+
+用户在会话中明确回复「切」批准生产蓝绿切换。执行脚本 `/tmp/cutover-go.sh`（服务器），**一次成功，未触发自动回滚**。
+
+### 10.1 实际时序与产物
+
+| 项 | 实际值 |
+| --- | --- |
+| 切换前生产 Node | pid **1637715**，`/usr/bin/node /opt/agenthub-relay/relay-server.mjs`，`agenthub-relay.service` active+enabled，监听 127.0.0.1:43830 |
+| 预部署（零停机） | `install -m755 /tmp/relay-go-r11 /opt/agenthub-relay/relay-go`；unit 装到 `/etc/systemd/system/agenthub-relay-go.service` 并 `daemon-reload`，Node 继续服务 |
+| 停 Node | `systemctl stop agenthub-relay`，轮询确认 43830 释放；pid 1637715 退出 |
+| 一致性备份 | `/var/lib/agenthub-cloud-backups/backup-pre-go-20261230-145602.sqlite`，**115,511,296 B（111M）**，`PRAGMA integrity_check=ok` |
+| 旧单元 | `systemctl disable agenthub-relay`（仅删开机软链；unit 文件、`relay-server.mjs`、`.bak-*` 全部保留） |
+| 新 Go 单元 | `systemctl enable --now agenthub-relay-go`，MainPID **2270486**，`active + enabled`，`NRestarts=0`，`exe=/opt/agenthub-relay/relay-go` |
+| 二进制 | r11，sha256 `c700e7e7cb0ebb322af32dcb7104bd6e5417c584dfa19e75eed894d9ac1fc538`（`/tmp/relay-go-r11` 与 `/opt/agenthub-relay/relay-go` 一致） |
+| 运行环境 | 复用 `/etc/agenthub-relay/env`（`PORT=43830`、`RELAY_BIND_HOST=127.0.0.1`、真实 host key、`AGENTHUB_CLOUD_DIR=/var/lib/agenthub-cloud`）；日志走 journald |
+| 启动日志 | 仅 4 行：H5 磁盘目录 `/opt/agenthub-relay/public`、监听 43830（cloudSync=true）、`宿主上线 deviceId=cb9b7f18 当前在线宿主=1`；无 panic/error/4403/4009 |
+
+### 10.2 切换后验证（公网域名 + 本机，真实生产库；令牌不打印）
+
+- **稳定性 / 真实写入**：45 秒及数分钟后 `onlineHosts=1` 稳定无抖动；桌面宿主约 1 秒重连。`/cloud/v1/stats` 随桌面同步增长（messages 31328→31329、artifacts 636→638、blobBytes 38,948,929→39,068,534，`lastSyncAt` 推进），生产 `cloud-sync.sqlite-wal/-shm` 持续更新——Go 数据面写路径与桌面云同步在生产可用。
+- `GET https://ah-relay.kfxh.work/healthz`：`ok:true, service:agenthub-relay, stage:"m4-complete", cloudSync:true, onlineHosts:1`（`stage/serverTime` 为 Go 纯增量）。
+- 认证：`/cloud/v1/me` → `accountId=oymy, role=admin, username=binny, label=小徐主账号`；`/cloud/v1/stats` 末值 `sessions=1179, messages=31329, devices=1, artifacts=638, blobBytes=39068534`。
+- 消息 HTML：`doubao:38461933238443010`（device `dev-579f8118b078489e`）`n=427, withHtml=427, scriptBad=0, emptyHtml=0, maxSeq=427`。
+- SSE：`GET /cloud/v1/events` 首帧 `retry: 3000` + `: connected`。
+- 安全头：`/cloud/` 200，CSP `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`，外加 `nosniff` / `referrer-policy: no-referrer` / `cache-control: no-cache`。
+- 静态对账：移动 H5 `/` `3d760942…`、`/app.js` `3464864d…`、`/styles.css` `96c5459f…`、`/manifest.webmanifest` `a2022c3f…` 与切换前一致；`/cloud/app.js` `a1ac5a33…`（Go 内嵌未打包模板，压缩后语义等价，见 §8）、`/cloud/styles.css` `114f70e1…`。
+- nginx 直出未受影响：`/dl/native-android-version.json`（okhttp UA）200 仍为 **250 / 1.3.44**（`0806fe55…`，未误发 OTA）；`/portal/` 200。
+- 端口/进程：43830 仅 `relay-go` 监听，nginx→Go 有 established 连接；旧 Node pid 1637715 已退出；journal 切换后无错误关键字。
+- 隔离兜底仍在：Node 43831（pid 2133589）与 Go 43832（pid 2253036）健康，观察期保留。
+
+### 10.3 回滚与后续
+
+- 回滚命令同 §7：`systemctl disable --now agenthub-relay-go && systemctl enable --now agenthub-relay`，Node 响应无 `stage` 字段即成功；Go 无破坏性 schema，Node 可直接开同一库。
+- 数据级回滚：停服后用 §10.1 的 `.backup`（integrity ok）恢复。
+- 待人工观察（隔离实例替代不了的真机面）：Android/H5 收发消息与图片、`/cloud/` 产物 Tab 往返、网页发信队列、raw 同步；详见 §9 与修复记录。
+- 观察一个发布周期无异常后，再按 §9 清理旧 Node 部署件、parity/staging、`/tmp` 脚本、`/root/.parity-token` 与 Mac 14383/14384 隧道；清理只动本会话创建项，勿碰 pid 3867 / 730868 等无关进程。
