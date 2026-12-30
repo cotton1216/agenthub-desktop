@@ -1,7 +1,8 @@
 // Command relay 是 Compere 公网中继/云同步服务端的 Go 重写入口。
 //
-// 已接入：配置、SQLite 存储、账号/令牌、/cloud/v1 数据面、SSE 事件与内嵌控制台占位。
-// 待接入：/ws/host、/ws/mobile 隧道（M5）、Markdown 渲染与控制台静态资源导出（M4）。
+// 已接入：配置、SQLite 存储、账号/令牌、/cloud/v1 数据面、SSE、
+// /ws/host 与 /ws/mobile 透明隧道、健康检查、定时清理与优雅停机。
+// 待接入：Markdown 渲染与 /cloud 控制台/移动 H5 静态资源内嵌（M4）。
 // 见 docs/待办/20261230-服务端Go重写里程碑.md。
 package main
 
@@ -13,13 +14,17 @@ import (
 	"net/http"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/cotton1216/compere-desktop/server-go/internal/cloudhttp"
 	"github.com/cotton1216/compere-desktop/server-go/internal/config"
 	"github.com/cotton1216/compere-desktop/server-go/internal/store"
+	"github.com/cotton1216/compere-desktop/server-go/internal/wsrelay"
 )
+
+const defaultChangeRetentionMs = int64(14 * 24 * time.Hour / time.Millisecond)
 
 func main() {
 	cfg := config.FromEnv()
@@ -40,37 +45,57 @@ func main() {
 	if cfg.AdminUsername != "" && cfg.AdminPassword != "" {
 		if _, err := st.EnsureAdminAccount(adminAccountID, cfg.AdminUsername, cfg.AdminPassword, ""); err != nil {
 			log.Printf("预置管理员失败（不影响启动）: %v", err)
+		} else {
+			log.Printf("云端管理员账号已就绪：%s", cfg.AdminUsername)
 		}
 	}
+	seedEnvTokens(st, cfg.CloudTokensJSON, adminAccountID, log.Printf)
+
+	// 启动时先清理一次过期变更流水与发信任务（对齐 Node createRelayServer）。
+	_ = st.PruneChanges(defaultChangeRetentionMs)
+	_ = st.PruneSendTasks()
 
 	cloudHandler := cloudhttp.New(cloudhttp.Options{
 		Store: st,
 		Log:   log.Printf,
 	})
+	wsHub := wsrelay.NewHub(cfg.RelayHostKey, 180*time.Second, 8*1024*1024, log.Printf)
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	wsHub.StartSweeper(ctx)
+	startPruneTicker(ctx, st)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		hosts, clients := wsHub.Stats()
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok":         true,
-			"service":    "agenthub-relay-go",
-			"stage":      "m3-cloud-http",
-			"serverTime": time.Now().UnixMilli(),
+			"ok":            true,
+			"service":       "agenthub-relay",
+			"stage":         "m5-ws",
+			"onlineHosts":   hosts,
+			"activeClients": clients,
+			"cloudSync":     true,
+			"serverTime":    time.Now().UnixMilli(),
 		})
 	})
 	// /cloud 精确路径与 /cloud/ 子树都交给同一处理器（内部含 /cloud/v1 与静态资源）。
 	mux.Handle("/cloud", cloudHandler)
 	mux.Handle("/cloud/", cloudHandler)
+	// WS 隧道：/ws/host、/ws/mobile（Hub 内部按路径分发）。
+	mux.Handle("/ws/", wsHub)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
-			writeJSONFallback(w, http.StatusNotFound, "not found")
+			writeJSONFallback(w, http.StatusNotFound, map[string]any{"ok": false, "error": "not found"})
 			return
 		}
 		writeJSONFallback(w, http.StatusOK, map[string]any{
 			"ok":      true,
-			"service": "agenthub-relay-go",
+			"service": "agenthub-relay",
 			"cloud":   "/cloud/",
-			"ws":      "/ws/host, /ws/mobile (M5)",
+			"ws":      "/ws/host, /ws/mobile",
 		})
 	})
 
@@ -79,7 +104,7 @@ func main() {
 		Addr:              addr,
 		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second,
-		// 不设 ReadTimeout/WriteTimeout：SSE 长连接与大 blob 上传需要长连接。
+		// 不设 ReadTimeout/WriteTimeout：SSE 长连接、WS 与大 blob 上传需要长连接。
 	}
 
 	go func() {
@@ -89,17 +114,98 @@ func main() {
 		}
 	}()
 
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
 	<-ctx.Done()
 	log.Printf("收到退出信号，开始优雅停机…")
 
-	// 先关闭全部 SSE 长连接，避免 server.Shutdown 被长连接挂住。
+	// 先关闭 SSE 与 WS 长连接，避免 server.Shutdown 被挂住。
 	cloudHandler.Hub().CloseAll()
+	wsHub.CloseAll()
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(shutdownCtx)
+}
+
+func startPruneTicker(ctx context.Context, st *store.Store) {
+	go func() {
+		ticker := time.NewTicker(6 * time.Hour)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				_ = st.PruneChanges(defaultChangeRetentionMs)
+				_ = st.PruneSendTasks()
+			}
+		}
+	}()
+}
+
+// seedEnvTokens 对齐 Node AGENTHUB_CLOUD_TOKENS：支持 JSON 数组/对象，并兼容逗号分隔裸令牌。
+func seedEnvTokens(st *store.Store, raw, defaultAccount string, logf func(string, ...any)) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return
+	}
+	type tokenItem struct {
+		Token     string `json:"token"`
+		AccountID string `json:"accountId"`
+		Label     string `json:"label"`
+	}
+	switch {
+	case strings.HasPrefix(raw, "["):
+		var items []tokenItem
+		if err := json.Unmarshal([]byte(raw), &items); err != nil {
+			logf("AGENTHUB_CLOUD_TOKENS 数组解析失败（忽略预置）: %v", err)
+			return
+		}
+		for _, it := range items {
+			acct := firstNonEmpty(it.AccountID, defaultAccount)
+			if strings.TrimSpace(it.Token) == "" || acct == "" {
+				continue
+			}
+			if _, err := st.IssueToken(acct, it.Label, it.Token); err != nil {
+				logf("预置令牌失败: %v", err)
+			}
+		}
+	case strings.HasPrefix(raw, "{"):
+		var obj map[string]string
+		if err := json.Unmarshal([]byte(raw), &obj); err != nil {
+			logf("AGENTHUB_CLOUD_TOKENS 对象解析失败（忽略预置）: %v", err)
+			return
+		}
+		for token, acct := range obj {
+			if _, err := st.IssueToken(acct, "", token); err != nil {
+				logf("预置令牌失败: %v", err)
+			}
+		}
+	default:
+		for _, part := range strings.Split(raw, ",") {
+			part = strings.TrimSpace(part)
+			if part == "" {
+				continue
+			}
+			token, acct := part, defaultAccount
+			if i := strings.IndexByte(part, ':'); i >= 0 {
+				token = strings.TrimSpace(part[:i])
+				acct = strings.TrimSpace(part[i+1:])
+			}
+			if token == "" || acct == "" {
+				continue
+			}
+			if _, err := st.IssueToken(acct, "", token); err != nil {
+				logf("预置令牌失败: %v", err)
+			}
+		}
+	}
+}
+
+func firstNonEmpty(a, b string) string {
+	if strings.TrimSpace(a) != "" {
+		return a
+	}
+	return b
 }
 
 func writeJSONFallback(w http.ResponseWriter, status int, v any) {

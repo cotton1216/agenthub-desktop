@@ -24,12 +24,13 @@ type Config struct {
 	// 是否启用云端同步数据面（AGENTHUB_CLOUD_SYNC，默认 true）。
 	CloudSyncEnabled bool
 
-	// 环境变量预置令牌（逗号分隔；Node 版用于引导/兼容旧客户端）。
-	CloudTokens []string
+	// 环境变量预置令牌原始值（Node 版按 JSON 解析：[{token,accountId,label}]
+	// 或 {token:accountId}；兼容逗号分隔的裸令牌，见 cmd/relay 播种逻辑）。
+	CloudTokensJSON string
 
 	// 环境变量预置管理员（幂等）。
 	AdminUsername  string
-	AdminPassword string
+	AdminPassword  string
 	AdminAccountID string
 
 	// 移动 H5 静态目录（RELAY_PUBLIC_DIR，默认使用内嵌资源）。
@@ -85,7 +86,7 @@ func FromEnv() Config {
 		RelayHostKey:     os.Getenv("AGENTHUB_RELAY_HOST_KEY"),
 		CloudDir:         DefaultCloudDir(),
 		CloudSyncEnabled: getenvBool("AGENTHUB_CLOUD_SYNC", true),
-		CloudTokens:      splitCSV(os.Getenv("AGENTHUB_CLOUD_TOKENS")),
+		CloudTokensJSON:  os.Getenv("AGENTHUB_CLOUD_TOKENS"),
 		AdminUsername:    os.Getenv("AGENTHUB_CLOUD_ADMIN_USERNAME"),
 		AdminPassword:    os.Getenv("AGENTHUB_CLOUD_ADMIN_PASSWORD"),
 		AdminAccountID:   os.Getenv("AGENTHUB_CLOUD_ADMIN_ACCOUNT_ID"),
