@@ -16,6 +16,7 @@ import {
   writeRuyiForkMap,
 } from './ruyi-fork-map.mjs';
 import { hubEnv } from './env-compat.mjs';
+import { resolveRuyiCredentials } from './ruyi-credentials.mjs';
 
 const DEFAULT_TIMEOUT_MS = 30 * 60_000;
 const HANDSHAKE_TIMEOUT_MS = 30_000;
@@ -38,6 +39,16 @@ export function isRuyiWriterHeldError(error) {
   return /already owned by an active write handle|active write handle|writer-held|writer held/i.test(raw);
 }
 
+/**
+ * 如意内置的后台会话（小通记忆摘要器 digest-*、导入暂存 import-*）：
+ * 它们不是用户可继续的聊天会话，历史控制器按 _no-cwd 地址解析时会抛 session/not-found。
+ * Compere 任何恢复/直聊路径都不应对这些 ID 发 session/resume。
+ */
+export function isRuyiBackgroundSessionId(id) {
+  const s = String(id || '').trim();
+  return /^(digest|import)([-_]|$)/i.test(s) || /[-_](digest|import)-[0-9a-fA-F-]{8,}/.test(s);
+}
+
 export function friendlyRuyiAcpError(error, sessionId = '', phase = 'prompt') {
   if (error?.status === 499) return new Fault(499, error.message || '已被手动打断');
   if (phase === 'prompt' && error?.status === 504) return new Fault(504, '如意 ACP 执行超时，请检查会话后重试');
@@ -55,10 +66,20 @@ export function friendlyRuyiAcpError(error, sessionId = '', phase = 'prompt') {
     return fault;
   }
   if (code === -32002 || /session not found|session_not_found|unknown session|not found.*session/i.test(raw)) {
+    const background = isRuyiBackgroundSessionId(sessionId) || /digest-|import-/i.test(raw);
+    if (background) {
+      const fault = new Fault(404, '这是如意的后台自动会话（小通记忆摘要 / 导入暂存，ID 以 digest-/import- 开头），不是可继续对话的聊天会话，如意 App 自身也可能对它弹出 not-found 提示；Compere 不会恢复这类会话。请选择正常对话会话，或用「新建会话并注入云端上下文」方式恢复。');
+      fault.ruyiBackgroundSession = true;
+      return fault;
+    }
     return new Fault(404, `未在本机如意会话索引中找到该会话（${shortId(sessionId)}…，可能已删除），请刷新历史后重试`);
   }
-  if (/api key|unauthorized|401|invalid.*credential|authentication/i.test(raw)) {
-    return new Fault(401, '如意模型服务未授权或登录已过期，请先在如意桌面端确认账号与模型可用后重试');
+  // dsh llm-pi-ai 缺凭证时原文为 "no credential for provider route \"aiServer\"; its profile resolves
+  // AI_SERVER_API_KEY, which is not set — store AI_SERVER_API_KEY through the credentials service ..."
+  if (/api[ _-]?key|no credential|missing_credential|credential.*not set|which is not set|unauthorized|401|invalid.*credential|authentication|not logged in|login required/i.test(raw)) {
+    const fault = new Fault(401, '如意模型凭证缺失或登录已过期：请打开「如意AI」桌面端确认已登录、能正常发起对话（Compere 直接复用如意的登录凭证，不会单独保存账号密码），然后回到这里点「重试发送上下文」。');
+    fault.ruyiCredentialMissing = true;
+    return fault;
   }
   if (error instanceof Fault) return error;
   return new Fault(502, '如意 ACP 调用失败：' + raw);
@@ -310,11 +331,15 @@ export function createRuyiAcpBus({
       modelConfig: loadRuyiDesktopModelConfig({ ruyiHome: runtime.ruyiHome, ...(yamlParse ? { yamlParse } : {}) }),
     });
     const args = [runtime.entry, '--profile', runtime.profile, ...(patchFile ? ['--patch', patchFile] : [])];
+    // 只读解析如意凭证：凭证服务存在时 dsh 优先读 .credentials.yaml，这里额外把同一把 key
+    // 注入子进程 env，覆盖「凭证服务未加载 / 走 env 兜底」的 profile；不打印、不落盘、不写补丁。
+    const credential = resolveRuyiCredentials({ ruyiHome: runtime.ruyiHome, env, yamlParse: defaultYamlParse() });
     const childEnv = {
       ...env,
       DSH_HOME: runtime.ruyiHome,
       ELECTRON_RUN_AS_NODE: '1',
       PATH: [...new Set([dirname(runtime.nodeBin), ...candidateBinDirs(env)])].join(delimiter),
+      ...(credential.key && !String(env.AI_SERVER_API_KEY || '').trim() ? { AI_SERVER_API_KEY: credential.key } : {}),
     };
     client = clientFactory
       ? clientFactory({ bin: runtime.nodeBin, env: childEnv, cwd: homedirImpl(), args, label: '如意', closedEvent: '__ruyiAcpClosed' })
@@ -328,6 +353,11 @@ export function createRuyiAcpBus({
   };
 
   async function resumeExistingSession(activeClient, externalId, workdir, signal) {
+    if (isRuyiBackgroundSessionId(externalId)) {
+      const fault = new Fault(404, '这是如意的后台自动会话（小通记忆摘要 / 导入暂存，ID 以 digest-/import- 开头），不是可继续对话的聊天会话；请选择正常会话，或用「新建会话并注入云端上下文」方式恢复。');
+      fault.ruyiBackgroundSession = true;
+      throw fault;
+    }
     const cwd = workdir || homedirImpl();
     const params = { sessionId: externalId, cwd, mcpServers: [] };
     for (let attempt = 0; ; attempt++) {
