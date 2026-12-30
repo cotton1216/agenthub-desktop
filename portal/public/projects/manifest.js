@@ -8,7 +8,7 @@ window.PORTAL_PROJECT_MANIFEST = [
     accent: '#3D6FE0',
     badges: [
       { text: 'Android v1.3.2', type: 'green' },
-      { text: '桌面 v0.1.3', type: 'blue' },
+      { text: '桌面 v0.1.4', type: 'blue' },
       { text: 'macOS / Windows / Android / iOS', type: 'purple' },
     ],
     summary: '统一管理本机 Codex、豆包、WorkBuddy、如意等智能体：自动发现接入、实时同步会话、跨端直聊与 @ 交接，扫码即可用手机接管。支持局域网直连与公网加密中继。',
