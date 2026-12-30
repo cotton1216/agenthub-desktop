@@ -1,9 +1,11 @@
 // Command relay 是 Compere 公网中继/云同步服务端的 Go 重写入口。
 //
 // 已接入：配置、SQLite 存储、账号/令牌、/cloud/v1 数据面、SSE、
+// 安全 Markdown 渲染、/cloud 控制台与移动 H5 静态资源、
 // /ws/host 与 /ws/mobile 透明隧道、健康检查、定时清理与优雅停机。
-// 待接入：Markdown 渲染与 /cloud 控制台/移动 H5 静态资源内嵌（M4）。
-// 见 docs/待办/20261230-服务端Go重写里程碑.md。
+// 剩余：M6 生产副本联调与蓝绿切换（需明确批准）。
+// 见 docs/待办/20261230-服务端Go重写里程碑.md 与
+// docs/备忘录/20261230-服务端Go部署切换与回滚Runbook.md。
 package main
 
 import (
