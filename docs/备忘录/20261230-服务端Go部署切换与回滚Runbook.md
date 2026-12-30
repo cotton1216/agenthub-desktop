@@ -313,6 +313,7 @@ journalctl -u agenthub-relay -n 20 --no-pager
 - 生产 Go `43830` 当时 `VmRSS=20.8MB`（在线但未压测大会话，与 parity 预热后口径不同，仅参考；Go 内存随突发由 GC/scavenger 回收，RSS 会波动）。生产机 `free -m` 可用约 1.2G。
 - 生产 journal 错误关键字 0 条，43830 有 3 条 established（含 nginx→Go），`onlineHosts=1`。
 - **因果边界**：relay 只处在「手机远程↔桌面 WS 隧道、云端同步 push/pull/SSE、`/cloud` 网页控制台、blob 下载」链路；桌面本地直聊 Codex/豆包/如意的模型生成与本地 ACP/app-server 执行**不经过 relay**，模型吐字速度不由 Go 决定。用户感知的「会话响应变快」主要来自跨端/云同步/网页与大历史 HTML 渲染这一段的开销与抖动下降（无 V8 GC 停顿、goroutine 并发、内存更低），以及切换后长连干净重连；模型本身生成时延不变。
+- **nginx gzip 调优（15:44，已完成）**：全局 http 块本已 `gzip on`（level 2、含 JSON/JS/CSS）；本站 vhost 追加 `gzip_proxied any; gzip_comp_level 5;`，434 条消息 JSON 5.40MB→1.05MB（-80.6%），SSE（`text/event-stream` 不在类型表）、APK（octet-stream/包类型）、WS 升级均不受影响，平滑 reload 未断长连；vhost 备份 `ah-relay.kfxh.work.conf.bak-gzip-20261230-154411`，回滚与验证详见修复记录。
 
 ### 10.3 回滚与后续
 
