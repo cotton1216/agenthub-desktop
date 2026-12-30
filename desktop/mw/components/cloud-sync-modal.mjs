@@ -1,6 +1,7 @@
 import { make, btn } from '../dom.mjs';
 import { call } from '../api.mjs';
 import { renderMarkdownPreview } from '../../components/markdown-preview.mjs';
+import { workdirSummaryModel } from './resume-workdir-model.mjs';
 
 const TYPE_LABEL = { codex: 'Codex', doubao: '豆包', ruyi: '如意', workbuddy: 'WorkBuddy', all: '全部' };
 const TARGETS = [
@@ -65,6 +66,7 @@ export function openCloudSyncModal({ initialKey = '', onOpenLocalSession = null 
     resumePreviewError: '',
     resumeResult: null,
     resumeAdvancedOpen: false,
+    resumeDirEditing: false, // 工作目录手动覆盖区默认折叠：目录默认全自动匹配，避免让用户误以为必填
     resumeBusy: null, // { startedAt, stage } 仅用于分阶段进度观感（不伪造百分比）
     busyAction: '',
     banner: null, // { kind: 'ok'|'warn'|'err', text }
@@ -250,6 +252,7 @@ export function openCloudSyncModal({ initialKey = '', onOpenLocalSession = null 
     // 切换来源会话时重置来源相关字段；目标默认同源（WorkBuddy 只读历史 → Codex 承接），目录回到自动。
     state.resumeForm.targetAdapter = defaultTargetAdapter(s);
     state.resumeForm.workdir = '';
+    state.resumeDirEditing = false;
     state.resumeForm.cwdMapText = '';
     state.resumeForm.localSessionId = '';
     state.resumePreview = null;
@@ -349,7 +352,7 @@ export function openCloudSyncModal({ initialKey = '', onOpenLocalSession = null 
     if (state.resumePreviewError) {
       return { kind: 'warn', text: `预检未完成：${state.resumePreviewError}（可展开下方高级选项手动生成预览）。` };
     }
-    return { kind: 'idle', text: '选择来源与目标后会自动检测本机登录状态；工作目录留空将自动选择。' };
+    return { kind: 'idle', text: '选择来源与目标后会自动检测本机登录状态；工作目录已自动匹配，无需手动选择。' };
   }
 
   function paintReadinessSlot(slot, adapter) {
@@ -861,6 +864,7 @@ export function openCloudSyncModal({ initialKey = '', onOpenLocalSession = null 
         state.tab = 'resume';
         state.resumeForm.targetAdapter = defaultTargetAdapter(curSession);
         state.resumeForm.workdir = '';
+        state.resumeDirEditing = false;
         state.resumeForm.cwdMapText = '';
         state.resumeForm.localSessionId = '';
         state.resumePreview = null;
@@ -988,25 +992,79 @@ export function openCloudSyncModal({ initialKey = '', onOpenLocalSession = null 
 
     const dirBox = make('div', '', 'csm-g-dir');
     const dirHead = make('div', '', 'csm-g-dir-head');
-    dirHead.append(make('span', '本机工作目录', 'csm-field-label'));
-    const dirCustom = Boolean(state.resumeForm.workdir);
-    dirHead.append(make('span', dirCustom ? '已自定义' : '自动选择', `csm-g-dir-tag${dirCustom ? ' is-custom' : ''}`));
-    dirBox.append(dirHead);
-    const dirRow = make('div', '', 'csm-inline csm-g-dir-row');
-    const dirInput = make('input');
-    dirInput.placeholder = '留空即可：优先沿用源目录；缺失时自动创建 ~/Compere/恢复/<会话名>-时间';
-    dirInput.value = state.resumeForm.workdir || '';
-    dirInput.oninput = e => { state.resumeForm.workdir = e.target.value; };
-    const pickBtn = btn('更改…', async () => {
-      const p = await call('cloudSyncChooseWorkdir');
-      if (p) { state.resumeForm.workdir = p; state.resumePreview = null; lastPreviewSig = ''; draw(); scheduleAutoPreview(); }
+    dirHead.append(make('span', '工作目录', 'csm-field-label'));
+    // 默认零选择：直接展示后端自动决策（沿用会话自带目录 / 自动创建隔离目录）；手动覆盖折叠在「更改目录」里。
+    const wdModel = workdirSummaryModel({
+      preview: state.resumePreview,
+      sourceCwd: cur?.cwd || state.resumePreview?.source?.cwd || '',
+      manualWorkdir: state.resumeForm.workdir,
+      previewLoading,
     });
-    pickBtn.className = 'csm-btn csm-btn-soft';
-    const autoBtn = btn('恢复自动', () => { state.resumeForm.workdir = ''; state.resumePreview = null; lastPreviewSig = ''; draw(); scheduleAutoPreview(); });
-    autoBtn.className = 'csm-btn csm-btn-ghost';
-    dirRow.append(dirInput, pickBtn, autoBtn);
-    dirBox.append(dirRow);
-    dirBox.append(make('p', '默认无需填写：源电脑目录在本机存在时直接沿用；跨机或目录已失效时，会自动在用户主目录下创建隔离的恢复文件夹，不会写到主目录之外。', 'csm-help'));
+    const dirTag = make('span', wdModel.chip, `csm-g-dir-tag is-${wdModel.tone}`);
+    dirHead.append(dirTag);
+    const dirToggle = btn(state.resumeDirEditing ? '收起' : '更改目录', () => {
+      state.resumeDirEditing = !state.resumeDirEditing;
+      drawPreserveGuidedScroll();
+      if (state.resumeDirEditing) {
+        requestAnimationFrame(() => {
+          const input = document.querySelector('.csm-g-dir-manual input');
+          input?.focus({ preventScroll: true });
+        });
+      }
+    });
+    dirToggle.className = 'csm-btn csm-btn-ghost csm-g-dir-toggle';
+    dirToggle.setAttribute('aria-expanded', String(Boolean(state.resumeDirEditing)));
+    dirHead.append(dirToggle);
+    dirBox.append(dirHead);
+
+    const dirSummary = make('div', '', `csm-g-dir-summary is-${wdModel.tone}`);
+    const pathRow = make('div', '', 'csm-g-dir-path-row');
+    pathRow.append(make('span', '', 'csm-g-dir-dot'));
+    if (wdModel.path) {
+      const pathCode = make('code', wdModel.path, 'csm-g-dir-path');
+      pathCode.title = wdModel.path;
+      pathRow.append(pathCode);
+    } else {
+      pathRow.append(make('span', '自动选择：优先沿用会话自带目录，缺失或跨机时在 ~/Compere/恢复 下创建', 'csm-g-dir-path is-empty'));
+    }
+    dirSummary.append(pathRow);
+    dirSummary.append(make('p', wdModel.detail, 'csm-g-dir-detail'));
+    dirBox.append(dirSummary);
+
+    if (state.resumeDirEditing) {
+      const dirManual = make('div', '', 'csm-g-dir-manual');
+      const dirRow = make('div', '', 'csm-inline csm-g-dir-row');
+      const dirInput = make('input');
+      dirInput.setAttribute('aria-label', '手动指定本机工作目录（留空自动选择）');
+      dirInput.placeholder = '留空即自动：优先沿用源目录；缺失时自动创建 ~/Compere/恢复/<会话名>-时间';
+      dirInput.value = state.resumeForm.workdir || '';
+      dirInput.oninput = e => { state.resumeForm.workdir = e.target.value; };
+      const pickBtn = btn('选择…', async () => {
+        const p = await call('cloudSyncChooseWorkdir');
+        if (p) {
+          state.resumeForm.workdir = p;
+          state.resumePreview = null;
+          lastPreviewSig = '';
+          drawPreserveGuidedScroll();
+          scheduleAutoPreview();
+        }
+      });
+      pickBtn.className = 'csm-btn csm-btn-soft';
+      const autoBtn = btn('恢复自动', () => {
+        state.resumeForm.workdir = '';
+        state.resumeDirEditing = false;
+        state.resumePreview = null;
+        lastPreviewSig = '';
+        drawPreserveGuidedScroll();
+        scheduleAutoPreview();
+      });
+      autoBtn.className = 'csm-btn csm-btn-ghost';
+      dirRow.append(dirInput, pickBtn, autoBtn);
+      dirManual.append(dirRow);
+      dirManual.append(make('p', '仅当你想把新会话放到指定文件夹时才需要填写，默认无需操作。源目录在本机存在时会直接沿用；跨机或已失效时会自动使用隔离恢复目录。', 'csm-help'));
+      dirBox.append(dirManual);
+    }
+
     const readySlot = make('div', '', 'csm-g-readiness-slot');
     readySlot.setAttribute('data-csm-readiness-slot', '');
     dirBox.append(readySlot);
