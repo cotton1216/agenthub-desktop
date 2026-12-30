@@ -64,6 +64,7 @@ func main() {
 		Log:   log.Printf,
 	})
 	wsHub := wsrelay.NewHub(cfg.RelayHostKey, 180*time.Second, 8*1024*1024, log.Printf)
+	wsHub.SetMobileCloudStore(st)
 	publicDir := resolvePublicDir(cfg.PublicDir)
 	mobileHandler := webassets.NewMobile(publicDir)
 	if publicDir != "" {

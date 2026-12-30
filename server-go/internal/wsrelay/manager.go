@@ -1,9 +1,12 @@
-// Package wsrelay 实现 /ws/host 与 /ws/mobile 透明隧道（等价移植 relay/server.mjs
+// Package wsrelay 实现 /ws/host 与 /ws/mobile 隧道（等价移植 relay/server.mjs
 // 中的 host/mobile 编排，帧协议由 coder/websocket 处理，语义与关闭码保持一致）。
 //
 // 角色：
 //   - /ws/host：桌面端出站接入，hostKey 门禁 + deviceId 绑定；同 deviceId 新连接顶掉旧连接（4009）。
 //   - /ws/mobile：手机浏览器首帧 connect-host，随后双向转发 JSON（tun-open/tun-msg/tun-close）。
+//
+// 常规 RPC 保持透明转发；仅在桌面 host 已认证手机隧道后，对 mwAgentSessions/
+// mwAgentSession 两个只读查询做云端兜底合并，避免本地 fork 投影清除后手机完全看不到云端会话。
 package wsrelay
 
 import (
@@ -30,6 +33,7 @@ type Hub struct {
 	maxMsg  int64
 	logf    func(format string, args ...any)
 	now     func() time.Time
+	cloud   MobileCloudStore
 
 	mu      sync.Mutex
 	hosts   map[string]*hostRecord // deviceId -> record
@@ -49,6 +53,8 @@ type client struct {
 	host     *hostRecord
 	peer     *Peer
 	closed   bool
+	authed   bool
+	pending  map[string]*mobileRPC
 }
 
 // NewHub 创建隧道管理器。idle 为宿主空闲踢除时长（默认 180s），maxMsg 为单帧上限（默认 8MB）。
@@ -268,13 +274,21 @@ func (h *Hub) handleHost(w http.ResponseWriter, r *http.Request) {
 			valid := c != nil && !c.closed && c.host == rec
 			var target *Peer
 			var payload any
+			var pending *mobileRPC
 			if valid {
 				target = c.peer
 				payload = msg["data"]
+				if data, ok := payload.(map[string]any); ok {
+					pending = h.inspectHostTunnelData(c, data)
+				}
 			}
 			h.mu.Unlock()
 			if valid {
-				_ = target.SendJSON(payload)
+				if pending != nil {
+					go h.resolveHostRPC(c, payload.(map[string]any), pending, target)
+				} else {
+					_ = target.SendJSON(payload)
+				}
 			}
 		case "tun-close":
 			connID, _ := msg["connId"].(string)
@@ -369,7 +383,13 @@ func (h *Hub) handleMobile(w http.ResponseWriter, r *http.Request) {
 
 			openTimer.Stop()
 			connID := newUUID()
-			cl = &client{connID: connID, deviceID: deviceID, host: host, peer: peer}
+			cl = &client{
+				connID:   connID,
+				deviceID: deviceID,
+				host:     host,
+				peer:     peer,
+				pending:  make(map[string]*mobileRPC),
+			}
 			h.mu.Lock()
 			h.clients[connID] = cl
 			host.clients[connID] = cl
@@ -392,10 +412,12 @@ func (h *Hub) handleMobile(w http.ResponseWriter, r *http.Request) {
 		h.mu.Lock()
 		hostPeer := cl.host.peer
 		h.mu.Unlock()
+		pending := h.registerMobileRPC(cl, msg)
 
 		if err := hostPeer.SendJSON(map[string]any{
 			"type": "tun-msg", "connId": cl.connID, "data": msg,
 		}); err != nil {
+			h.removeMobileRPC(cl, pending)
 			h.mu.Lock()
 			h.removeClientLocked(cl)
 			h.mu.Unlock()
@@ -427,6 +449,7 @@ func (h *Hub) removeClientLocked(c *client) *Peer {
 		return nil
 	}
 	c.closed = true
+	c.pending = nil
 	delete(h.clients, c.connID)
 	if c.host != nil {
 		delete(c.host.clients, c.connID)
