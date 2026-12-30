@@ -178,7 +178,7 @@ func (cloudRenderer) renderLink(w util.BufWriter, source []byte, n ast.Node, ent
 	case literal:
 		// markdown-it validateLink 拒绝时整段不成为链接，“](dest)” 后缀按源码原样
 		// 作为文本输出（保留尖括号、前导空白、原始编码与 title）。
-		if suffix := rawLiteralSuffix(source, href); suffix != "" {
+		if suffix := rawLiteralSuffix(source, href, n.Pos()); suffix != "" {
 			w.WriteString(escapeHTML(suffix))
 		} else {
 			angle := linkDestinationAngleWrapped(source, n, href)
@@ -201,29 +201,63 @@ func (cloudRenderer) renderLink(w util.BufWriter, source []byte, n ast.Node, ent
 	return ast.WalkContinue, nil
 }
 
-// rawLiteralSuffix 在整段源码中定位与 href 对应的行内链接/图片目标括号段，
-// 返回从 '(' 到匹配 ')' 的原始子串（含前导空白、尖括号、title），用于不安全链接
+// rawLiteralSuffix 在源码中定位与 href 对应的行内链接/图片目标括号段，
+// 返回从 ']' 到匹配 ')' 的原始子串（含前导空白、尖括号、title），用于不安全链接
 // 被 markdown-it validateLink 拒绝后按源码原样还原 “](dest)” 后缀。找不到返回 ""。
-func rawLiteralSuffix(source []byte, href string) string {
+//
+// pos 为当前 ast.Link/ast.Image 节点起点（通常是 '[' 或 '!'），用于优先在该节点
+// 之后局部定位，避免同一消息里多个同前缀链接互相串用。匹配规则：规范化后精确相等
+// 优先；其次只接受“源码目标包含解析目标”的单向包含（编码/实体差异兜底）。刻意不做
+// “解析目标包含源码目标”的反向包含——那会让更早出现的目录链接
+// （.../r03-delivery.bhx9ivya/）截胡同前缀的文件链接（.../api.bundle），把文件名吞掉。
+func rawLiteralSuffix(source []byte, href string, pos int) string {
 	if href == "" {
 		return ""
 	}
 	normHref := normalizeDest(href)
-	for i := 0; i+1 < len(source); i++ {
-		if source[i] != ']' || source[i+1] != '(' {
-			continue
+
+	type candidate struct {
+		i, end int
+		dest   string
+	}
+	scan := func(start int) (exact *candidate, fuzzy *candidate) {
+		for i := start; i+1 < len(source); i++ {
+			if source[i] != ']' || source[i+1] != '(' {
+				continue
+			}
+			open := i + 1
+			end, dest, ok := scanInlineDest(source, open)
+			if !ok {
+				continue
+			}
+			c := candidate{i: i, end: end, dest: dest}
+			if normalizeDest(dest) == normHref {
+				return &c, nil
+			}
+			if strings.Contains(dest, href) || strings.Contains(dest, normHref) {
+				// 多个模糊候选时保留目标最长（最具体）的一个。
+				if fuzzy == nil || len(dest) > len(fuzzy.dest) {
+					fuzzy = &c
+				}
+			}
+			i = end
 		}
-		open := i + 1
-		end, dest, ok := scanInlineDest(source, open)
-		if !ok {
-			continue
+		return nil, fuzzy
+	}
+
+	// 1) 节点位置之后局部扫描（处理嵌套图片等情况：跳过内层 '](img)' 找外层）。
+	if pos >= 0 && pos < len(source) {
+		if exact, fuzzy := scan(pos); exact != nil {
+			return string(source[exact.i : exact.end+1])
+		} else if fuzzy != nil {
+			return string(source[fuzzy.i : fuzzy.end+1])
 		}
-		if normalizeDest(dest) == normHref ||
-			strings.Contains(dest, href) || strings.Contains(href, dest) {
-			// 从 ']' 开始，补全 enter 阶段已写的 '[' 与标签子节点之外的 “](dest)” 后缀。
-			return string(source[i : end+1])
-		}
-		i = end
+	}
+	// 2) 位置不可用或局部未命中时全源码兜底：精确优先，其次最长单向包含候选。
+	if exact, fuzzy := scan(0); exact != nil {
+		return string(source[exact.i : exact.end+1])
+	} else if fuzzy != nil {
+		return string(source[fuzzy.i : fuzzy.end+1])
 	}
 	return ""
 }
@@ -512,7 +546,7 @@ func (cloudRenderer) renderImage(w util.BufWriter, source []byte, n ast.Node, en
 			w.WriteString(`![`)
 			return ast.WalkContinue, nil
 		}
-		if suffix := rawLiteralSuffix(source, src); suffix != "" {
+		if suffix := rawLiteralSuffix(source, src, n.Pos()); suffix != "" {
 			w.WriteString(escapeHTML(suffix))
 		} else {
 			angle := linkDestinationAngleWrapped(source, n, src)
