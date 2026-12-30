@@ -145,6 +145,34 @@ func TestAppPingBeforeAuth(t *testing.T) {
 	}
 }
 
+func TestAuthenticatedPingRefreshesHostIdle(t *testing.T) {
+	base, hub := newTestHub(t, "")
+	now := time.Now()
+	hub.now = func() time.Time { return now }
+
+	host := authHost(t, base, "")
+	now = now.Add(2 * time.Minute)
+	sendJSON(t, host, map[string]any{"type": "ping", "t": 7})
+	pong, err := readMsg(t, host)
+	if err != nil || pong["type"] != "pong" || pong["t"].(float64) != 7 {
+		t.Fatalf("pong after auth: %v %v", pong, err)
+	}
+
+	hub.mu.Lock()
+	lastSeen := hub.hosts[testDeviceID].lastSeen
+	hub.mu.Unlock()
+	if !lastSeen.Equal(now) {
+		t.Fatalf("ping did not refresh lastSeen: got %v want %v", lastSeen, now)
+	}
+
+	// 心跳后仍超过 idle 且没有新消息时，扫描器应正常回收；防止修复变成永不踢除。
+	now = now.Add(2 * time.Minute)
+	hub.sweep()
+	if _, err := readMsg(t, host); err == nil {
+		t.Fatal("expected idle host to be terminated after sweep")
+	}
+}
+
 func TestBadKeyRejected4403(t *testing.T) {
 	base, _ := newTestHub(t, "right-key")
 	c := dial(t, base, "/ws/host")

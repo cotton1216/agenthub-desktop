@@ -195,8 +195,15 @@ func (h *Hub) handleHost(w http.ResponseWriter, r *http.Request) {
 		}
 		msgType, _ := msg["type"].(string)
 
-		// 应用层心跳（鉴权前后都响应；注意不刷新 lastSeenAt，与 Node 一致）。
+		// 应用层心跳必须刷新已鉴权宿主的活跃时间：客户端每 20s 发 ping，
+		// 服务端若只回 pong 不续期，会在 180s idle 后误杀仍健康的宿主，
+		// 并导致手机隧道每隔约 3.5 分钟被整体断开。
 		if msgType == "ping" {
+			h.mu.Lock()
+			if authed && rec != nil {
+				rec.lastSeen = h.now()
+			}
+			h.mu.Unlock()
 			_ = peer.SendJSON(map[string]any{"type": "pong", "t": msg["t"]})
 			continue
 		}
@@ -259,7 +266,7 @@ func (h *Hub) handleHost(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		// 已鉴权：刷新活跃时间（ping 已在上面 return，不计入）。
+		// 已鉴权非心跳消息也刷新活跃时间；ping 已在上方单独刷新。
 		h.mu.Lock()
 		if rec != nil {
 			rec.lastSeen = h.now()
