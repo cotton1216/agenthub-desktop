@@ -298,6 +298,22 @@ journalctl -u agenthub-relay -n 20 --no-pager
 - 端口/进程：43830 仅 `relay-go` 监听，nginx→Go 有 established 连接；旧 Node pid 1637715 已退出；journal 切换后无错误关键字。
 - 隔离兜底仍在：Node 43831（pid 2133589）与 Go 43832（pid 2253036）健康，观察期保留。
 
+### 10.2.1 切换后资源 / 渲染耗时抽样（约 15:36，切换后 ~40 分钟）
+
+同快照隔离 A/B：parity Node `43831` vs Go `43832`（同一冻结库、同一会话 426 条消息、服务端实时渲染 HTML，curl 未带 `Accept-Encoding`，原始字节）：
+
+| 指标 | Node 43831 | Go 43832 |
+| --- | --- | --- |
+| 426 消息渲染总耗时 ×3 | 0.969 / 0.250 / 0.211 s | **0.649 / 0.191 / 0.201 s** |
+| `/cloud/v1/stats` ×3 | 0.419 / 0.010 / 0.005 s | 0.450 / 0.015 / 0.010 s |
+| 预热后 `VmRSS` | **111.5 MB** | **44.0 MB（约 -60%）** |
+| 该响应体大小 | 4.53 MB | 5.08 MB（HTML 格式/转义略冗长，约 +12%，未拖慢） |
+
+- 冷启首次两者都受 SQLite 页缓存影响（~0.4–0.97s）；热态大历史渲染 Go 略快，stats 热查询同量级（Go 聚合略多，10–15ms vs 5–10ms，非瓶颈）。
+- 生产 Go `43830` 当时 `VmRSS=20.8MB`（在线但未压测大会话，与 parity 预热后口径不同，仅参考；Go 内存随突发由 GC/scavenger 回收，RSS 会波动）。生产机 `free -m` 可用约 1.2G。
+- 生产 journal 错误关键字 0 条，43830 有 3 条 established（含 nginx→Go），`onlineHosts=1`。
+- **因果边界**：relay 只处在「手机远程↔桌面 WS 隧道、云端同步 push/pull/SSE、`/cloud` 网页控制台、blob 下载」链路；桌面本地直聊 Codex/豆包/如意的模型生成与本地 ACP/app-server 执行**不经过 relay**，模型吐字速度不由 Go 决定。用户感知的「会话响应变快」主要来自跨端/云同步/网页与大历史 HTML 渲染这一段的开销与抖动下降（无 V8 GC 停顿、goroutine 并发、内存更低），以及切换后长连干净重连；模型本身生成时延不变。
+
 ### 10.3 回滚与后续
 
 - 回滚命令同 §7：`systemctl disable --now agenthub-relay-go && systemctl enable --now agenthub-relay`，Node 响应无 `stage` 字段即成功；Go 无破坏性 schema，Node 可直接开同一库。
