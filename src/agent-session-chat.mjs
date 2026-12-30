@@ -906,7 +906,10 @@ export function createAgentSessionChat({
       }
       const aborted = controller.signal.aborted || error?.status === 499;
       const timedOut = !aborted && error?.status === 504;
-      const rawMsg = error instanceof Fault ? error.message : `${label} CLI 通信异常，请稍后重试`;
+      const underlying = error instanceof Error ? String(error.message || '').trim() : '';
+      const rawMsg = error instanceof Fault
+        ? error.message
+        : `${label} CLI 通信异常，请稍后重试${underlying ? `（${underlying.slice(0, 200)}）` : ''}`;
       const snap = tracker.state ? streamStateSnapshot(tracker.state) : { currentText: '', steps: [] };
       let note = aborted
         ? '已被手动打断，本轮已停止'
