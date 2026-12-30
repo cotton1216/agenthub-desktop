@@ -584,6 +584,7 @@ export function createRuyiAcpBus({
     }
 
     // 1) 优先直连原会话（若存在 fork 代跑期间的上下文缺口，由 contextFallback 补一次背景摘要）
+    let directLockFault = null;
     try {
       const hasPriorFork = Boolean(readRuyiForkMap(forkMapFile)[externalId]);
       const direct = await runSessionTurn({
@@ -597,6 +598,7 @@ export function createRuyiAcpBus({
       if (signal?.aborted || directErr?.status === 499 || !directErr?.ruyiResumeLockHeld || !shouldUseRuyiFork(env)) {
         throw directErr;
       }
+      directLockFault = directErr;
     }
 
     // 2) 原会话被如意桌面持写锁：优先复用该原会话尚未失效的影子 fork 保持连续上下文
@@ -618,7 +620,19 @@ export function createRuyiAcpBus({
 
     // 3) 创建新的影子 fork 副本（内核官方 create + buildForkSeed，只读原会话事件，不抢桌面写锁）
     const createFork = forkSessionImpl || (opts => forkRuyiSession({ ...opts, env, homeDir: homedirImpl() }));
-    const forked = await createFork({ originId: externalId, cwd: workdir });
+    let forked;
+    try {
+      forked = await createFork({ originId: externalId, cwd: workdir });
+    } catch (forkErr) {
+      // 代跑副本创建失败（常见于如意/dsh 升级后内核 API 变化，如 0.4.0-rc.1 的 ctx.effect 缺失）：
+      // 不能把裸异常抛成笼统的「CLI 通信异常」，保留原始写锁 409 的可操作指引，并附上代跑失败原因。
+      const base = friendlyRuyiAcpError(directLockFault, externalId, 'resume');
+      base.ruyiResumeLockHeld = true;
+      const detail = String(forkErr?.message || forkErr || '').slice(0, 200);
+      base.message = `${base.message}（自动代跑副本创建失败：${detail}）`;
+      base.forkCreateError = detail;
+      throw base;
+    }
     const forkId = String(forked?.forkId || '').trim();
     if (!forkId) throw new Fault(502, '如意代跑副本未返回会话 ID');
     const forkCwd = forked.cwd || workdir || homedirImpl();
