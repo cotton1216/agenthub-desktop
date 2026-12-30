@@ -67,6 +67,7 @@ type mathParser struct{}
 func (mathParser) Trigger() []byte { return []byte{'$'} }
 
 func (mathParser) Parse(parent ast.Node, block text.Reader, pc parser.Context) ast.Node {
+	source := block.Source()
 	rest, _ := block.PeekLine()
 	if len(rest) == 0 || rest[0] != '$' {
 		return nil
@@ -76,20 +77,16 @@ func (mathParser) Parse(parent ast.Node, block text.Reader, pc parser.Context) a
 	// 先把 URL 内的 $...$ 切成 math 节点，URL 会被截断。检测到当前 $ 位于一个
 	// http(s) URL 连续字符段内时放弃数学解析，交给后续 linkifyTransformer 整链化。
 	_, seg := block.Position()
-	if mathInsideURL(block.Source(), seg.Start) {
+	if mathInsideURL(source, seg.Start) {
 		return nil
 	}
 	if len(rest) >= 2 && rest[1] == '$' {
-		idx := bytes.Index(rest[2:], []byte("$$"))
-		if idx < 0 {
-			return nil
+		// 对齐 markdown-it cloud_math：$$ 块数学用 indexOf 从当前段全文（含段落内换行）
+		// 查找闭合 $$，因此允许公式跨多行（break 硬换行段落里的 $$\n...\n$$）。
+		if node, ok := parseBlockMath(block, source, rest, seg); ok {
+			return node
 		}
-		content := strings.TrimSpace(string(rest[2 : 2+idx]))
-		if content == "" || len(content) > 20_000 {
-			return nil
-		}
-		block.Advance(2 + idx + 2)
-		return &mathNode{content: content, block: true}
+		return nil
 	}
 	m := singleMathRe.FindSubmatch(rest)
 	if m == nil {
@@ -97,6 +94,64 @@ func (mathParser) Parse(parent ast.Node, block text.Reader, pc parser.Context) a
 	}
 	block.Advance(len(m[0]))
 	return &mathNode{content: string(m[1])}
+}
+
+// parseBlockMath 解析从当前位置 “$$” 开始的块数学，闭合 “$$” 允许出现在后续行。
+//
+// 不能用一次性 block.Advance(源码偏移) 跨换行：内联解析拿到的是 *text.blockReader，
+// 它的 Advance 跨行时通过 AdvanceLine 跳到下一个段落 segment，而续行行首被 goldmark
+// 当作缩进剥除的空格不属于任何 segment。按原始字节数一次性推进时，这些被跳过的缩进
+// 不消耗推进额度，剩余额度会在新行 segment 内多走，吞掉闭合 “$$” 之后的正文（实测
+// 两行缩进场景会丢 “{B”）。因此这里逐行 PeekLine，只在当前行 segment 内定位闭合，
+// 并用 SetPosition 精确落到闭合 “$$” 之后。找不到闭合时返回 ok=false，由 goldmark
+// 内联主循环把位置恢复到 Parse 调用前。
+func parseBlockMath(block text.Reader, source, firstLine []byte, firstSeg text.Segment) (ast.Node, bool) {
+	const maxContent = 20_000
+	const maxLines = 200
+	mathClose := []byte("$$")
+
+	// closeAbs 为闭合 “$$” 首字节在 source 中的绝对偏移；content 始终直接从原始
+	// source 切片，以保留续行行首缩进与换行（goldmark 的行 segment 会剥除缩进）。
+	closeAbs := -1
+	closeSeg := firstSeg
+	closeLine, _ := block.Position()
+
+	// 1) 闭合在当前行：firstLine 从开头的 “$$” 起。
+	if j := bytes.Index(firstLine[2:], mathClose); j >= 0 {
+		closeAbs = firstSeg.Start + 2 + j
+		closeSeg = firstSeg
+	} else {
+		// 2) 闭合在后续行：逐行推进，只在当前行 segment 内定位闭合。
+		for lines := 0; lines < maxLines && closeAbs < 0; lines++ {
+			block.AdvanceLine()
+			next, nseg := block.PeekLine()
+			if next == nil {
+				return nil, false
+			}
+			if j := bytes.Index(next, mathClose); j >= 0 {
+				closeAbs = nseg.Start + j
+				closeSeg = nseg
+				closeLine, _ = block.Position()
+			}
+		}
+		if closeAbs < 0 {
+			return nil, false
+		}
+	}
+
+	if closeAbs < firstSeg.Start+2 || closeAbs+2 > len(source) {
+		return nil, false
+	}
+	content := strings.TrimSpace(string(source[firstSeg.Start+2 : closeAbs]))
+	if content == "" || len(content) > maxContent {
+		return nil, false
+	}
+
+	// 精确落到闭合 “$$” 之后，避免 blockReader.Advance 跨行时的缩进跳段问题。
+	end := closeSeg
+	end.Start = closeAbs + 2
+	block.SetPosition(closeLine, end)
+	return &mathNode{content: content, block: true}, true
 }
 
 // mathInsideURL 判断 pos 处的 '$' 是否处于一个 http(s) URL 的连续字符段内，
