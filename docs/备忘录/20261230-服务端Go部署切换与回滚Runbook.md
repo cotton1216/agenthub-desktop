@@ -2,7 +2,8 @@
 
 - 日期：2026-12-30
 - 分支：`feat/server-go-rewrite`（工作树 `~/worktrees/wt-agenthub-desktop-server-go`，module `server-go/`）
-- 最新验证提交：`80dc0fa`（M4c 完成 + 代码围栏换行修复）
+- 最新验证提交：`ab28afd`（第 11 批 linkify 边界修复；隔离 parity 实例跑 r11，sha256 `c700e7e7cb0ebb322af32dcb7104bd6e5417c584dfa19e75eed894d9ac1fc538`）
+- **M6 隔离验证已完成（run11 全量 31255 条 HTML parity + 只读/写入/SSE/WS/历史 blob/静态资源冒烟全过）；生产 43830 全程未动，正式切换仍需用户明确批准。详见 §1.1 与 §9。**
 - 目标：用纯 Go 静态二进制 `relay-go` 等价替换线上 Node 单 bundle `relay-server.mjs`，**客户端契约不变**（桌面 / Android / H5 / `/cloud` 控制台 / WS 隧道 / SSE）。
 - 线上：`root@123.207.201.177`（ssh 别名 `as`），systemd `agenthub-relay.service`，`127.0.0.1:43830`，nginx 反代 `https://ah-relay.kfxh.work`。
 
@@ -31,6 +32,57 @@
 - **WS 隧道 E2E（副本库，8/8 通过）**：鉴权前 host `ping` 即回 `pong`；错误 `key` 收 `host-auth-error`「中继接入密钥错误」并关闭；正确 `secret`(≥32 位) + `key===AGENTHUB_RELAY_HOST_KEY` 后 `host-auth-ok`；`tun-open` → mobile 消息透明封装 `tun-msg`（mobile 侧 `ping` 也透传，与 Node 一致）→ host `tun-send` 内层对象原样到达 mobile；`/healthz` 在线计数 `hosts=1 clients=1`；SIGTERM 优雅停机 exit 0、43831 释放。
   - 契约注意：host 首帧同时需要 `secret`（设备格式校验，≥32 字符）与 `key`（共享密钥，比对环境变量 `AGENTHUB_RELAY_HOST_KEY`）；生产 env 已设该变量，桌面端现网本就携带 `key`，切 Go 后沿用同一值即可，**无需改客户端**。
 - 仍未在副本覆盖：生产原有 634 个 blob 文件未复制（副本 `blobs/` 初始为空），故"历史附件字节下载"留待服务器 43831 staging 用真实 `blobs/` 目录复核；blob 读写代码路径与上述新上传下载完全相同，且 `cloudhttp` 单测已覆盖。
+
+---
+
+## 1.1 全量 HTML 渲染 parity（run11，2026-12-30，权威基线）
+
+在服务器用**同一生产库静态快照**起两个隔离实例做端到端对比（都在 GET `/cloud/v1/messages` 时由 `body` 实时渲染 HTML，非比对库存 `html` 列）：
+
+- Node 参考：`127.0.0.1:43831`，`/opt/agenthub-relay/relay-server.mjs`（与生产 43830 同文件，md5 `2c8b545c…`），库 `/var/lib/agenthub-parity/node`。
+- Go 被测：`127.0.0.1:43832`，r11 二进制（提交 `ab28afd`，sha256 `c700e7e7…`），库 `/var/lib/agenthub-parity/go`。
+- 两库同一快照：**31255 条 `cloud_messages` / 1170 会话 / 114720768 字节**，`blobs/` 为共享副本（689 个文件，分片 `blobs/<16hex>/<64sha>`）。
+- 脚本：`server-go/scripts/smoke/smoke-html-sweep.mjs`（限速 80ms/pacer、429/5xx 退避、JSONL 明细、每签名 3 份样本）；结果文件服务器 `/tmp/structural-run11.jsonl`。
+
+### 汇总（run11）
+
+| 指标 | 值 |
+|---|---|
+| sessionsSwept / messagesCompared | **1170 / 31255（= sqlite 总行数）** |
+| missingOnGo / goOnly / countMismatchSessions / sessionErrors | **0 / 0 / 0 / 0** |
+| byteEq（逐字节一致） | 23163 |
+| formatOnly（仅空白/实体/属性序列化差异，可见文本+标签+class+属性语义一致） | 8050 |
+| **structural（结构/属性/可见文本有差异）** | **42（占 0.134%）** |
+| noHtml | 0 |
+
+- byteEq+formatOnly = **31213 / 31255 = 99.866%**。
+- 收敛曲线（同快照、同脚本，run6 因限流不可信弃用）：run7/8 108 → run9 **63**（r9 `1ffc6c51`）→ run10 **49**（r10 `363bbb5d`）→ run11 **42**（r11 `c700e7e7`）。run10→run11 消除的 7 条为花括号模板 `{hook_id}`、未匹配 `]`、尾 `':`/`):`、编码斜杠主机 `%2Fvar%2Frun%2Fdocker.sock`，**新增回归 0**（run11 的 42 条是 run10 的严格子集）。
+
+### 42 条 structural 残留台账（均已逐条归因，倾向保留 Go 行为，切换后观察）
+
+| # | 类别 | 条数 | 代表与处置 |
+|---|---|---:|---|
+| 1 | **linkify-it 贪婪吞链** | **29** | Node 把百分号编码 JSON / 转义日志 / 配置转储里的 `%22,%22`、`%5C`、`','KEY':'` 等吞进同一个 href；Go 在真实 URL 边界截断，锚点更短更安全。代表：workbuddy 贪婪 JSON 日志（`2630dc3d…#66`、`537944b2…#56`、`cc83f945…#25/#31`、`58b2f046…#37/#54` 等）、doubao `38461933238443010#325`（相邻两 URL 被 `%22,%22` 拼成一个）、workbuddy `bd40c4e3…#464`（微信文章 JSON）、`8580f2be…#120`（配置转储尾部）、doubao `38436929117886466#38`。其中约 20 条可见文本完全一致，仅锚点 href/边界不同；其余仅被吞尾部不同。**Go 更安全，不追平贪婪行为。** |
+| 2 | **GFM 表格宽严** | **6** | doubao `38447055480018690#6`、`38437522670458114#4`、`38436605329390338#6`、`38436929117886466#10`、`38436722552765698#8`、`38436709674816002#86`：源文是列表项/引用块内、每行（含分隔行）尾带 `<br>` 的管道表，markdown-it 不识别而按字面输出，goldmark GFM Table 渲染为 `<table class="md-table">`。**Go 更规整，保留。** |
+| 3 | **病理 `$` 数学配对** | **3** | doubao `38441598389420802#99/#122/#128`：`${JENKINS_URL}` 等不安全链接目标内含 `$`，Node 跨多个被拒链接配对出畸形 `md-math-inline`，Go 按字面保留；两边输出都异常，正常文档不触发。 |
+| 4 | **IDN punycode href** | **2** | doubao `38456362493330946#15`、`38435983708569858#26`（`ai-relay.thchengtay.com现在…`、`http://内网ip:18090`）：Node href 用 punycode `xn--`（标签经 `normalizeLinkText` 转 Unicode），Go href 百分号编码主机；需引入 IDNA 库，语料仅 2 条，登记后续。 |
+| 5 | **自动链接标签百分号解码** | **1** | workbuddy `bd40c4e3…#404`：**href 两端一致**；Node 可见标签经 markdown-it `normalizeLinkText`（`mdurl.decode` + IDN）把 `%22/%2A/%27` 解码后再 HTML 转义（`%22→"→&quot;`），Go 标签保留原始 `%XX`。仅标签文本差异。 |
+| 6 | **奇数尾部反斜杠硬换行** | **1** | codex `01a2abf0-1dc9-7431-a6b5-c46d93d8617e#2`：行尾 3 个反斜杠，Node 输出 1 个可见 `\` + `<br>`，goldmark 判定不满足而输出 2 个 `\\`。 |
+
+> 说明：`formatOnly=8050` 不是错误，而是块间空白、实体编码、属性顺序/引号等序列化差异，canonical 可见文本与标签/Class/属性语义一致；前端只消费 `html` 渲染结果，不依赖字节。
+
+### r11 功能冒烟（同隔离实例，全部通过）
+
+- `smoke-readonly.mjs` **READONLY_ALL_PASS**：`/me` oymy/admin；`/stats` sessions=1170、messages=31255、artifacts=539、blobBytes=31713022；抽样会话 426 条消息全部带 `html`、0 个 `<script>`、非空 body 无缺失；`/cloud/` 200 且 CSP `script-src 'self'`；无令牌 401。
+- `smoke-blob-sse.mjs` **12/12**：blob 上传/sha-size 回显/下载字节一致/安全头/重传去重/缺失 404/路径穿越拦截/无令牌 401，SSE 首帧 `retry:3000`+`connected` 与 `assets` 事件。
+- `smoke-ws.mjs` **WS_ALL_PASS**：鉴权前 ping/pong、错误 host key 拒绝、host-auth-ok、`tun-open`、mobile↔host `tun-msg` 透明转发、在线计数。
+- **历史 blob 下载**：689 个副本文件中抽 2 个，磁盘 / Go 43832 / Node 43831 三方 sha256 完全一致。
+- **静态资源对账**：移动 H5 四文件 md5 双端 SAME（`index.html 3d760942…`、`app.js 3464864d…`、`styles.css 96c5459f…`、`manifest a2022c3f…`，与 §2 一致）；`/cloud/` 的 `index.html`、`styles.css` SAME。
+  - `/cloud/app.js` 字节不同（Go `a1ac5a33…` / Node `ba79e270…`，70455 vs 70518 字节）：Go 内嵌的是 `cloud-console-assets.mjs` 导出的同源未打包模板，Node 生产为 esbuild 处理形态（`/* @__PURE__ */`、双引号、中文 `\uXXXX`、变量重命名）。两者经同一 esbuild `--minify` 后**均为 47316 字节，差异仅压缩器局部变量重命名（S/A、St/At）**，字符串、接口、DOM 逻辑完全一致；该资源 `cache-control: public, max-age=60`，切换后最多 60s 自然刷新。
+
+### 自动化测试
+
+- `go test -count=1 ./...` 全绿，`go vet ./...` 干净，`gofmt` 无差异；全部包共 **180 个 PASS 用例（含子测试）**，其中 `cloudmarkdown` 23 个测试函数覆盖 69 条初始金样 + `parity_fixes` 1–7 共 60 条真实语料回归金样。
 
 ---
 
@@ -195,7 +247,9 @@ journalctl -u agenthub-relay -n 20 --no-pager
 
 ## 8. 已知差异与注意
 
-- `/healthz` 比 Node 多一个 `stage` 字段（当前 `m4-complete`），纯增量，前端不依赖。
+- `/healthz` 比 Node 多一个 `stage` 字段（当前 `m4-complete`）与 `serverTime`，纯增量，前端不依赖；parity 比对时把 `stage/serverTime/onlineHosts/activeClients` 列为易变字段。
+- **HTML 渲染残余 42/31255（0.134%）**：分类、条数与处置见 §1.1 台账；主体是 linkify-it 贪婪吞链（Go 更安全）、GFM 表格宽严（Go 更规整）、病理 `$` 数学、IDN punycode、自动链接标签百分号解码、奇数反斜杠硬换行。切换后若线上出现真实用户投诉，优先按 `docs/修复记录/` 流程补金样，不建议为追平极端 JSON 吞链/畸形数学而放宽安全边界。
+- **`/cloud/app.js` 构建形态差异**：Go 内嵌同源未打包模板，Node 生产为 esbuild 处理形态；压缩后语义等价（见 §1.1），`max-age=60` 缓存。如要求逐字节一致，可在切换前用 `RELAY_PUBLIC_DIR` 放置生产版 `cloud/app.js` 磁盘覆盖，或在 `export-console-assets.mjs` 后追加与 Node 相同的 esbuild 处理步骤（非阻塞）。
 - `AGENTHUB_CLOUD_SYNC=false` 目前未完全接线到 healthz/路由开关；生产未设置（默认 true），不影响本次切换。如需关闭数据面，应同时在 nginx 摘除 `/cloud`、`/ws`。
 - 无 ORM、无 Web 框架：标准库 `net/http` + 显式 SQL，存储集中在 `internal/store`，将来迁 Postgres 只改该层。
 - Go 与 Node 共用同一 SQLite 文件与 WAL；**严禁双实例同时写 43830/同一云库**，切换必须先停 Node。
@@ -204,8 +258,9 @@ journalctl -u agenthub-relay -n 20 --no-pager
 
 ## 9. 待办（M6 剩余）
 
-- [ ] 用户批准维护窗口（含是否先做服务器 43831 副本 staging）。
+- [ ] **用户明确批准维护窗口后**才正式切 43830（"继续做/全部执行"仅覆盖不碰线上的副本与隔离实例工作）。
 - [x] 本机生产库副本 E2E：只读基线 + 新 blob 上传/下载/去重/安全头/穿越拦截 + SSE assets + WS 双向隧道（含错误 key/鉴权前 ping）全部通过（见 §1）。
-- [ ] 服务器副本库 + 43831 staging 联调（含**真实 634 个历史 blobs 下载**、桌面/Android/H5 真机、网页发信、raw）。
+- [x] 服务器同快照双实例 parity：Node 43831 vs Go 43832（r11），31255 条全量 HTML sweep 零缺失/零计数不符/零会话错误，structural 42 条全部归因登记（§1.1）；只读、blob+SSE 12/12、WS、689 个历史 blob 抽样字节下载、移动 H5 四文件与 `/cloud` 静态资源对账均通过。
+- [ ] 切换窗口内的**真实链路复验**（隔离实例无法替代）：桌面 Compere 重连与历史会话、Android 拉取/发消息/图片、手机 H5、`https://ah-relay.kfxh.work/cloud/` 控制台登录与产物 Tab、网页发信队列、raw 同步、`/dl/` 与 `/portal/` 仍由 nginx 直出。
 - [ ] 正式蓝绿切换与 §6 验证，补 `docs/修复记录/20261230-服务端Go重写切换.md`（症状/根因不适用，重点记改动、验证、风险、回滚与截图/日志）。
-- [ ] 观察期后清理旧 Node 单元与备份（仅在确认稳定后）。
+- [ ] 观察期后清理：旧 Node 单元与备份、服务器 `/var/lib/agenthub-parity` 与 `/var/lib/agenthub-cloud-staging`、43831/43832 临时实例、`/tmp` 脚本样本与 `/root/.parity-token`（清理属服务器写操作，逐项确认且只动本会话创建的 `agenthub-parity*`/`agenthub-cloud-staging`/`relay-go.*`/`sweep-*` 等）；关闭 Mac 14383/14384 SSH 隧道。
