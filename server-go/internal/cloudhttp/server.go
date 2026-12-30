@@ -90,10 +90,16 @@ func New(opts Options) *Handler {
 	}
 	html := opts.ConsoleHTML
 	if len(html) == 0 {
-		html = []byte(placeholderHTML)
+		html = embeddedConsoleHTML
 	}
 	js := opts.ConsoleJS
+	if len(js) == 0 {
+		js = embeddedConsoleJS
+	}
 	css := opts.ConsoleCSS
+	if len(css) == 0 {
+		css = embeddedConsoleCSS
+	}
 	h.assets["/cloud"] = asset{html, "text/html; charset=utf-8", "no-cache"}
 	h.assets["/cloud/"] = asset{html, "text/html; charset=utf-8", "no-cache"}
 	h.assets["/cloud/app.js"] = asset{js, "application/javascript; charset=utf-8", "public, max-age=60"}
@@ -665,8 +671,6 @@ func (h *Handler) serveAsset(w http.ResponseWriter, a asset) {
 }
 
 const consoleCSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
-
-const placeholderHTML = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>Compere Cloud</title></head><body><p>控制台资源正在由 Go 版内嵌（M4）。</p></body></html>`
 
 func (h *Handler) writeStoreError(w http.ResponseWriter, err error) {
 	var he *store.HTTPError

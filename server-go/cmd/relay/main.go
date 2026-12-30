@@ -12,6 +12,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"os"
 	"os/signal"
 	"path/filepath"
 	"strings"
@@ -21,6 +22,7 @@ import (
 	"github.com/cotton1216/compere-desktop/server-go/internal/cloudhttp"
 	"github.com/cotton1216/compere-desktop/server-go/internal/config"
 	"github.com/cotton1216/compere-desktop/server-go/internal/store"
+	"github.com/cotton1216/compere-desktop/server-go/internal/webassets"
 	"github.com/cotton1216/compere-desktop/server-go/internal/wsrelay"
 )
 
@@ -60,6 +62,13 @@ func main() {
 		Log:   log.Printf,
 	})
 	wsHub := wsrelay.NewHub(cfg.RelayHostKey, 180*time.Second, 8*1024*1024, log.Printf)
+	publicDir := resolvePublicDir(cfg.PublicDir)
+	mobileHandler := webassets.NewMobile(publicDir)
+	if publicDir != "" {
+		log.Printf("移动 H5 静态目录（磁盘热读）：%s", publicDir)
+	} else {
+		log.Printf("移动 H5 使用内嵌副本（未找到 public/ 目录）")
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -74,30 +83,20 @@ func main() {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"ok":            true,
 			"service":       "agenthub-relay",
-			"stage":         "m5-ws",
+			"stage":         "m4-assets",
 			"onlineHosts":   hosts,
 			"activeClients": clients,
 			"cloudSync":     true,
 			"serverTime":    time.Now().UnixMilli(),
 		})
 	})
-	// /cloud 精确路径与 /cloud/ 子树都交给同一处理器（内部含 /cloud/v1 与静态资源）。
+	// /cloud 精确路径与 /cloud/ 子树都交给同一处理器（内部含 /cloud/v1 与控制台静态资源）。
 	mux.Handle("/cloud", cloudHandler)
 	mux.Handle("/cloud/", cloudHandler)
 	// WS 隧道：/ws/host、/ws/mobile（Hub 内部按路径分发）。
 	mux.Handle("/ws/", wsHub)
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/" {
-			writeJSONFallback(w, http.StatusNotFound, map[string]any{"ok": false, "error": "not found"})
-			return
-		}
-		writeJSONFallback(w, http.StatusOK, map[string]any{
-			"ok":      true,
-			"service": "agenthub-relay",
-			"cloud":   "/cloud/",
-			"ws":      "/ws/host, /ws/mobile",
-		})
-	})
+	// 其余路径（含 / 与 /index.html、/app.js 等）交给移动 H5 静态处理器，未知路径 404。
+	mux.Handle("/", mobileHandler)
 
 	addr := net.JoinHostPort(cfg.BindHost, cfg.Port)
 	srv := &http.Server{
@@ -208,9 +207,18 @@ func firstNonEmpty(a, b string) string {
 	return b
 }
 
-func writeJSONFallback(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
+// resolvePublicDir 对齐 Node relay/server.mjs 的 publicDir 解析顺序：
+// RELAY_PUBLIC_DIR 显式优先；否则采用可执行文件同级 public/（含 index.html）；
+// 都没有时返回空串，由 webassets 使用 go:embed 内嵌副本。
+func resolvePublicDir(envDir string) string {
+	if strings.TrimSpace(envDir) != "" {
+		return envDir
+	}
+	if exe, err := os.Executable(); err == nil {
+		candidate := filepath.Join(filepath.Dir(exe), "public")
+		if webassets.HasIndex(candidate) {
+			return candidate
+		}
+	}
+	return ""
 }
