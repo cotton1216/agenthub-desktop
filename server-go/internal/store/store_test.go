@@ -173,6 +173,10 @@ func TestPushSyncAndQueries(t *testing.T) {
 	if search, _ := s.ListSessions(account, "不存在的关键词xyz", "", "", 50, 0); search.Total != 0 {
 		t.Fatal("无关关键词不应命中")
 	}
+	accountForDevice, err := s.AccountIDForDevice(device)
+	if err != nil || accountForDevice != account {
+		t.Fatalf("AccountIDForDevice = %q, %v; want %q", accountForDevice, err, account)
+	}
 
 	msgs, err := s.GetMessages(account, device, "sess-1", 0, 500)
 	if err != nil || msgs == nil || len(msgs.Messages) != 2 || msgs.MaxSeq != 2 {

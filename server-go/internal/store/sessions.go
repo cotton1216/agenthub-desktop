@@ -588,6 +588,26 @@ func (s *Store) ListSessions(accountID, query, agentType, deviceID string, limit
 	return &SessionListResult{Sessions: sessions, Total: total, Offset: off, Limit: lim, ServerTime: s.nowMs()}, nil
 }
 
+// AccountIDForDevice 按桌面设备 ID 反查最近活跃的云端账号。
+// 桌面云同步当前一个设备只绑定一个账号；中继隧道本身只持有 host deviceId，
+// 因此用最近更新时间选择账号，避免把同设备历史账号的数据混给当前手机隧道。
+func (s *Store) AccountIDForDevice(deviceID string) (string, error) {
+	deviceID = clip(deviceID, 64)
+	if deviceID == "" {
+		return "", nil
+	}
+	row, err := s.queryMap(s.db,
+		`SELECT account_id FROM cloud_sessions WHERE device_id=?
+		 GROUP BY account_id ORDER BY MAX(updated_at) DESC LIMIT 1`, deviceID)
+	if err != nil {
+		return "", err
+	}
+	if row == nil {
+		return "", nil
+	}
+	return asString(row["account_id"]), nil
+}
+
 // GetMessages 取某会话消息；会话不存在返回 (nil,nil)。
 func (s *Store) GetMessages(accountID, deviceID, originID string, fromSeq, limit int64) (*MessagesResult, error) {
 	lim := clamp64(limit, 1, 1000, 500)
