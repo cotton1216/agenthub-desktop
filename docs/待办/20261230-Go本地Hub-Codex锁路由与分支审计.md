@@ -102,3 +102,24 @@
 - 不删除锁文件、不 kill ChatGPT/Codex 桌面进程；外部进程持有的 flock 只能由其自身释放。
 - 回滚方式：停止 `hub-go` 进程即可；如已生成 `hub-go.sqlite`，保留或删除该新文件均不影响旧 Node Hub。
 - 未完成兼容 RPC 前，不要把手机/桌面默认端口切到 43840，也不要停止旧 Node Hub。
+
+## 6. 2026-12-30 深夜补充：mobilehost 手机中继切片
+
+已新增 `hub-go/internal/mobilehost` 并接入 `cmd/hub --mobile-host`：
+
+- 已实现生产 relay `/ws/host` 出站连接、`host-auth`、心跳、`tun-open/tun-msg/tun-close` 多路复用、`4009` 后停止自动重连。
+- 已兼容手机主要 RPC：会话列表、详情、打开/继续、发送、新建如意会话、已读、置顶、改名、模型设置、中断、同步、通知与看板空结构。
+- 已只读打开旧 `agenthub.sqlite`，手机新消息和轻量设置走独立读写连接；消息使用 `go-mobile:<clientMsgId>:user|assistant|error` 做重试幂等。
+- 如意发送已接 Go dsh ACP + 企业 MCP Broker；真实 relay 模拟手机完成普通回复和 `mcp__ap_31ffdd9feaa0bb7e3dbce8a9__get_weather` 工具调用并落库。
+- Codex 手机发送已接 runner：默认 queue 15 秒、`Writeback=true`，不静默 ephemeral fork；锁占用时落错误助手消息并返回 busy。
+- 已补 LAN `/ws` server 与测试，可用 `--lan-listen :43821` 接管局域网；当前旧 Node 仍占用 43821，故默认不启用。
+- `go test ./...`、`go vet ./...` 通过；生产 relay 健康检查 `onlineHosts=1`，模拟手机列表 1191 条，目标 c6c1 置顶且 75 条消息可读。
+
+### 6.1 下一步待办
+
+1. 真机 Android/H5 下拉刷新验收：确认公网 relay 路径、旧缓存/筛选、会话详情和如意发送在真实 App 中可用。
+2. 等 ChatGPT 桌面端释放 c6c1 写锁（或用户授权退出对应进程）后，从手机发最小 Codex 消息，验收原线程 resume、turn、unsubscribe 与 `thread/inject_items` 回写。
+3. 停止旧 Node 桌面宿主后，用 `--lan-listen :43821` 接管局域网；验证手机 LAN 通道与公网 relay 通道切换。
+4. 补实时事件 seq/epoch/buffer、云端同步 push/pull、网页 send-task claim、A2A 交接、通知/看板真实数据、分支审计手机/桌面 UI、Codex 中断总线。
+5. 完成 FIFO/lease、锁释放事件触发的 writeback 自动重试、Canonical/raw 去重与灰度回滚演练。
+6. 正式 Go-only 切换前处理 Node 本地扫描器与 Go 双写/重复投影问题；清理联调临时 access/token 和测试会话（仅清理本任务产生的数据）。

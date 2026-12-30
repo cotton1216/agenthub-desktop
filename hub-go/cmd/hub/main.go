@@ -31,6 +31,7 @@ import (
 	"github.com/cotton1216/compere-desktop/hub-go/internal/codexlock"
 	"github.com/cotton1216/compere-desktop/hub-go/internal/codexroute"
 	"github.com/cotton1216/compere-desktop/hub-go/internal/config"
+	"github.com/cotton1216/compere-desktop/hub-go/internal/mobilehost"
 	"github.com/cotton1216/compere-desktop/hub-go/internal/runner"
 	"github.com/cotton1216/compere-desktop/hub-go/internal/ruyiacp"
 	"github.com/cotton1216/compere-desktop/hub-go/internal/ruyimcp"
@@ -47,6 +48,10 @@ func main() {
 		ruyiCatalog   = flag.Bool("ruyi-mcp-catalog", false, "只读取如意企业 MCP 目录并输出脱敏 JSON")
 		ruyiACPSmoke  = flag.Bool("ruyi-mcp-acp-smoke", false, "启动 dsh ACP 并注入企业 MCP，验证 session/new")
 		ruyiACPPrompt = flag.String("ruyi-mcp-acp-prompt", "", "冒烟时在新 ACP 会话发送一条提示，验证模型可调用企业 MCP")
+		mobileHost    = flag.Bool("mobile-host", false, "启动手机兼容 RPC 与 server-go relay host tunnel（会顶替同 deviceId 的旧宿主）")
+		lanListen     = flag.String("lan-listen", "", "手机局域网 WS 监听地址（如 :43821；默认不启用，避免与旧 Node 端口冲突）")
+		legacyDB      = flag.String("legacy-db", "", "旧版 agenthub.sqlite 路径（默认 <home>/agenthub.sqlite）")
+		accessPath    = flag.String("access-path", "", "remote-access.json 路径（默认 <home>/remote-access.json）")
 	)
 	flag.Parse()
 
@@ -259,22 +264,73 @@ func main() {
 	router.PollInterval = cfg.PollInterval
 	runRunner := runner.New(router, store)
 
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	codexExecFactory := codexExecutorFactory(cfg.CodexBin)
 	server := api.New(api.Deps{
 		Router:      router,
 		Branches:    store,
 		Runner:      runRunner,
-		NewExecutor: codexExecutorFactory(cfg.CodexBin),
+		NewExecutor: codexExecFactory,
 		Token:       cfg.HubToken,
 	})
+
+	var mobileHostRunner *mobilehost.Host
+	var legacyStore *mobilehost.Store
+	if *mobileHost {
+		legacyPath := *legacyDB
+		if legacyPath == "" {
+			legacyPath = filepath.Join(cfg.HomeDir, "agenthub.sqlite")
+		}
+		accessFile := *accessPath
+		if accessFile == "" {
+			accessFile = filepath.Join(cfg.HomeDir, "remote-access.json")
+		}
+		access, err := mobilehost.LoadAccess(accessFile)
+		if err != nil {
+			log.Fatalf("加载手机配对配置失败: %v", err)
+		}
+		legacyStore, err = mobilehost.OpenStore(legacyPath)
+		if err != nil {
+			log.Fatalf("打开旧版会话库失败: %v", err)
+		}
+		ruyiHome := *ruyiHome
+		if ruyiHome == "" {
+			userHome, err := os.UserHomeDir()
+			if err != nil {
+				log.Fatalf("定位用户目录失败: %v", err)
+			}
+			ruyiHome = filepath.Join(userHome, ".xianxingtong")
+		}
+		ruyiService, err := mobilehost.NewRuyiService(ruyiHome, filepath.Join(cfg.HomeDir, "cache", "ruyi-acp"))
+		if err != nil {
+			log.Fatalf("初始化如意移动执行器失败: %v", err)
+		}
+		mobileService := mobilehost.NewService(legacyStore, access, ruyiService, runRunner, mobilehost.CodexExecutorFactory(codexExecFactory))
+		mobileHostRunner = mobilehost.NewHost(mobileService, access, access.RelayURL, access.RelayKey)
+		go func() {
+			log.Printf("compere-hub-go 手机中继宿主启动 relay=%s legacyDb=%s", access.RelayURL, legacyPath)
+			if err := mobileHostRunner.Run(ctx); err != nil {
+				log.Printf("手机中继宿主退出: %v", err)
+			}
+		}()
+		if *lanListen != "" {
+			lanServer := mobilehost.NewLANServer(mobileService, log.Default())
+			go func() {
+				if err := lanServer.Run(ctx, *lanListen); err != nil {
+					log.Printf("手机局域网 WS 退出: %v", err)
+				}
+			}()
+		}
+		defer legacyStore.Close()
+	}
 
 	httpServer := &http.Server{
 		Addr:              cfg.ListenAddr,
 		Handler:           server.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
 
 	go func() {
 		log.Printf("compere-hub-go 监听 http://%s（db=%s, lockDir=%s）", cfg.ListenAddr, cfg.DBPath, cfg.LockDir)
