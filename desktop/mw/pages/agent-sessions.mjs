@@ -11,6 +11,7 @@ import { activeAtTrigger, hasHandoffTaskText } from '../handoff-mentions.mjs';
 import { attachMentionHighlight, refreshMentionHighlight } from '../components/mention-highlight.mjs';
 import { renderSessionMessage, renderToolBlock, hasRunningTurn } from '../components/session-message-item.mjs';
 import { typeLabel, typePill } from '../components/agent-type-pill.mjs';
+import { buildAgentGroups, flattenProjectGroups } from '../session-groups.mjs';
 import { createDetailSnapshotLedger } from '../detail-snapshot-ledger.mjs';
 import { openCloudSyncModal } from '../components/cloud-sync-modal.mjs';
 
@@ -146,6 +147,19 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
   let pinnedOnly = false;
   let unreadOnly = false;
   let hideEmpty = localStorage.getItem('mw-agent-sessions-hide-empty') !== '0';
+  // 列表分组：全部 Tab 下「智能体 -> 工作目录」两级，指定类型 Tab 下仅按工作目录分组；默认开启
+  const GROUPED_KEY = 'mw.agentSession.grouped';
+  let grouped = (() => { try { return localStorage.getItem(GROUPED_KEY) !== '0'; } catch { return true; } })();
+  const COLLAPSED_GROUPS_KEY = 'mw.agentSession.collapsedGroups.v1';
+  const collapsedGroups = (() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem(COLLAPSED_GROUPS_KEY) || '[]');
+      return new Set(Array.isArray(raw) ? raw.filter(key => typeof key === 'string') : []);
+    } catch { return new Set(); }
+  })();
+  function persistCollapsedGroups() {
+    try { localStorage.setItem(COLLAPSED_GROUPS_KEY, JSON.stringify([...collapsedGroups])); } catch {}
+  }
   let showToolBlocks = false;
   let bodyIndexBusy = false;
   let searchTimer = null;
@@ -247,6 +261,12 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
   hideEmptyFilterCheck.className = 'mw-agent-session-hide-empty';
   hideEmptyFilterLabel.title = '过滤正文为 0 条的空会话（如豆包空任务壳），可在设置中随时切回查看全部';
   hideEmptyFilterLabel.append(hideEmptyFilterCheck, document.createTextNode(' 隐藏空会话'));
+  const groupedFilterLabel = make('label', '', 'mw-agent-session-group-filter');
+  const groupedFilterCheck = make('input');
+  groupedFilterCheck.type = 'checkbox';
+  groupedFilterCheck.className = 'mw-agent-session-group-toggle';
+  groupedFilterLabel.append(groupedFilterCheck, document.createTextNode(' 按智能体/项目分组'));
+  groupedFilterLabel.title = '在「全部」类型下按智能体分组、再按工作目录（项目）分组；进入某个智能体标签后仅按工作目录分组。分组与折叠状态自动保存。';
   headerHost.append(headSlot, toolbar);
   const noteHost = make('p', '', 'mw-agent-sessions-note');
   const body = make('div', '', 'mw-agent-sessions-body');
@@ -452,6 +472,12 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     hideEmpty = hideEmptyFilterCheck.checked;
     try { localStorage.setItem('mw-agent-sessions-hide-empty', hideEmpty ? '1' : '0'); } catch {}
     await loadLocalSessions();
+  });
+  groupedFilterCheck.addEventListener('change', () => {
+    grouped = groupedFilterCheck.checked;
+    try { localStorage.setItem(GROUPED_KEY, grouped ? '1' : '0'); } catch {}
+    // 分组只改变已加载列表的呈现，无需重新查询；listRenderSig 含 grouped 会触发重建
+    if (page.isConnected && state) drawBody();
   });
   autoSyncSelect.addEventListener('change', async () => {
     await run(async () => {
@@ -708,7 +734,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     const visible = visibleSessions();
     const bi = state.bodyIndex || {};
     return [
-      activeType, query, pinnedOnly ? 1 : 0, unreadOnly ? 1 : 0, hideEmpty ? 1 : 0,
+      activeType, query, pinnedOnly ? 1 : 0, unreadOnly ? 1 : 0, hideEmpty ? 1 : 0, grouped ? 1 : 0,
       state.enabled ? 1 : 0, state.directoryExists ? 1 : 0, state.totalSessions || 0, state.lastAutoSyncAt || '',
       state.unreadSummary?.unreadMessages || 0,
       bodyIndexBusy ? 1 : 0, bi.enabled ? 1 : 0, bi.pending ? 1 : 0, bi.indexedSessions || 0,
@@ -1222,6 +1248,84 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
     return pane;
   }
 
+  const GROUP_CHEVRON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+  const GROUP_FOLDER_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
+
+  function applyGroupCollapsed(wrap, key) {
+    const collapsed = collapsedGroups.has(key);
+    wrap.classList.toggle('is-collapsed', collapsed);
+    const head = wrap.querySelector(':scope > .mw-agent-group-head');
+    if (head) head.setAttribute('aria-expanded', String(!collapsed));
+  }
+
+  function toggleGroupCollapsed(key) {
+    if (collapsedGroups.has(key)) collapsedGroups.delete(key);
+    else collapsedGroups.add(key);
+    persistCollapsedGroups();
+    const wrap = [...body.querySelectorAll('.mw-agent-session-group')].find(el => el.dataset.groupKey === key);
+    if (wrap) applyGroupCollapsed(wrap, key);
+  }
+
+  function buildGroupHead(group, level) {
+    const head = btn('', () => toggleGroupCollapsed(group.key));
+    head.type = 'button';
+    head.className = `mw-agent-group-head mw-agent-group-head--${level}`;
+    head.dataset.groupKey = group.key;
+    head.setAttribute('aria-expanded', String(!collapsedGroups.has(group.key)));
+    head.title = (level === 'agent' ? '折叠/展开该智能体分组' : '折叠/展开该项目（工作目录）分组')
+      + (group.path ? `\n${group.path}` : '');
+    const chevron = make('span', '', 'mw-agent-group-chevron');
+    chevron.innerHTML = GROUP_CHEVRON_SVG;
+    head.append(chevron);
+    if (level === 'agent') {
+      head.append(agentLogo(group.agentType === 'all' ? 'other' : group.agentType, { size: 14 }));
+    } else {
+      const folder = make('span', '', 'mw-agent-group-folder');
+      folder.innerHTML = GROUP_FOLDER_SVG;
+      head.append(folder);
+    }
+    head.append(make('span', group.label, 'mw-agent-group-title'));
+    head.append(make('span', String(group.count || 0), 'mw-agent-group-count'));
+    if (level === 'project' && group.path) {
+      const pathEl = make('span', group.path, 'mw-agent-group-path');
+      pathEl.title = group.path;
+      head.append(pathEl);
+    }
+    return head;
+  }
+
+  function renderProjectGroup(project) {
+    const wrap = make('div', '', 'mw-agent-session-group is-project');
+    wrap.dataset.groupKey = project.key;
+    wrap.append(buildGroupHead(project, 'project'));
+    const rows = make('div', '', 'mw-agent-group-body mw-agent-project-body');
+    for (const session of project.sessions) {
+      rows.append(sessionRow(session, session.id === selectedId, selectSession, togglePin));
+    }
+    wrap.append(rows);
+    applyGroupCollapsed(wrap, project.key);
+    return wrap;
+  }
+
+  function appendGroupedList(list, sessions) {
+    const tree = buildAgentGroups(sessions, { typeLabel });
+    if (activeType === 'all') {
+      for (const agent of tree) {
+        const wrap = make('div', '', 'mw-agent-session-group is-agent');
+        wrap.dataset.groupKey = agent.key;
+        wrap.append(buildGroupHead(agent, 'agent'));
+        const agentBody = make('div', '', 'mw-agent-group-body mw-agent-agent-body');
+        for (const project of agent.projects) agentBody.append(renderProjectGroup(project));
+        wrap.append(agentBody);
+        applyGroupCollapsed(wrap, agent.key);
+        list.append(wrap);
+      }
+    } else {
+      // 已选中具体智能体标签：不再渲染冗余的智能体层，直接平铺该类型下的项目分组
+      for (const project of flattenProjectGroups(tree)) list.append(renderProjectGroup(project));
+    }
+  }
+
   function drawBody(forceBottom = false) {
     const activeEl = document.activeElement;
     const focusRestore = activeEl && body.contains(activeEl) && (activeEl.tagName === 'TEXTAREA' || activeEl.tagName === 'INPUT')
@@ -1290,6 +1394,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
       listTitle.append(make('strong', activeType === 'all' ? '全部会话' : typeLabel(activeType) + ' 会话'));
       unreadFilterCheck.checked = unreadOnly;
       hideEmptyFilterCheck.checked = hideEmpty;
+      groupedFilterCheck.checked = grouped;
       const listTools = make('div', '', 'mw-agent-pane-tools');
       // 收起/展开列表的开关只保留顶部工具条一个，避免列表头重复且挤占「全部会话」标题
       if ((state.unreadSummary?.unreadMessages || 0) > 0) {
@@ -1313,7 +1418,7 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
       const bi = state.bodyIndex || { enabled: false };
       searchInput.placeholder = bi.enabled ? '搜索标题、目录、ID 或正文…' : '搜索标题、目录、ID（正文搜索未开启）…';
       const checkRow = make('div', '', 'mw-agent-filter-check-row');
-      checkRow.append(hideEmptyFilterLabel, unreadFilterLabel);
+      checkRow.append(hideEmptyFilterLabel, unreadFilterLabel, groupedFilterLabel);
       const biBtn = btn(
         bodyIndexBusy ? '索引处理中…' : (bi.enabled ? '正文索引：开' : '正文索引：关'),
         toggleBodyIndex,
@@ -1344,8 +1449,9 @@ export function agentSessionsPage({ title = 'Agent 会话' } = {}) {
       if (isOnboarding) {
         listScroll.append(make('p', '启用同步后在此展示 Codex、豆包、WorkBuddy、如意的本地历史会话。', 'muted mw-agent-session-empty'));
       } else if (visible.length) {
-        const list = make('div', '', 'mw-agent-session-list');
-        for (const session of visible) list.append(sessionRow(session, session.id === selectedId, selectSession, togglePin));
+        const list = make('div', '', 'mw-agent-session-list' + (grouped ? ' is-grouped' : ''));
+        if (grouped) appendGroupedList(list, visible);
+        else for (const session of visible) list.append(sessionRow(session, session.id === selectedId, selectSession, togglePin));
         listScroll.append(list);
       } else {
         const empty = query || pinnedOnly || unreadOnly
