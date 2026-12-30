@@ -148,6 +148,13 @@ func (cloudTransformer) Transform(doc *ast.Document, reader text.Reader, pc pars
 		default:
 			return ast.WalkContinue, nil
 		}
+		// 对齐 Node markdown-it 解析期 md.validateLink：不安全且非安全图片源的链接
+		// （如本地绝对路径 /Users/.../x.png、file:、javascript:）根本不会生成 link token，
+		// 因此这里不得把它提升为图片/附件节点；保留 ast.Link 交给 renderLink 的 literal
+		// 分支按字面量 [text](href) 输出。
+		if !IsSafeHref(href) && !IsSafeImageSrc(href) {
+			return ast.WalkContinue, nil
+		}
 		if sha := CloudBlobSHA(href); sha != "" {
 			label := inner
 			if label == "" {

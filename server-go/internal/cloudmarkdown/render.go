@@ -191,6 +191,11 @@ func (cloudRenderer) renderAutoLink(w util.BufWriter, source []byte, n ast.Node,
 	}
 	al := n.(*ast.AutoLink)
 	rawURL := string(al.URL(source))
+	// goldmark 对 <user@host> 形式的邮箱 AutoLink，URL() 只返回裸邮箱（Protocol 为 nil），
+	// 默认渲染器会补 mailto:；这里同样补齐后再做安全校验，否则会被误判为不安全链接降级成 span。
+	if al.AutoLinkType == ast.AutoLinkEmail && !strings.HasPrefix(strings.ToLower(rawURL), "mailto:") {
+		rawURL = "mailto:" + rawURL
+	}
 	label := string(al.Label(source))
 	if !IsSafeHref(rawURL) {
 		w.WriteString(`<span class="md-text-link">` + escapeAttr(label) + `</span>`)
@@ -272,7 +277,9 @@ func encodeAutoLinkHref(raw string) string {
 	for _, r := range raw {
 		if r < 0x80 {
 			switch r {
-			case ' ', '"', '<', '>', '\\', '`', '{', '}', '|', '^':
+			// encodeURI 会编码 [ ]（不在其保留字符集内），linkify-it 对 query 中的
+			// [已隐藏] 也输出 %5B…%5D；其余 RFC3986 保留字符与 ( ) 保持原样。
+			case ' ', '"', '<', '>', '\\', '`', '{', '}', '|', '^', '[', ']':
 				fmt.Fprintf(&b, "%%%02X", r)
 			default:
 				b.WriteRune(r)

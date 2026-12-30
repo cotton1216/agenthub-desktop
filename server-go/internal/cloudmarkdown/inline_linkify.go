@@ -118,13 +118,23 @@ func validURLAuthority(raw string) bool {
 	if at := strings.LastIndex(rest, "@"); at >= 0 {
 		rest = rest[at+1:]
 	}
-	if rest == "" {
-		return false
-	}
 	if colon := strings.LastIndex(rest, ":"); colon >= 0 && !strings.Contains(rest[colon+1:], "]") {
 		rest = rest[:colon]
 	}
-	return rest != ""
+	if rest == "" {
+		return false
+	}
+	// linkify-it 主机校验拒绝空标签/连续点（如 client-...gin.oray.com）；
+	// 但保留不完整 IPv4（http://10.10.11 实测仍链接）与 localhost/单标签主机。
+	if strings.Contains(rest, "..") || strings.HasPrefix(rest, ".") || strings.HasSuffix(rest, ".") {
+		return false
+	}
+	for _, label := range strings.Split(rest, ".") {
+		if label == "" {
+			return false
+		}
+	}
+	return true
 }
 
 // boundaryOK 判断候选起点前一个字节是否为 ASCII 单词字符（若是则处于标识符内部，不链接）。
@@ -145,6 +155,51 @@ func isASCIIWordByte(c byte) bool {
 		return true
 	}
 	return c == '_' || c == '.' || c == '-'
+}
+
+// isMailNameByte 对齐 linkify-it get_mail_name 字符集（本地部分允许的 ASCII 标点）。
+func isMailNameByte(c byte) bool {
+	switch {
+	case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		return true
+	}
+	switch c {
+	case '-', '!', '#', '$', '%', '&', '\'', '*', '+', '/', '=', '?', '^', '_', '`', '{', '|', '}', '~', '.':
+		return true
+	}
+	return false
+}
+
+// emailPrefixOK 对齐 linkify-it mail_name_validator 的前导边界：
+// 先向前回吞连续的 mail-name 字符（兼容 **脱敏/强调星号、引号等位于 Text 节点外的
+// 定界符），再要求前一字符为行首、>、<、｜(U+FF5C)、双引号、ASCII 左括号，
+// 或 Unicode 分隔符(Zs/Zl/Zp)/控制符(Cc)。
+// 因此全角冒号「：」、全角左括号「（」等普通标点（Po/Ps）紧贴邮箱时不链接，
+// 而 ASCII 左括号 (root@host) 与空格分隔仍链接。
+func emailPrefixOK(source []byte, start int) bool {
+	i := start
+	for i > 0 && isMailNameByte(source[i-1]) {
+		i--
+	}
+	if i == 0 {
+		return true
+	}
+	r, _ := utf8.DecodeLastRune(source[:i])
+	switch r {
+	case '>', '<', '｜', '"', '(':
+		return true
+	}
+	return unicode.Is(unicode.Zs, r) || unicode.Is(unicode.Zl, r) ||
+		unicode.Is(unicode.Zp, r) || unicode.Is(unicode.Cc, r)
+}
+
+// emailTrailingOK 对齐 linkify-it host_terminator：邮箱主机后若紧跟下划线
+// （如 npm 包路径 prisma+client@6.19.3_prisma@…）则不是独立邮箱，不链接。
+func emailTrailingOK(source []byte, absEnd int) bool {
+	if absEnd >= len(source) {
+		return true
+	}
+	return source[absEnd] != '_'
 }
 
 // ---------------- 双波浪删除线（只认 ~~） ----------------

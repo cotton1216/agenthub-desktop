@@ -95,7 +95,8 @@ func buildRunReplacements(run []*ast.Text, source []byte) []linkReplacement {
 		if base >= 0 && end <= len(source) && end >= base {
 			merged := source[base:end]
 			if spans := findLinkSpans(merged, base, source); len(spans) > 0 {
-				if rep, ok := makeReplacement(first.Parent(), run, merged, base, spans); ok {
+				soft, hard := runBreakFlags(run)
+				if rep, ok := makeReplacement(first.Parent(), run, merged, base, spans, soft, hard); ok {
 					return []linkReplacement{rep}
 				}
 			}
@@ -111,15 +112,30 @@ func buildRunReplacements(run []*ast.Text, source []byte) []linkReplacement {
 		if len(spans) == 0 {
 			continue
 		}
-		if rep, ok := makeReplacement(tx.Parent(), []*ast.Text{tx}, raw, tx.Segment.Start, spans); ok {
+		if rep, ok := makeReplacement(tx.Parent(), []*ast.Text{tx}, raw, tx.Segment.Start, spans, tx.SoftLineBreak(), tx.HardLineBreak()); ok {
 			out = append(out, rep)
 		}
 	}
 	return out
 }
 
+// runBreakFlags 汇总一个 Text 游程的行尾换行标志。连续游程来自同一源码行，
+// 只有最后一个片段携带标志；这里做 OR 以兼容碎片拆分。
+func runBreakFlags(run []*ast.Text) (soft, hard bool) {
+	for _, tx := range run {
+		if tx.SoftLineBreak() {
+			soft = true
+		}
+		if tx.HardLineBreak() {
+			hard = true
+		}
+	}
+	return soft, hard
+}
+
 // makeReplacement 依据合并文本与区间生成普通文本/自动链接/邮箱链接节点序列。
-func makeReplacement(parent ast.Node, old []*ast.Text, merged []byte, base int, spans []linkSpan) (linkReplacement, bool) {
+// soft/hard 是原游程行尾的换行标志，必须挂到替换序列末尾，否则含链接的行尾 <br> 会丢失。
+func makeReplacement(parent ast.Node, old []*ast.Text, merged []byte, base int, spans []linkSpan, soft, hard bool) (linkReplacement, bool) {
 	var nodes []ast.Node
 	prev := 0
 	for _, sp := range spans {
@@ -147,6 +163,19 @@ func makeReplacement(parent ast.Node, old []*ast.Text, merged []byte, base int, 
 	}
 	if len(nodes) == 0 {
 		return linkReplacement{}, false
+	}
+	if soft || hard {
+		// 换行必须在链接/自动链接节点之外（与 markdown-it 一致：<a>…</a><br>）。
+		// 若末尾已是普通 Text，直接挂标志；否则补一个零长度 Text 作为 <br> 载体。
+		if last, ok := nodes[len(nodes)-1].(*ast.Text); ok {
+			last.SetSoftLineBreak(soft)
+			last.SetHardLineBreak(hard)
+		} else {
+			sentinel := &ast.Text{Segment: text.Segment{Start: base + len(merged), Stop: base + len(merged)}}
+			sentinel.SetSoftLineBreak(soft)
+			sentinel.SetHardLineBreak(hard)
+			nodes = append(nodes, sentinel)
+		}
 	}
 	return linkReplacement{parent: parent, old: old, nodes: nodes}, true
 }
@@ -200,7 +229,10 @@ func findLinkSpans(raw []byte, absBase int, source []byte) []linkSpan {
 			absEnd+1 < len(source) && source[absEnd+1] >= '0' && source[absEnd+1] <= '9' {
 			continue
 		}
-		if !boundaryOK(source, absBase+s) {
+		if !emailTrailingOK(source, absEnd) {
+			continue
+		}
+		if !emailPrefixOK(source, absBase+s) {
 			continue
 		}
 		candidates = append(candidates, candidate{s, end, true})
