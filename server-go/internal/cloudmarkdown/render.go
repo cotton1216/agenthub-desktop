@@ -3,6 +3,7 @@ package cloudmarkdown
 import (
 	"bytes"
 	"fmt"
+	stdhtml "html"
 	"strings"
 	"unicode/utf8"
 
@@ -148,7 +149,6 @@ func (cloudRenderer) renderLink(w util.BufWriter, source []byte, n ast.Node, ent
 	// 拒绝，markdown-it 不生成链接 token：仅把 '[' 当普通文本，标签内的行内代码/强调等子节点
 	// 仍正常解析，退出时再补 ](href) 字面量（不能用 nodeText 重建，否则会丢失/重复 code 文本）。
 	literal := !safe && !imageSrcOnly
-	angle := literal && linkDestinationAngleWrapped(source, n, href)
 	if entering {
 		switch {
 		case safe:
@@ -176,22 +176,149 @@ func (cloudRenderer) renderLink(w util.BufWriter, source []byte, n ast.Node, ent
 	case imageSrcOnly:
 		w.WriteString(`</span>`)
 	case literal:
-		w.WriteString(`](`)
-		if angle {
-			w.WriteString(`&lt;`)
+		// markdown-it validateLink 拒绝时整段不成为链接，“](dest)” 后缀按源码原样
+		// 作为文本输出（保留尖括号、前导空白、原始编码与 title）。
+		if suffix := rawLiteralSuffix(source, href); suffix != "" {
+			w.WriteString(escapeHTML(suffix))
+		} else {
+			angle := linkDestinationAngleWrapped(source, n, href)
+			w.WriteString(`](`)
+			if angle {
+				w.WriteString(`&lt;`)
+			}
+			w.WriteString(escapeHTML(href))
+			if angle {
+				w.WriteString(`&gt;`)
+			}
+			if len(lk.Title) > 0 {
+				w.WriteString(` "`)
+				w.WriteString(escapeHTML(string(lk.Title)))
+				w.WriteByte('"')
+			}
+			w.WriteByte(')')
 		}
-		w.WriteString(escapeAttr(href))
-		if angle {
-			w.WriteString(`&gt;`)
-		}
-		if len(lk.Title) > 0 {
-			w.WriteString(` "`)
-			w.WriteString(escapeAttr(string(lk.Title)))
-			w.WriteByte('"')
-		}
-		w.WriteByte(')')
 	}
 	return ast.WalkContinue, nil
+}
+
+// rawLiteralSuffix 在整段源码中定位与 href 对应的行内链接/图片目标括号段，
+// 返回从 '(' 到匹配 ')' 的原始子串（含前导空白、尖括号、title），用于不安全链接
+// 被 markdown-it validateLink 拒绝后按源码原样还原 “](dest)” 后缀。找不到返回 ""。
+func rawLiteralSuffix(source []byte, href string) string {
+	if href == "" {
+		return ""
+	}
+	normHref := normalizeDest(href)
+	for i := 0; i+1 < len(source); i++ {
+		if source[i] != ']' || source[i+1] != '(' {
+			continue
+		}
+		open := i + 1
+		end, dest, ok := scanInlineDest(source, open)
+		if !ok {
+			continue
+		}
+		if normalizeDest(dest) == normHref ||
+			strings.Contains(dest, href) || strings.Contains(href, dest) {
+			// 从 ']' 开始，补全 enter 阶段已写的 '[' 与标签子节点之外的 “](dest)” 后缀。
+			return string(source[i : end+1])
+		}
+		i = end
+	}
+	return ""
+}
+
+// scanInlineDest 从 source[open]=='(' 开始扫描，返回匹配右括号位置、原始目标串与是否成功。
+// 支持尖括号目标、含平衡括号/反斜杠转义的非尖括号目标，以及可选 title。
+func scanInlineDest(source []byte, open int) (end int, dest string, ok bool) {
+	p := open + 1
+	skipSpace := func() {
+		for p < len(source) && (source[p] == ' ' || source[p] == '\t' || source[p] == '\n' || source[p] == '\r') {
+			p++
+		}
+	}
+	skipSpace()
+	start := p
+	if p < len(source) && source[p] == '<' {
+		p++
+		start = p
+		for p < len(source) && source[p] != '>' && source[p] != '\n' && source[p] != '\r' {
+			p++
+		}
+		if p >= len(source) || source[p] != '>' {
+			return 0, "", false
+		}
+		dest = string(source[start:p])
+		p++ // 跳过 '>'
+	} else {
+		depth := 1
+		for p < len(source) {
+			c := source[p]
+			if c == '\\' && p+1 < len(source) {
+				p += 2
+				continue
+			}
+			if c == '(' {
+				depth++
+				p++
+				continue
+			}
+			if c == ')' {
+				depth--
+				if depth == 0 {
+					return p, string(source[start:p]), true
+				}
+				p++
+				continue
+			}
+			if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+				break
+			}
+			p++
+		}
+		dest = string(source[start:p])
+	}
+	// 可选 title："..." / '...' / (...)
+	skipSpace()
+	if p < len(source) && (source[p] == '"' || source[p] == '\'' || source[p] == '(') {
+		close := source[p]
+		if close == '(' {
+			close = ')'
+		}
+		p++
+		for p < len(source) && source[p] != close {
+			if source[p] == '\\' && p+1 < len(source) {
+				p += 2
+			} else {
+				p++
+			}
+		}
+		if p >= len(source) {
+			return 0, "", false
+		}
+		p++
+		skipSpace()
+	}
+	if p >= len(source) || source[p] != ')' {
+		return 0, "", false
+	}
+	return p, dest, true
+}
+
+// normalizeDest 去除目标两端空白、反转义 markdown 反斜杠与 HTML 实体，便于与
+// goldmark 解析后的 ast.Link.Destination 比较。
+func normalizeDest(s string) string {
+	s = strings.TrimSpace(s)
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+1 < len(s) {
+			b.WriteByte(s[i+1])
+			i++
+			continue
+		}
+		b.WriteByte(s[i])
+	}
+	return stdhtml.UnescapeString(b.String())
 }
 
 // linkDestinationAngleWrapped 判断行内链接目标是否以尖括号包裹（如 [t](</a b.md>)）。
@@ -380,26 +507,30 @@ func (cloudRenderer) renderImage(w util.BufWriter, source []byte, n ast.Node, en
 	// 既不是安全图片源、也不是安全链接（如本地绝对路径 /Users/.../a.png）：
 	// Node 解析期 validateLink 拒绝图片 token，整段 ![alt](src) 按字面输出，alt 内联语法仍解析。
 	literal := !safeImg && !safeHref
-	angle := literal && linkDestinationAngleWrapped(source, n, src)
 	if literal {
 		if entering {
 			w.WriteString(`![`)
 			return ast.WalkContinue, nil
 		}
-		w.WriteString(`](`)
-		if angle {
-			w.WriteString(`&lt;`)
+		if suffix := rawLiteralSuffix(source, src); suffix != "" {
+			w.WriteString(escapeHTML(suffix))
+		} else {
+			angle := linkDestinationAngleWrapped(source, n, src)
+			w.WriteString(`](`)
+			if angle {
+				w.WriteString(`&lt;`)
+			}
+			w.WriteString(escapeHTML(src))
+			if angle {
+				w.WriteString(`&gt;`)
+			}
+			if len(img.Title) > 0 {
+				w.WriteString(` "`)
+				w.WriteString(escapeHTML(string(img.Title)))
+				w.WriteByte('"')
+			}
+			w.WriteByte(')')
 		}
-		w.WriteString(escapeHTML(src))
-		if angle {
-			w.WriteString(`&gt;`)
-		}
-		if len(img.Title) > 0 {
-			w.WriteString(` "`)
-			w.WriteString(escapeHTML(string(img.Title)))
-			w.WriteByte('"')
-		}
-		w.WriteByte(')')
 		return ast.WalkContinue, nil
 	}
 	if !entering {

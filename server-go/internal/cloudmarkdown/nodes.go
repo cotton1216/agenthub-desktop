@@ -71,6 +71,14 @@ func (mathParser) Parse(parent ast.Node, block text.Reader, pc parser.Context) a
 	if len(rest) == 0 || rest[0] != '$' {
 		return nil
 	}
+	// markdown-it 中 linkify 规则先于 cloud_math 执行：裸 URL（含 $ref 等）整体被
+	// linkify-it 吞为链接，不会触发数学公式。Go 侧 linkify 是 AST 后置转换，若这里
+	// 先把 URL 内的 $...$ 切成 math 节点，URL 会被截断。检测到当前 $ 位于一个
+	// http(s) URL 连续字符段内时放弃数学解析，交给后续 linkifyTransformer 整链化。
+	_, seg := block.Position()
+	if mathInsideURL(block.Source(), seg.Start) {
+		return nil
+	}
 	if len(rest) >= 2 && rest[1] == '$' {
 		idx := bytes.Index(rest[2:], []byte("$$"))
 		if idx < 0 {
@@ -89,6 +97,29 @@ func (mathParser) Parse(parent ast.Node, block text.Reader, pc parser.Context) a
 	}
 	block.Advance(len(m[0]))
 	return &mathNode{content: string(m[1])}
+}
+
+// mathInsideURL 判断 pos 处的 '$' 是否处于一个 http(s) URL 的连续字符段内，
+// 且该 URL 段在当前 '$' 之后还包含另一个 '$'（即会被误判为 $...$ 数学区间）。
+func mathInsideURL(source []byte, pos int) bool {
+	if pos <= 0 || pos >= len(source) || source[pos] != '$' {
+		return false
+	}
+	s := pos
+	for s > 0 && urlTailAllowedASCII(source[s-1]) {
+		s--
+	}
+	prefix := source[s:pos]
+	hasScheme := bytes.Contains(prefix, []byte("http://")) || bytes.Contains(prefix, []byte("https://"))
+	if !hasScheme {
+		return false
+	}
+	end := pos
+	for end < len(source) && urlTailAllowedASCII(source[end]) {
+		end++
+	}
+	// pos 自身是第一个 '$'，其后到 URL 段结束之间还需出现第二个 '$'。
+	return bytes.IndexByte(source[pos+1:end], '$') >= 0
 }
 
 // ---------------- 行内解析器：<image url="..."/> 标签（优先级 170，先于 RawHTML 400） ----------------
@@ -144,7 +175,9 @@ func (cloudTransformer) Transform(doc *ast.Document, reader text.Reader, pc pars
 			inner = strings.TrimSpace(nodeText(x, source))
 		case *ast.AutoLink:
 			href = string(x.URL(source))
-			inner = strings.TrimSpace(string(x.Label(source)))
+			// markdown-it linkify 生成的链接标签是 decodeURI 后的可见文本（href 仍百分号编码），
+			// 裸 URL 被提升为图片/附件芯片时 alt/label 必须与之一致，否则 CJK 会显示成 %XX。
+			inner = strings.TrimSpace(decodeURILabel(string(x.Label(source))))
 		default:
 			return ast.WalkContinue, nil
 		}
