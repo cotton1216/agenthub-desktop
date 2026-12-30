@@ -2,7 +2,9 @@ package cloudmarkdown
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
@@ -25,8 +27,7 @@ func newMarkdown() goldmark.Markdown {
 	return goldmark.New(
 		goldmark.WithExtensions(
 			extension.Table,
-			extension.Strikethrough,
-			extension.Linkify,
+			cloudInlineExt{},
 		),
 		goldmark.WithParserOptions(
 			parser.WithInlineParsers(
@@ -34,12 +35,46 @@ func newMarkdown() goldmark.Markdown {
 				util.Prioritized(imageTagParser{}, 170),
 			),
 			parser.WithASTTransformers(util.Prioritized(cloudTransformer{}, 100)),
+			disableHTMLParsers{},
 		),
 		goldmark.WithRendererOptions(
 			html.WithHardWraps(),
 			renderer.WithNodeRenderers(util.Prioritized(cloudRenderer{}, 100)),
 		),
 	)
+}
+
+// disableHTMLParsers 在解析期移除 goldmark 默认的 HTMLBlockParser 与 RawHTMLParser，
+// 对齐 Node markdown-it 的 html:false：
+//   - 避免 <INSTRUCTIONS> 等自定义标签被识别为 HTML 块，把后续紧跟的 “# 标题” 等
+//     Markdown 语法吞进同一块而丢失标题；
+//   - 原始 HTML 一律作为普通文本，由默认文本渲染器转义，不产生活动标签。
+//
+// <image .../> 由优先级更高的 imageTagParser（170）先行解析，不受影响；
+// 自定义渲染器里的 HTMLBlock/RawHTML 分支保留作为防御性兜底。
+type disableHTMLParsers struct{}
+
+func (disableHTMLParsers) SetParserOption(c *parser.Config) {
+	htmlBlock := parser.NewHTMLBlockParser()
+	rawHTML := parser.NewRawHTMLParser()
+
+	blockParsers := c.BlockParsers[:0]
+	for _, p := range c.BlockParsers {
+		if p.Value == htmlBlock {
+			continue
+		}
+		blockParsers = append(blockParsers, p)
+	}
+	c.BlockParsers = blockParsers
+
+	inlineParsers := c.InlineParsers[:0]
+	for _, p := range c.InlineParsers {
+		if p.Value == rawHTML {
+			continue
+		}
+		inlineParsers = append(inlineParsers, p)
+	}
+	c.InlineParsers = inlineParsers
 }
 
 // RenderCloudMessageHTML 渲染单条云端消息为安全富文本 HTML（对齐 renderCloudMessageHtml）。
@@ -101,26 +136,48 @@ func (cloudRenderer) renderLink(w util.BufWriter, source []byte, n ast.Node, ent
 	lk := n.(*ast.Link)
 	href := string(lk.Destination)
 	safe := IsSafeHref(href)
+	// 非 http(s)/mailto，但通过图片源校验（如 raster data:image）：Node validateLink
+	// 放行后若未被图片/附件转换，link_open 降级为 md-text-link span。
+	imageSrcOnly := !safe && IsSafeImageSrc(href)
+	// 其余不安全目标（本地路径、file:/javascript:/skill: 等）在 Node 解析期被 validateLink
+	// 拒绝，markdown-it 不生成链接 token：仅把 '[' 当普通文本，标签内的行内代码/强调等子节点
+	// 仍正常解析，退出时再补 ](href) 字面量（不能用 nodeText 重建，否则会丢失/重复 code 文本）。
+	literal := !safe && !imageSrcOnly
 	if entering {
-		if !safe {
+		switch {
+		case safe:
+			w.WriteString(`<a href="`)
+			w.WriteString(escapeAttr(href))
+			w.WriteString(`"`)
+			if len(lk.Title) > 0 {
+				w.WriteString(` title="`)
+				w.WriteString(escapeAttr(string(lk.Title)))
+				w.WriteString(`"`)
+			}
+			w.WriteString(` target="_blank" rel="noopener noreferrer nofollow">`)
+			return ast.WalkContinue, nil
+		case imageSrcOnly:
 			w.WriteString(`<span class="md-text-link">`)
 			return ast.WalkContinue, nil
+		case literal:
+			w.WriteByte('[')
+			return ast.WalkContinue, nil
 		}
-		w.WriteString(`<a href="`)
-		w.WriteString(escapeHTML(href))
-		w.WriteString(`"`)
-		if len(lk.Title) > 0 {
-			w.WriteString(` title="`)
-			w.WriteString(escapeHTML(string(lk.Title)))
-			w.WriteString(`"`)
-		}
-		w.WriteString(` target="_blank" rel="noopener noreferrer nofollow">`)
-		return ast.WalkContinue, nil
 	}
-	if safe {
+	switch {
+	case safe:
 		w.WriteString(`</a>`)
-	} else {
+	case imageSrcOnly:
 		w.WriteString(`</span>`)
+	case literal:
+		w.WriteString(`](`)
+		w.WriteString(escapeAttr(href))
+		if len(lk.Title) > 0 {
+			w.WriteString(` "`)
+			w.WriteString(escapeAttr(string(lk.Title)))
+			w.WriteByte('"')
+		}
+		w.WriteByte(')')
 	}
 	return ast.WalkContinue, nil
 }
@@ -130,26 +187,141 @@ func (cloudRenderer) renderAutoLink(w util.BufWriter, source []byte, n ast.Node,
 		return ast.WalkContinue, nil
 	}
 	al := n.(*ast.AutoLink)
-	url := string(al.URL(source))
+	rawURL := string(al.URL(source))
 	label := string(al.Label(source))
-	if !IsSafeHref(url) {
-		w.WriteString(`<span class="md-text-link">` + escapeHTML(label) + `</span>`)
+	if !IsSafeHref(rawURL) {
+		w.WriteString(`<span class="md-text-link">` + escapeAttr(label) + `</span>`)
 		return ast.WalkSkipChildren, nil
 	}
+	// linkify-it 会把非 ASCII 路径/查询百分号编码进 href，而可见 label 经 decodeURI 还原
+	// （%E4%B8%AD→中、%22→"，但保留字符 ;/?:@&=+$,# 的 %XX 编码不解码）。
+	href := encodeAutoLinkHref(rawURL)
+	label = decodeURILabel(label)
 	w.WriteString(`<a href="`)
-	w.WriteString(escapeHTML(url))
+	w.WriteString(escapeAttr(href))
 	w.WriteString(`" target="_blank" rel="noopener noreferrer nofollow">`)
-	w.WriteString(escapeHTML(label))
+	w.WriteString(escapeAttr(label))
 	w.WriteString(`</a>`)
 	return ast.WalkSkipChildren, nil
 }
 
+// decodeURIReserved 是 JS decodeURI 不解码的 URI 保留字符（百分号编码形式也原样保留）。
+const decodeURIReserved = ";/?:@&=+$,#%"
+
+// decodeURILabel 近似 JS decodeURI：把连续的 %XX 字节段按 UTF-8 解码；
+// 若解码结果含 URI 保留字符或不是合法 UTF-8，则整段保留原编码。普通字符原样复制。
+func decodeURILabel(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); {
+		if s[i] != '%' || i+2 >= len(s) || !isHexByte(s[i+1]) || !isHexByte(s[i+2]) {
+			b.WriteByte(s[i])
+			i++
+			continue
+		}
+		// 收集连续的 %XX 三元组。
+		j := i
+		var raw []byte
+		for j+2 < len(s) && s[j] == '%' && isHexByte(s[j+1]) && isHexByte(s[j+2]) {
+			raw = append(raw, hexVal(s[j+1])<<4|hexVal(s[j+2]))
+			j += 3
+		}
+		decoded := string(raw)
+		valid := utf8.ValidString(decoded)
+		if valid {
+			for _, r := range decoded {
+				if strings.ContainsRune(decodeURIReserved, r) {
+					valid = false
+					break
+				}
+			}
+		}
+		if !valid {
+			b.WriteString(s[i:j])
+		} else {
+			b.WriteString(decoded)
+		}
+		i = j
+	}
+	return b.String()
+}
+
+func isHexByte(c byte) bool {
+	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+}
+
+func hexVal(c byte) byte {
+	switch {
+	case c >= '0' && c <= '9':
+		return c - '0'
+	case c >= 'a' && c <= 'f':
+		return c - 'a' + 10
+	default:
+		return c - 'A' + 10
+	}
+}
+
+// encodeAutoLinkHref 对非 ASCII 字节及 linkify-it 会编码的少数 ASCII 字符做百分号编码，
+// 保留 URL 保留字符与既有 %XX 转义。
+func encodeAutoLinkHref(raw string) string {
+	var b strings.Builder
+	b.Grow(len(raw))
+	for _, r := range raw {
+		if r < 0x80 {
+			switch r {
+			case ' ', '"', '<', '>', '\\', '`', '{', '}', '|', '^':
+				fmt.Fprintf(&b, "%%%02X", r)
+			default:
+				b.WriteRune(r)
+			}
+			continue
+		}
+		for _, c := range []byte(string(r)) {
+			fmt.Fprintf(&b, "%%%02X", c)
+		}
+	}
+	return b.String()
+}
+
 func (cloudRenderer) renderImage(w util.BufWriter, source []byte, n ast.Node, entering bool) (ast.WalkStatus, error) {
+	img := n.(*ast.Image)
+	src := string(img.Destination)
+	alt := nodeText(img, source)
+	safeImg := IsSafeImageSrc(src)
+	safeHref := IsSafeHref(src)
+	// 既不是安全图片源、也不是安全链接（如本地绝对路径 /Users/.../a.png）：
+	// Node 解析期 validateLink 拒绝图片 token，整段 ![alt](src) 按字面输出，alt 内联语法仍解析。
+	literal := !safeImg && !safeHref
+	if literal {
+		if entering {
+			w.WriteString(`![`)
+			return ast.WalkContinue, nil
+		}
+		w.WriteString(`](`)
+		w.WriteString(escapeHTML(src))
+		if len(img.Title) > 0 {
+			w.WriteString(` "`)
+			w.WriteString(escapeHTML(string(img.Title)))
+			w.WriteByte('"')
+		}
+		w.WriteByte(')')
+		return ast.WalkContinue, nil
+	}
 	if !entering {
 		return ast.WalkContinue, nil
 	}
-	img := n.(*ast.Image)
-	writeImage(w, string(img.Destination), nodeText(img, source))
+	if !safeImg {
+		// http(s) 图片：validateLink 经 isSafeHref 放行，但 renderImg 因非 https/非 data 降级为占位。
+		fallback := alt
+		if fallback == "" {
+			fallback = src
+		}
+		w.WriteString(`<span class="md-image-alt">图片：`)
+		w.WriteString(escapeHTML(fallback))
+		w.WriteString(`</span>`)
+		return ast.WalkSkipChildren, nil
+	}
+	writeImage(w, src, alt)
 	return ast.WalkSkipChildren, nil
 }
 
@@ -216,7 +388,9 @@ func (cloudRenderer) renderFencedCode(w util.BufWriter, source []byte, n ast.Nod
 		rawLang = fields[0]
 	}
 	lang := NormalizeLang(rawLang)
-	code := fencedCodeText(fb, source)
+	// 对齐 Node cloud-markdown.mjs fence 规则的 token.content.replace(/\n$/, '')：
+	// goldmark 末行 Segment 自带一个换行，渲染前恰好去掉末尾一个 LF（math 与高亮两条路径都覆盖）。
+	code := strings.TrimSuffix(fencedCodeText(fb, source), "\n")
 
 	if lang == "math" || lang == "latex" || lang == "tex" {
 		w.WriteString(`<div class="md-math-block">`)

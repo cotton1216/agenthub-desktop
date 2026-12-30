@@ -124,9 +124,17 @@ func TestRenderLinks(t *testing.T) {
 		t.Fatal("坏链接文本应保留")
 	}
 	mustNotMatch(t, html, `<span class="md-text-link">[^<]*</a>`)
-	if strings.Contains(html, "<a") && strings.Contains(html, "javascript:") {
-		t.Fatalf("危险协议进入 a 标签: %s", html)
+	// 危险协议不得进入任何 a/img 的 href/src 属性；字面文本中出现协议串是允许的（与 Node 一致）。
+	dangerHref := regexp.MustCompile(`<(?:a|img)[^>]+(?:href|src)\s*=\s*["']\s*(?:javascript|vbscript|data|skill|file):`)
+	if dangerHref.MatchString(html) {
+		t.Fatalf("危险协议进入链接/图片属性: %s", html)
 	}
+
+	// skill:// 等在 Node 解析期被 validateLink 拒绝：整段链接语法按字面文本输出，不生成 <a>/span。
+	skill := RenderCloudMessageHTML("[新建技能](skill://skill-creator-for-work?type=2&id=349991427330)")
+	mustMatch(t, skill, `\[新建技能\]\(skill://skill-creator-for-work\?type=2&amp;id=349991427330\)`)
+	mustNotMatch(t, skill, `<a [^>]*skill://`)
+	mustNotMatch(t, skill, `md-text-link`)
 }
 
 func TestRenderImages(t *testing.T) {
@@ -268,13 +276,38 @@ func TestFencedCodePreservesNewlines(t *testing.T) {
 	}
 	noSpan := regexp.MustCompile(`</?span[^>]*>`).ReplaceAllString(m[1], "")
 	got := strings.NewReplacer("&quot;", `"`, "&#39;", "'", "&lt;", "<", "&gt;", ">", "&amp;", "&").Replace(noSpan)
-	want := "# H\n\n- a\n- b\n"
+	// 对齐 Node fence 规则：渲染前恰好去掉末尾一个 LF，内部空行原样保留。
+	want := "# H\n\n- a\n- b"
 	if got != want {
 		t.Fatalf("代码文本换行错误\n got %q\nwant %q", got, want)
+	}
+	if strings.HasSuffix(got, "\n") {
+		t.Fatalf("代码块末尾不应保留换行: %q", got)
 	}
 	if strings.Contains(got, "\n\n\n") {
 		t.Fatalf("出现多余空行: %q", got)
 	}
+}
+
+func TestHTMLBlockDoesNotSwallowHeading(t *testing.T) {
+	// 复现真实 ADP/Agent 提示：<INSTRUCTIONS> 后紧跟 # 标题，中间无空行。
+	md := "# AGENTS.md 标题\n\n<INSTRUCTIONS>\n# 项目规则：Agent 平台\n\n正文段落"
+	html := RenderCloudMessageHTML(md)
+	assertNoActiveXSS(t, html)
+	mustMatch(t, html, `<h1>AGENTS.md 标题</h1>`)
+	mustMatch(t, html, `<h1>项目规则：Agent 平台</h1>`)
+	mustMatch(t, html, `&lt;INSTRUCTIONS&gt;`)
+	mustNotMatch(t, html, `<INSTRUCTIONS>`)
+	if strings.Contains(html, "<br>") {
+		t.Fatalf("HTML 标签行不应产生硬换行: %s", html)
+	}
+
+	// 普通块级 HTML 同样转义，且不得吞掉后续标题。
+	html2 := RenderCloudMessageHTML("<div class=\"x\">\n# 被吞标题\n</div>")
+	assertNoActiveXSS(t, html2)
+	mustMatch(t, html2, `<h1>被吞标题</h1>`)
+	mustMatch(t, html2, `&lt;div class=&quot;x&quot;&gt;`)
+	mustNotMatch(t, html2, `<div`)
 }
 
 func TestDebugSample(t *testing.T) {

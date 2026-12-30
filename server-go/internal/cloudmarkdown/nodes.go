@@ -135,18 +135,25 @@ func (cloudTransformer) Transform(doc *ast.Document, reader text.Reader, pc pars
 		if !entering {
 			return ast.WalkContinue, nil
 		}
-		lk, ok := n.(*ast.Link)
-		if !ok {
+		// 同时处理显式 [text](url) 链接与 linkify 裸 URL（AutoLink）：
+		// Node cloud_post_tokens 对 link_open（含 linkify 产物）执行同一套附件/图片转换。
+		var href, inner string
+		switch x := n.(type) {
+		case *ast.Link:
+			href = string(x.Destination)
+			inner = strings.TrimSpace(nodeText(x, source))
+		case *ast.AutoLink:
+			href = string(x.URL(source))
+			inner = strings.TrimSpace(string(x.Label(source)))
+		default:
 			return ast.WalkContinue, nil
 		}
-		href := string(lk.Destination)
-		inner := strings.TrimSpace(nodeText(lk, source))
 		if sha := CloudBlobSHA(href); sha != "" {
 			label := inner
 			if label == "" {
 				label = "云端附件"
 			}
-			replacements = append(replacements, replacement{lk.Parent(), lk, &fileChipNode{sha: sha, label: label}})
+			replacements = append(replacements, replacement{n.Parent(), n, &fileChipNode{sha: sha, label: label}})
 			return ast.WalkContinue, nil
 		}
 		if IsImageLinkSource(href) || (IsImageLinkText(inner) && IsSafeImageSrc(href)) {
@@ -154,7 +161,7 @@ func (cloudTransformer) Transform(doc *ast.Document, reader text.Reader, pc pars
 			if alt == "" {
 				alt = "图片"
 			}
-			replacements = append(replacements, replacement{lk.Parent(), lk, &imageTagNode{src: href, alt: alt}})
+			replacements = append(replacements, replacement{n.Parent(), n, &imageTagNode{src: href, alt: alt}})
 		}
 		return ast.WalkContinue, nil
 	})
@@ -359,7 +366,9 @@ func nodeText(n ast.Node, source []byte) string {
 		case *ast.Text:
 			b.Write(t.Text(source))
 		case *ast.CodeSpan:
+			// CodeSpan 的文本是其子节点 Text；写完必须跳过子树，否则同一段代码会被计数两次。
 			b.Write(t.Text(source))
+			return ast.WalkSkipChildren, nil
 		}
 		return ast.WalkContinue, nil
 	})
