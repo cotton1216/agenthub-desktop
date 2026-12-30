@@ -6,8 +6,9 @@
 //   - Codex 分支执行审计记录查询；
 //   - 本机 HTTP API（默认 127.0.0.1:43840）。
 //
-// 兼容 RPC、Codex app-server 执行器、事件总线、A2A、remote tunnel 和如意 MCP
-// Broker 按 docs/架构/20261230-Go版A2A通信与AgentBus方案.md 分阶段接入。
+// 如意企业 MCP Catalog/Broker 已提供只读目录与 ACP mcpServers 投影；兼容 RPC、
+// Codex app-server 执行器、事件总线、A2A、remote tunnel 和 ACP 注入仍按
+// docs/架构/20261230-Go版A2A通信与AgentBus方案.md 分阶段接入。
 package main
 
 import (
@@ -20,6 +21,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -30,15 +32,18 @@ import (
 	"github.com/cotton1216/compere-desktop/hub-go/internal/codexroute"
 	"github.com/cotton1216/compere-desktop/hub-go/internal/config"
 	"github.com/cotton1216/compere-desktop/hub-go/internal/runner"
+	"github.com/cotton1216/compere-desktop/hub-go/internal/ruyimcp"
 )
 
 func main() {
 	var (
-		homeDir   = flag.String("home", "", "Compere 数据目录（默认 ~/.compere）")
-		listen    = flag.String("listen", "", "HTTP API 监听地址（默认 127.0.0.1:43840）")
-		dbPath    = flag.String("db", "", "hub-go SQLite 路径")
-		lockDir   = flag.String("lock-dir", "", "Codex thread-writer-locks 目录")
-		checkLock = flag.String("check-lock", "", "只探测指定 Codex thread ID 的写锁并输出 JSON")
+		homeDir     = flag.String("home", "", "Compere 数据目录（默认 ~/.compere）")
+		listen      = flag.String("listen", "", "HTTP API 监听地址（默认 127.0.0.1:43840）")
+		dbPath      = flag.String("db", "", "hub-go SQLite 路径")
+		lockDir     = flag.String("lock-dir", "", "Codex thread-writer-locks 目录")
+		checkLock   = flag.String("check-lock", "", "只探测指定 Codex thread ID 的写锁并输出 JSON")
+		ruyiHome    = flag.String("ruyi-home", "", "如意 DSH_HOME（默认 ~/.xianxingtong）")
+		ruyiCatalog = flag.Bool("ruyi-mcp-catalog", false, "只读取如意企业 MCP 目录并输出脱敏 JSON")
 	)
 	flag.Parse()
 
@@ -67,6 +72,31 @@ func main() {
 		}
 		if err != nil {
 			os.Exit(2)
+		}
+		return
+	}
+
+	if *ruyiCatalog {
+		home := *ruyiHome
+		if home == "" {
+			userHome, err := os.UserHomeDir()
+			if err != nil {
+				log.Fatalf("无法定位用户目录: %v", err)
+			}
+			home = filepath.Join(userHome, ".xianxingtong")
+		}
+		broker, err := ruyimcp.New(ruyimcp.Config{RuyiHome: home})
+		if err != nil {
+			log.Fatalf("初始化如意 MCP Broker 失败: %v", err)
+		}
+		catalog, err := broker.Catalog(context.Background(), false)
+		if err != nil {
+			log.Fatalf("读取如意企业 MCP 目录失败: %v", err)
+		}
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(catalog); err != nil {
+			log.Fatalf("输出如意 MCP 目录失败: %v", err)
 		}
 		return
 	}

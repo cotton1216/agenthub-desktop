@@ -45,7 +45,7 @@
 
 ### 2.4 HTTP API 与入口
 
-- `cmd/hub`：默认监听 `127.0.0.1:43840`，支持 `--check-lock <threadId>` 只读诊断。
+- `cmd/hub`：默认监听 `127.0.0.1:43840`，支持 `--check-lock <threadId>` 只读诊断，以及 `--ruyi-mcp-catalog` 输出脱敏企业 MCP 目录。
 - API：
   - `GET /healthz`
   - `GET /v1/codex/locks/{threadId}`
@@ -56,6 +56,17 @@
   - `POST /v1/codex/branch-runs/{id}/writeback`
 - 可选 `COMPERE_HUB_TOKEN` 做 Bearer/X-Hub-Token 鉴权；默认仅本机回环。
 
+### 2.5 如意企业 MCP Capability Broker 第一切片
+
+新增 `internal/ruyimcp`，先把“桌面 profile 为什么有 MCP、独立 ACP profile 为什么没有”的平台链路在 Go 侧打通：
+
+- 只读解析 `~/.xianxingtong/.credentials.yaml` 中的 `ai-server-account/iam` 与 `mcp-manager/enterprise` 启用偏好；不回写桌面凭据。
+- IAM access token 临期时用 refresh token 调 `/iam/api/oidc/token` 刷新（仅内存），再用 `audience=agent-platform-xxt`、`scope=agent-platform.session` 换取 resource assertion。
+- 用 assertion 调 `https://ai.thchengtay.com/adp-admin/api/v2/auth/oidc/session` 换 Agent Server 平台 token。注意实际平台 Origin 是 `/adp-admin`，不是 `/aiserver`；后者该路由返回 404。
+- 分页拉取 `/adp-admin/api/v2/openapi/catalog/resources?kind=tool`，按桌面规则过滤 `http`、`connection_revision/streamable_http`、`resource_direct/streamable_http`，应用 v2 `disabled` / v1 `enabled` 偏好。
+- 生成与桌面一致的 MCP namespace `ap_<sha256(serverId)[:24]>`，并投影成 ACP `session/new|resume` 可直接传入的 `{type:"http", name, url, headers:[Authorization: Bearer ...]}`。
+- 目录缓存 60 秒，平台 token 按 `expiresAt` 提前 60 秒刷新；每次 resume 都应重新调用 `ACPServers`，避免旧 token 注入。
+
 ## 3. 已执行验证
 
 - `cd hub-go && /opt/homebrew/bin/go test ./...`：全部通过。
@@ -63,8 +74,10 @@
 - `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build ./...` 与 `GOOS=windows ... go build ./...`：通过。
 - 真实锁只读诊断：`--check-lock 01a2c6c1-d386-7202-a68e-a7cbcbab4e98` 返回 `exists=true, locked=true, holderPid=37340`；未解锁、未 kill 进程。
 - 临时数据目录 HTTP 冒烟：health、lock、queue 100ms 超时返回 409 `codex-lock-busy`、空分支列表返回 `[]` 均符合预期。
-- 单元测试覆盖：锁文件持有/释放、等待超时不 fork、锁释放后恢复、显式 ephemeral fork 审计、chat-auto 降级 queue、SQLite 持久化、HTTP 409/401/201、假 Codex 流客户端握手与通知、runner 原线程/fork/超时路径、父线程锁占用时回写排队、resume/inject/unsubscribe 顺序、回写失败持久化。
+- 单元测试覆盖：锁文件持有/释放、等待超时不 fork、锁释放后恢复、显式 ephemeral fork 审计、chat-auto 降级 queue、SQLite 持久化、HTTP 409/401/201、假 Codex 流客户端握手与通知、runner 原线程/fork/超时路径、父线程锁占用时回写排队、resume/inject/unsubscribe 顺序、回写失败持久化、如意 IAM→平台 token→目录→ACP 配置链路与禁用过滤。
 - 隔离 `CODEX_HOME=/tmp/codex-inject-home` 已验证 `thread/inject_items` 可把两条 raw message item 写入临时 rollout；新 app-server 进程需先 `thread/resume` 已存在线程，再注入。
+- 真实如意账号只读联调（不输出 token）：`/tmp/compere-hub-go-ruyi -ruyi-mcp-catalog` 成功返回 6 个企业 MCP：北大法宝-pkulaw-feedback（22 tools）、天气预报（7）、太平洋信用险保理（8）、成语大全查询（1）、消息中心（3）、联调示例 · 平台健康检查（1）。
+- 对“天气预报”端点完成标准 MCP streamable HTTP 握手：`initialize` 返回 `agent-platform-weather 1.0.0`，`notifications/initialized` 返回 202，`tools/list` 返回 7 个工具（含 `get_weather`），证明 Go Broker 生成的 Bearer 与 `/calls` 端点可被标准 MCP 客户端使用。
 
 ## 4. 仍未完成（不能宣称手机端已根治）
 
@@ -77,7 +90,7 @@
 3. **M4 兼容 RPC 与多端可见性**：实现 `mwAgentSessions`、`mwAgentSession`、`mwAgentSessionSend`、`mwAgentSessionContinue`、`mwAgentSendQueue`、`mwAgentHandoff*` 等；手机/桌面展示分支执行记录，不再把 fork ID 仅放入黑名单。
 4. **M5 remote tunnel / server-go 联动**：Go Hub 连接 `server-go /ws/host`，认领云端 send-task，回推会话/消息/分支审计。
 5. **原线程回写策略（协议切片已完成，调度/展示未完成）**：已用官方 `thread/inject_items` 实现显式 fork 结果回写和锁占用 pending；还需接入锁释放事件/定时重试、在手机和桌面展示“分支已回写/等待锁/失败原因”，并决定是否同时写 Hub canonical 消息与 Codex raw item，避免重复。不能再静默把回复伪装成原 Codex 原生回合。
-6. **如意 MCP Capability Broker（P0）**：凭据/token 刷新、企业 MCP 目录与启用状态、每次 `session/new`/`resume` 注入 `mcpServers`、健康探测隔离、能力快照和审计；不能继续使用 `dsh --profile acp` + `mcpServers: []` 的最小 profile。
+6. **如意 MCP Capability Broker（P0，目录/Token/ACP 投影切片已完成）**：还需把 `ruyimcp.ACPServers` 接入 Go 如意 ACP 适配器，在每次 `session/new`/`resume` 时注入并核对 dsh 实际加载的工具列表；补齐健康探测隔离、能力快照、审计和 token 刷新失败的用户可恢复提示。不能继续使用 `dsh --profile acp` + `mcpServers: []` 的最小 profile。
 7. **M6 迁移与灰度**：只读导入旧 `mw_agent_*` 与 `~/.compere/codex-fork-branches.json`；Go Hub 影子运行、test 工作树集成、真机验收后再停旧 Node。
 
 ## 5. 风险与回滚

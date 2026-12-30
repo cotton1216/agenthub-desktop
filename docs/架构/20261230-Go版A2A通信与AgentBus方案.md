@@ -832,6 +832,8 @@ A2A 不能做：
 - 如意企业 MCP 不是普通本地 stdio 进程：`dsh-enterprise-mcp` 从 Agent Server 目录读取已授权服务，再以 `streamable-http` 方式连接 `/api/v2/openapi/execute/mcp-servers/{id}/calls`，请求头携带平台 Bearer token。
 - dsh ACP 本身支持按会话传入 MCP 配置：stdio 类型要求绝对命令路径与 env；HTTP 类型支持 `{ type: "http", url, headers }`。初始连接或工具发现失败会回滚该 Agent 组装。
 
+**2026-12-30 已落地的 Broker 第一切片**：`hub-go/internal/ruyimcp` 已能只读解析本机 IAM/企业启用偏好、刷新 IAM token、换取 ADP-admin 平台 token、拉取并过滤 6 个企业 MCP，生成 ACP HTTP `mcpServers` 配置；真实端点已通过 `initialize` 与 `tools/list` 验证。尚未接入 Go Ruyi ACP 会话的 `session/new`/`resume` 调用，也未实现健康探测隔离、能力快照和审计落库。
+
 Go Hub 的 Ruyi Adapter 必须增加 **MCP Capability Broker**：
 
 1. **凭据提供**：通过窄接口读取/刷新如意本机账号凭据；优先复用官方本地凭据与 token exchange 能力，避免在 Go 中复制易变的加密格式。token 只保存在本机密钥链或加密存储，不写日志、不上云、不经过移动端中继。
