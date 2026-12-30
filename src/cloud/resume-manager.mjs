@@ -369,8 +369,11 @@ export function createResumeManager({ mw, agentChat, homeDir = homedir(), ensure
     mw.setAgentSetting(`cloud_resume_pending:${createdId}`, JSON.stringify({ packageText: plan.pkg.text, createdAt: now }));
 
     const meta = { workdirCreated: wdRes.created, workdirSource: wdRes.source, backgroundSession };
+    // 首条消息以一行简短标题开头：如意/豆包等上游会用首条用户消息自动命名会话，
+    // 若直接以整段恢复包标题开头，会话名会变成截断的「【跨机历史会话恢复包 · Comper」。
+    const titleLead = `${baseTitle}（云端恢复）`;
     try {
-      const sent = await sendWithPendingRecovery({ id: createdId, body: userPrompt });
+      const sent = await sendWithPendingRecovery({ id: createdId, body: userPrompt, lead: titleLead });
       const finalId = sent?.session?.id || createdId;
       return {
         ok: true, sent: true, mode: 'canonical', sessionId: finalId, initialSessionId: createdId,
@@ -389,7 +392,7 @@ export function createResumeManager({ mw, agentChat, homeDir = homedir(), ensure
     }
   }
 
-  async function sendWithPendingRecovery({ id, body, ...rest } = {}) {
+  async function sendWithPendingRecovery({ id, body, lead = '', ...rest } = {}) {
     const sid = String(id || '');
     // 同时查传入 id 与 mw 解析后的真实 id 对应的 pending key
     let detailId = '';
@@ -411,7 +414,8 @@ export function createResumeManager({ mw, agentChat, homeDir = homedir(), ensure
     const pkgText = pending.packageText.length > budget
       ? pending.packageText.slice(0, budget - 30) + '\n…（恢复包尾部长度受限已截断）'
       : pending.packageText;
-    const combined = pkgText + userPart;
+    const leadText = String(lead || '').trim();
+    const combined = (leadText ? `${leadText}\n\n` : '') + pkgText + userPart;
     try {
       const result = await agentChat.sendMessage({ id: sid, body: combined, ...rest });
       const finalId = result?.session?.id || sid;

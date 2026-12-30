@@ -137,6 +137,22 @@ test('executeResume：无源目录时自动创建 ~/Compere/恢复 并成功恢�
   } finally { h.cleanup(); }
 });
 
+test('executeResume：首发消息以简短标题行开头，避免上游用恢复包长标题自动命名', async () => {
+  const h = makeHarness({ source: { agentType: 'ruyi', title: '生成测试技能包', cwd: '' } });
+  try {
+    const r = await h.manager.executeResume({ key: 'dev-1:ruyi:session-1', targetAdapter: 'ruyi' });
+    assert.equal(r.ok, true, r.error);
+    assert.equal(h.created[0].title, '生成测试技能包（云端恢复）');
+    assert.equal(h.sent.length, 1);
+    const body = h.sent[0].body;
+    assert.ok(body.startsWith('生成测试技能包（云端恢复）\n\n'), `首发消息应以标题行开头：${body.slice(0, 40)}`);
+    const leadAt = body.indexOf('生成测试技能包（云端恢复）');
+    const pkgAt = body.indexOf('跨机历史会话恢复包');
+    assert.ok(pkgAt > leadAt, '标题行必须位于恢复包正文之前');
+    assert.ok(body.includes('请先阅读以上跨机交接上下文'));
+  } finally { h.cleanup(); }
+});
+
 test('executeResume：源 cwd 来自另一台机器（home 外且不存在）时回退自动目录', async () => {
   const foreign = join(tmpdir(), `ah-foreign-${process.pid}-${Date.now()}`, 'proj');
   const h = makeHarness({ source: { agentType: 'ruyi', cwd: foreign } });

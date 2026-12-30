@@ -1,5 +1,6 @@
 import { make, btn } from '../dom.mjs';
 import { call } from '../api.mjs';
+import { renderMarkdownPreview } from '../components/markdown-preview.mjs';
 
 const TYPE_LABEL = { codex: 'Codex', doubao: '豆包', ruyi: '如意', workbuddy: 'WorkBuddy', all: '全部' };
 const TARGETS = [
@@ -61,7 +62,10 @@ export function openCloudSyncModal({ initialKey = '', onOpenLocalSession = null 
       mode: 'auto', // auto：同平台优先 raw 回放，失败回退 canonical 恢复包；raw：强制原始回放；canonical：仅上下文包
     },
     resumePreview: null,
+    resumePreviewError: '',
     resumeResult: null,
+    resumeAdvancedOpen: false,
+    resumeBusy: null, // { startedAt, stage } 仅用于分阶段进度观感（不伪造百分比）
     busyAction: '',
     banner: null, // { kind: 'ok'|'warn'|'err', text }
     showToken: false,
@@ -210,67 +214,293 @@ export function openCloudSyncModal({ initialKey = '', onOpenLocalSession = null 
     }
   }
 
+  function currentSourceSession() {
+    return state.detail?.session || state.sessions.find(s => s.key === state.selectedKey) || null;
+  }
+
+  function defaultTargetAdapter(cur) {
+    if (!cur) return 'codex';
+    return cur.agentType === 'workbuddy' ? 'codex' : (cur.agentType || 'codex');
+  }
+
+  // 统一构造预览/执行参数：优先高级选项里的本机会话 ID（本机跨智能体交接），否则用选中的云端会话。
+  function buildResumeArgs() {
+    const cur = currentSourceSession();
+    const localId = String(state.resumeForm.localSessionId || '').trim();
+    if (!cur && !localId) return { error: '请先在「云端会话库」选择一个会话，或在高级选项填写本机会话 ID。' };
+    const adapter = state.resumeForm.targetAdapter || defaultTargetAdapter(cur);
+    return {
+      source: localId ? { sessionId: localId } : { key: cur.key },
+      adapter,
+      args: {
+        ...(localId ? { sessionId: localId } : { key: cur.key }),
+        targetAdapter: adapter,
+        // 留空表示交给后端智能决策：源 cwd（存在时）→ ~/Compere/恢复 自动目录。
+        workdir: String(state.resumeForm.workdir || '').trim(),
+        cwdMap: parseCwdMap(state.resumeForm.cwdMapText),
+        recentRounds: Number(state.resumeForm.recentRounds) || 8,
+        initialPrompt: state.resumeForm.initialPrompt || '',
+        mode: state.resumeForm.mode || 'auto',
+      },
+    };
+  }
+
   function selectSession(s) {
     state.selectedKey = s.key;
-    if (s.agentType && !state.resumeForm.targetAdapter) state.resumeForm.targetAdapter = s.agentType === 'workbuddy' ? 'codex' : s.agentType;
-    if (!state.resumeForm.workdir && s.cwd) state.resumeForm.workdir = s.cwd;
+    // 切换来源会话时重置来源相关字段；目标默认同源（WorkBuddy 只读历史 → Codex 承接），目录回到自动。
+    state.resumeForm.targetAdapter = defaultTargetAdapter(s);
+    state.resumeForm.workdir = '';
+    state.resumeForm.cwdMapText = '';
+    state.resumeForm.localSessionId = '';
     state.resumePreview = null;
+    state.resumePreviewError = '';
     state.resumeResult = null;
+    state.resumeBusy = null;
     loadDetail(s.key);
   }
 
-  async function refreshResumePreview() {
-    const cur = state.detail?.session || state.sessions.find(s => s.key === state.selectedKey);
-    if (!cur) {
-      state.banner = { kind: 'warn', text: '请先在「云端会话库」里选中一个要恢复的会话' };
-      draw();
-      return;
+  // 与后端 classifyResumeError 对齐的轻量客户端兜底（重试走 mwAgentSessionSend 时错误可能直接抛出）。
+  function classifyClientResumeError(err, adapter = '') {
+    const raw = [err?.message, err?.code, err?.status].filter(Boolean).join(' ');
+    if (/no credential|missing_credential|api[ _-]?key|unauthorized|\b401\b|invalid.*credential|authentication|not logged in|which is not set/i.test(raw) || err?.status === 401) {
+      return {
+        errorCode: 'credential', errorTitle: '智能体登录或模型凭证不可用', retryable: true,
+        hint: adapter === 'ruyi'
+          ? '请打开「如意AI」桌面端确认已登录、能正常发起对话（Compere 直接复用如意登录凭证，不单独保存账号密码），然后点「重试发送上下文」。'
+          : '请在对应智能体桌面端重新登录并确认模型可用，然后重试。',
+      };
     }
-    state.busyAction = 'preview';
-    state.banner = null;
-    draw();
-    try {
-      const adapter = state.resumeForm.targetAdapter || (cur.agentType === 'workbuddy' ? 'codex' : cur.agentType);
-      state.resumePreview = await call('cloudSyncPreviewResume', {
-        key: cur.key, targetAdapter: adapter, workdir: state.resumeForm.workdir || cur.cwd || '',
-        cwdMap: parseCwdMap(state.resumeForm.cwdMapText), recentRounds: Number(state.resumeForm.recentRounds) || 8,
+    if (/already owned by an active write handle|write handle|write lock|写锁|占用/i.test(raw) || err?.status === 409) {
+      return { errorCode: 'lock', errorTitle: '目标会话正被桌面端占用', retryable: true, hint: '请在对应智能体桌面端关闭该会话标签页（关闭即释放写锁，历史不会丢失），然后重试。' };
+    }
+    if (/目标目录|工作目录|ENOENT|no such file|not a directory|目录不存在|主目录之外/i.test(raw)) {
+      return { errorCode: 'workdir', errorTitle: '工作目录不可用', retryable: false, hint: '请选择当前用户主目录下真实存在的文件夹，或留空让 Compere 自动创建。' };
+    }
+    if (err?.status === 504 || /timeout|timed out|超时/i.test(raw)) {
+      return { errorCode: 'timeout', errorTitle: '模型响应超时', retryable: true, hint: '恢复上下文已保留在本机，无需重新新建会话，直接点「重试发送上下文」即可。' };
+    }
+    if (/digest-|import-|session not found|session\/not-found|not found/i.test(raw) || err?.status === 404) {
+      return { errorCode: 'session_not_found', errorTitle: '目标会话不存在，或它是后台会话', retryable: false, hint: 'digest- / import- 开头通常是如意后台记忆摘要 / 导入暂存会话，不能作为聊天会话恢复；请选择正常对话会话。' };
+    }
+    return { errorCode: 'unknown', errorTitle: '恢复发送未完成', retryable: true, hint: '恢复上下文已保存在本机，可稍后点「重试发送上下文」；多次失败请展开技术详情反馈。' };
+  }
+
+  // 重绘前把高级折叠面板的当前展开态写回 state，避免预览/执行后被折叠（程序化展开时 toggle 事件可能晚于同步重绘）。
+  function syncAdvancedOpen() {
+    const el = document.querySelector('.csm-g-advanced');
+    if (el) state.resumeAdvancedOpen = el.open;
+  }
+
+  let resumeProgressTimer = null;
+  // 进入向导/切换目标后自动做一次只读预检（凭证、智能目录、恢复包统计），避免用户必须展开高级选项点预览。
+  let previewLoading = false;
+  let autoPreviewTimer = null;
+  let autoPreviewSeq = 0;
+  let lastPreviewSig = '';
+  function stopResumeProgress() {
+    if (resumeProgressTimer) { clearInterval(resumeProgressTimer); resumeProgressTimer = null; }
+  }
+  function startResumeProgress() {
+    stopResumeProgress();
+    const startedAt = Date.now();
+    const stages = ['新建本机会话', '生成上下文恢复包', '发送上下文并等待智能体响应'];
+    const tick = () => {
+      const elapsed = Math.floor((Date.now() - startedAt) / 1000);
+      const el = document.querySelector('[data-csm-elapsed]');
+      if (el) el.textContent = `已用时 ${elapsed}s（首次推理可能需要十几秒，请勿关闭窗口）`;
+      // 纯观感：随时间推进高亮步骤，不代表真实进度百分比。
+      const active = Math.min(stages.length - 1, Math.floor(elapsed / 4));
+      document.querySelectorAll('[data-csm-step]').forEach((li, i) => {
+        li.classList.toggle('is-active', i === active);
+        li.classList.toggle('is-done', i < active);
       });
+    };
+    tick();
+    resumeProgressTimer = setInterval(tick, 1000);
+  }
+
+  function previewSignature(built) {
+    const a = built?.args || {};
+    return JSON.stringify([a.key || a.sessionId || '', a.targetAdapter || '', a.workdir || '', JSON.stringify(a.cwdMap || {}), a.recentRounds || 8, a.mode || 'auto', a.initialPrompt || '']);
+  }
+
+  function currentTargetAdapter() {
+    const cur = currentSourceSession();
+    return state.resumeForm.targetAdapter || defaultTargetAdapter(cur) || 'ruyi';
+  }
+
+  // 预检条内容模型：如意展示本机凭证来源；其它适配器只给中性登录态提示，避免误报“凭证文件”。
+  function readinessModel(adapter) {
+    const label = TYPE_LABEL[adapter] || adapter || '智能体';
+    if (previewLoading || state.busyAction === 'preview') {
+      return { kind: 'loading', text: `正在检测本机${label}登录状态并生成恢复预览…` };
+    }
+    const rd = state.resumePreview?.targetReadiness;
+    if (rd) {
+      if (rd.ready) {
+        if (adapter === 'ruyi') {
+          const src = rd.source === 'env' ? '环境变量' : rd.source === 'dotenv' ? '.env 配置' : '本机凭证文件';
+          return { kind: 'ok', text: `已检测到如意登录凭证（${src}），可直接一键恢复。` };
+        }
+        return { kind: 'info', text: `将使用本机${label}的登录与模型配置发送；若尚未登录，请先打开${label}桌面端完成登录。` };
+      }
+      return { kind: 'warn', text: `未检测到${label}登录凭证：${rd.reason || '请先在对应桌面端登录'}。登录完成后可点「重新检测」。` };
+    }
+    if (state.resumePreviewError) {
+      return { kind: 'warn', text: `预检未完成：${state.resumePreviewError}（可展开下方高级选项手动生成预览）。` };
+    }
+    return { kind: 'idle', text: '选择来源与目标后会自动检测本机登录状态；工作目录留空将自动选择。' };
+  }
+
+  function paintReadinessSlot(slot, adapter) {
+    if (!slot) return;
+    const m = readinessModel(adapter);
+    slot.className = `csm-g-readiness csm-g-readiness-slot is-${m.kind}`;
+    slot.textContent = m.text;
+  }
+
+  // 静默自动预检：只更新预检条，不整树 draw，避免打断滚动/焦点；带序号与签名防止快速切换时旧结果覆盖新选择。
+  function scheduleAutoPreview() {
+    clearTimeout(autoPreviewTimer);
+    const built = buildResumeArgs();
+    if (built.error || state.resumeResult || state.busyAction) return;
+    const sig = previewSignature(built);
+    if (state.resumePreview && sig === lastPreviewSig) return;
+    autoPreviewTimer = setTimeout(() => { void runAutoPreview(sig); }, 320);
+  }
+
+  // 后台预检完成后整树刷新（让高级区统计/恢复包同步出现），但保留向导滚动位置，避免把用户拽回顶部。
+  function drawPreserveGuidedScroll() {
+    const g = document.querySelector('.csm-guided');
+    const top = g?.scrollTop || 0;
+    draw();
+    if (top > 0) requestAnimationFrame(() => { const ng = document.querySelector('.csm-guided'); if (ng) ng.scrollTop = top; });
+  }
+
+  async function runAutoPreview(sig) {
+    const built = buildResumeArgs();
+    if (built.error || state.resumeResult || state.busyAction) return;
+    if (previewSignature(built) !== sig) return;
+    const seq = ++autoPreviewSeq;
+    previewLoading = true;
+    paintReadinessSlot(document.querySelector('[data-csm-readiness-slot]'), built.adapter);
+    try {
+      const res = await call('cloudSyncPreviewResume', built.args);
+      if (seq !== autoPreviewSeq || previewSignature(buildResumeArgs()) !== sig) return;
+      state.resumePreview = res;
+      state.resumePreviewError = '';
+      lastPreviewSig = sig;
     } catch (err) {
-      state.banner = { kind: 'err', text: `生成预览失败：${err.message}` };
+      if (seq !== autoPreviewSeq) return;
+      state.resumePreview = null;
+      state.resumePreviewError = err.message || String(err);
+    } finally {
+      previewLoading = false;
+      drawPreserveGuidedScroll();
+    }
+  }
+
+  async function refreshResumePreview() {
+    syncAdvancedOpen();
+    const keepTop = document.querySelector('.csm-guided')?.scrollTop || 0;
+    const restoreScroll = () => {
+      if (keepTop > 0) requestAnimationFrame(() => { const ng = document.querySelector('.csm-guided'); if (ng) ng.scrollTop = keepTop; });
+    };
+    const built = buildResumeArgs();
+    if (built.error) { state.resumePreviewError = built.error; draw(); restoreScroll(); return; }
+    state.busyAction = 'preview';
+    state.resumePreviewError = '';
+    draw();
+    restoreScroll();
+    try {
+      state.resumePreview = await call('cloudSyncPreviewResume', built.args);
+      lastPreviewSig = previewSignature(built);
+    } catch (err) {
+      state.resumePreview = null;
+      state.resumePreviewError = err.message || String(err);
     } finally {
       state.busyAction = '';
       draw();
+      restoreScroll();
     }
   }
 
   async function runResume() {
-    const cur = state.detail?.session || state.sessions.find(s => s.key === state.selectedKey);
-    if (!cur) return;
+    syncAdvancedOpen();
+    const built = buildResumeArgs();
+    if (built.error) {
+      state.banner = { kind: 'warn', text: built.error };
+      draw();
+      return;
+    }
+    const adapter = built.adapter;
     state.busyAction = 'resume';
-    state.banner = { kind: 'ok', text: '正在目标适配器新建独立会话并发送上下文恢复包，请稍候（首次推理可能需要十几秒）…' };
+    state.banner = null;
     state.resumeResult = null;
+    state.resumeBusy = { startedAt: Date.now(), stage: 0 };
+    draw();
+    startResumeProgress();
+    try {
+      const r = await call('cloudSyncExecuteResume', built.args);
+      state.resumeResult = r;
+    } catch (err) {
+      const classified = classifyClientResumeError(err, adapter);
+      state.resumeResult = {
+        ok: false, sent: false, recoveryPending: true, sessionId: '',
+        error: err.message || String(err), ...classified,
+      };
+    } finally {
+      stopResumeProgress();
+      state.resumeBusy = null;
+      state.busyAction = '';
+      draw();
+      requestAnimationFrame(() => document.querySelector('.csm-g-result')?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
+    }
+  }
+
+  // 首发失败后的重试：走 mwAgentSessionSend → sendWithPendingRecovery 自动携带已保存的恢复包，
+  // 绝不重新 executeResume（那会再建一个重复会话）。
+  async function retryResumeSend() {
+    syncAdvancedOpen();
+    const sid = state.resumeResult?.sessionId;
+    if (!sid) {
+      state.banner = { kind: 'warn', text: '尚未生成本机会话 ID，请重新点击「一键恢复」。' };
+      draw();
+      return;
+    }
+    state.busyAction = 'retry';
+    state.banner = null;
     draw();
     try {
-      const adapter = state.resumeForm.targetAdapter || (cur.agentType === 'workbuddy' ? 'codex' : cur.agentType);
-      const r = await call('cloudSyncExecuteResume', {
-        key: cur.key, targetAdapter: adapter, workdir: state.resumeForm.workdir || cur.cwd || '',
-        cwdMap: parseCwdMap(state.resumeForm.cwdMapText), recentRounds: Number(state.resumeForm.recentRounds) || 8,
-        initialPrompt: state.resumeForm.initialPrompt || '', mode: state.resumeForm.mode || 'auto',
+      const r = await call('mwAgentSessionSend', {
+        id: sid,
+        body: '请继续完成跨设备恢复：上面是从其他设备同步的云端会话上下文，请基于它继续当前工作；若上下文已完整则简要确认你已就绪。',
       });
-      state.resumeResult = r;
-      if (r.ok && r.sent && r.mode === 'raw') {
-        state.banner = { kind: 'ok', text: `原始事件流回放成功（raw）：已在本机重建 Codex rollout 并经官方通道续接会话 ${r.sessionId}，完整历史可继续使用。${r.warnings?.length ? ' 注意：' + r.warnings.join('；') : ''}` };
-      } else if (r.ok && r.sent) {
-        state.banner = { kind: 'ok', text: `恢复成功！已在本机新建 ${TYPE_LABEL[adapter]} 独立会话并发送上下文与首条指令（新会话 ID 与源机完全独立）。` };
+      if (r?.interrupted) {
+        state.resumeResult = { ...state.resumeResult, ok: false, sent: false, error: '已手动打断本次发送，恢复包仍保留，可再次重试。', errorTitle: '发送已打断', retryable: true };
       } else {
-        state.banner = { kind: 'warn', text: `恢复会话已在本机创建（${r.sessionId}），但首次上下文发送未成功：${r.error}。系统已保留恢复包，您打开该会话后再发任意消息会自动携带完整上下文重试。` };
+        const finalId = r?.session?.id || sid;
+        state.resumeResult = {
+          ...state.resumeResult, ok: true, sent: true, recovered: true,
+          sessionId: finalId, reply: r?.reply || '', error: '', errorTitle: '', hint: '',
+        };
       }
     } catch (err) {
-      state.banner = { kind: 'err', text: `恢复失败：${err.message}` };
+      const classified = classifyClientResumeError(err, state.resumeResult?.targetAdapter || state.resumeForm.targetAdapter);
+      state.resumeResult = { ...state.resumeResult, ok: false, sent: false, recoveryPending: true, error: err.message || String(err), ...classified };
     } finally {
       state.busyAction = '';
       draw();
+      requestAnimationFrame(() => document.querySelector('.csm-g-result')?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
     }
+  }
+
+  // 凭证类失败后，用户在如意桌面端登录完成，点此重新只读检测并刷新预览。
+  async function recheckResumeReadiness() {
+    await refreshResumePreview();
+    const ready = state.resumePreview?.targetReadiness?.ready;
+    if (ready) state.banner = { kind: 'ok', text: '已检测到如意登录凭证，可以点「重试发送上下文」。' };
+    else if (state.resumePreview) state.banner = { kind: 'warn', text: '仍未检测到如意凭证，请确认已在如意AI桌面端登录并能正常对话。' };
   }
 
   function drawHeader() {
@@ -330,9 +560,9 @@ export function openCloudSyncModal({ initialKey = '', onOpenLocalSession = null 
   function drawTabs() {
     const nav = make('div', '', 'csm-tabs');
     nav.setAttribute('role', 'tablist');
-    const items = [['library', '云端会话库'], ['resume', '跨机恢复向导']];
+    const items = [['library', '云端会话库'], ['resume', '恢复到本机（向导）']];
     for (const [key, label] of items) {
-      const b = btn(label, () => { state.tab = key; draw(); if (key === 'resume' && !state.resumePreview) refreshResumePreview(); });
+      const b = btn(label, () => { state.tab = key; draw(); if (key === 'resume') scheduleAutoPreview(); });
       b.className = `csm-tab${state.tab === key ? ' is-active' : ''}`;
       b.setAttribute('role', 'tab');
       b.setAttribute('aria-selected', String(state.tab === key));
@@ -627,12 +857,18 @@ export function openCloudSyncModal({ initialKey = '', onOpenLocalSession = null 
       });
       copyMd.className = 'csm-btn csm-btn-soft';
       const resumeBtn = btn('在此设备恢复…', () => {
+        // 只切换到引导向导并按来源设好默认值；目录/凭证等在向导里一键执行时由后端智能决策，避免进页即报错。
         state.tab = 'resume';
-        if (!state.resumeForm.workdir && curSession.cwd) state.resumeForm.workdir = curSession.cwd;
-        state.resumeForm.targetAdapter = curSession.agentType === 'workbuddy' ? 'codex' : (curSession.agentType || 'codex');
-        state.resumeForm.cwdMapText = curSession.cwd ? `${curSession.cwd} => ` : '';
+        state.resumeForm.targetAdapter = defaultTargetAdapter(curSession);
+        state.resumeForm.workdir = '';
+        state.resumeForm.cwdMapText = '';
+        state.resumeForm.localSessionId = '';
         state.resumePreview = null;
-        refreshResumePreview();
+        state.resumePreviewError = '';
+        state.resumeResult = null;
+        state.banner = null;
+        draw();
+        scheduleAutoPreview();
       });
       resumeBtn.className = 'csm-btn csm-btn-primary';
       ops.append(copyMd, resumeBtn);
@@ -679,47 +915,198 @@ export function openCloudSyncModal({ initialKey = '', onOpenLocalSession = null 
   }
 
   function drawResumeWizard() {
-    const wrap = make('div', '', 'csm-resume');
-    const curSession = state.detail?.session || state.sessions.find(s => s.key === state.selectedKey);
-    const left = make('div', '', 'csm-resume-config');
+    const wrap = make('div', '', 'csm-resume csm-guided');
+    const cur = currentSourceSession();
+    const built = buildResumeArgs();
+    const activeTarget = state.resumeForm.targetAdapter || defaultTargetAdapter(cur);
+    const busy = Boolean(state.busyAction);
 
-    const card = make('div', '', 'csm-card');
-    card.append(make('h3', '1. 选择来源与恢复目标'));
-    if (curSession) {
-      const srcBox = make('div', '', 'csm-source-box');
-      srcBox.append(make('strong', curSession.title));
-      srcBox.append(make('div', `来源：${TYPE_LABEL[curSession.agentType] || curSession.agentType} · 设备「${curSession.deviceName}」 · 原目录 ${curSession.cwd || '未记录'}`, 'csm-help'));
-      card.append(srcBox);
+    const isBackgroundLike = s => {
+      const id = String(s?.sourceExternalId || s?.originId || s?.key || '');
+      const tail = id.split(':').pop() || '';
+      const title = String(s?.title || '');
+      return /^(digest|import)[-_]/i.test(tail)
+        || /[-_](digest|import)-[0-9a-fA-F-]{8,}/.test(tail)
+        || /(小通.*(摘要|记忆)|记忆摘要器|导入暂存)/.test(title);
+    };
+
+    const main = make('div', '', 'csm-g-main');
+
+    // —— 步骤 1：来源 ——
+    const srcCard = make('section', '', 'csm-card csm-g-card');
+    const srcHead = make('div', '', 'csm-g-step-head');
+    srcHead.append(make('span', '1', 'csm-g-step-no'), make('h3', '确认要恢复的云端会话'));
+    srcCard.append(srcHead);
+    if (cur) {
+      const srcBox = make('div', '', 'csm-source-box csm-g-source');
+      const titleRow = make('div', '', 'csm-g-source-title');
+      titleRow.append(make('strong', cur.title || '未命名会话'));
+      titleRow.append(make('span', TYPE_LABEL[cur.agentType] || cur.agentType || '未知', `csm-pill is-${cur.agentType || 'codex'}`));
+      srcBox.append(titleRow);
+      srcBox.append(make('div', `来自设备「${cur.deviceName || '未知'}」 · ${fmtFull(cur.updatedAt)} · ${cur.messageCount ?? '—'} 条消息`, 'csm-help'));
+      if (cur.cwd) srcBox.append(make('div', `源目录：${cur.cwd}`, 'csm-cwd-line'));
+      if (isBackgroundLike(cur)) {
+        srcBox.append(make('div', '这可能是智能体的后台自动会话（例如如意「小通记忆摘要」digest-*）。恢复时会按云端消息新建一个普通会话，原始后台 ID 无法在如意中直接打开，这是正常现象。', 'csm-g-inline-warn'));
+      }
+      srcCard.append(srcBox);
+      const changeBtn = btn('重新选择会话', () => { state.tab = 'library'; draw(); });
+      changeBtn.className = 'csm-btn csm-btn-soft csm-g-change';
+      srcCard.append(changeBtn);
     } else {
-      card.append(make('p', '尚未选中云端会话——请回到「云端会话库」点击一个会话，或在下方输入本地会话 ID 继续。', 'csm-help'));
+      const empty = make('div', '', 'csm-g-empty');
+      empty.append(make('p', '还没有选择云端会话'));
+      empty.append(make('div', '请先回到「云端会话库」点选一个会话，再点「在此设备恢复…」；也可以展开下方高级选项，直接填写本机会话 ID 做跨智能体交接。', 'csm-help'));
+      const pick = btn('去云端会话库选择', () => { state.tab = 'library'; draw(); });
+      pick.className = 'csm-btn csm-btn-primary';
+      empty.append(pick);
+      srcCard.append(empty);
     }
-    const localRow = make('div', '', 'csm-local-pick');
-    const localInput = make('input');
-    localInput.placeholder = '可选：直接输入本机会话 ID（如 codex:xxx）做本机跨智能体交接';
-    localInput.value = state.resumeForm.localSessionId || '';
-    localInput.oninput = e => { state.resumeForm.localSessionId = e.target.value; };
-    localRow.append(localInput);
-    card.append(localRow);
+    main.append(srcCard);
 
-    const targetGrid = make('div', '', 'csm-target-grid');
-    const activeTarget = state.resumeForm.targetAdapter || curSession?.agentType || 'codex';
+    // —— 步骤 2：目标智能体 + 工作目录 ——
+    const targetCard = make('section', '', 'csm-card csm-g-card');
+    const tHead = make('div', '', 'csm-g-step-head');
+    tHead.append(make('span', '2', 'csm-g-step-no'), make('h3', '恢复到哪台智能体（在本机新建独立会话）'));
+    targetCard.append(tHead);
+    const targetGrid = make('div', '', 'csm-target-grid csm-g-targets');
     for (const t of TARGETS) {
       const cardBtn = make('button');
       cardBtn.type = 'button';
       cardBtn.className = `csm-target-card${activeTarget === t.key ? ' is-active' : ''}`;
       cardBtn.append(make('strong', t.label), make('span', t.desc));
-      cardBtn.onclick = () => { state.resumeForm.targetAdapter = t.key; refreshResumePreview(); };
+      cardBtn.onclick = () => {
+        state.resumeForm.targetAdapter = t.key;
+        state.resumePreview = null;
+        state.resumePreviewError = '';
+        lastPreviewSig = '';
+        draw();
+        scheduleAutoPreview();
+      };
       targetGrid.append(cardBtn);
     }
-    card.append(make('div', '恢复到哪个智能体（在本机新建底层会话）：', 'csm-field-label csm-mt'));
-    card.append(targetGrid);
+    targetCard.append(targetGrid);
 
+    const dirBox = make('div', '', 'csm-g-dir');
+    const dirHead = make('div', '', 'csm-g-dir-head');
+    dirHead.append(make('span', '本机工作目录', 'csm-field-label'));
+    const dirCustom = Boolean(state.resumeForm.workdir);
+    dirHead.append(make('span', dirCustom ? '已自定义' : '自动选择', `csm-g-dir-tag${dirCustom ? ' is-custom' : ''}`));
+    dirBox.append(dirHead);
+    const dirRow = make('div', '', 'csm-inline csm-g-dir-row');
+    const dirInput = make('input');
+    dirInput.placeholder = '留空即可：优先沿用源目录；缺失时自动创建 ~/Compere/恢复/<会话名>-时间';
+    dirInput.value = state.resumeForm.workdir || '';
+    dirInput.oninput = e => { state.resumeForm.workdir = e.target.value; };
+    const pickBtn = btn('更改…', async () => {
+      const p = await call('cloudSyncChooseWorkdir');
+      if (p) { state.resumeForm.workdir = p; state.resumePreview = null; lastPreviewSig = ''; draw(); scheduleAutoPreview(); }
+    });
+    pickBtn.className = 'csm-btn csm-btn-soft';
+    const autoBtn = btn('恢复自动', () => { state.resumeForm.workdir = ''; state.resumePreview = null; lastPreviewSig = ''; draw(); scheduleAutoPreview(); });
+    autoBtn.className = 'csm-btn csm-btn-ghost';
+    dirRow.append(dirInput, pickBtn, autoBtn);
+    dirBox.append(dirRow);
+    dirBox.append(make('p', '默认无需填写：源电脑目录在本机存在时直接沿用；跨机或目录已失效时，会自动在用户主目录下创建隔离的恢复文件夹，不会写到主目录之外。', 'csm-help'));
+    const readySlot = make('div', '', 'csm-g-readiness-slot');
+    readySlot.setAttribute('data-csm-readiness-slot', '');
+    dirBox.append(readySlot);
+    paintReadinessSlot(readySlot, activeTarget);
+    targetCard.append(dirBox);
+    main.append(targetCard);
+
+    // —— 步骤 3：一键执行 + 进度 + 结果 ——
+    const actionCard = make('section', '', 'csm-card csm-g-card csm-g-action-card');
+    const cta = btn(state.busyAction === 'resume' ? '正在恢复，请稍候…' : `一键恢复到${TYPE_LABEL[activeTarget] || activeTarget}`, runResume);
+    cta.className = 'csm-btn csm-btn-primary csm-btn-lg csm-g-cta';
+    cta.disabled = busy;
+    actionCard.append(cta);
+    actionCard.append(make('p', '将在本机新建独立的智能体会话，注入云端历史摘要与最近对话并发送首条指令；不会复用源会话 ID，也不会修改云端历史。', 'csm-help csm-g-cta-help'));
+
+    if (state.busyAction === 'resume' || state.resumeBusy) {
+      const prog = make('div', '', 'csm-g-progress');
+      prog.setAttribute('data-csm-progress', '');
+      const ol = make('ol', '', 'csm-g-steps');
+      ['新建本机会话', '生成上下文恢复包', '发送上下文并等待响应'].forEach((s, i) => {
+        const li = make('li', s);
+        li.setAttribute('data-csm-step', String(i));
+        ol.append(li);
+      });
+      const elapsed = make('div', '正在准备…', 'csm-g-elapsed');
+      elapsed.setAttribute('data-csm-elapsed', '');
+      prog.append(ol, elapsed);
+      actionCard.append(prog);
+    }
+    if (state.busyAction === 'retry') actionCard.append(make('div', '正在补发上下文，请稍候…', 'csm-banner is-ok'));
+
+    if (state.resumeResult) {
+      const r = state.resumeResult;
+      const ok = Boolean(r.ok && r.sent);
+      const box = make('div', '', `csm-result-box csm-g-result ${ok ? 'is-ok' : 'is-warn'}`);
+      box.append(make('strong', ok ? (r.recovered ? '上下文已补发，恢复完成' : '恢复成功，已在本机新会话继续') : (r.errorTitle || '会话已创建，但上下文发送未完成')));
+      if (!ok && r.error) box.append(make('div', String(r.error), 'csm-g-result-err'));
+      if (!ok && r.hint) box.append(make('div', r.hint, 'csm-g-result-hint'));
+      if (r.reply) {
+        const replyWrap = make('div', '', 'csm-g-reply');
+        replyWrap.append(make('div', '模型回复（摘要，完整内容请打开会话）', 'csm-g-reply-label'));
+        const md = make('div', '', 'csm-g-reply-md markdown-preview');
+        // renderMarkdownPreview 为 html:false 的安全渲染（链接/图片被收敛为占位），可直接注入。
+        md.innerHTML = renderMarkdownPreview(String(r.reply));
+        replyWrap.append(md);
+        box.append(replyWrap);
+      }
+      if (r.sessionId) box.append(make('div', `本机会话 ID：${r.sessionId}`, 'csm-mono-sm csm-g-session-id'));
+      const actions = make('div', '', 'csm-g-result-actions');
+      if (r.sessionId) {
+        const openBtn = btn('打开这个恢复的会话', () => {
+          const sid = r.sessionId;
+          closeModal();
+          if (typeof onOpenLocalSession === 'function') onOpenLocalSession(sid);
+        });
+        openBtn.className = 'csm-btn csm-btn-primary';
+        actions.append(openBtn);
+      }
+      if (!ok && r.recoveryPending !== false && r.sessionId) {
+        const retryBtn = btn(state.busyAction === 'retry' ? '补发中…' : '重试发送上下文', retryResumeSend);
+        retryBtn.className = 'csm-btn csm-btn-soft';
+        retryBtn.disabled = Boolean(state.busyAction);
+        actions.append(retryBtn);
+      }
+      if (r.errorCode === 'credential') {
+        const recheckBtn = btn('我已登录如意，重新检测', recheckResumeReadiness);
+        recheckBtn.className = 'csm-btn csm-btn-soft';
+        recheckBtn.disabled = Boolean(state.busyAction);
+        actions.append(recheckBtn);
+      }
+      if (Array.isArray(r.warnings) && r.warnings.length) {
+        const det = document.createElement('details');
+        det.className = 'csm-g-result-warns';
+        det.append(make('summary', `注意事项（${r.warnings.length}）`));
+        const ul = make('div', '', 'csm-warn-list');
+        for (const w of r.warnings) ul.append(make('div', '• ' + w, 'csm-warn-item'));
+        det.append(ul);
+        actions.append(det);
+      }
+      box.append(actions);
+      actionCard.append(box);
+    }
+    main.append(actionCard);
+
+    // —— 高级选项（默认折叠，避免主流程被表单淹没）——
+    const adv = make('details', '', 'csm-advanced csm-g-advanced');
+    adv.open = Boolean(state.resumeAdvancedOpen);
+    adv.addEventListener('toggle', () => { state.resumeAdvancedOpen = adv.open; });
+    const summary = document.createElement('summary');
+    summary.textContent = '高级选项：恢复方式 / 路径映射 / 保留轮数 / 首条指令 / 本机会话 ID / 恢复包预览';
+    adv.append(summary);
+    const advBody = make('div', '', 'csm-g-advanced-body');
+
+    const isCodex = activeTarget === 'codex';
     const modeRow = make('div', '', 'csm-field');
-    modeRow.append(make('span', '恢复方式', 'csm-field-label'));
+    modeRow.append(make('span', '恢复方式（raw 原始事件回放仅支持同平台 Codex；如意 / 豆包固定使用上下文恢复包）', 'csm-field-label'));
     const modeSelect = make('select', '', 'csm-select');
     for (const [val, label, desc] of [
-      ['auto', '自动（推荐）', '同平台 Codex 且云端有 raw 原始事件时，优先完整回放原始会话；否则自动改用上下文恢复包'],
-      ['raw', '仅原始事件回放（raw）', '强制重建本机 rollout 并走官方 resume；云端未上传 raw 或类型不支持时会直接报错'],
+      ['auto', '自动（推荐）', '同平台 Codex 且云端有 raw 原始事件时优先完整回放，否则自动改用上下文恢复包'],
+      ['raw', '仅原始事件回放（raw）', '强制重建本机 rollout 并走官方 resume；云端未上传 raw 或类型不支持时会报错'],
       ['canonical', '仅上下文恢复包', '跨平台通用：新建独立会话，注入早期摘要 + 最近原文 + 工具块摘要，不恢复原始会话 ID'],
     ]) {
       const opt = document.createElement('option');
@@ -728,37 +1115,23 @@ export function openCloudSyncModal({ initialKey = '', onOpenLocalSession = null 
       if ((state.resumeForm.mode || 'auto') === val) opt.selected = true;
       modeSelect.append(opt);
     }
+    modeSelect.value = isCodex ? (state.resumeForm.mode || 'auto') : 'canonical';
+    modeSelect.disabled = !isCodex;
     modeSelect.onchange = e => { state.resumeForm.mode = e.target.value; };
     modeRow.append(modeSelect);
-    card.append(modeRow);
-
-    const wdRow = make('div', '', 'csm-field');
-    wdRow.append(make('span', '本机工作目录（必须在当前用户主目录下且已存在）', 'csm-field-label'));
-    const wdInline = make('div', '', 'csm-inline');
-    const wdInput = make('input');
-    wdInput.placeholder = '/Users/... 或 C:\\Users\\...';
-    wdInput.value = state.resumeForm.workdir || curSession?.cwd || '';
-    wdInput.oninput = e => { state.resumeForm.workdir = e.target.value; };
-    const pickBtn = btn('选择…', async () => {
-      const p = await call('cloudSyncChooseWorkdir');
-      if (p) { state.resumeForm.workdir = p; refreshResumePreview(); }
-    });
-    pickBtn.className = 'csm-btn csm-btn-soft';
-    wdInline.append(wdInput, pickBtn);
-    wdRow.append(wdInline);
-    card.append(wdRow);
+    advBody.append(modeRow);
 
     const mapRow = make('div', '', 'csm-field');
     mapRow.append(make('span', '路径映射（可选，每行一条：源路径 => 本机路径）', 'csm-field-label'));
     const mapInput = make('textarea');
     mapInput.rows = 2;
-    mapInput.placeholder = '/Users/alice/project => C:\\Users\\me\\project';
+    mapInput.placeholder = '/Users/alice/project => /Users/binny/project';
     mapInput.value = state.resumeForm.cwdMapText;
     mapInput.oninput = e => { state.resumeForm.cwdMapText = e.target.value; };
     mapRow.append(mapInput);
-    card.append(mapRow);
+    advBody.append(mapRow);
 
-    const twoCol = make('div', '', 'csm-form-grid');
+    const grid2 = make('div', '', 'csm-g-grid2');
     const rLabel = make('label', '', 'csm-field');
     rLabel.append(make('span', '最近保留完整原文的轮数', 'csm-field-label'));
     const rInput = make('input');
@@ -766,10 +1139,7 @@ export function openCloudSyncModal({ initialKey = '', onOpenLocalSession = null 
     rInput.value = state.resumeForm.recentRounds;
     rInput.oninput = e => { state.resumeForm.recentRounds = Number(e.target.value) || 8; };
     rLabel.append(rInput);
-    twoCol.append(rLabel);
-    card.append(twoCol);
-
-    const pRow = make('div', '', 'csm-field');
+    const pRow = make('label', '', 'csm-field');
     pRow.append(make('span', '恢复后自动发送的第一句话（留空则自动总结交接要点）', 'csm-field-label'));
     const pInput = make('textarea');
     pInput.rows = 2;
@@ -777,52 +1147,26 @@ export function openCloudSyncModal({ initialKey = '', onOpenLocalSession = null 
     pInput.value = state.resumeForm.initialPrompt;
     pInput.oninput = e => { state.resumeForm.initialPrompt = e.target.value; };
     pRow.append(pInput);
-    card.append(pRow);
+    grid2.append(rLabel, pRow);
+    advBody.append(grid2);
 
-    const footBtns = make('div', '', 'csm-actions-right');
-    const previewBtn = btn(state.busyAction === 'preview' ? '生成中…' : '刷新恢复包预览', () => refreshResumePreview(true));
+    const localRow = make('div', '', 'csm-field');
+    localRow.append(make('span', '本机会话 ID（可选：直接对本机已有会话做跨智能体交接，填写后优先于上方云端会话）', 'csm-field-label'));
+    const localInput = make('input');
+    localInput.placeholder = '例如 ruyi:session-xxxx 或 codex:xxxx';
+    localInput.value = state.resumeForm.localSessionId || '';
+    localInput.oninput = e => { state.resumeForm.localSessionId = e.target.value; };
+    localRow.append(localInput);
+    advBody.append(localRow);
+
+    const previewBtn = btn(state.busyAction === 'preview' ? '生成中…' : '生成 / 刷新恢复包预览', refreshResumePreview);
     previewBtn.className = 'csm-btn csm-btn-soft';
-    previewBtn.disabled = Boolean(state.busyAction);
-    const runBtn = btn(state.busyAction === 'resume' ? '正在恢复中…' : '在此设备新建会话并恢复', runResume);
-    runBtn.className = 'csm-btn csm-btn-primary csm-btn-lg';
-    runBtn.disabled = Boolean(state.busyAction) || !curSession;
-    footBtns.append(previewBtn, runBtn);
-    card.append(footBtns);
+    previewBtn.disabled = busy;
+    advBody.append(previewBtn);
 
-    // 适配本地会话恢复入口：若填了 localSessionId 则用它预览/执行（包装一层复用上面函数）
-    if (state.resumeForm.localSessionId) {
-      previewBtn.onclick = async () => {
-        state.busyAction = 'preview'; draw();
-        try {
-          state.resumePreview = await call('cloudSyncPreviewResume', {
-            sessionId: state.resumeForm.localSessionId, targetAdapter: activeTarget, workdir: state.resumeForm.workdir,
-            cwdMap: parseCwdMap(state.resumeForm.cwdMapText), recentRounds: Number(state.resumeForm.recentRounds) || 8,
-          });
-        } catch (err) { state.banner = { kind: 'err', text: err.message }; }
-        finally { state.busyAction = ''; draw(); }
-      };
-      runBtn.onclick = async () => {
-        state.busyAction = 'resume'; draw();
-        try {
-          const r = await call('cloudSyncExecuteResume', {
-            sessionId: state.resumeForm.localSessionId, targetAdapter: activeTarget, workdir: state.resumeForm.workdir,
-            cwdMap: parseCwdMap(state.resumeForm.cwdMapText), recentRounds: Number(state.resumeForm.recentRounds) || 8,
-            initialPrompt: state.resumeForm.initialPrompt, mode: state.resumeForm.mode || 'auto',
-          });
-          state.resumeResult = r;
-          state.banner = r.ok ? { kind: 'ok', text: `本机跨智能体交接成功：${r.sessionId}` } : { kind: 'warn', text: `已创建会话 ${r.sessionId}，但首发未完成：${r.error}（后续在该会话发消息会自动补发上下文）` };
-        } catch (err) { state.banner = { kind: 'err', text: err.message }; }
-        finally { state.busyAction = ''; draw(); }
-      };
+    if (state.resumePreviewError) {
+      advBody.append(make('div', `预览失败：${state.resumePreviewError}`, 'csm-banner is-err'));
     }
-
-    left.append(card);
-
-    const right = make('div', '', 'csm-resume-preview');
-    const pCard = make('div', '', 'csm-card is-grow');
-    pCard.append(make('h3', '2. 恢复包预览与执行结果'));
-    pCard.append(make('p', '自动模式下，同平台 Codex 且云端已上传 raw 原始事件时，会先在本机重建 rollout 并走官方通道完整回放；否则在目标机新建独立会话，把「早期摘要 + 最近原文（含工具块摘要）+ 路径映射」作为上下文注入，不复用源机 sessionId / rollout 文件，避免写锁冲突。', 'csm-help'));
-
     const pv = state.resumePreview;
     if (pv) {
       const statsBar = make('div', '', 'csm-stat-pills');
@@ -835,35 +1179,22 @@ export function openCloudSyncModal({ initialKey = '', onOpenLocalSession = null 
         pill.append(make('small', label), make('strong', val));
         statsBar.append(pill);
       }
-      pCard.append(statsBar);
+      advBody.append(statsBar);
+      const metaLine = make('div', '', 'csm-help');
+      metaLine.textContent = `实际工作目录：${pv.suggestedWorkdir || pv.target?.resolvedWorkdir || '—'}（${pv.workdirSource === 'auto' || pv.workdirAutoCreate ? '恢复时自动创建' : '已存在'}）· 生效方式：${pv.effectiveMode || 'canonical'}`;
+      advBody.append(metaLine);
       if (pv.warnings?.length) {
         const wBox = make('div', '', 'csm-warn-list');
         for (const w of pv.warnings) wBox.append(make('div', '• ' + w, 'csm-warn-item'));
-        pCard.append(wBox);
+        advBody.append(wBox);
       }
-      const pre = make('pre', pv.packageText, 'csm-package-pre');
-      pCard.append(pre);
-    } else {
-      pCard.append(make('p', state.busyAction === 'preview' ? '正在生成恢复包预览…' : '选择会话与目标目录后点击「刷新恢复包预览」', 'csm-muted csm-center'));
+      advBody.append(make('pre', pv.packageText, 'csm-package-pre'));
     }
 
-    if (state.resumeResult) {
-      const rBox = make('div', '', `csm-result-box ${state.resumeResult.ok ? 'is-ok' : 'is-warn'}`);
-      rBox.append(make('strong', state.resumeResult.ok ? '已在新会话中恢复成功' : '会话已建，恢复包待自动补发'));
-      rBox.append(make('div', `本机会话 ID：${state.resumeResult.sessionId}`, 'csm-mono-sm'));
-      if (state.resumeResult.reply) rBox.append(make('div', `模型回复：${state.resumeResult.reply.slice(0, 300)}`, 'csm-help'));
-      const openBtn = btn('打开这个恢复的会话', () => {
-        const sid = state.resumeResult.sessionId;
-        closeModal();
-        if (typeof onOpenLocalSession === 'function') onOpenLocalSession(sid);
-      });
-      openBtn.className = 'csm-btn csm-btn-primary';
-      rBox.append(openBtn);
-      pCard.append(rBox);
-    }
+    adv.append(advBody);
+    main.append(adv);
 
-    right.append(pCard);
-    wrap.append(left, right);
+    wrap.append(main);
     return wrap;
   }
 
