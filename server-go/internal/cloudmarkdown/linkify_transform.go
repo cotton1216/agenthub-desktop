@@ -80,43 +80,67 @@ func (linkifyTransformer) Transform(doc *ast.Document, reader text.Reader, pc pa
 	}
 }
 
-// buildRunReplacements 处理一个同父相邻 Text 游程；源码连续时合并扫描，否则逐节点处理。
+// buildRunReplacements 处理一个同父相邻 Text 游程。
+//
+// goldmark 会在 _ * ~ [ ] 等触发字节处先 flush 文本，即使定界符最终没有配对成
+// 强调/链接节点，也会把同一行 URL 切成多个零空隙相邻的 Text；而段落内的软/硬换行
+// 会在相邻 Text 之间留下一个 "\n" 空隙。因此不能用“整段必须完全连续”的全有全无
+// 判定（否则多行段落会退化为逐节点扫描，下划线/方括号后的 URL 碎片全部丢失）。
+// 这里按空隙分组：空空隙或仅含未配对定界符字节的空隙可桥接合并；换行等其它空隙
+// 作为分组边界，每组独立扫描并携带本组末尾的换行标志。
 func buildRunReplacements(run []*ast.Text, source []byte) []linkReplacement {
-	contiguous := true
-	for i := 1; i < len(run); i++ {
-		if run[i].Segment.Start != run[i-1].Segment.Stop {
-			contiguous = false
-			break
-		}
-	}
-	if contiguous {
-		first, last := run[0], run[len(run)-1]
-		base, end := first.Segment.Start, last.Segment.Stop
-		if base >= 0 && end <= len(source) && end >= base {
-			merged := source[base:end]
-			if spans := findLinkSpans(merged, base, source); len(spans) > 0 {
-				soft, hard := runBreakFlags(run)
-				if rep, ok := makeReplacement(first.Parent(), run, merged, base, spans, soft, hard); ok {
-					return []linkReplacement{rep}
-				}
-			}
-			return nil
-		}
-	}
-
-	// 非连续（理论上相邻兄弟不会出现）：逐节点兜底。
 	var out []linkReplacement
-	for _, tx := range run {
-		raw := tx.Text(source)
-		spans := findLinkSpans(raw, tx.Segment.Start, source)
-		if len(spans) == 0 {
-			continue
+	var group []*ast.Text
+	flushGroup := func() {
+		if len(group) == 0 {
+			return
 		}
-		if rep, ok := makeReplacement(tx.Parent(), []*ast.Text{tx}, raw, tx.Segment.Start, spans, tx.SoftLineBreak(), tx.HardLineBreak()); ok {
-			out = append(out, rep)
+		out = append(out, processTextGroup(group, source)...)
+		group = nil
+	}
+	for i, tx := range run {
+		if i > 0 {
+			gap := source[run[i-1].Segment.Stop:tx.Segment.Start]
+			if !bridgeableGap(gap) {
+				flushGroup()
+			}
+		}
+		group = append(group, tx)
+	}
+	flushGroup()
+	return out
+}
+
+// bridgeableGap 判断相邻 Text 段之间的源码空隙是否可跨段合并。
+// 空空隙（定界符仍包含在段尾）或仅含未配对的强调/链接定界符字节时可桥接；
+// 换行/空白及其它真实内容字节不可桥接（换行由 HardLineBreak 标志表达）。
+func bridgeableGap(gap []byte) bool {
+	for _, b := range gap {
+		switch b {
+		case '_', '*', '~', '[', ']':
+		default:
+			return false
 		}
 	}
-	return out
+	return true
+}
+
+func processTextGroup(group []*ast.Text, source []byte) []linkReplacement {
+	first, last := group[0], group[len(group)-1]
+	base, end := first.Segment.Start, last.Segment.Stop
+	if base < 0 || end > len(source) || end < base {
+		return nil
+	}
+	merged := source[base:end]
+	spans := findLinkSpans(merged, base, source)
+	if len(spans) == 0 {
+		return nil
+	}
+	soft, hard := runBreakFlags(group)
+	if rep, ok := makeReplacement(first.Parent(), group, merged, base, spans, soft, hard); ok {
+		return []linkReplacement{rep}
+	}
+	return nil
 }
 
 // runBreakFlags 汇总一个 Text 游程的行尾换行标志。连续游程来自同一源码行，
@@ -202,17 +226,19 @@ func findLinkSpans(raw []byte, absBase int, source []byte) []linkSpan {
 			continue
 		}
 		trimmed := trimTrailingPunct(string(raw[s : s+run]))
-		if !validURLAuthority(trimmed) {
+		trimmed = trimMalformedPort(trimmed)
+		resolved, ok := resolveURLCandidate(trimmed)
+		if !ok {
 			continue
 		}
 		// 对齐 markdown-it validateLink：不安全协议（如 ftp）不生成链接，整段保留为文本。
-		if !IsSafeHref(trimmed) && !IsSafeImageSrc(trimmed) {
+		if !IsSafeHref(resolved) && !IsSafeImageSrc(resolved) {
 			continue
 		}
 		if !boundaryOK(source, absBase+s) {
 			continue
 		}
-		candidates = append(candidates, candidate{s, s + len(trimmed), false})
+		candidates = append(candidates, candidate{s, s + len(resolved), false})
 	}
 
 	// 邮箱候选
@@ -232,10 +258,16 @@ func findLinkSpans(raw []byte, absBase int, source []byte) []linkSpan {
 		if !emailTrailingOK(source, absEnd) {
 			continue
 		}
-		if !emailPrefixOK(source, absBase+s) {
+		// 向前回吞路径/等号/引号等前缀（oymy/487@…、/tmp/…@2x.png、email='…）。
+		extAbs := emailPrefixStart(source, absBase+s)
+		if extAbs < 0 {
 			continue
 		}
-		candidates = append(candidates, candidate{s, end, true})
+		extStart := extAbs - absBase
+		if extStart < 0 || extStart > end {
+			continue
+		}
+		candidates = append(candidates, candidate{extStart, end, true})
 	}
 
 	// 同一起点时优先更长的匹配（URL 通常覆盖其中的邮箱子串）；再按起点升序贪心去重叠。

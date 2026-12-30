@@ -82,7 +82,9 @@ func (disableHTMLParsers) SetParserOption(c *parser.Config) {
 
 // RenderCloudMessageHTML 渲染单条云端消息为安全富文本 HTML（对齐 renderCloudMessageHtml）。
 func RenderCloudMessageHTML(body string) string {
-	text := body
+	// markdown-it 在输入期 normalize 规则会把 CRLF/CR 统一为 LF；goldmark 不会，
+	// 先归一以保证代码块与换行产物一致。
+	text := strings.ReplaceAll(strings.ReplaceAll(body, "\r\n", "\n"), "\r", "\n")
 	if text == "" {
 		return ""
 	}
@@ -146,11 +148,12 @@ func (cloudRenderer) renderLink(w util.BufWriter, source []byte, n ast.Node, ent
 	// 拒绝，markdown-it 不生成链接 token：仅把 '[' 当普通文本，标签内的行内代码/强调等子节点
 	// 仍正常解析，退出时再补 ](href) 字面量（不能用 nodeText 重建，否则会丢失/重复 code 文本）。
 	literal := !safe && !imageSrcOnly
+	angle := literal && linkDestinationAngleWrapped(source, n, href)
 	if entering {
 		switch {
 		case safe:
 			w.WriteString(`<a href="`)
-			w.WriteString(escapeAttr(href))
+			w.WriteString(escapeAttr(encodeMarkdownLinkHref(href)))
 			w.WriteString(`"`)
 			if len(lk.Title) > 0 {
 				w.WriteString(` title="`)
@@ -174,7 +177,13 @@ func (cloudRenderer) renderLink(w util.BufWriter, source []byte, n ast.Node, ent
 		w.WriteString(`</span>`)
 	case literal:
 		w.WriteString(`](`)
+		if angle {
+			w.WriteString(`&lt;`)
+		}
 		w.WriteString(escapeAttr(href))
+		if angle {
+			w.WriteString(`&gt;`)
+		}
 		if len(lk.Title) > 0 {
 			w.WriteString(` "`)
 			w.WriteString(escapeAttr(string(lk.Title)))
@@ -183,6 +192,75 @@ func (cloudRenderer) renderLink(w util.BufWriter, source []byte, n ast.Node, ent
 		w.WriteByte(')')
 	}
 	return ast.WalkContinue, nil
+}
+
+// linkDestinationAngleWrapped 判断行内链接目标是否以尖括号包裹（如 [t](</a b.md>)）。
+// 不安全的尖括号本地路径会被 markdown-it 拒绝为字面量，且保留目标外层的 < >
+// （HTML 转义为 &lt; &gt;），Go 侧重建字面量时必须同样保留。
+// goldmark 的 ast.Link 不保存源码区间，这里在整段源码中查找 “<dest>” 且其前缀为
+// “](”、后缀为 “)”（可带 title）的语法；同一目标多处出现时任一匹配即视为尖括号形式。
+func linkDestinationAngleWrapped(source []byte, n ast.Node, href string) bool {
+	if href == "" {
+		return false
+	}
+	needle := []byte("<" + href + ">")
+	from := 0
+	for {
+		idx := bytes.Index(source[from:], needle)
+		if idx < 0 {
+			return false
+		}
+		idx += from
+		if idx >= 2 && source[idx-2] == ']' && source[idx-1] == '(' {
+			after := strings.TrimSpace(string(source[idx+len(needle):]))
+			if after == ")" || strings.HasPrefix(after, `"`) ||
+				strings.HasPrefix(after, "'") || strings.HasPrefix(after, "(") {
+				return true
+			}
+		}
+		from = idx + 1
+	}
+}
+
+// mdurlDefaultChars 与 mdurl/lib/encode.mjs 的 defaultChars 一致：
+// 这些 ASCII 字符在链接各组件中不做百分号编码（字母数字同样保留）。
+const mdurlDefaultChars = ";/?:@&=+$,-_.!~*'()#"
+
+// encodeMarkdownLinkHref 对齐 markdown-it normalizeLink → mdurl.encode：
+// 保留合法的 %XX 转义与 defaultChars，对非 ASCII（按 UTF-8 字节）及其余 ASCII
+// 符号做百分号编码。显式 Markdown 链接与自动链接最终都经过 normalizeLink。
+func encodeMarkdownLinkHref(raw string) string {
+	var b strings.Builder
+	b.Grow(len(raw))
+	for i := 0; i < len(raw); {
+		c := raw[i]
+		if c == '%' && i+2 < len(raw) && isHexByte(raw[i+1]) && isHexByte(raw[i+2]) {
+			b.WriteString(raw[i : i+3])
+			i += 3
+			continue
+		}
+		if c < 0x80 {
+			if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+				strings.IndexByte(mdurlDefaultChars, c) >= 0 {
+				b.WriteByte(c)
+			} else {
+				fmt.Fprintf(&b, "%%%02X", c)
+			}
+			i++
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(raw[i:])
+		if r == utf8.RuneError && size == 1 {
+			b.WriteString("%EF%BF%BD")
+			i++
+			continue
+		}
+		for _, cb := range []byte(raw[i : i+size]) {
+			fmt.Fprintf(&b, "%%%02X", cb)
+		}
+		i += size
+	}
+	return b.String()
 }
 
 func (cloudRenderer) renderAutoLink(w util.BufWriter, source []byte, n ast.Node, entering bool) (ast.WalkStatus, error) {
@@ -302,13 +380,20 @@ func (cloudRenderer) renderImage(w util.BufWriter, source []byte, n ast.Node, en
 	// 既不是安全图片源、也不是安全链接（如本地绝对路径 /Users/.../a.png）：
 	// Node 解析期 validateLink 拒绝图片 token，整段 ![alt](src) 按字面输出，alt 内联语法仍解析。
 	literal := !safeImg && !safeHref
+	angle := literal && linkDestinationAngleWrapped(source, n, src)
 	if literal {
 		if entering {
 			w.WriteString(`![`)
 			return ast.WalkContinue, nil
 		}
 		w.WriteString(`](`)
+		if angle {
+			w.WriteString(`&lt;`)
+		}
 		w.WriteString(escapeHTML(src))
+		if angle {
+			w.WriteString(`&gt;`)
+		}
 		if len(img.Title) > 0 {
 			w.WriteString(` "`)
 			w.WriteString(escapeHTML(string(img.Title)))

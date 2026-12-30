@@ -2,6 +2,7 @@ package cloudmarkdown
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -64,6 +65,9 @@ func scanURLRun(line []byte) int {
 	i := 0
 	for i < len(line) {
 		b := line[i]
+		if b == '&' && entityBoundaryAt(line, i) {
+			break
+		}
 		if b < 0x80 {
 			if !urlTailAllowedASCII(b) {
 				break
@@ -79,6 +83,79 @@ func scanURLRun(line []byte) int {
 		break
 	}
 	return i
+}
+
+// entityBoundaryAt 判断从 i 开始的 HTML 字符引用（如 &quot;、&#34;、&#x22;）
+// 解码后是否为 URL 终止字符（引号/尖括号/空白/反引号等）。markdown-it 在 linkify
+// 之前先做实体解码，因此工具输出里的 `http://x&quot;` 会在引号处结束；而 &amp;
+// 解码为合法的 &，不应截断。未知命名实体保持原样（markdown-it 也不识别）。
+func entityBoundaryAt(line []byte, i int) bool {
+	if i >= len(line) || line[i] != '&' {
+		return false
+	}
+	j := i + 1
+	if j >= len(line) {
+		return false
+	}
+	var cp rune
+	if line[j] == '#' {
+		j++
+		base := 10
+		if j < len(line) && (line[j] == 'x' || line[j] == 'X') {
+			base = 16
+			j++
+		}
+		start := j
+		for j < len(line) {
+			c := line[j]
+			ok := (base == 10 && c >= '0' && c <= '9') ||
+				(base == 16 && ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')))
+			if !ok {
+				break
+			}
+			j++
+		}
+		if j == start || j >= len(line) || line[j] != ';' {
+			return false
+		}
+		n, err := strconv.ParseUint(string(line[start:j]), base, 32)
+		if err != nil {
+			return false
+		}
+		cp = rune(n)
+	} else {
+		start := j
+		for j < len(line) && isASCIIAlpha(line[j]) {
+			j++
+		}
+		if j == start || j >= len(line) || line[j] != ';' {
+			return false
+		}
+		switch string(line[start:j]) {
+		case "amp":
+			cp = '&'
+		case "quot":
+			cp = '"'
+		case "apos":
+			cp = '\''
+		case "lt":
+			cp = '<'
+		case "gt":
+			cp = '>'
+		case "nbsp":
+			cp = ' '
+		default:
+			return false
+		}
+	}
+	if cp < 0x80 {
+		return !urlTailAllowedASCII(byte(cp))
+	}
+	return !unicode.IsLetter(cp) && !unicode.IsDigit(cp) && !unicode.IsMark(cp)
+}
+
+func isASCIIAlpha(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }
 
 // trimTrailingPunct 按 linkify-it 规则修剪 URL 尾部的句读标点，括号需配对。
@@ -133,8 +210,74 @@ func validURLAuthority(raw string) bool {
 		if label == "" {
 			return false
 		}
+		// DNS 标签不能以连字符开头/结尾（client-... 回退后的 client- 因此仍不链接）。
+		if strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") {
+			return false
+		}
 	}
 	return true
+}
+
+// trimMalformedPort 处理 http://host:后缀 形式：端口必须是纯数字；若冒号后到
+// authority 结束为非数字（工具输出截断的 http://localhost:...ol），linkify-it 只
+// 链接到主机，丢弃冒号及其后内容。IPv6 字面量（含 '['）不做处理。
+func trimMalformedPort(raw string) string {
+	schemeEnd := strings.Index(raw, "://")
+	if schemeEnd < 0 {
+		return raw
+	}
+	authStart := schemeEnd + 3
+	authEnd := len(raw)
+	if i := strings.IndexAny(raw[authStart:], "/?#"); i >= 0 {
+		authEnd = authStart + i
+	}
+	auth := raw[authStart:authEnd]
+	if strings.Contains(auth, "[") {
+		return raw
+	}
+	colon := strings.LastIndex(auth, ":")
+	if colon < 0 {
+		return raw
+	}
+	port := auth[colon+1:]
+	if port == "" {
+		return raw
+	}
+	for i := 0; i < len(port); i++ {
+		if port[i] < '0' || port[i] > '9' {
+			return raw[:authStart+colon]
+		}
+	}
+	return raw
+}
+
+// resolveURLCandidate 校验 URL 主机；当主机因工具输出截断出现连续点（如
+// https://www.kuwo...kw_token=0、https://git...silk-video）而非法时，回退截断到
+// 第一个 ".." 之前的合法主机前缀（对齐 linkify-it 的实测行为）。路径中的 ".."
+// （如 compare/main...pingdotgg:main）主机本身合法，不会触发回退。
+func resolveURLCandidate(raw string) (string, bool) {
+	if validURLAuthority(raw) {
+		return raw, true
+	}
+	schemeEnd := strings.Index(raw, "://")
+	if schemeEnd < 0 {
+		return "", false
+	}
+	authStart := schemeEnd + 3
+	authEnd := len(raw)
+	if i := strings.IndexAny(raw[authStart:], "/?#"); i >= 0 {
+		authEnd = authStart + i
+	}
+	auth := raw[authStart:authEnd]
+	dot := strings.Index(auth, "..")
+	if dot < 0 {
+		return "", false
+	}
+	prefix := raw[:authStart+dot]
+	if !validURLAuthority(prefix) {
+		return "", false
+	}
+	return prefix, true
 }
 
 // boundaryOK 判断候选起点前一个字节是否为 ASCII 单词字符（若是则处于标识符内部，不链接）。
@@ -170,27 +313,30 @@ func isMailNameByte(c byte) bool {
 	return false
 }
 
-// emailPrefixOK 对齐 linkify-it mail_name_validator 的前导边界：
-// 先向前回吞连续的 mail-name 字符（兼容 **脱敏/强调星号、引号等位于 Text 节点外的
-// 定界符），再要求前一字符为行首、>、<、｜(U+FF5C)、双引号、ASCII 左括号，
-// 或 Unicode 分隔符(Zs/Zl/Zp)/控制符(Cc)。
-// 因此全角冒号「：」、全角左括号「（」等普通标点（Po/Ps）紧贴邮箱时不链接，
-// 而 ASCII 左括号 (root@host) 与空格分隔仍链接。
-func emailPrefixOK(source []byte, start int) bool {
+// emailPrefixStart 对齐 linkify-it mail_name_validator 的前导边界：
+// 先向前回吞连续的 mail-name 字符（兼容 **脱敏/强调星号、引号、路径斜杠、等号等
+// 位于 Text 节点外或同段内的前缀，如 oymy/487008159@qq.com、
+// /tmp/ruyi-icon/icon_128x128@2x.png、email='zhang3@x.com），再要求前一字符为
+// 行首、>、<、｜(U+FF5C)、双引号、ASCII 左括号，或 Unicode 分隔符/控制符。
+// 返回回吞后的绝对起点；边界不合法返回 -1。
+func emailPrefixStart(source []byte, start int) int {
 	i := start
 	for i > 0 && isMailNameByte(source[i-1]) {
 		i--
 	}
 	if i == 0 {
-		return true
+		return 0
 	}
 	r, _ := utf8.DecodeLastRune(source[:i])
 	switch r {
 	case '>', '<', '｜', '"', '(':
-		return true
+		return i
 	}
-	return unicode.Is(unicode.Zs, r) || unicode.Is(unicode.Zl, r) ||
-		unicode.Is(unicode.Zp, r) || unicode.Is(unicode.Cc, r)
+	if unicode.Is(unicode.Zs, r) || unicode.Is(unicode.Zl, r) ||
+		unicode.Is(unicode.Zp, r) || unicode.Is(unicode.Cc, r) {
+		return i
+	}
+	return -1
 }
 
 // emailTrailingOK 对齐 linkify-it host_terminator：邮箱主机后若紧跟下划线
