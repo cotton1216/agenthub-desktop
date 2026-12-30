@@ -258,6 +258,25 @@ func TestSafeHelpers(t *testing.T) {
 	}
 }
 
+func TestFencedCodePreservesNewlines(t *testing.T) {
+	md := "```markdown\n# H\n\n- a\n- b\n```"
+	html := RenderCloudMessageHTML(md)
+	re := regexp.MustCompile(`(?s)<pre class="md-pre"><code>(.*?)</code></pre>`)
+	m := re.FindStringSubmatch(html)
+	if m == nil {
+		t.Fatalf("未找到代码块: %s", html)
+	}
+	noSpan := regexp.MustCompile(`</?span[^>]*>`).ReplaceAllString(m[1], "")
+	got := strings.NewReplacer("&quot;", `"`, "&#39;", "'", "&lt;", "<", "&gt;", ">", "&amp;", "&").Replace(noSpan)
+	want := "# H\n\n- a\n- b\n"
+	if got != want {
+		t.Fatalf("代码文本换行错误\n got %q\nwant %q", got, want)
+	}
+	if strings.Contains(got, "\n\n\n") {
+		t.Fatalf("出现多余空行: %q", got)
+	}
+}
+
 func TestDebugSample(t *testing.T) {
 	sample := "## 标题\n\n**粗** *斜* ~~删~~ `code`\n\n- [x] done\n- [ ] todo\n\n| A | B |\n| - | - |\n| 1 | 2 |\n\n```js\nconst x = 1; // c\n```\n\n公式 $a_1$ 与 [图](https://x.com/a.png)\n\n<heartbeat><decision>NOTIFY</decision><message>hi **x**</message></heartbeat>"
 	t.Logf("\n%s", RenderCloudMessageHTML(sample))

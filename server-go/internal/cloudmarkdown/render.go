@@ -238,6 +238,9 @@ func (cloudRenderer) renderFencedCode(w util.BufWriter, source []byte, n ast.Nod
 	return ast.WalkSkipChildren, nil
 }
 
+// fencedCodeText 取代码围栏原文。与 goldmark 默认渲染器 writeLines 一致：
+// 逐段写 Segment.Value（已正确处理 Padding 与 ForceNewline 换行），不再手工补 \n，
+// 否则会在每行后多出一个空行。
 func fencedCodeText(fb *ast.FencedCodeBlock, source []byte) string {
 	lines := fb.Lines()
 	if lines == nil {
@@ -246,12 +249,9 @@ func fencedCodeText(fb *ast.FencedCodeBlock, source []byte) string {
 	var b strings.Builder
 	for i := 0; i < lines.Len(); i++ {
 		seg := lines.At(i)
-		if seg.Start >= 0 && seg.Stop <= len(source) && seg.Stop >= seg.Start {
-			b.Write(source[seg.Start:seg.Stop])
-		}
-		b.WriteByte('\n')
+		b.Write(seg.Value(source))
 	}
-	return strings.TrimSuffix(b.String(), "\n")
+	return b.String()
 }
 
 func (cloudRenderer) renderTable(w util.BufWriter, source []byte, n ast.Node, entering bool) (ast.WalkStatus, error) {
