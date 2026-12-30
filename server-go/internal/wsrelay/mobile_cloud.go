@@ -147,7 +147,7 @@ func (h *Hub) resolveHostRPC(c *client, hostRes map[string]any, req *mobileRPC, 
 	case mobileCloudListMethod:
 		h.mergeCloudSessionList(c, hostRes, req, mobile)
 	case mobileCloudDetailMethod:
-		h.fallbackCloudSessionDetail(c, hostRes, req, mobile)
+		h.mergeCloudSessionDetail(c, hostRes, req, mobile)
 	}
 }
 
@@ -180,7 +180,7 @@ func (h *Hub) mergeCloudSessionList(c *client, hostRes map[string]any, req *mobi
 		return
 	}
 
-	existing := make(map[string]bool, len(hostRows)*2)
+	hostByID := make(map[string]map[string]any, len(hostRows)*2)
 	for _, rowAny := range hostRows {
 		row, _ := rowAny.(map[string]any)
 		if row == nil {
@@ -190,23 +190,28 @@ func (h *Hub) mergeCloudSessionList(c *client, hostRes map[string]any, req *mobi
 		if id == "" {
 			continue
 		}
-		existing[id] = true
+		hostByID[id] = row
 		if _, suffix, ok := strings.Cut(id, ":"); ok && suffix != "" {
-			existing[suffix] = true
+			hostByID[suffix] = row
 		}
 	}
 
 	merged := make([]any, 0, len(hostRows)+len(cloudSessions))
 	merged = append(merged, hostRows...)
 	added := 0
+	updated := 0
 	for _, session := range cloudSessions {
-		if cloudSessionExists(session, existing) {
+		hostRow := cloudSessionHostRow(session, hostByID)
+		if hostRow == nil {
+			merged = append(merged, cloudSessionToHost(session))
+			added++
 			continue
 		}
-		merged = append(merged, cloudSessionToHost(session))
-		added++
+		if mergeCloudSessionIntoHostRow(hostRow, session) {
+			updated++
+		}
 	}
-	if added == 0 {
+	if added == 0 && updated == 0 {
 		sendOriginal()
 		return
 	}
@@ -215,7 +220,62 @@ func (h *Hub) mergeCloudSessionList(c *client, hostRes map[string]any, req *mobi
 	data["sessions"] = merged
 	data["cloudFallback"] = true
 	data["cloudSessionsMerged"] = added
+	data["cloudSessionsAdded"] = added
+	data["cloudSessionsUpdated"] = updated
 	_ = mobile.SendJSON(hostRes)
+}
+
+func cloudSessionHostRow(session store.Session, hostByID map[string]map[string]any) map[string]any {
+	for _, id := range cloudSessionCandidates(session) {
+		if row := hostByID[strings.ToLower(id)]; row != nil {
+			return row
+		}
+	}
+	return nil
+}
+
+func mergeCloudSessionIntoHostRow(row map[string]any, session store.Session) bool {
+	changed := false
+	cloudCount := session.MessageCount
+	hostCount := int64Value(row["message_count"])
+	if cloudCount > hostCount {
+		row["message_count"] = cloudCount
+		changed = true
+	}
+	cloudUpdated := session.UpdatedAt
+	if cloudUpdated > int64Value(row["updated_at"]) {
+		row["updated_at"] = cloudUpdated
+		changed = true
+	}
+	if session.Preview != "" && (cloudCount >= hostCount || asString(row["preview"]) == "") {
+		row["preview"] = session.Preview
+		changed = true
+	}
+	if session.Title != "" && asString(row["title"]) == "" {
+		row["title"] = session.Title
+		changed = true
+	}
+	if session.Cwd != nil && *session.Cwd != "" && asString(row["cwd"]) == "" {
+		row["cwd"] = *session.Cwd
+		changed = true
+	}
+	if session.Pinned && !boolValue(row["pinned"]) {
+		row["pinned"] = true
+		changed = true
+	}
+	if session.Unread > int64Value(row["unread"]) {
+		row["unread"] = session.Unread
+		changed = true
+	}
+	if session.LastReadSeq > int64Value(row["last_read_seq"]) {
+		row["last_read_seq"] = session.LastReadSeq
+		changed = true
+	}
+	if changed {
+		row["cloudSynced"] = true
+		row["cloudSource"] = "cloud-sync"
+	}
+	return changed
 }
 
 func (h *Hub) listCloudSessions(accountID string, params map[string]any, deviceID string) ([]store.Session, error) {
@@ -252,15 +312,6 @@ func (h *Hub) listCloudSessions(accountID string, params map[string]any, deviceI
 		}
 	}
 	return out, nil
-}
-
-func cloudSessionExists(session store.Session, existing map[string]bool) bool {
-	for _, id := range cloudSessionCandidates(session) {
-		if existing[strings.ToLower(id)] {
-			return true
-		}
-	}
-	return false
 }
 
 func cloudSessionCandidates(session store.Session) []string {
@@ -328,9 +379,9 @@ func sortHostSessionRows(rows []any) {
 	})
 }
 
-func (h *Hub) fallbackCloudSessionDetail(c *client, hostRes map[string]any, req *mobileRPC, mobile *Peer) {
+func (h *Hub) mergeCloudSessionDetail(c *client, hostRes map[string]any, req *mobileRPC, mobile *Peer) {
 	sendOriginal := func() { _ = mobile.SendJSON(hostRes) }
-	if !isNotFoundRPCRes(hostRes) {
+	if hostRes["error"] != nil && !isNotFoundRPCRes(hostRes) {
 		sendOriginal()
 		return
 	}
@@ -367,6 +418,81 @@ func (h *Hub) fallbackCloudSessionDetail(c *client, hostRes map[string]any, req 
 		return
 	}
 
+	hostData, _ := hostRes["data"].(map[string]any)
+	if isNotFoundRPCRes(hostRes) || hostData == nil {
+		h.sendCloudOnlySessionDetail(hostRes, sessionID, foundOrigin, result, fromSeq, mobile)
+		return
+	}
+
+	hostMessages, _ := hostData["messages"].([]any)
+	seen := make(map[string]bool, len(hostMessages)+len(result.Messages))
+	hostMaxSeq := int64Value(hostData["maxSeq"])
+	for _, item := range hostMessages {
+		msg, _ := item.(map[string]any)
+		if msg == nil {
+			continue
+		}
+		seen[cloudMessageKey(msg)] = true
+		if seq := int64Value(msg["seq"]); seq > hostMaxSeq {
+			hostMaxSeq = seq
+		}
+	}
+
+	cloudMessages := cloudMessagesToHost(result.Messages)
+	added := make([]any, 0, len(cloudMessages))
+	for _, item := range cloudMessages {
+		msg, _ := item.(map[string]any)
+		if msg == nil {
+			continue
+		}
+		key := cloudMessageKey(msg)
+		if seen[key] {
+			continue
+		}
+		hostMaxSeq++
+		msg["seq"] = hostMaxSeq
+		added = append(added, msg)
+		seen[key] = true
+	}
+	if len(added) == 0 {
+		sendOriginal()
+		return
+	}
+
+	mergedMessages := make([]any, 0, len(hostMessages)+len(added))
+	mergedMessages = append(mergedMessages, hostMessages...)
+	mergedMessages = append(mergedMessages, added...)
+	hostTotal := int64Value(hostData["totalMessages"])
+	if hostTotal <= 0 {
+		hostTotal = int64(len(hostMessages))
+	}
+	hostTotal += int64(len(added))
+	hostData["messages"] = mergedMessages
+	hostData["totalMessages"] = hostTotal
+	hostData["maxSeq"] = hostMaxSeq
+	if int64Value(hostData["minSeq"]) <= 0 && len(hostMessages) > 0 {
+		if first, ok := hostMessages[0].(map[string]any); ok {
+			hostData["minSeq"] = int64Value(first["seq"])
+		}
+	}
+
+	if sessionRow, ok := hostData["session"].(map[string]any); ok {
+		mergeCloudSessionIntoHostRow(sessionRow, *result.Session)
+		sessionRow["cloudMerged"] = true
+	} else {
+		sessionRow := cloudSessionToHost(*result.Session)
+		sessionRow["id"] = sessionID
+		hostData["session"] = sessionRow
+	}
+	hostData["cloudFallback"] = true
+	hostData["cloudMerged"] = true
+	hostData["cloudMessagesAdded"] = len(added)
+	hostData["cloudSource"] = "cloud-sync"
+	hostData["cloudOriginId"] = foundOrigin
+	_ = mobile.SendJSON(hostRes)
+}
+
+func (h *Hub) sendCloudOnlySessionDetail(hostRes map[string]any, sessionID, foundOrigin string, result *store.MessagesResult, fromSeq int64, mobile *Peer) {
 	minSeq := int64(0)
 	if len(result.Messages) > 0 {
 		minSeq = result.Messages[0].Seq
@@ -396,6 +522,13 @@ func (h *Hub) fallbackCloudSessionDetail(c *client, hostRes map[string]any, req 
 		"id":   hostRes["id"],
 		"data": data,
 	})
+}
+
+func cloudMessageKey(msg map[string]any) string {
+	if externalID := asString(msg["external_id"]); externalID != "" {
+		return "ext:" + strings.ToLower(strings.TrimSpace(externalID))
+	}
+	return "body:" + asString(msg["role"]) + ":" + strings.TrimSpace(asString(msg["body"]))
 }
 
 func (h *Hub) getCloudMessages(accountID, deviceID, originID string, fromSeq int64) (*store.MessagesResult, error) {
