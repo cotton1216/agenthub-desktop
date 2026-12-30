@@ -114,10 +114,11 @@
 - Codex 手机发送已接 runner：默认 queue 15 秒、`Writeback=true`，不静默 ephemeral fork；锁占用时落错误助手消息并返回 busy。
 - 已补 LAN `/ws` server 与测试，可用 `--lan-listen :43821` 接管局域网；当前旧 Node 仍占用 43821，故默认不启用。
 - `go test ./...`、`go vet ./...` 通过；生产 relay 健康检查 `onlineHosts=1`，模拟手机列表 1191 条，目标 c6c1 置顶且 75 条消息可读。
+- 已用 Chrome 移动视口打开生产 H5 实测：列表首屏可见 c6c1，详情渲染 75 个消息节点，搜索「手机分支」可找到 b52c 分支会话；截图已入修复记录。
 
 ### 6.1 下一步待办
 
-1. 真机 Android/H5 下拉刷新验收：确认公网 relay 路径、旧缓存/筛选、会话详情和如意发送在真实 App 中可用。
+1. 物理 Android 真机下拉刷新验收：确认公网 relay 路径、旧缓存/筛选、会话详情和如意发送在原生 App 中可用；若 App 保存的是 LAN 地址，需重新配对公网 relay 或先切 Go LAN 43821。
 2. 等 ChatGPT 桌面端释放 c6c1 写锁（或用户授权退出对应进程）后，从手机发最小 Codex 消息，验收原线程 resume、turn、unsubscribe 与 `thread/inject_items` 回写。
 3. 停止旧 Node 桌面宿主后，用 `--lan-listen :43821` 接管局域网；验证手机 LAN 通道与公网 relay 通道切换。
 4. 补实时事件 seq/epoch/buffer、云端同步 push/pull、网页 send-task claim、A2A 交接、通知/看板真实数据、分支审计手机/桌面 UI、Codex 中断总线。
