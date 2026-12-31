@@ -17,6 +17,25 @@
 4. 手机经 Go `mwAgentSession` 读同一个 SQLite；`mobilehost/store.go` 的 `messages()` **无 LIMIT/分页截断**（`fromSeq>0` 走 `seq>=?` 增量，否则全量 `ORDER BY seq`，`total=COUNT(*)`），所以「不全」不是手机丢消息或 RPC 截断，而是**库里就缺**。
 5. **误导性缺陷**：`mobilehost/service.go` 中 `mwAgentSessionsSync` 是空实现，直接返回 `{ok:true,synced:true,syncedAt}`，手机点「立即同步」会提示成功但不采集；`mwAgentSessionOpen/Continue` 也只走只读 `sessionDetail`，不触发单会话增量。
 
+### 2.1 手机端「刷新」到底触发了什么（2026-12-31 对照 Android 1.3.45 源码 + Go PR#25 核对）
+
+**结论：当前 Go Hub 下，手机任何刷新都不会让 Hub 去拉取/解析智能体会话；要么只读本地 `mw_agent_*`，要么命中假同步空壳。**
+
+| 手机操作 | 发出的 RPC（客户端位置） | Go 处理（`mobilehost/service.go`） | 是否拉智能体会话 |
+| --- | --- | --- | --- |
+| 列表下拉刷新；列表每 4s 轮询；回前台/重连后重载 | `mwAgentSessions`（`SessionsFragment.kt:335`、`:112-117`、`:771-779`、`:1055`） | `listSessions` → `Store.ListSessions` 只读 `mw_agent_session`（`:59-60`、`:106-115`） | 否 |
+| 进会话详情；详情轮询（活跃 1.3s/空闲 4s，`SessionDetailActivity.kt:166-171,1226`）；详情下拉/状态条重试（带 `refresh`/`forceRefresh`，`:280-287,1432-1443`） | `mwAgentSession`（可带 `fromSeq` 增量、`refresh`、`forceRefresh`） | `sessionDetail` 只取 `id/fromSeq/includeTools`，**忽略 `refresh/forceRefresh`**，`Store.GetSession` 只读（`:61-62`、`:117-125`） | 否 |
+| 旧版打开/继续 `mwAgentSessionOpen`/`mwAgentSessionContinue` | 安卓仅在 `doubao/workbuddy/ruyi` 且消息为空时调 `mwAgentSessionOpen`（`SessionDetailActivity.kt:1527-1535`）；Codex 不调 | 与 `mwAgentSession` 同一只读 `sessionDetail`（`:63-64`）；Node 版此处会触发单会话导出，Go 未移植 | 否 |
+| 顶栏/「我的」页「立即同步」 | 先 `mwAgentSessionsToggle(enabled=true)` 再 `mwAgentSessionsSync`（`MainActivity.kt:267-275,355-373`；`ProfileFragment.kt:76-77`） | `toggleSessions` 只写设置项 `agent_sessions_enabled`（`:83-84,209-219`）；`mwAgentSessionsSync` 直接回 `{ok:true,synced:true,syncedAt}`（`:81-82`），不采集；手机却弹「会话同步完成」 | **否（假成功）** |
+| 已读/置顶/改名/发送 | `mwAgentSessionMarkRead/Pin/Rename/Send` 等 | 写本地状态/回执；`Send` 走 codex/ruyi runner 发消息，不是历史采集 | 否 |
+
+补充：
+
+- 手机刷新期间唯一的写库是已读回执 `mwAgentSessionMarkRead`（更新 `last_read_seq`）等状态，不涉及拉历史。
+- Go 云同步每 60s 的 pull 是从公网中继拉**云端镜像**写 `mw_cloud_*`（供网页/跨机），与手机读取的 `mw_agent_*` 严格隔离；它不会从本机 Codex rollout/豆包 CLI 采集，也不直接补手机会话列表。
+- 因此手机刷新只能读出「采集器已写入 `agenthub.sqlite` 的行」；库不更新，刷多少遍都一样。当前唯一采集来源是 Electron PID 68765 内的 Node syncer。
+- 要让「手机刷新/立即同步」真正触发拉取：把采集器移植进 `hub-go`，`mwAgentSessionsSync` 接真实 `SyncAll` 并返回计数、`mwAgentSessionOpen/Continue` 与 `refresh/forceRefresh` 接单会话增量；未就绪前 `mwAgentSessionsSync` 至少返回 `501 not_implemented`，禁止假 `ok`（见第 6 节）。
+
 ## 3. 缺口量化（目标会话）
 
 - 原始 rollout `~/.codex/sessions/2026/12/30/rollout-2026-12-30T19-42-01-01a2c6c1-….jsonl` 在排查时仍被 Codex 桌面实时追加（mtime 09:16→09:21，1.83MB→4.21MB）；其中 `response_item/message` 共 **146 条**（user 49 / assistant 88 / developer 9），23:36 库截止后新增 **69 条**（含 developer 上下文；真实 user/assistant 约 62 条，覆盖 09:03–09:15 的 D13 决策、`A` 确认、后端合并 `!130` 合并提交 `9dcec901` 等）。
