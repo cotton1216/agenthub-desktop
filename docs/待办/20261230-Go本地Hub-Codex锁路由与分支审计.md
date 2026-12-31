@@ -131,6 +131,7 @@
 
 - 12:18:30 手机 Compere 向 `codex:01a2c6c1-d386-7202-a68e-a7cbcbab4e98`（标题「ADP｜总统筹（接管）」，cwd `/Users/binny/workspace-sdd`）发送「智能工作台为什么要默认关闭？不是通过菜单管理控制的嘛？哪来那么多控制点？」，clientMsgId `aaf3092b-c0c5-45e8-9a65-b15f2c31b6e9`，delivery=go-host，落库 seq215 user。
 - 12:18:47 同 clientMsgId 落 seq216 assistant error（meta `source=go-codex,error=true`）：等待 15s 超时 `codex-lock-busy`，holder PID 59171。消息**未执行、不会自动重试**；`mw_agent_send_queue` 无该 clientMsgId 排队行（15s 超时即返回错误，并非后台持续 FIFO 排队）。
+- 12:46 复查：该 user/error 两行已从 `mw_agent_message` 消失（按 clientMsgId、「写锁」文案、问题关键字均 0 命中），c6c1 投影恰为 225 条且 seq 1–225 连续；期间桌面端 12:31–12:45 的 11 条真实发版对话（查看进度/同意合入 dev/四期发版/技能重名等，seq215–225）被 sessioncollect 正常采集。判断采集器以 Codex rollout 为权威做投影对齐，**从未写入 rollout 的 Hub 本地失败行被清除**；队列无副本、H5 无重试按钮，失败消息在手机端会静默消失且无法一键重发。后续需在投影对齐时保留 `error`/`pending` 行（或提供按 clientMsgId 的幂等重发入口），不能让发送失败无痕迹。
 
 ### 7.2 锁性质（只读实证；未 kill 进程、未删锁文件）
 
