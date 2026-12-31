@@ -1,6 +1,6 @@
 # 2026-12-31 Go 本地 Hub 补齐云端会话同步 push/pull
 
-- 状态：**编码 + 单测 + 真机只读 dry-run 完成，待确认后真实跑一轮并替换部署**
+- 状态：**已本机生产上线（2026-12-31 08:36 起 daemon PID 99190，60s 循环）；PR#26 Draft 堆叠 PR#25，待 PR#25 合并后 retarget main；待手机/网页多端真机复验**
 - 分支：`feat/go-cloud-sync`（堆叠在 PR#25 `feat/go-hub-codex-lease` @ `6be8570` 之上；PR#25 合并 main 后 retarget 到 main）
 - 工作树：`~/worktrees/wt-agenthub-desktop-go-cloud-sync`
 - 关联：`docs/修复记录/20261230-Go手机中继接管与如意MCP移动链路.md`（其中「云端同步 push/pull」列为未完成项）；旧 Node 参考实现 `src/cloud/cloud-client.mjs`、`src/cloud/service.mjs`、`src/mw/cloud-sync.mjs`、`src/mw/agent-sessions.mjs`；服务端 `server-go/internal/cloudhttp/server.go`、`server-go/internal/store/sessions.go`
@@ -53,19 +53,24 @@
   - **零写入核查**：dry-run 前后 `cloud-sync.json` mtime 不变（`1798649182`）、`cloud_push_state_go:*` 键数 0、`cloud_pull_cursor` 仍为 `{"since":9105,...}`；旧库以 `query_only` 打开。
 - 生产进程 PID 62697 全程未重启，`~/.compere/bin/compere-hub-go-mobile` 未替换，未对生产云端发起任何 POST。
 
-## 6. 上线/切换步骤（**待用户明确确认后执行**）
+## 6. 上线/切换步骤与执行记录（2026-12-31 08:34–08:38，已按顺序执行）
 
-1. 先在维护窗口跑一次真实**只拉取**：`compere-hub-go-mobile --home ~/.compere --cloud-sync-once --cloud-sync-direction pull`（只 GET + 写本地镜像/游标，不 POST），核对 `mw_cloud_*` 行数与 `cloud_pull_cursor`。
-2. 再跑一次真实 `push`（或 `both`）：`--cloud-sync-once --cloud-sync-direction push`，观察首批增量/全量统计、服务端 `/cloud/v1/stats` 与 `lastError`；确认无大量 fullSnapshot。
-3. 用新二进制替换 `~/.compere/bin/compere-hub-go-mobile` 并按原参数重启 PID 62697（会短暂断开手机 relay/LAN 宿主，秒级重连）；daemon 自动进入 60s 循环，日志关键字 `云端会话同步已启动` / `[cloud-sync]`。
-4. 真机/网页端核对云端会话列表、消息正文与未读；观察一个同步周期。
+> 背景：原生产宿主 PID 62697 已于 **08:31:22 收到 SIGTERM 优雅退出**（日志 `收到退出信号，开始优雅停机…`，非崩溃；无 launchd/LaunchAgent 托管，不会自动拉起），故步骤 ③ 实际是「启动新宿主」而非「重启旧进程」。
+
+1. **真实 pull（08:34:21，exit 0）**：`--cloud-sync-once --cloud-sync-direction pull` → `ok:true`，`pulledSessions=0、changesPending=0、cursor=9105、fallbackFull=false`；`mw_cloud_session=1193 / mw_cloud_message=32260` 行数不变（无破坏性写入），游标 `since=9105` 不变仅刷新 `updatedAt`，`cloud-sync.json` 原子更新 `lastPullAt`、`lastError=""`，令牌/账号/设备身份保留。
+2. **真实 push（08:34:43，exit 0）**：`--cloud-sync-once --cloud-sync-direction push` → `scannedDirty=5、pushedSessionsCount=5、changedOnServer=5、messagesUpsertedOnServer=52、batches=1、estimatedBytes=111744`，1185 clean；成功后写入 5 个 `cloud_push_state_go:<id>`（含 quickSig/maxSeq/pushedCount/pushedAt），`lastPushAt` 更新、`lastError=""`。服务端 `GET /cloud/v1/stats`：`sessions=1193、messages=32260、devices=1、artifacts=602、blobBytes=49816456、lastSyncAt=1798677284179`（与本次 push 时刻一致）；`/cloud/v1/me` 为 `oymy`（admin，displayName binny）。
+3. **幂等 + pull 回收（08:35:10，`direction=both`）**：第二轮 push `scannedDirty=0、skippedClean=1190、pushed=0、batches=0`（不再 POST）；首次 push 产生 5 条 changes（9106–9110），pull 实拉 `pulledSessions=5、changesPending=5`，安全游标 `9105→9110`；镜像行按 `deviceId+originId+seq` 原地 upsert，行数仍 1193/32260（无重复）。
+4. **备份与安装（08:35:43）**：旧二进制（PR#25 `6be8570` 构建，17,113,506 字节，sha256 `1d3e76e5…c23d7`）备份为 `~/.compere/bin/compere-hub-go-mobile.bak-6be8570-20261231-083543`；新二进制（HEAD `4b3df55`，17,328,066 字节，`--help` 含 7 个 cloud-sync 参数）安装到 `~/.compere/bin/compere-hub-go-mobile`。
+5. **启动与守护验证（08:36:21 起）**：以原参数 `--mobile-host --lan-listen :43821 --listen 127.0.0.1:43840`、原 cwd `~/worktrees/wt-agenthub-desktop-go-codex-lease/hub-go`、`setsid` 脱离启动，新 **PID 99190**（PPID=1，pidfile `~/.compere/logs/compere-hub-go-mobile.pid`，日志追加 `~/.compere/logs/compere-hub-go-mobile.log`）。启动日志含 `云端会话同步已启动 mode=auto interval=60s device=dev-579f8118b078489e` 与中继 `鉴权成功 deviceId=cb9b7f18`；`*:43821`（LAN H5，`GET /` 200、`<title>Compere</title>`）与 `127.0.0.1:43840`（HTTP 404 为正常根路径）监听正常；`/healthz` `onlineHosts=1`（验证时 `activeClients=0`，手机未在前台，打开即连）。
+6. **持续循环**：首轮 08:36:23、次轮 08:37:24（间隔 60s）均 `push clean=1190/dirty=0/pushed=0`、`pull changesPending=0/cursor=9110`、`lastError=""`，日志无 locked/error/panic；`mobilehost` 与 `cloudsync` 两个连接共存于 WAL 库无锁冲突。
+7. **待人工复验**：手机 App / 网页控制台刷新云端会话列表、消息正文与未读（尤其 5 个阅读态变更会话）；观察一个以上同步周期与手机断线重连；PR#25 合并 main 后将 PR#26 retarget。
 
 ## 7. 风险与回滚
 
 - **风险**：首次真实 push 会把本机 1190 个会话的近期增量窗口与头部信息上传（当前指纹已对齐，预期仅上传后续变化，不会全量风暴）；Go 全量快照会把对应消息的 `blocks` 置空（一期不传 blocks），但正文/meta 与云端产物（artifacts）保留。
 - **回滚**：
   - 配置级：`--cloud-sync=off` 或把 `cloud-sync.json` 的 `enabled` 置 `false` 后重启即可停止，不影响 relay/LAN。
-  - 二进制级：停 Go 宿主，按 `docs/修复记录/20261230-Go手机中继接管与如意MCP移动链路.md` 的回滚从 `wt-agenthub-desktop-restore-ux` 重启旧 Node 桌面（Node 会继续用共享 `cloud_pull_cursor` 与原 `cloud_push_state:` 键，互不破坏）。
+  - 二进制级（最快回滚）：停 PID 99190，用备份 `~/.compere/bin/compere-hub-go-mobile.bak-6be8570-20261231-083543` 覆盖回 `~/.compere/bin/compere-hub-go-mobile` 并按原参数启动；或保留新二进制但加 `--cloud-sync=off` 重启（仅停同步，不影响 relay/LAN）。需要彻底回到 Node 桌面时，按 `docs/修复记录/20261230-Go手机中继接管与如意MCP移动链路.md` 从 `wt-agenthub-desktop-restore-ux` 启动旧 Node（Node 会继续用共享 `cloud_pull_cursor` 与原 `cloud_push_state:` 键，互不破坏）。
   - 数据级：Go 只新增 `cloud_push_state_go:*` 键与 `mw_cloud_*` 镜像写入，删除这些 Go 键即可回到「首次导入」状态；`mw_agent_session/message` 从不被本包修改；无 schema 变更（镜像表 `CREATE TABLE IF NOT EXISTS` + 幂等补 `blocks` 列）。
 
 ## 8. 后续阶段（本期不做）
