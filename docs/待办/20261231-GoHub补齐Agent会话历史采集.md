@@ -22,18 +22,20 @@
 - 原始 rollout `~/.codex/sessions/2026/12/30/rollout-2026-12-30T19-42-01-01a2c6c1-….jsonl` 在排查时仍被 Codex 桌面实时追加（mtime 09:16→09:21，1.83MB→4.21MB）；其中 `response_item/message` 共 **146 条**（user 49 / assistant 88 / developer 9），23:36 库截止后新增 **69 条**（含 developer 上下文；真实 user/assistant 约 62 条，覆盖 09:03–09:15 的 D13 决策、`A` 确认、后端合并 `!130` 合并提交 `9dcec901` 等）。
 - 补采后库内该会话 **137 条 = 49 user + 88 assistant**（developer 按既有规则不入库），与 rollout 完全对齐。
 
-## 4. 临时处置与验证（2026-12-31 09:16–09:24，未改 Go 代码、未重启 PID 99190）
+## 4. 临时处置与验证（2026-12-31 09:16–09:29，未改 Go 代码、未重启 PID 99190）
 
-- 09:16:50 一个 Compere Electron 桌面从主工作树 `/Users/binny/workspace-sdd/agenthub-desktop`（`main@66be78e`，`npm run desktop -- --remote-debugging-port=9222`，主进程 PID 68765）启动，内置 syncer 自动补采并持续增量：
-  - 目标会话 75 → **137**；全库消息 32216 → 32281（持续增长，Codex 仍在写）；会话 `source_size/synced_at` 随文件更新。
+- 09:16:50 一个 Compere Electron 桌面实例启动（PID 29556，可执行文件来自主工作树 `/Users/binny/workspace-sdd/agenthub-desktop` 的 `node_modules/electron`，`--remote-debugging-port=9222`；其 cwd 未在退出前留存），内置 Node syncer 自动补采；该实例约 09:24 前退出。
+- **09:24 起的常驻采集进程是另一恢复会话拉起的 Electron（主进程 PID 68765、node 启动器 68763）**：cwd `/Users/binny/worktrees/wt-agenthub-desktop-restore-ux`，分支 `feat/cloud-resume-guided` @ `6e0c522`（== origin/main，PR#24 合并提交），环境变量 `AGENTHUB_MOBILE_LAN=0 AGENTHUB_MOBILE_RELAY=0`（不占 43821、不接中继 host），并在进程内关闭了 Node 云同步（避免与 Go 双写；注意 Go 会回写 `cloud-sync.json` 的 `enabled=true`，重启该 UI 后需再次确认其云同步未自启）。其本地会话 syncer 仍在运行，是当前唯一的历史采集来源。
+  - 目标会话 75 → **137（09:21 补采对齐 rollout）→ 138（09:29 仍在增量）**；全库消息 32216 → 32284（Codex 仍在写）；会话 `source_size/synced_at` 随文件更新。
   - Go 云同步 60s 循环随后把增量推上云：服务端 `sessions 1193→1197`、`messages 32260→32325`，`lastSyncAt=09:24:23`，`cloud-sync.json` 的 `lastError=""`、`lastPushAt` 推进；幂等无重复。
   - 手机 Compere 列表（09:22 截图）已显示该会话 `12-31 09:21`、角标 **137 条**、预览为「后端合并请求 !130 已合并，合并提交为 9dcec901…」，证明手机经在线宿主读到补采数据；详情页返回列表重进或下拉刷新即可加载全量（Go 无截断，Android 端首屏 80 条后用「查看更早」本地展开）。
-- 并发与端口：Go 仍持有 `*:43821`（LAN/WS）与 `127.0.0.1:43840`（本地 API），中继 host 仍是 `cb9b7f18`、`onlineHosts=1`（Electron 未接管中继 host，无 4009 顶替）；Node 43819 未监听。09:17:26 Go 云同步 pull 遇到一次 `database is locked (517)`（Electron 启动期大批量写与 Go pull 并发），下一轮 60s tick 自行恢复，之后无新错误。
+- 并发与端口：Go 仍持有 `*:43821`（LAN/WS）与 `127.0.0.1:43840`（本地 API），中继 host 仍是 `cb9b7f18`、`onlineHosts=1`（Electron 因 `MOBILE_RELAY=0` 未接管中继 host，无 4009 顶替）；Node 43819 未监听。
+- **SQLite 写锁竞争（重复出现、可自愈）**：09:17:26 `database is locked (517)`、09:27:24 `database is locked (5) (SQLITE_BUSY)`，均发生在 Go 云同步 pull 写云端镜像/游标与 Electron syncer 大批量写 `mw_agent_message*` 并发时；下一轮 60s tick 自行恢复，未见数据损坏或重复（WAL + 服务端 `deviceId+originId+seq` 幂等）。这是第 6.4 条并发健壮性改造的直接证据。
 
 ## 5. 当前风险与使用约束
 
 - **Electron 桌面一旦退出，历史采集再次停止**，手机/网页会重新停更（Go 不会补采）。在 Go 采集落地前，需要保持一个 Node/Electron 采集进程常开，或接受手动开桌面补采。
-- Electron（Node 云同步若在 `cloud-sync.json` 配置下自启）与 Go 云同步可能形成双循环、共享 `cloud_pull_cursor` 与 SQLite 写锁；当前观察到的锁错误为瞬时、服务端按 `deviceId+originId+seq` 幂等，未见重复，但长期应只保留一个同步循环。
+- 当前常驻 Electron（restore-ux）已由并行恢复会话在进程内关闭 Node 云同步并禁用手机 LAN/relay，云同步以 Go 单循环运行（09:24 后云端推进节奏与 Go 60s tick 对齐可佐证）；但 Go 会回写 `cloud-sync.json` 的 `enabled=true`，若该 Electron 重启，需重新确认 Node 云同步未自启，避免双循环共享 `cloud_pull_cursor`。已观测的 `database is locked (517)/(5)` 是 Go 云同步写与 Electron 采集写同库竞争，虽自愈且服务端幂等，仍需按第 6.4 条加 `busy_timeout`/短事务重试。
 - 排查期间手机前台被切到第三方 App（`com.wind.iosstore`，Apple ID 验证码页；此前还有 `dev.idroid.panel`），**未对该页面做任何点击/输入**；手机 UI 复验在用户切回 Compere 后继续。
 
 ## 6. 永久方案（Go 侧，建议开新分支/PR，基于 PR#25 并在 PR#26 合并后 retarget）
@@ -47,5 +49,5 @@
 
 ## 7. 临时兜底（Go 采集上线前）
 
-- 保持当前 Electron 桌面（主工作树 `main@66be78e`）常开，由其 syncer 采集；或在服务器/本机用无头 Node 跑一次性 `openMw(<home>/agenthub.sqlite).syncAgentSessions()` / `createAgentSessionChat(...).syncAll({notifySummary:false})` 定时补采（仍依赖 Node，仅作过渡）。
+- 保持当前 Electron 桌面（09:24 起为 `~/worktrees/wt-agenthub-desktop-restore-ux` @ `6e0c522`，需保留 `AGENTHUB_MOBILE_LAN=0 AGENTHUB_MOBILE_RELAY=0` 并确认进程内云同步关闭）常开，由其 syncer 采集；该实例本属恢复 UX 临时用途，退出后需另起采集进程。或在服务器/本机用无头 Node 跑一次性 `openMw(<home>/agenthub.sqlite).syncAgentSessions()` / `createAgentSessionChat(...).syncAll({notifySummary:false})` 定时补采（仍依赖 Node，仅作过渡）。
 - Go 云同步可独立 `--cloud-sync=off` 关闭而不影响手机 RPC/relay；回滚 Go 二进制仍按 `20261231-Go云端会话同步push-pull.md` 第 7 节备份路径执行。
