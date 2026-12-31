@@ -2,6 +2,7 @@
 
 | 日期 | 记录 | 状态 |
 | --- | --- | --- |
+| 2026-12-31 | [Go Hub 手机会话同步与 Codex 历史采集](20261231-GoHub手机会话同步与Codex历史采集.md) | **代码完成、副本真数据验证通过，未部署**：新增 `sessioncollect` 移植 Codex rollout 采集（parser v6），`mwAgentSessionsSync` 不再假成功，详情 refresh/下拉触发定向同步并支持 anchor 增量与工具块；31 测试 + race 通过，生产库副本 153 个 codex 会话计数一致、目标 c6c1 154 条连续。线上仍跑旧二进制 + Electron PID 68765 兜底，待备份后切换；豆包/如意/WorkBuddy 为第二批 |
 | 2026-12-30 | [Go 手机中继接管与如意 MCP 移动链路](20261230-Go手机中继接管与如意MCP移动链路.md) | **公网 relay 读链路与如意手机发送/MCP 已验证**：Go `mobilehost` 接管 `/ws/host` tunnel、旧 SQLite 列表/详情/写入、如意 dsh ACP 企业 MCP、Codex queue/writeback 与 LAN WS；模拟手机经生产 relay 读到 c6c1 75 条并成功调用天气 MCP。真实手机刷新与 Codex 原线程发送待验收（c6c1 锁仍被 PID 37340 持有） |
 | 2026-12-28 | [会话名三端双向覆盖](20261228-会话名双向覆盖.md) | 会话名改为 LWW 双向覆盖（谁最后改谁生效）：后端 `resolveTitleState` 统一五处同步写路径 + `title_manual`/`title_source` 迁移；桌面就地编辑、Android 长按菜单、H5 双击页内弹层三端入口；桌面 preload 改运行时取动作表根治白名单失效；H5 构建加静态资源指纹；Android 1.3.42 (248) 修工作空间前导分隔符并发 OTA；单测 272/272、桌面烟测全过、三端实测通过 |
 | 2026-12-28 | [三端科技风皮肤升级](20261228-三端科技风皮肤.md) | 桌面新增 `tech-skin.css` 皮肤层、H5 换双套变量并追加质感层、Android 改 `values`/`values-night` 颜色资源整体换肤，统一「深空 HUD × 冷白科技」青紫主色与网格玻璃质感；桌面 CDP 双主题截图、Android 模拟器全链路、H5 headless 双模式实测通过，Node 单测 269/269 |

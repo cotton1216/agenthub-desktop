@@ -60,6 +60,11 @@ func OpenStore(path string) (*Store, error) {
 	return &Store{ro: ro, rw: rw}, nil
 }
 
+// WriteDB exposes the single writer connection for domain collectors that
+// share the same legacy SQLite file. Callers must not close it; the Store owns
+// the lifecycle and the connection is already configured with busy_timeout.
+func (s *Store) WriteDB() *sql.DB { return s.rw }
+
 // Close releases database handles.
 func (s *Store) Close() error {
 	var first error
@@ -173,6 +178,26 @@ ORDER BY s.pinned DESC, s.updated_at DESC, s.id DESC`, cols, whereSQL)
 
 // GetSession returns one detail payload.
 func (s *Store) GetSession(ctx context.Context, id string, fromSeq int64, includeTools bool) (map[string]any, error) {
+	return s.GetSessionWithAnchor(ctx, id, fromSeq, includeTools, "")
+}
+
+// SessionAgentType returns the agent_type of a session row (used to decide
+// whether a targeted collector refresh applies before loading the detail).
+func (s *Store) SessionAgentType(ctx context.Context, id string) (string, error) {
+	var agentType string
+	err := s.ro.QueryRowContext(ctx, `SELECT agent_type FROM mw_agent_session WHERE id=?`, strings.TrimSpace(id)).Scan(&agentType)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return agentType, err
+}
+
+// GetSessionWithAnchor returns one detail payload. When the client asks for an
+// incremental page (fromSeq>0) and supplies the external_id of the message at
+// fromSeq, a mismatch means the collector rewrote seq 1..N: the response falls
+// back to a full snapshot with historyRewritten=true so the phone replaces its
+// cache instead of merging stale sequence numbers.
+func (s *Store) GetSessionWithAnchor(ctx context.Context, id string, fromSeq int64, includeTools bool, anchorExternalID string) (map[string]any, error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return nil, ErrNotFound
@@ -189,7 +214,25 @@ func (s *Store) GetSession(ctx context.Context, id string, fromSeq int64, includ
 	unread, _ := s.count(ctx, `SELECT COUNT(*) FROM mw_agent_message WHERE session=? AND role='assistant' AND seq>?`, id, asInt64(row["last_read_seq"]))
 	row["unread"] = unread
 
-	messages, maxSeq, total, err := s.messages(ctx, id, fromSeq)
+	incremental := fromSeq > 0
+	historyRewritten := false
+	if incremental && strings.TrimSpace(anchorExternalID) != "" {
+		var anchorExt sql.NullString
+		anchorErr := s.ro.QueryRowContext(ctx,
+			`SELECT external_id FROM mw_agent_message WHERE session=? AND seq=?`, id, fromSeq).Scan(&anchorExt)
+		if anchorErr == sql.ErrNoRows || !anchorExt.Valid || anchorExt.String != anchorExternalID {
+			incremental = false
+			historyRewritten = true
+		} else if anchorErr != nil {
+			return nil, anchorErr
+		}
+	}
+	queryFromSeq := int64(0)
+	if incremental {
+		queryFromSeq = fromSeq
+	}
+
+	messages, maxSeq, total, err := s.messages(ctx, id, queryFromSeq)
 	if err != nil {
 		return nil, err
 	}
@@ -202,16 +245,63 @@ func (s *Store) GetSession(ctx context.Context, id string, fromSeq int64, includ
 		"totalMessages":    total,
 		"maxSeq":           maxSeq,
 		"minSeq":           minSeq,
-		"incremental":      fromSeq > 0,
-		"historyRewritten": false,
+		"incremental":      incremental,
+		"historyRewritten": historyRewritten,
 		"toolBlocksCount":  toolBlocksCount,
 		"busy":             false,
 		"refreshing":       false,
 	}
 	if includeTools {
-		payload["toolBlocks"] = []any{}
+		blocks, blockErr := s.ToolBlocks(ctx, id)
+		if blockErr != nil {
+			return nil, blockErr
+		}
+		payload["toolBlocks"] = blocks
 	}
 	return payload, nil
+}
+
+// ToolBlocks returns the tool-call/result side-table rows in the camelCase
+// shape consumed by the Android detail screen (blockType/callId/isError/at).
+func (s *Store) ToolBlocks(ctx context.Context, id string) ([]map[string]any, error) {
+	rows, err := s.ro.QueryContext(ctx, `
+SELECT seq,block_type,call_id,name,content,is_error,at
+FROM mw_agent_tool_block WHERE session=? ORDER BY seq`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	blocks := make([]map[string]any, 0)
+	for rows.Next() {
+		var seq int64
+		var blockType, content string
+		var callID, name sql.NullString
+		var isError int64
+		var at sql.NullInt64
+		if err := rows.Scan(&seq, &blockType, &callID, &name, &content, &isError, &at); err != nil {
+			return nil, err
+		}
+		block := map[string]any{
+			"seq":       seq,
+			"blockType": blockType,
+			"callId":    nil,
+			"name":      nil,
+			"content":   content,
+			"isError":   isError != 0,
+			"at":        nil,
+		}
+		if callID.Valid {
+			block["callId"] = callID.String
+		}
+		if name.Valid {
+			block["name"] = name.String
+		}
+		if at.Valid {
+			block["at"] = at.Int64
+		}
+		blocks = append(blocks, block)
+	}
+	return blocks, rows.Err()
 }
 
 // MarkRead advances last_read_seq. all=true marks every session.
@@ -241,16 +331,31 @@ func (s *Store) SetPinned(ctx context.Context, id string, pinned bool) (map[stri
 	return s.queryOne(ctx, `SELECT `+strings.Join(sessionColumns, ",")+` FROM mw_agent_session WHERE id=?`, id)
 }
 
-// Rename updates a session title and marks it manually named.
+// Rename updates a session title and marks it manually named. It deliberately
+// keeps title_source (the last upstream title): the collector's title state
+// machine only overwrites when the upstream title actually changes, so a manual
+// rename survives unchanged rollout re-syncs (parity with Node renameAgentSession).
 func (s *Store) Rename(ctx context.Context, id, title string) (map[string]any, error) {
 	title = strings.TrimSpace(title)
+	if title == "" {
+		return nil, errors.New("会话名称不能为空")
+	}
+	var cleaned strings.Builder
+	for _, r := range title {
+		if r < 0x20 || r == 0x7f {
+			cleaned.WriteRune(' ')
+		} else {
+			cleaned.WriteRune(r)
+		}
+	}
+	title = strings.TrimSpace(cleaned.String())
 	if title == "" {
 		return nil, errors.New("会话名称不能为空")
 	}
 	if len([]rune(title)) > 120 {
 		title = string([]rune(title)[:120])
 	}
-	if _, err := s.rw.ExecContext(ctx, `UPDATE mw_agent_session SET title=?, title_manual=1, title_source='mobile' WHERE id=?`, title, id); err != nil {
+	if _, err := s.rw.ExecContext(ctx, `UPDATE mw_agent_session SET title=?, title_manual=1 WHERE id=?`, title, id); err != nil {
 		return nil, err
 	}
 	row, err := s.queryOne(ctx, `SELECT `+strings.Join(sessionColumns, ",")+` FROM mw_agent_session WHERE id=?`, id)
