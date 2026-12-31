@@ -124,3 +124,40 @@
 4. 补实时事件 seq/epoch/buffer、云端同步 push/pull、网页 send-task claim、A2A 交接、通知/看板真实数据、分支审计手机/桌面 UI、Codex 中断总线。
 5. 完成 FIFO/lease、锁释放事件触发的 writeback 自动重试、Canonical/raw 去重与灰度回滚演练。
 6. 正式 Go-only 切换前处理 Node 本地扫描器与 Go 双写/重复投影问题；清理联调临时 access/token 和测试会话（仅清理本任务产生的数据）。
+
+## 7. 2026-12-31 12:18 生产实证：手机发 c6c1 遇空闲长持锁，显式 fork 手机入口未接线
+
+### 7.1 事件时间线
+
+- 12:18:30 手机 Compere 向 `codex:01a2c6c1-d386-7202-a68e-a7cbcbab4e98`（标题「ADP｜总统筹（接管）」，cwd `/Users/binny/workspace-sdd`）发送「智能工作台为什么要默认关闭？不是通过菜单管理控制的嘛？哪来那么多控制点？」，clientMsgId `aaf3092b-c0c5-45e8-9a65-b15f2c31b6e9`，delivery=go-host，落库 seq215 user。
+- 12:18:47 同 clientMsgId 落 seq216 assistant error（meta `source=go-codex,error=true`）：等待 15s 超时 `codex-lock-busy`，holder PID 59171。消息**未执行、不会自动重试**；`mw_agent_send_queue` 无该 clientMsgId 排队行（15s 超时即返回错误，并非后台持续 FIFO 排队）。
+
+### 7.2 锁性质（只读实证；未 kill 进程、未删锁文件）
+
+- PID 59171 = `/Applications/ChatGPT.app` 内置 CodexCLI `codex app-server`（PPID 59159 node utility → 57746 ChatGPT 主进程，08:52:30 启动）；`lsof` 证实其 FD 47u 持有 `thread-writer-locks/01a2c6c1-….lock` 的 flock，同进程另持 13 个 thread 锁（共 14 个）。
+- c6c1 今日 rollout 末事件为 `task_complete`（11:58:22）；另一活跃会话 ca3c 也于 12:20:38 `task_complete`；排查时 59171 CPU 0%、状态 S，近 4 分钟无任何 rollout 写入。**桌面端轮次均已结束，属 app-server 空闲长持（thread 未 unsubscribe / 桌面标签未关闭），不是死锁、也不是任务卡住**。
+- 锁文件为 0 字节，互斥靠内核 flock；**手动 `rm` 锁文件无效（已打开 FD 仍持锁）且会让新进程创建新 inode 造成双写，禁止**。只能由持锁进程自身 close：关闭桌面端对应会话标签，或退出 ChatGPT App。
+
+### 7.3 代码与入口缺口（运行二进制 sha256 前缀 `969c68dc`，10:50 部署）
+
+- `internal/mobilehost/service.go` 的 `sendCodex` 硬编码 `Policy: codexroute.PolicyQueue, WaitTimeout: 15000`，不读取请求 policy；`codexroute.ParsePolicy` 全仓没有 mobilehost 调用方。
+- 手机 H5 `desktop/mobile/main.mjs:1720` 发送仅传 `{id, body, clientMsgId}`；错误卡不渲染 `recommendedActions`（无 fork-ephemeral / 代跑 / 改派 / 取消按钮，grep 实证）；仅有 `meta.forked` 的「分支代执行」结果展示 pill（`main.mjs:1481`）。
+- 底层能力已就绪且生产二进制可用（12:24 实测）：`GET /v1/codex/locks/{id}` 返 `locked:true,holderPid:59171`；`POST /v1/codex/turns/plan` 传 `queue` 超时返 busy、传 `ephemeral-fork` 立即返 `fork-ephemeral` 决策（plan 不执行）；`POST /v1/codex/turns/run` 为同步执行（默认 10min 超时），另有 `GET/POST /v1/codex/branch-runs` 与 `POST /v1/codex/branch-runs/{id}/writeback`。
+- 但 HTTP API 只写 `~/.compere/hub-go.sqlite` 的 `codex_branch_run`（当时 0 行），**不写 legacy `agenthub.sqlite` 的 `mw_agent_message`，手机会话不直接可见**；fork 结果回写父线程在锁占用时为 `pending`，锁释放后的自动重试调度未实现（见第 4.5、6.1 节）。
+- 结论：错误文案里的「可继续等待、取消、显式临时分支代跑或改派」是底层路由能力提示，**手机端当前没有触发入口，也没有后台排队续跑**；文案「默认继续排队等待」易被理解为后台 FIFO，需在 UI/文案上与「单次等待 15s 超时即失败」的实际行为对齐。
+
+### 7.4 立即缓解（2026-12-31 午间，需用户选择，未擅自执行）
+
+1. 在 Mac 的 ChatGPT 桌面端 c6c1 会话直接重发该问题：桌面端自己持锁，原地执行，回复由 sessioncollect（15s 一轮）采集回手机——零副作用首选。
+2. 退出并重开 ChatGPT App 释放全部 flock（两个会话均已 task_complete；若 App 自动恢复标签可能重新持锁，重启后须先 `GET /v1/codex/locks/{id}` 复验为 unlocked，再让手机重发）；任何会话活跃期间不得重启。
+3. 显式 ephemeral-fork 代跑：`POST /v1/codex/turns/run`（`policy:"ephemeral-fork"`, `writeback:true`），会在 `/Users/binny/workspace-sdd` 真实启动 Codex 执行（可能跑命令/改文件）；结果只进分支审计，手机会话暂不显示，需 writeback 成功并被采集或由人工转述。
+
+### 7.5 后续开发待办（并入本任务）
+
+- [ ] `mwAgentSessionSend` 透传 `lockStrategy/policy/waitTimeoutMs`（复用 `codexroute.ParsePolicy`），幂等沿用 clientMsgId；任何 fork 必须显式，禁止恢复静默 fork。
+- [ ] H5/Android 错误卡渲染 `recommendedActions`：继续等待（倒计时 + 取消）、临时分支代跑、持久分支代跑、改派；展示 branchRunId、实际执行线程、writeback 状态与结果。
+- [ ] `turns/run` 的 fork 执行结果经 mobilehost 回写 legacy 消息表，或由采集器识别 `codex_branch_run` 审计并投影到手机会话；明确 canonical/raw 去重，不把注入项伪装成原生回合。
+- [ ] 锁释放事件 + 定时扫描触发 pending writeback 自动重试；验证 `thread/inject_items` 回写后 sessioncollect 能识别新回合。
+- [ ] 桌面空闲长持锁缓解：lock probe 识别「holder 存活但 rollout 长时间无写入且无活跃 turn」时，在手机/桌面给出「引导关闭桌面会话标签 / 授权重启 ChatGPT App」动作；评估 Go 复用桌面 app-server 或与桌面端协商 `thread/unsubscribe`。
+- [ ] FIFO/lease/取消总线（第 4.1 节）落地前，把错误文案改为与实际一致（单次等待超时即返回，不后台排队）。
+- [ ] 验收：fake prober 全链路单测（锁释放恢复、显式 fork 审计、幂等重发、writeback pending→success）+ 真机 c6c1 锁释放后原线程 resume/turn/unsubscribe 验收（第 6.1.2 条）。
