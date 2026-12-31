@@ -35,6 +35,7 @@ import (
 	"github.com/cotton1216/compere-desktop/hub-go/internal/runner"
 	"github.com/cotton1216/compere-desktop/hub-go/internal/ruyiacp"
 	"github.com/cotton1216/compere-desktop/hub-go/internal/ruyimcp"
+	"github.com/cotton1216/compere-desktop/hub-go/internal/sessioncollect"
 )
 
 func main() {
@@ -53,6 +54,8 @@ func main() {
 		lanWebDir     = flag.String("lan-web-dir", "", "局域网 H5 静态目录（默认 <home>/web/mobile-app）")
 		legacyDB      = flag.String("legacy-db", "", "旧版 agenthub.sqlite 路径（默认 <home>/agenthub.sqlite）")
 		accessPath    = flag.String("access-path", "", "remote-access.json 路径（默认 <home>/remote-access.json）")
+		sessionSync   = flag.Bool("session-sync", true, "启用 Codex rollout 会话历史采集（手机同步/详情刷新的数据源）")
+		codexSessions = flag.String("codex-sessions-dir", "", "Codex rollout 目录覆盖（默认 CODEX_HOME/sessions 或 ~/.codex/sessions）")
 	)
 	flag.Parse()
 
@@ -309,6 +312,22 @@ func main() {
 			log.Fatalf("初始化如意移动执行器失败: %v", err)
 		}
 		mobileService := mobilehost.NewService(legacyStore, access, ruyiService, runRunner, mobilehost.CodexExecutorFactory(codexExecFactory))
+		if *sessionSync {
+			collector, collectErr := sessioncollect.NewWithDB(legacyStore.WriteDB(), sessioncollect.Options{
+				HomeDir:     cfg.HomeDir,
+				CodexHome:   cfg.CodexHome,
+				SessionsDir: *codexSessions,
+				Logger:      log.Default(),
+			})
+			if collectErr != nil {
+				log.Printf("会话历史采集器初始化失败，手机仍可读库但不能同步: %v", collectErr)
+			} else {
+				mobileService.Syncer = collector
+				go collector.Run(ctx)
+				defer collector.Close()
+				log.Printf("Codex 会话历史采集器已启动 sessionsDir=%s", collector.SessionsDir())
+			}
+		}
 		mobileHostRunner = mobilehost.NewHost(mobileService, access, access.RelayURL, access.RelayKey)
 		go func() {
 			log.Printf("compere-hub-go 手机中继宿主启动 relay=%s legacyDb=%s", access.RelayURL, legacyPath)
