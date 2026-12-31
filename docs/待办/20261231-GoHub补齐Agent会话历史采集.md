@@ -1,8 +1,9 @@
 # 2026-12-31 Go Hub 补齐 Agent 会话历史采集（手机/网页「消息不全」根因）
 
-- 状态：**进行中（临时靠 Electron 桌面常开补采兜底；Go 侧采集尚未实现）**
-- 关联：PR#25 `feat/go-hub-codex-lease`（`mobilehost` 只读旧 SQLite + 手机 RPC）、PR#26 `feat/go-cloud-sync`（云端 push/pull）；同目录 `20261231-Go云端会话同步push-pull.md` 第 9–10 节。
+- 状态：**Codex 首批已完成并于 2026-12-31 10:50 灰度上线生产（PID 2140，随 PR#26 栈 `db0d572`）；豆包/如意/WorkBuddy 采集为第二批待办，真机视觉复验待用户确认**
+- 关联：PR#25 `feat/go-hub-codex-lease`（`mobilehost` 只读旧 SQLite + 手机 RPC）、PR#26 `feat/go-cloud-sync`（云端 push/pull，已并入采集器）；同目录 `20261231-Go云端会话同步push-pull.md` 第 9–10 节；上线与验证证据见 `docs/修复记录/20261231-GoHub手机会话同步与Codex历史采集.md` 第八节。
 - 登记时间：2026-12-31 09:25（CST）
+- 最新进展（10:55）：`feat/go-session-sync` 4 提交（`8031e8e/c095c65/894c2f5/9b40579`）并入 PR#26（merge `db0d572`）。`sessioncollect` 移植 parser v6 Codex rollout 采集，`mwAgentSessionsSync` 接真实全量同步，详情 refresh/下拉触发定向同步（18s best-effort）+ anchor 增量 + 工具块，toggle 双写开关；31 测试 + race + 生产库副本两轮真数据 PASS。生产切换：备份二进制 `~/.compere/bin/compere-hub-go-mobile.bak-cloudsync-ef4bbbb-20261231-105018`、库副本 `/tmp/cs-verify/deploy/pre-deploy.sqlite`，停 Electron 68765 后按原参数重启；稳态 15s 一轮、`last_sync` 周期刷新、无锁错误、relay onlineHosts=1。**待办剩余**：① 真机复验 c6c1 详情/立即同步/下拉增量/工具块；② 豆包 `--list/--export`、如意/WorkBuddy 采集（非 codex 当前显式 unsupported，禁止假 ok）；③ 子代理双 session_meta 碰撞对 `01a2a6b3/01a2a6e0` 同 id 覆盖且每轮重写（Node 同病），按 `session_id`/`parent_thread_id` 合并分组或入 fork 黑名单；④ 2 个历史 seq 缺口会话（`01a2ac31`、`01a2b16b`）数据核查；⑤ PR#25/#26 评审合并后清理 `feat/go-session-sync` 分支与对应工作树（仅本机作者身份）。
 
 ## 1. 症状
 

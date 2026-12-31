@@ -1,8 +1,8 @@
 # 2026-12-31 Go Hub 手机会话同步与 Codex 历史采集
 
-> 分支：`feat/go-session-sync`（base `feat/go-hub-codex-lease` @ `6be8570`，PR#25 栈）
-> 提交：`8031e8e` 采集器包 → `c095c65` mobilehost 接线 → `894c2f5` main 装配
-> 状态：**代码与测试完成、生产库副本真数据验证通过；尚未替换线上二进制、未重启 PID 99190**。线上仍由旧 Go 二进制 + Electron PID 68765 内置 Node 采集器兜底。
+> 分支：`feat/go-session-sync`（base `feat/go-hub-codex-lease` @ `6be8570`，PR#25 栈）；**已合并入 `feat/go-cloud-sync`（PR#26）merge `db0d572`**
+> 提交：`8031e8e` 采集器包 → `c095c65` mobilehost 接线 → `894c2f5` main 装配 → `9b40579` 文档 → `db0d572` 并入 PR#26 栈
+> 状态：**已于 2026-12-31 10:50 灰度上线生产**（新 PID 2140，二进制 sha256 前缀 `969c68dc97a9023e`，含云同步+采集器）；Electron 兜底 PID 68765 已停止；服务端采集/调度/relay/云同步验证通过，**真机视觉复验待用户在手机上确认**（切换时 adb 无设备、手机无 LAN/relay 连接）。
 
 ## 一、症状
 
@@ -77,10 +77,15 @@
   - 全程 `errors=[]`。
 - 副本中发现的**已知上游边界**（与 origin/main `6e0c522` 及 Node `6be8570` 行为一致，非本次回归）：Codex 子代理 rollout 可能含两条 `session_meta`（先子线程 id+父 `session_id`，后父线程 id），文件名 UUID 与最终 `externalId` 不同，导致两个文件名分组写同一 session id 并在每轮重写（生产库 `codex:01a2a6b3-5bb1…` 当前即被子代理文件 `…01a2a6e0….jsonl` 覆盖为 6 条）。后续按 `session_id`/`source.subagent.parent_thread_id` 合并分组或纳入 fork 黑名单处理。
 
-### 未做的验证（部署前必须补）
+### 上线前最后一轮副本验证（10:47）
 
-- **未替换** `~/.compere/bin/compere-hub-go-mobile`，**未重启** PID 99190；未做真机详情页最终视觉复验（此前真机前台被切到 Apple ID 验证码页，未输入任何验证码，此后不得操作 `com.wind.iosstore`/`com.ipadownload`/`dev.idroid.panel`）。
-- 未验证与 Electron PID 68765 并行写库的长期锁竞争表现；上线切换时应先停 Electron 采集器/桌面，再启动新二进制。
+- 用部署前新鲜备份 `/tmp/cs-verify/deploy/pre-deploy.sqlite`（899M，backup API 2.1s）在合并树（含 cloudsync）重跑门控测试：131 个 rollout、154 个 codex 会话，目标会话与定向 force 同步均 PASS，2 个历史 seq 缺口同前。
+- 合并树 `go test ./...` 全量通过、`-race` 两个相关包通过、`go vet`/`gofmt` 干净；合并二进制同时含 cloudsync（54 处标记）与 sessioncollect（182 处标记）。
+
+### 上线时未覆盖的验证
+
+- 真机详情页最终视觉复验未完成：切换时 `adb devices` 为空（USB 未连/无线 adb 离线），手机也无 LAN/relay 活动连接（`activeClients=0`）；需用户在手机上打开 Compere 后确认（见第八节）。此前真机前台曾被切到 Apple ID 验证码页，未输入任何验证码，此后不得操作 `com.wind.iosstore`/`com.ipadownload`/`dev.idroid.panel`。
+- 与 Electron 并行写库的长期锁竞争未在生产观察到（切换时先停 Electron，窗口内无并行写者）；历史 6 次 `SQLITE_BUSY` 均为 Go 云同步写与 Electron 采集写竞争，停止 Electron 后新日志无锁错误。
 
 ## 五、风险与回滚
 
@@ -104,4 +109,39 @@
 1. 豆包 `--list/--export` 元数据与正文增量、如意/WorkBuddy 历史采集，`SyncSession` 按 provider 分派；未就绪前继续显式 `unsupported`/501，禁止假 ok。
 2. 子代理 rollout 按 `session_id`/`parent_thread_id` 合并分组，消除同 id 覆盖与每轮重写。
 3. 部署切换：备份二进制 → 停 Electron 采集兜底 → 按原参数重启 Go → 核对 healthz（relay `activeClients/onlineHosts`）、手机列表/详情、relay 与云端 push、日志无持续 `database is locked` → 真机复验 c6c1 拉取、下拉刷新、增量与工具块。
-4. 与 `feat/go-cloud-sync`（PR#26）集成时，本分支需合入/cherry-pick 到其栈后再构建合并二进制（线上二进制同时承担云同步，`cmd/hub/main.go` 可能冲突）。
+4. ~~与 `feat/go-cloud-sync`（PR#26）集成~~ **已完成**：merge `db0d572` 合入 `feat/go-cloud-sync`，`cmd/hub/main.go` 仅 flag 声明一处冲突，已保留两边全部 flag 与装配。
+
+## 八、上线记录（2026-12-31 10:50 CST，灰度切换）
+
+**切换步骤（可复现）**
+
+1. 部署前一致性备份生产库：`/tmp/cs-verify/deploy/pre-deploy.sqlite`（899M，sqlite backup API，只读源库）。
+2. 备份现网二进制（cloudsync 构建，sha256 `ef4bbbbcd56298a3ec38b357b084361a7958ee53be6d20c132a9035876e23a0d`）为 `~/.compere/bin/compere-hub-go-mobile.bak-cloudsync-ef4bbbb-20261231-105018`；更早回滚点 `compere-hub-go-mobile.bak-6be8570-20261231-083543`。
+3. 优雅停止 Electron 兜底实例（launcher 68763 + 主进程 68765，SIGTERM 后退出；确认无 codex/dsh 子进程、无活跃任务）。
+4. `mv` 合并版二进制（sha256 `969c68dc97a9023e8339333b…`，17M）到位；SIGTERM 旧 Go PID 99190，2s 优雅退出、端口释放。
+5. 按原参数重启（cwd `~/worktrees/wt-agenthub-desktop-go-codex-lease/hub-go`，日志追加 `~/.compere/logs/compere-hub-go-mobile.log`，pidfile 已更新）：
+
+```sh
+~/.compere/bin/compere-hub-go-mobile --mobile-host --lan-listen :43821 --listen 127.0.0.1:43840
+```
+
+新进程 **PID 2140，PPID=1**（nohup 脱离启动 shell）。
+
+**上线后验证（服务端，全部通过）**
+
+- 启动日志依次出现：`Codex 会话历史采集器已启动 sessionsDir=/Users/binny/.codex/sessions`、`手机中继宿主启动 relay=wss://ah-relay.kfxh.work/ws/host`、`手机局域网 WS 监听 ws://:43821/ws`、`云端会话同步已启动 mode=auto interval=60s`、`中继宿主鉴权成功 deviceId=cb9b7f18`、43840 监听。
+- `/healthz`：43821 `{"ok":true,"service":"compere-hub-go-mobile-lan"}`；43840 `stage=m0-m3-codex-lock-route`；公网 relay `onlineHosts=1, cloudSync=true, ok=true`。
+- 采集器稳态每 **15s** 一轮（`agent_sync:codex:last_sync` 年龄在 0–15s 周期重置），`parser_version=6`，两个启用键均为 `1`；启动首轮即把 c6c1 从 161 补到 **163 条**（400 工具块上限），全库 32312 条、154 个 codex 会话；进程 CPU 0%，无 `session-collect` 错误。
+- 停止 Electron 后跨越多个 60s 云同步周期，新日志**无** `database is locked`；relay 两条 443 连接（中继+云 API）与 LAN 43821 连接正常。
+
+**待用户真机确认**
+
+1. 手机打开 Compere（若在后台先切前台，等待自动重连），进入「ADP｜总统筹（接管）」：消息应与 Codex 桌面一致并持续更新，工具块正常渲染。
+2. 「我的 → 立即同步」/列表同步：应提示「会话同步完成」且不再是假成功（服务端 `mwAgentSessionsSync` 已接真实 `SyncAll`，可在库中看到 `last_sync` 刷新）。
+3. 详情页下拉刷新：触发单会话定向采集（18s 超时 best-effort）与 anchor 增量，不整页闪烁。
+4. 若手机仍显示旧缓存，杀掉 App 重进（本地缓存按 seq 合并，不会丢新消息）。
+
+**回滚**
+
+- 二进制：`mv ~/.compere/bin/compere-hub-go-mobile.bak-cloudsync-ef4bbbb-20261231-105018 ~/.compere/bin/compere-hub-go-mobile` 后按同参数重启（回滚后采集器消失，手机同步恢复为只读/空实现，需重新启动 Electron 兜底采集）。
+- 数据：采集器只 UPSERT/DELETE 既有 `mw_agent_*` 表且不做 DDL；极端情况用 `/tmp/cs-verify/deploy/pre-deploy.sqlite` 恢复（恢复前先停 Go 并备份当前库）。
