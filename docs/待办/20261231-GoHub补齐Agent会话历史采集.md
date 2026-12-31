@@ -1,0 +1,51 @@
+# 2026-12-31 Go Hub 补齐 Agent 会话历史采集（手机/网页「消息不全」根因）
+
+- 状态：**进行中（临时靠 Electron 桌面常开补采兜底；Go 侧采集尚未实现）**
+- 关联：PR#25 `feat/go-hub-codex-lease`（`mobilehost` 只读旧 SQLite + 手机 RPC）、PR#26 `feat/go-cloud-sync`（云端 push/pull）；同目录 `20261231-Go云端会话同步push-pull.md` 第 9–10 节。
+- 登记时间：2026-12-31 09:25（CST）
+
+## 1. 症状
+
+- 真机 `33325df`（Compere 1.3.45/251，经生产 relay）打开 Codex 会话「ADP｜总统筹（接管）」`codex:01a2c6c1-d386-7202-a68e-a7cbcbab4e98`，详情只到 **12-30 23:36 的第 75 条**（`<turn_aborted>`），看不到当天早上的后续问答与 D13 发版过程；用户反馈「手机上看到消息不全」。
+- 网页云端控制台 `https://ah-relay.kfxh.work/cloud/` 看到的也是同一冻结快照（云端只搬运本地库已有内容）。
+
+## 2. 根因（已用库/rollout/代码三方证据确认）
+
+1. **Go 守护进程 PID 99190 只接管「手机接入 + relay + 云端同步 + Codex 锁路由/适配器 + 如意 MCP」，没有移植 Agent 会话历史采集。** `hub-go/internal/` 仅有 `api/branchstore/codexadapter/codexlock/codexroute/config/mobilehost/runner/ruyiacp/ruyimcp`；全仓非测试代码中唯一写 `mw_agent_message` 的是 `mobilehost/store.go`（手机发消息时的本地回执插入），没有任何 Codex rollout 解析、豆包 `--list/--export`、如意/WorkBuddy 导入或定时 syncer（`cmd/hub/main.go` 无 sync/watch/export/rollout 接线，`--help` 也无对应一次性命令）。
+2. 历史采集原本由 **Node/Electron 桌面**完成：`src/agent-session-syncer.mjs`（定时/增量）、`src/codex-session-watcher.mjs` + `src/codex-sessions.mjs`（rollout 监听/重解析、线程分段合并、工具块、置顶/fork 黑名单、source 签名）、`src/agent-session-chat.mjs` 的 `syncAll()`（Codex + 豆包 `--list/--export` + 热同步）。
+3. 08:31 Node 桌面收到 SIGTERM 退出、08:36 起纯 Go 宿主上线后，`~/.compere/agenthub.sqlite` 的消息导入冻结：全库 `max(mw_agent_message.at)` 停在 **12-31 00:43:48**，Codex 类型停在 12-30 23:36:18（`synced_at` 最晚 00:46:24）。
+4. 手机经 Go `mwAgentSession` 读同一个 SQLite；`mobilehost/store.go` 的 `messages()` **无 LIMIT/分页截断**（`fromSeq>0` 走 `seq>=?` 增量，否则全量 `ORDER BY seq`，`total=COUNT(*)`），所以「不全」不是手机丢消息或 RPC 截断，而是**库里就缺**。
+5. **误导性缺陷**：`mobilehost/service.go` 中 `mwAgentSessionsSync` 是空实现，直接返回 `{ok:true,synced:true,syncedAt}`，手机点「立即同步」会提示成功但不采集；`mwAgentSessionOpen/Continue` 也只走只读 `sessionDetail`，不触发单会话增量。
+
+## 3. 缺口量化（目标会话）
+
+- 原始 rollout `~/.codex/sessions/2026/12/30/rollout-2026-12-30T19-42-01-01a2c6c1-….jsonl` 在排查时仍被 Codex 桌面实时追加（mtime 09:16→09:21，1.83MB→4.21MB）；其中 `response_item/message` 共 **146 条**（user 49 / assistant 88 / developer 9），23:36 库截止后新增 **69 条**（含 developer 上下文；真实 user/assistant 约 62 条，覆盖 09:03–09:15 的 D13 决策、`A` 确认、后端合并 `!130` 合并提交 `9dcec901` 等）。
+- 补采后库内该会话 **137 条 = 49 user + 88 assistant**（developer 按既有规则不入库），与 rollout 完全对齐。
+
+## 4. 临时处置与验证（2026-12-31 09:16–09:24，未改 Go 代码、未重启 PID 99190）
+
+- 09:16:50 一个 Compere Electron 桌面从主工作树 `/Users/binny/workspace-sdd/agenthub-desktop`（`main@66be78e`，`npm run desktop -- --remote-debugging-port=9222`，主进程 PID 68765）启动，内置 syncer 自动补采并持续增量：
+  - 目标会话 75 → **137**；全库消息 32216 → 32281（持续增长，Codex 仍在写）；会话 `source_size/synced_at` 随文件更新。
+  - Go 云同步 60s 循环随后把增量推上云：服务端 `sessions 1193→1197`、`messages 32260→32325`，`lastSyncAt=09:24:23`，`cloud-sync.json` 的 `lastError=""`、`lastPushAt` 推进；幂等无重复。
+  - 手机 Compere 列表（09:22 截图）已显示该会话 `12-31 09:21`、角标 **137 条**、预览为「后端合并请求 !130 已合并，合并提交为 9dcec901…」，证明手机经在线宿主读到补采数据；详情页返回列表重进或下拉刷新即可加载全量（Go 无截断，Android 端首屏 80 条后用「查看更早」本地展开）。
+- 并发与端口：Go 仍持有 `*:43821`（LAN/WS）与 `127.0.0.1:43840`（本地 API），中继 host 仍是 `cb9b7f18`、`onlineHosts=1`（Electron 未接管中继 host，无 4009 顶替）；Node 43819 未监听。09:17:26 Go 云同步 pull 遇到一次 `database is locked (517)`（Electron 启动期大批量写与 Go pull 并发），下一轮 60s tick 自行恢复，之后无新错误。
+
+## 5. 当前风险与使用约束
+
+- **Electron 桌面一旦退出，历史采集再次停止**，手机/网页会重新停更（Go 不会补采）。在 Go 采集落地前，需要保持一个 Node/Electron 采集进程常开，或接受手动开桌面补采。
+- Electron（Node 云同步若在 `cloud-sync.json` 配置下自启）与 Go 云同步可能形成双循环、共享 `cloud_pull_cursor` 与 SQLite 写锁；当前观察到的锁错误为瞬时、服务端按 `deviceId+originId+seq` 幂等，未见重复，但长期应只保留一个同步循环。
+- 排查期间手机前台被切到第三方 App（`com.wind.iosstore`，Apple ID 验证码页；此前还有 `dev.idroid.panel`），**未对该页面做任何点击/输入**；手机 UI 复验在用户切回 Compere 后继续。
+
+## 6. 永久方案（Go 侧，建议开新分支/PR，基于 PR#25 并在 PR#26 合并后 retarget）
+
+1. **Codex 采集器 Go 化**：移植 `src/codex-sessions.mjs` 的 rollout 扫描/解析（mtime+size 签名缓存、同线程多段文件分组合并、最近窗口截断、tool blocks/meta、`source_signature`、parser version 自愈、置顶与 fork 影子黑名单），以及 `src/codex-session-watcher.mjs` 的文件监听 + 定时兜底；写入 `mw_agent_session/message/tool_block`，保持 `external_id`/`seq`/`kind`/`meta` 与 Node 完全兼容（含 `local:` 本地消息保留与 role+body 去重）。
+2. **豆包/如意/WorkBuddy 采集**：移植 `agent-session-chat.syncAll()` 中豆包 `--list/--export`（含 `checkedAt` TTL、`sourceUpdatedAt` 口径、单飞去重）、如意本地历史、WorkBuddy 只读列表；CLI 调用走无 shell spawn + 超时/进程组约束。
+3. **接线与 RPC**：把 `mobilehost/service.go` 的 `mwAgentSessionsSync` 接到真实 `SyncAll`（返回计数），`mwAgentSessionOpen/Continue` 触发单会话增量；在采集器未就绪前，`mwAgentSessionsSync` 至少返回明确的 `501 not_implemented`，**不得返回假 `ok`**。
+4. **并发健壮性**：统一 SQLite `busy_timeout`（建议 ≥5000ms）与写事务短事务/重试，避免与外部采集器或云同步竞争 `database is locked (517)`；WAL 下读连接只读、写连接单飞。
+5. **调度与开关**：复用 `cloud-sync.json` 同级配置或新增 `agent-sync` 段（interval、enabled、外部 CLI 路径），默认与现有 `agent_sync:auto_interval_ms` 语义对齐；提供 `--sync-sessions-once` 一次性补采命令便于运维。
+6. **测试与验收**：`hub-go` 单测用临时 `CODEX_HOME`/假 rollout/假 CLI 覆盖多段合并、增量、置顶/fork 过滤、去重、锁重试；真机 `33325df` 验收：长会话进详情可展开全部、点「立即同步」有真实计数、断网/锁屏重连后增量补齐、云端控制台同步可见；并验证与 Go 云同步 60s 循环并发无持续锁错误。
+
+## 7. 临时兜底（Go 采集上线前）
+
+- 保持当前 Electron 桌面（主工作树 `main@66be78e`）常开，由其 syncer 采集；或在服务器/本机用无头 Node 跑一次性 `openMw(<home>/agenthub.sqlite).syncAgentSessions()` / `createAgentSessionChat(...).syncAll({notifySummary:false})` 定时补采（仍依赖 Node，仅作过渡）。
+- Go 云同步可独立 `--cloud-sync=off` 关闭而不影响手机 RPC/relay；回滚 Go 二进制仍按 `20261231-Go云端会话同步push-pull.md` 第 7 节备份路径执行。

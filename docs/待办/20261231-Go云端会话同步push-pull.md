@@ -112,3 +112,12 @@
 
 - 真机在「ach移动端」251 条工具时间线详情页停留时，logcat 约每 4s 重复 `Choreographer: Skipped 120–164 frames`、Davey 约 1–2s（长工具块/Markdown 渲染开销）；无 WS/RPC/鉴权错误，不影响同步正确性。
 - 网页控制台首次加载有 1 条 console error，疑为未登录态探测 `/cloud/v1/me` 的 401（登录后 `/me` 200，功能不受影响），待后续用 Chrome DevTools 复核。
+
+## 10. 复验后续：手机「消息不全」根因是 Go 尚未接管历史采集（2026-12-31 09:13–09:24）
+
+第 9 节验证的是「**已入库消息**的已读态 → 云端 → 网页/手机」这条链路；随后用户反馈手机会话内容不全，进一步排查确认这是另一个缺口，而非同步/分页故障：
+
+- Go PID 99190 只做手机 RPC/relay/LAN、云端 push/pull、Codex 锁路由与如意 MCP，**没有移植 Codex rollout 监听重解析、豆包 `--list/--export`、如意/WorkBuddy 采集与定时 syncer**；`mobilehost/service.go` 的 `mwAgentSessionsSync` 是空实现（直接返回 `{ok:true,synced:true}`），`mwAgentSessionOpen/Continue` 只读库。
+- Node/Electron 桌面 08:31 退出后 `~/.compere/agenthub.sqlite` 导入冻结在 12-31 00:46（目标 Codex 会话停在 23:36 的 75 条）；Go `mobilehost/store.go` 的 `messages()` 无 LIMIT，手机/网页读到的就是冻结快照。
+- 09:16 一个 Compere Electron 桌面（主工作树 `main@66be78e`，CDP 9222）启动后内置 syncer 自动补采：目标会话 75→**137**（=rollout 49 user+88 assistant）、全库 32216→32281；Go 云同步 60s 循环随后推到云端 **1197 会话 / 32325 消息**（09:24:23，`lastError=""`），手机列表 09:22 已显示 137 条与 09:21 最新预览。期间 09:17:26 一次 `database is locked (517)`（Electron 大批量写与 Go pull 并发）下一轮自愈，中继 host 未被顶替。
+- **临时约束**：Electron 退出后会再次停更；Go 采集器移植、`mwAgentSessionsSync` 接真实同步（或明确 501，禁止假 ok）、写锁 busy_timeout 重试等永久方案，见同目录 [20261231-GoHub补齐Agent会话历史采集.md](./20261231-GoHub补齐Agent会话历史采集.md)。
