@@ -63,7 +63,7 @@
 4. **备份与安装（08:35:43）**：旧二进制（PR#25 `6be8570` 构建，17,113,506 字节，sha256 `1d3e76e5…c23d7`）备份为 `~/.compere/bin/compere-hub-go-mobile.bak-6be8570-20261231-083543`；新二进制（HEAD `4b3df55`，17,328,066 字节，`--help` 含 7 个 cloud-sync 参数）安装到 `~/.compere/bin/compere-hub-go-mobile`。
 5. **启动与守护验证（08:36:21 起）**：以原参数 `--mobile-host --lan-listen :43821 --listen 127.0.0.1:43840`、原 cwd `~/worktrees/wt-agenthub-desktop-go-codex-lease/hub-go`、`setsid` 脱离启动，新 **PID 99190**（PPID=1，pidfile `~/.compere/logs/compere-hub-go-mobile.pid`，日志追加 `~/.compere/logs/compere-hub-go-mobile.log`）。启动日志含 `云端会话同步已启动 mode=auto interval=60s device=dev-579f8118b078489e` 与中继 `鉴权成功 deviceId=cb9b7f18`；`*:43821`（LAN H5，`GET /` 200、`<title>Compere</title>`）与 `127.0.0.1:43840`（HTTP 404 为正常根路径）监听正常；`/healthz` `onlineHosts=1`（验证时 `activeClients=0`，手机未在前台，打开即连）。
 6. **持续循环**：首轮 08:36:23、次轮 08:37:24（间隔 60s）均 `push clean=1190/dirty=0/pushed=0`、`pull changesPending=0/cursor=9110`、`lastError=""`，日志无 locked/error/panic；`mobilehost` 与 `cloudsync` 两个连接共存于 WAL 库无锁冲突。
-7. **待人工复验**：手机 App / 网页控制台刷新云端会话列表、消息正文与未读（尤其 5 个阅读态变更会话）；观察一个以上同步周期与手机断线重连；PR#25 合并 main 后将 PR#26 retarget。
+7. **多端复验已完成（2026-12-31 08:49–09:04，详见第 9 节）**：真机 1.3.45 读态变更实时上云、网页控制台跨端可读；模拟器为 12-28 旧调试夹具，升级 1.3.45 后仍需重新配对（非同步故障）。余：继续观察更多同步周期与断线重连；PR#25 合并 main 后将 PR#26 retarget。
 
 ## 7. 风险与回滚
 
@@ -80,3 +80,35 @@
 - raw 原始层同步（`raw-sync.mjs`）、云端恢复 resume-manager、`/cloud/v1/raw/*`。
 - 手机 RPC / H5 暴露 `mw_cloud_*` 镜像（参考未合并分支 `fix/mobile-cloud-session-fallback` @ `bb4269a`），以及实时事件 seq/epoch/buffer 与 FIFO。
 - 已删会话在 changes 中的 404 已做跳过推进；如后续遇到永久缺失但非 404 的错误，需要加死信/跳过策略避免游标停滞。
+
+## 9. 真机 + 网页多端复验（2026-12-31 08:49–09:04，macOS XBB）
+
+> 本轮**只做只读核验与模拟器升级，未改宿主代码/配置、未重启 PID 99190、未从网页/手机发送任何消息**；生产宿主始终为 08:36 启动的同一进程。
+
+### 9.1 真机 `33325df`（小米 HyperOS 24122RKC7C，Compere 1.3.45/251，经生产 relay）
+
+- 列表基线（08:49）：在线徽标「Compere 在线 · Android 原生客户端」，1189 个会话 / 5900 条未读（隐藏空会话；库内 `mw_agent_session` 1191 行）；目标会话「ach移动端」`doubao:38461932022507778`（251 条，cwd `/Users/binny/workspace-sdd`）蓝色角标 3。
+- 已读回执闭环：点进详情完整渲染豆包工具调用时间线（Edit/Write/读文件等）。打开前后以只读 URI 查生产库，该会话 `last_read_seq` **245 → 251**（=max seq/消息总数），未读 **3 → 0**，证明手机已读经 mobilehost RPC 写回宿主 SQLite。
+- 60s 守护 push（08:53:24 那轮）：`scannedDirty=1、pushedSessionsCount=1、messagesUpsertedOnServer=13、skippedClean=1189`，写入/更新 `cloud_push_state_go:doubao:38461932022507778`（`pushedAt=1798678404152`）；`cloud-sync.json` 的 `lastPushAt/lastPullAt` 推进、`lastError=""`。
+- 服务端确认：`GET /cloud/v1/stats` 的 `lastSyncAt` 由 `1798677284179`（08:34:44）推进到 **`1798678404080`（08:53:24）**，总数仍 `sessions=1193 / messages=32260`（幂等 upsert，无重复）；分页会话接口该会话 `unread=0、lastReadSeq=251、messageCount=251、rev=66、syncedAt=1798678404080、deviceName="小徐的MacBook"、artifactCount=1`。
+- 回到列表重拉：未读总数 **5900 → 5897（正好 −3）**，「ach移动端」角标消失；其余角标（PhoneRename 4、天气预报 MCP 2）保持不变。
+- 链路健康：`/healthz` `onlineHosts=1、cloudSync=true`，`activeClients=1`（仅真机；模拟器未连入）。logcat 无 WS/RPC/鉴权错误，仅有详情页长工具时间线掉帧告警（见 9.4）。
+
+### 9.2 网页云端控制台（跨端只读消费端）
+
+- `https://ah-relay.kfxh.work/cloud/` 用设备令牌登录（`/cloud/v1/me` 200，`oymy`/小徐主账号/admin；令牌仅经 macOS 剪贴板注入，未打印、未写入仓库）。
+- 顶部统计：**云端已归档 1193 个会话 · 32260 条消息 · 来自 1 台设备 · 602 个产物（附件占用 47.5 MB）· 最近同步 2026/12/31 08:53:24（源设备离线也可阅读）**。
+- 打开「ach移动端」：`#detailPane` 渲染约 43.9 万字符云端正文，头部「共 251 条 / 原工作目录 /Users/binny/workspace-sdd」，含已上传产物 `KEK-WITNESS.md`（12 KB，可预览/下载）与离线可读提示；底部有「发送消息到该会话」队列框，**未点击发送**（Go 端网页 send-task claim/执行尚未实现，避免真实入队触发 CLI）。
+
+### 9.3 模拟器 `emulator-5554`（AVD `ReadmePixel`，Android 34 arm64-v8a，1080×2400）——旧调试夹具，未完成配对（非同步故障）
+
+- 升级前为 1.3.36(242) 深色旧 AgentHub，保留 12-28 缓存测试合成会话（`ws-s_1/2/3…`），一直「连接中…/离线中」。
+- 从线上下载 `AgentHub-Native-1.3.45.apk`（6,388,693 字节，SHA256 与线上发布清单一致）后 `adb install -r`（签名兼容、数据保留）升级到 **1.3.45(251)**，界面已是 Compere 新品牌，仍离线。
+- 根因（root 只读排查）：`/data/data/com.cotton1216.agenthub/shared_prefs/ah_native_prefs.xml` 是旧直连调试配置——`use_relay` 为空（不走生产中继）、`ws_url=ws://127.0.0.1:18872/ws`（模拟器自身回环，12-28 本地联调端口，早已无服务；`adb reverse` 映射也已不存在）、`token` 为 10 位一次性配对码（sha256 前缀 `4c5dc9b7`），在宿主 `~/.compere/remote-access.json` 的 11 台设备哈希中无匹配，且 `pairCodes=0`（码已消费/过期）。
+- 网络排除：模拟器 ICMP 被禁但 `toybox nc ah-relay.kfxh.work 443` TCP 可达、`nc 10.0.2.2 43821`（宿主 LAN 口）`LAN_TCP_OK`，DNS/路由正常；问题纯粹是旧配对/服务器地址失效。
+- 未现场配通的原因：当前 Go 守护进程（PR#25 构建）**没有 headless 签发配对码的 HTTP/CLI 入口**（`mobilehost` 只有消费配对码的 `PairWithCode`，配对码由桌面端 IPC/`mwMobileAccess*` 签发；本地 API `127.0.0.1:43840` 仅 `/healthz` 等，猜测的 pair 路由均 404）。无损配通需要桌面「手机接入」二维码/完整配对链接（桌面控制台当前未运行，贸然启动 Electron 可能与 PID 99190 争用 43821/43840）；另一条路是手工写 `remote-access.json` 设备哈希 + 重启宿主 + root 改应用 prefs，会短暂影响在线真机，收益仅为第二个冗余客户端，故本轮不做。模拟器保持开机停在 1.3.45 离线页，后续可用桌面完整配对链接（含 `wsUrl`/`deviceId` 的深链，原生壳拒绝裸配对码）或「我的」页重新配对。
+
+### 9.4 观察项（非本次回归，建议另开性能问题）
+
+- 真机在「ach移动端」251 条工具时间线详情页停留时，logcat 约每 4s 重复 `Choreographer: Skipped 120–164 frames`、Davey 约 1–2s（长工具块/Markdown 渲染开销）；无 WS/RPC/鉴权错误，不影响同步正确性。
+- 网页控制台首次加载有 1 条 console error，疑为未登录态探测 `/cloud/v1/me` 的 401（登录后 `/me` 200，功能不受影响），待后续用 Chrome DevTools 复核。
