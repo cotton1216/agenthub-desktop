@@ -27,6 +27,7 @@ import (
 
 	"github.com/cotton1216/compere-desktop/hub-go/internal/api"
 	"github.com/cotton1216/compere-desktop/hub-go/internal/branchstore"
+	"github.com/cotton1216/compere-desktop/hub-go/internal/cloudsync"
 	"github.com/cotton1216/compere-desktop/hub-go/internal/codexadapter"
 	"github.com/cotton1216/compere-desktop/hub-go/internal/codexlock"
 	"github.com/cotton1216/compere-desktop/hub-go/internal/codexroute"
@@ -35,6 +36,7 @@ import (
 	"github.com/cotton1216/compere-desktop/hub-go/internal/runner"
 	"github.com/cotton1216/compere-desktop/hub-go/internal/ruyiacp"
 	"github.com/cotton1216/compere-desktop/hub-go/internal/ruyimcp"
+	"github.com/cotton1216/compere-desktop/hub-go/internal/sessioncollect"
 )
 
 func main() {
@@ -53,6 +55,15 @@ func main() {
 		lanWebDir     = flag.String("lan-web-dir", "", "局域网 H5 静态目录（默认 <home>/web/mobile-app）")
 		legacyDB      = flag.String("legacy-db", "", "旧版 agenthub.sqlite 路径（默认 <home>/agenthub.sqlite）")
 		accessPath    = flag.String("access-path", "", "remote-access.json 路径（默认 <home>/remote-access.json）")
+
+		cloudSyncMode     = flag.String("cloud-sync", "auto", "云端会话同步模式：auto|on|off（auto=存在令牌且 enabled 时启动）")
+		cloudSyncOnce     = flag.Bool("cloud-sync-once", false, "执行一轮云端会话同步后退出（可与 --cloud-sync-dry-run 组合做只读演练）")
+		cloudSyncDryRun   = flag.Bool("cloud-sync-dry-run", false, "只读演练：不 POST push、不写推送状态/拉取游标/镜像表（pull 仅发起 GET）")
+		cloudSyncDir      = flag.String("cloud-sync-direction", "both", "同步方向：both|push|pull")
+		cloudSyncFullPull = flag.Bool("cloud-sync-full-pull", false, "pull 跳过 changes 游标，直接走全量会话回退")
+		cloudSyncMax      = flag.Int("cloud-sync-max-sessions", 60, "单轮最多处理的脏会话/变更会话数")
+		sessionSync       = flag.Bool("session-sync", true, "启用 Codex rollout 会话历史采集（手机同步/详情刷新的数据源）")
+		codexSessions     = flag.String("codex-sessions-dir", "", "Codex rollout 目录覆盖（默认 CODEX_HOME/sessions 或 ~/.codex/sessions）")
 	)
 	flag.Parse()
 
@@ -69,6 +80,11 @@ func main() {
 	}
 	if *lockDir != "" {
 		cfg.LockDir = *lockDir
+	}
+
+	legacyPath := *legacyDB
+	if legacyPath == "" {
+		legacyPath = filepath.Join(cfg.HomeDir, "agenthub.sqlite")
 	}
 
 	prober := codexlock.New(cfg.LockDir)
@@ -254,6 +270,10 @@ func main() {
 		return
 	}
 
+	if *cloudSyncOnce || *cloudSyncDryRun {
+		os.Exit(runCloudSyncOnce(cfg.HomeDir, legacyPath, *cloudSyncDir, *cloudSyncMax, *cloudSyncFullPull, *cloudSyncDryRun))
+	}
+
 	store, err := branchstore.Open(cfg.DBPath)
 	if err != nil {
 		log.Fatalf("打开 hub-go 分支审计库失败: %v", err)
@@ -280,10 +300,6 @@ func main() {
 	var mobileHostRunner *mobilehost.Host
 	var legacyStore *mobilehost.Store
 	if *mobileHost {
-		legacyPath := *legacyDB
-		if legacyPath == "" {
-			legacyPath = filepath.Join(cfg.HomeDir, "agenthub.sqlite")
-		}
 		accessFile := *accessPath
 		if accessFile == "" {
 			accessFile = filepath.Join(cfg.HomeDir, "remote-access.json")
@@ -309,6 +325,22 @@ func main() {
 			log.Fatalf("初始化如意移动执行器失败: %v", err)
 		}
 		mobileService := mobilehost.NewService(legacyStore, access, ruyiService, runRunner, mobilehost.CodexExecutorFactory(codexExecFactory))
+		if *sessionSync {
+			collector, collectErr := sessioncollect.NewWithDB(legacyStore.WriteDB(), sessioncollect.Options{
+				HomeDir:     cfg.HomeDir,
+				CodexHome:   cfg.CodexHome,
+				SessionsDir: *codexSessions,
+				Logger:      log.Default(),
+			})
+			if collectErr != nil {
+				log.Printf("会话历史采集器初始化失败，手机仍可读库但不能同步: %v", collectErr)
+			} else {
+				mobileService.Syncer = collector
+				go collector.Run(ctx)
+				defer collector.Close()
+				log.Printf("Codex 会话历史采集器已启动 sessionsDir=%s", collector.SessionsDir())
+			}
+		}
 		mobileHostRunner = mobilehost.NewHost(mobileService, access, access.RelayURL, access.RelayKey)
 		go func() {
 			log.Printf("compere-hub-go 手机中继宿主启动 relay=%s legacyDb=%s", access.RelayURL, legacyPath)
@@ -333,6 +365,43 @@ func main() {
 			}()
 		}
 		defer legacyStore.Close()
+	}
+
+	// 云端会话同步（push/pull）。独立于 --mobile-host：默认 auto，复用
+	// <home>/cloud-sync.json 的账号令牌与 deviceId；关闭用 --cloud-sync=off。
+	var cloudSyncSvc *cloudsync.Service
+	var cloudSyncSrc cloudsync.Source
+	if *cloudSyncMode != "off" {
+		csCfg, csErr := cloudsync.LoadConfig(cfg.HomeDir)
+		if csErr != nil {
+			log.Printf("云端会话同步配置加载失败，本轮不启动: %v", csErr)
+		} else if !csCfg.Configured() {
+			log.Printf("云端会话同步未启动：缺少 token（%s/cloud-sync.json）", cfg.HomeDir)
+		} else {
+			if *cloudSyncMode == "on" {
+				csCfg.Enabled = true
+			}
+			if *cloudSyncMode == "on" || (*cloudSyncMode == "auto" && csCfg.Enabled) {
+				src, srcErr := cloudsync.OpenLegacy(legacyPath)
+				if srcErr != nil {
+					log.Printf("云端会话同步打开旧库失败，本轮不启动: %v", srcErr)
+				} else {
+					cloudSyncSrc = src
+					cloudSyncSvc = cloudsync.NewService(csCfg, cloudsync.NewHTTPClient(csCfg), src, cfg.HomeDir, log.Default())
+					cloudSyncSvc.Start(ctx)
+					log.Printf("云端会话同步已启动 mode=%s interval=%ds device=%s server=%s",
+						*cloudSyncMode, csCfg.IntervalSec, csCfg.DeviceID, csCfg.ServerURL)
+				}
+			} else {
+				log.Printf("云端会话同步未启动：enabled=false（mode=%s）", *cloudSyncMode)
+			}
+		}
+	}
+	if cloudSyncSvc != nil {
+		defer cloudSyncSvc.Stop()
+	}
+	if cloudSyncSrc != nil {
+		defer cloudSyncSrc.Close()
 	}
 
 	httpServer := &http.Server{
@@ -387,4 +456,50 @@ func safePrefix(value string, n int) string {
 		return value
 	}
 	return string(runes[:n])
+}
+
+// runCloudSyncOnce 执行一轮云端同步并把结果以 JSON 打到 stdout，返回进程退出码。
+// dryRun 时旧库以 query_only 打开，且编排层不写任何状态/镜像/游标。
+func runCloudSyncOnce(homeDir, legacyPath, direction string, maxSessions int, fullPull, dryRun bool) int {
+	csCfg, err := cloudsync.LoadConfig(homeDir)
+	if err != nil {
+		log.Printf("加载云端同步配置失败: %v", err)
+		return 2
+	}
+	if !csCfg.Configured() {
+		log.Printf("云端同步未配置 token：%s/cloud-sync.json", homeDir)
+		return 2
+	}
+	var src cloudsync.Source
+	if dryRun {
+		src, err = cloudsync.OpenLegacyReadOnly(legacyPath)
+	} else {
+		src, err = cloudsync.OpenLegacy(legacyPath)
+	}
+	if err != nil {
+		log.Printf("打开旧版会话库失败 %s: %v", legacyPath, err)
+		return 2
+	}
+	defer src.Close()
+
+	svc := cloudsync.NewService(csCfg, cloudsync.NewHTTPClient(csCfg), src, homeDir, log.Default())
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	res, runErr := svc.RunOnce(ctx, cloudsync.RunOptions{
+		Direction:   direction,
+		MaxSessions: maxSessions,
+		FullPull:    fullPull,
+		DryRun:      dryRun,
+	})
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	if encErr := enc.Encode(res); encErr != nil {
+		log.Printf("输出同步结果失败: %v", encErr)
+	}
+	if runErr != nil {
+		log.Printf("云端同步存在阶段错误: %v", runErr)
+		return 1
+	}
+	return 0
 }

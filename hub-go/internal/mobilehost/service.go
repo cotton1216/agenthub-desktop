@@ -27,6 +27,13 @@ type RuyiRunner interface {
 	Cancel(sessionID string) bool
 }
 
+// SessionSyncer is the domain collector (Codex rollout importer) wired by
+// cmd/hub. It is optional so unit tests and stripped builds can run read-only.
+type SessionSyncer interface {
+	SyncAll(ctx context.Context) (map[string]any, error)
+	SyncSession(ctx context.Context, sessionID string, force bool) (map[string]any, error)
+}
+
 // Service contains all mobile RPC methods. It is transport-independent so
 // both LAN WebSocket and relay tunnel sessions can share the same handler.
 type Service struct {
@@ -35,6 +42,7 @@ type Service struct {
 	Ruyi         RuyiRunner
 	Codex        CodexRunner
 	NewCodexExec CodexExecutorFactory
+	Syncer       SessionSyncer
 	Now          func() time.Time
 }
 
@@ -79,7 +87,7 @@ func (s *Service) Call(ctx context.Context, method string, params map[string]any
 	case "mwAgentSessionInterrupt":
 		return s.interrupt(ctx, params)
 	case "mwAgentSessionsSync":
-		return map[string]any{"ok": true, "synced": true, "syncedAt": s.nowMS()}, nil
+		return s.syncAllSessions(ctx)
 	case "mwAgentSessionsToggle":
 		return s.toggleSessions(ctx, params)
 	case "mwAgentSendQueue":
@@ -121,7 +129,68 @@ func (s *Service) sessionDetail(ctx context.Context, p map[string]any) (any, err
 	}
 	fromSeq := int64Param(p, "fromSeq", "from_seq", "afterSeq")
 	includeTools := boolParam(p, "includeTools", "include_tool_blocks")
-	return s.Store.GetSession(ctx, id, fromSeq, includeTools)
+	anchorExternalID := stringParam(p, "anchorExternalId", "anchor_external_id")
+	// refresh 与 forceRefresh 必须分别取值：boolParam 命中第一个键即返回，
+	// 不能把两个键塞进同一次调用（refresh:false + forceRefresh:true 会被误判为 false）。
+	refresh := boolParam(p, "refresh", "sourceRefresh") || boolParam(p, "forceRefresh", "force_refresh")
+	forceRefresh := boolParam(p, "forceRefresh", "force_refresh")
+
+	warning := ""
+	if refresh {
+		warning = s.maybeSyncSession(ctx, id, forceRefresh)
+	}
+
+	payload, err := s.Store.GetSessionWithAnchor(ctx, id, fromSeq, includeTools, anchorExternalID)
+	if err != nil {
+		return nil, err
+	}
+	if warning != "" {
+		payload["warning"] = warning
+	}
+	return payload, nil
+}
+
+// maybeSyncSession best-effort 触发单个 Codex 会话的本地 rollout 采集；
+// 任何失败都不阻断读库，只把警告带回给手机端（对齐 Node openSession 行为）。
+// 手机详情 RPC 超时 25s，这里给采集预留 18s。
+func (s *Service) maybeSyncSession(ctx context.Context, id string, force bool) string {
+	if s.Syncer == nil {
+		return ""
+	}
+	agentType, err := s.Store.SessionAgentType(ctx, id)
+	if err != nil || agentType != "codex" {
+		return ""
+	}
+	syncCtx, cancel := context.WithTimeout(ctx, 18*time.Second)
+	defer cancel()
+	if _, err := s.Syncer.SyncSession(syncCtx, id, force); err != nil {
+		return "Codex 历史刷新失败，展示本机缓存：" + err.Error()
+	}
+	return ""
+}
+
+func (s *Service) syncAllSessions(ctx context.Context) (any, error) {
+	if s.Syncer == nil {
+		// 采集器未装配时明确返回未就绪，不能再假成功（旧实现会让手机以为已同步）。
+		return nil, &RPCError{Code: -32003, Message: "会话历史采集器未在当前 Hub 装配"}
+	}
+	result, err := s.Syncer.SyncAll(ctx)
+	if err != nil {
+		var disabled interface{ Disabled() bool }
+		if errors.As(err, &disabled) {
+			return nil, &RPCError{Code: -32003, Message: err.Error()}
+		}
+		return nil, &RPCError{Code: -32004, Message: "会话同步失败：" + err.Error()}
+	}
+	if result == nil {
+		result = map[string]any{}
+	}
+	result["ok"] = true
+	result["synced"] = true
+	if _, ok := result["syncedAt"]; !ok {
+		result["syncedAt"] = s.nowMS()
+	}
+	return result, nil
 }
 
 func (s *Service) markRead(ctx context.Context, p map[string]any) (any, error) {
@@ -211,6 +280,12 @@ func (s *Service) toggleSessions(ctx context.Context, p map[string]any) (any, er
 	value := "0"
 	if enabled {
 		value = "1"
+	}
+	// Node mwAgentSessionsToggle -> setAgentSync 写 agent_sync:codex:enabled；
+	// agent_sessions_enabled 是全局总开关（采集器两个键都检查），手机端「立即同步」
+	// 先调本接口再调 mwAgentSessionsSync，因此两个键必须一起写，否则全新库会被禁用判定挡住。
+	if err := s.Store.SetSetting(ctx, "agent_sync:codex:enabled", value); err != nil {
+		return nil, err
 	}
 	if err := s.Store.SetSetting(ctx, "agent_sessions_enabled", value); err != nil {
 		return nil, err
